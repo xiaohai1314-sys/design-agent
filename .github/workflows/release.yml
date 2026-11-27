@@ -111,6 +111,20 @@ jobs:
       - name: 构建应用
         run: npm run build
 
+      # electron-builder 为 exe 和 blockmap 并发上传，两个任务同时查到「Release 不存在」
+      # 就各建一个同名 Release；GitHub 按 tag 只解析到其中一个，另一个里的文件全部 404。
+      # 先把 Release 建好，两个上传任务就都往同一个里放。
+      - name: 预建 Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME 已存在，复用"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "${GITHUB_REF_NAME#v}" --notes "自动构建 $GITHUB_REF_NAME" --verify-tag
+          fi
+
       - name: 打包并发布到 Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
