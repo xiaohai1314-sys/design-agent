@@ -20,13 +20,29 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import plan_core  # noqa: E402
+from plan_geom import point_in_polygon  # noqa: E402
 
 
 def load(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def compare_plan(plan, model, tol_mm=5.0, tol_area=0.02):
+def _centroid(poly):
+    return (sum(p[0] for p in poly) / len(poly), sum(p[1] for p in poly) / len(poly))
+
+
+def stairs_up(plan, above_plan):
+    """本层通到上一层的楼梯：洞口中心落在上一层外轮廓里的（与 plan_builder.stairs_up 一致）。"""
+    stairs = plan.get("stairs", [])
+    outline = (above_plan or {}).get("roof", {}).get("outline")
+    if not above_plan:
+        return []
+    if not outline or len(outline) < 3:
+        return stairs
+    return [s for s in stairs if s.get("hole") and point_in_polygon(_centroid(s["hole"]), outline)]
+
+
+def compare_plan(plan, model, tol_mm=5.0, tol_area=0.02, upper=False, below_holes=None):
     issues, passed = [], 0
 
     def check(ok, text):
@@ -82,6 +98,14 @@ def compare_plan(plan, model, tol_mm=5.0, tol_area=0.02):
             issues.append(f"房间 {r['id']}（{r['name']}）：模型里没有地面")
             continue
         target = float(r["area_m2"])
+        if upper and below_holes:
+            # 底层以上，下一层的楼梯从这里穿上来，地面在楼梯洞口处挖空（与 plan_builder 同一规则：
+            # 只挖和下一层通上来的楼梯洞口重合的 stair_cuts）
+            own = {s["id"]: s for s in plan.get("stairs", [])}
+            for cut in r.get("stair_cuts", []):
+                hole = own.get(cut.get("stair"), {}).get("hole")
+                if hole and any(math.dist(_centroid(hole), b) < 500 for b in below_holes):
+                    target -= abs(plan_core.polygon_area(cut["polygon"])) / 1e6
         check(abs(float(m["area_m2"]) - target) <= max(0.05, target * tol_area), f"房间 {r['name']} 面积：plan {target:.2f}㎡ / 模型 {m['area_m2']:.2f}㎡")
 
     bounds = model.get("bounds_mm")
@@ -99,13 +123,15 @@ def compare(plan, model, tol_mm=5.0, tol_area=0.02):
         return 0, ["模型实测里没有 floors：多层的模型要用 DesignAgentPlanBuilder.measure 重新测量"]
     by_level = {str(floor.get("level")): floor for floor in floors}
     passed, issues = 0, []
-    for floor in plan.get("floors", []):
+    plans = [floor["plan"] for floor in plan.get("floors", [])]
+    for index, floor in enumerate(plan.get("floors", [])):
         key = str(floor.get("level"))
+        below = [_centroid(s["hole"]) for s in stairs_up(plans[index - 1], floor["plan"])] if index > 0 else []
         m = by_level.get(key)
         if not m:
             issues.append(f"第 {key} 层：模型里没有这一层")
             continue
-        floor_passed, floor_issues = compare_plan(floor["plan"], m, tol_mm, tol_area)
+        floor_passed, floor_issues = compare_plan(floor["plan"], m, tol_mm, tol_area, upper=index > 0, below_holes=below)
         passed += floor_passed
         issues += [f"第 {key} 层：{text}" for text in floor_issues]
     extra = set(by_level) - {str(floor.get("level")) for floor in plan.get("floors", [])}

@@ -1,6 +1,7 @@
 # encoding: utf-8
 # DesignAgentPlanBuilder —— 读取 plan.json（cad/scripts/plan_extract.py 的产出），在 SketchUp 中生成户型白模：
-# 墙体（按门窗洞口拆分为墙段、窗台、过梁，不依赖实体布尔运算）、门扇 / 推拉门 / 窗玻璃、各房间地面与顶棚。
+# 墙体（按门窗洞口拆分为墙段、窗台、过梁，不依赖实体布尔运算）、门扇 / 推拉门 / 窗玻璃、各房间地面与顶棚，
+# 以及楼梯（踏步、平台、扶手）、阳台栏杆、楼板（挖楼梯洞）、屋面板与女儿墙。
 #
 # 用法（通过 sketchup__eval_ruby 执行）：
 #   load 'C:/.../skills/sketchup/scripts/plan_builder.rb'
@@ -25,7 +26,10 @@ module DesignAgentPlanBuilder
     door: [150, 112, 78],
     frame: [60, 62, 66],
     glass: [188, 214, 226],
-    column: [214, 210, 204]
+    column: [214, 210, 204],
+    stair: [206, 204, 200],
+    railing: [70, 72, 76],
+    slab: [222, 220, 216]
   }.freeze
 
   def self.mm(v)
@@ -55,7 +59,10 @@ module DesignAgentPlanBuilder
       door: color_material(model, 'DA_Door', PALETTE[:door]),
       frame: color_material(model, 'DA_Frame', PALETTE[:frame]),
       glass: color_material(model, 'DA_Glass', PALETTE[:glass], 0.32),
-      column: color_material(model, 'DA_Column', PALETTE[:column])
+      column: color_material(model, 'DA_Column', PALETTE[:column]),
+      stair: color_material(model, 'DA_Stair', PALETTE[:stair]),
+      railing: color_material(model, 'DA_Railing', PALETTE[:railing]),
+      slab: color_material(model, 'DA_Slab', PALETTE[:slab])
     }
     preset_dir = opts[:preset_dir].to_s
     finish = File.join(preset_dir, 'scripts', 'finish.rb')
@@ -88,6 +95,171 @@ module DesignAgentPlanBuilder
   end
 
   # ---------------------------------------------------------------- 几何
+
+  # 水平多边形从 z0 挤到 z1；holes 是要挖空的块（楼梯洞口、柱位），做法同 floor_face
+  def self.prism(ents, polygon, z0, z1, mat, name, holes = [])
+    return nil if polygon.nil? || polygon.length < 3 || z1 - z0 < 1
+    grp = ents.add_group
+    grp.name = name
+    outer = grp.entities.add_face(polygon.map { |x, y| pt(x, y, z0) })
+    (holes || []).each do |hole|
+      next if hole.nil? || hole.length < 3
+      begin
+        inner = grp.entities.add_face(hole.map { |x, y| pt(x, y, z0) })
+        inner.erase! if inner && inner.valid? && inner != outer
+      rescue StandardError
+        next
+      end
+    end
+    grp.entities.grep(Sketchup::Face).to_a.each do |f|
+      next unless f.valid?
+      f.reverse! if f.normal.z < 0
+      f.pushpull(mm(z1 - z0))
+    end
+    paint(grp, mat)
+    grp
+  end
+
+  # 栏杆：沿一串三维点（z 相对 base_z）立一条竖板，高 height、厚 thickness；斜段（梯段扶手）也是竖直平面
+  def self.railing_strip(ents, points, base_z, height, mat, name, thickness = 50.0)
+    pts = points || []
+    built = 0
+    (0...(pts.length - 1)).each do |k|
+      a = pts[k]
+      b = pts[k + 1]
+      next if Math.hypot(b[0].to_f - a[0].to_f, b[1].to_f - a[1].to_f) < 1
+      za = base_z + a[2].to_f
+      zb = base_z + b[2].to_f
+      grp = ents.add_group
+      grp.name = name
+      face = grp.entities.add_face([pt(a[0], a[1], za), pt(b[0], b[1], zb), pt(b[0], b[1], zb + height), pt(a[0], a[1], za + height)])
+      face.pushpull(mm(thickness)) if face
+      paint(grp, mat)
+      built += 1
+    end
+    built
+  end
+
+  def self.centroid(poly)
+    xs = poly.map { |p| p[0].to_f }
+    ys = poly.map { |p| p[1].to_f }
+    [xs.sum / xs.length, ys.sum / ys.length]
+  end
+
+  def self.inside?(point, poly)
+    x, y = point
+    inside = false
+    j = poly.length - 1
+    poly.each_with_index do |pi, i|
+      xi, yi = pi[0].to_f, pi[1].to_f
+      xj, yj = poly[j][0].to_f, poly[j][1].to_f
+      inside = !inside if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi + 1e-12) + xi)
+      j = i
+    end
+    inside
+  end
+
+  # 本层哪几部楼梯真的通到上一层：洞口中心落在上一层外轮廓里的才算
+  # （屋顶层只有楼梯间时，另一部楼梯到顶层就停了，不能往屋面上开洞、也不该建到屋面上去）
+  def self.stairs_up(plan, above_plan)
+    stairs = (plan && plan['stairs']) || []
+    return [] if above_plan.nil?
+    outline = above_plan.dig('roof', 'outline')
+    return stairs if outline.nil? || outline.length < 3
+    stairs.select { |s| s['hole'] && inside?(centroid(s['hole']), outline) }
+  end
+
+  def self.stair_holes(plan, above_plan)
+    stairs_up(plan, above_plan).map { |s| s['hole'] }
+  end
+
+  # 楼梯、阳台栏杆、楼板、屋面与女儿墙（都是可选项，见 build 的 opts）
+  def self.build_vertical(root, floor, opts, mats, tags, warnings, counters)
+    z = floor[:z].to_f
+    plan = floor[:plan]
+    storey_h = (plan.dig('storey', 'height') || 2800).to_f
+    key = floor[:level].nil? ? nil : floor[:level].to_s
+    suffix = floor[:name] ? " #{floor[:name]}" : ''
+    mark = lambda do |grp, kind, id|
+      grp.set_attribute(DICT, 'kind', kind)
+      grp.set_attribute(DICT, 'floor', key) if key
+      grp.set_attribute(DICT, 'id', id) if id
+    end
+
+    # 楼梯：从本层上到上一层，只建通到上一层的那几部；最上面一层不建（单张平面默认也不建，opts[:stairs_on_top] 可强制）
+    going_up = floor[:above_plan] ? stairs_up(plan, floor[:above_plan]) : (opts[:stairs_on_top] ? (plan['stairs'] || []) : [])
+    if opts[:include_stairs]
+      going_up.each do |s|
+        attempt(warnings, "楼梯 #{s['id']}", root.entities) do
+          sg = root.entities.add_group
+          sg.name = "楼梯 #{s['id']}#{suffix}"
+          sg.layer = tags[:stair]
+          mark.call(sg, 'stair', s['id'])
+          (s['flights'] || []).each do |f|
+            (f['steps'] || []).each { |st| prism(sg.entities, st['polygon'], z + st['z0'].to_f, z + st['z1'].to_f, mats[:stair], '踏步') }
+          end
+          (s['landings'] || []).each { |l| prism(sg.entities, l['polygon'], z + l['z0'].to_f, z + l['z1'].to_f, mats[:stair], '平台') }
+          if opts[:include_railings]
+            (s['railings'] || []).each { |rl| railing_strip(sg.entities, rl['points'], z, rl['height'].to_f, mats[:railing], '扶手') }
+          end
+          counters[:stairs] += 1
+        end
+      end
+    end
+
+    if opts[:include_railings]
+      (plan['railings'] || []).each do |rl|
+        attempt(warnings, "栏杆 #{rl['id']}", root.entities) do
+          rg = root.entities.add_group
+          rg.name = "栏杆 #{rl['id']}#{suffix}"
+          rg.layer = tags[:railing]
+          mark.call(rg, 'railing', rl['id'])
+          counters[:railings] += railing_strip(rg.entities, rl['points'], z, rl['height'].to_f, mats[:railing], '栏板')
+        end
+      end
+    end
+
+    outline = plan.dig('roof', 'outline')
+    # 楼板：底层以上每层一块，挖掉下一层楼梯的洞口。屋顶层（只有楼梯间 / 机房）由下一层的屋面板承托，不另做。
+    # 顶面比房间地面低 1mm，免得两个共面的面闪烁
+    if opts[:include_slabs] && !floor[:bottom] && !floor[:roof] && outline
+      attempt(warnings, "楼板#{suffix}", root.entities) do
+        t = (plan.dig('roof', 'thickness') || 120).to_f
+        sl = prism(root.entities, outline, z - 1 - t, z - 1, mats[:slab], "楼板#{suffix}", stair_holes(floor[:below_plan], plan))
+        if sl
+          sl.layer = tags[:slab]
+          mark.call(sl, 'slab', nil)
+        end
+      end
+    end
+
+    # 屋面：最上面一层，以及屋顶层（楼梯间 / 机房）下面那一层。后者要给通往屋顶层的楼梯留洞
+    if opts[:include_roof] && outline && (floor[:top] || floor[:below_roof])
+      attempt(warnings, "屋面#{suffix}", root.entities) do
+        roof = plan['roof']
+        t = (roof['thickness'] || 120).to_f
+        top = z + storey_h + 1
+        rg = prism(root.entities, outline, top, top + t, mats[:slab], "屋面#{suffix}", floor[:below_roof] ? stair_holes(plan, floor[:above_plan]) : [])
+        if rg
+          rg.layer = tags[:roof]
+          mark.call(rg, 'roof', nil)
+        end
+        (roof['parapets'] || []).each do |pp|
+          sx, sy = pp['start']
+          ex, ey = pp['end']
+          len = Math.hypot(ex - sx, ey - sy)
+          next if len < 1
+          d = [(ex - sx) / len, (ey - sy) / len]
+          n = [-d[1], d[0]]
+          pg = wall_box(root.entities, [sx, sy], d, n, 0, len, top + t, top + t + pp['height'].to_f, pp['thickness'].to_f, mats[:wall], "女儿墙#{suffix}")
+          next unless pg
+          pg.layer = tags[:roof]
+          mark.call(pg, 'parapet', nil)
+        end
+        counters[:roofs] += 1
+      end
+    end
+  end
 
   # 沿墙方向的长方体：起点 origin，方向单位向量 d，法向 n，[u0,u1] 沿墙，[z0,z1] 高度，厚度 t（以中心线对称）
   def self.wall_box(ents, origin, d, n, u0, u1, z0, z1, t, mat, name)
@@ -304,6 +476,17 @@ module DesignAgentPlanBuilder
         # 楼梯间 / 电梯井是通高洞口：不是最底层就不铺地面，各层都不做顶棚
         if opts[:include_floors] && !(stair && !floor[:bottom])
           holes = (room['column_cuts'] || []).map { |cut| cut['polygon'] }
+          # 下一层的楼梯从下面穿上来：底层以上在楼梯洞口处不铺地面。
+          # stair_cuts 是按本层识别的楼梯算的，只取和下一层「通上来的楼梯」洞口重合（中心相距 < 500）的那几块
+          if !floor[:bottom] && opts[:include_stairs]
+            below = stair_holes(floor[:below_plan], plan).map { |h| centroid(h) }
+            (room['stair_cuts'] || []).each do |cut|
+              hole = (plan['stairs'] || []).find { |s| s['id'] == cut['stair'] }
+              next unless hole && hole['hole']
+              c = centroid(hole['hole'])
+              holes << cut['polygon'] if below.any? { |b| Math.hypot(b[0] - c[0], b[1] - c[1]) < 500 }
+            end
+          end
           fg, face = floor_face(root.entities, poly, z, wet ? mats[:floor_wet] : mats[:floor_dry], "地面 #{room['name']}#{suffix}", true, holes)
           fg.layer = tags[:floor]
           fg.set_attribute(DICT, 'kind', 'floor')
@@ -334,6 +517,12 @@ module DesignAgentPlanBuilder
       include_ceilings: true,
       include_doors: true,
       include_windows: true,
+      # 楼梯 / 栏杆 / 楼板 / 屋面：building.json 默认都建；单张 plan.json 默认只建阳台栏杆（没有上一层，楼梯和屋面多半不需要）
+      include_stairs: nil,
+      include_railings: true,
+      include_slabs: nil,
+      include_roof: nil,
+      stairs_on_top: false,
       replace_existing: true,
       export_preview_path: nil,
       output_skp_path: nil
@@ -357,7 +546,13 @@ module DesignAgentPlanBuilder
         [{ level: nil, name: nil, z: 0.0, bottom: true, plan: plan }]
       end
     raise 'building 文件里没有 floors' if floors.empty?
+    multi = schema.start_with?('design-agent/building@')
+    opts[:include_stairs] = multi if opts[:include_stairs].nil?
+    opts[:include_slabs] = multi if opts[:include_slabs].nil?
+    opts[:include_roof] = multi if opts[:include_roof].nil?
     floors.each_with_index do |f, index|
+      f[:below_plan] = index.zero? ? nil : floors[index - 1][:plan]
+      f[:above_plan] = floors[index + 1] ? floors[index + 1][:plan] : nil
       f[:top] = index == floors.length - 1
       f[:below_roof] = !f[:roof] && floors[index + 1] && floors[index + 1][:roof] ? true : false
     end
@@ -373,7 +568,11 @@ module DesignAgentPlanBuilder
         open: tag(model, 'DA_门窗'),
         floor: tag(model, 'DA_地面'),
         ceil: tag(model, 'DA_顶棚'),
-        column: tag(model, 'DA_柱')
+        column: tag(model, 'DA_柱'),
+        stair: tag(model, 'DA_楼梯'),
+        railing: tag(model, 'DA_栏杆'),
+        slab: tag(model, 'DA_楼板'),
+        roof: tag(model, 'DA_屋面')
       }
 
       root = model.entities.add_group
@@ -381,10 +580,11 @@ module DesignAgentPlanBuilder
       root.set_attribute(DICT, 'plan', plan_path.to_s)
       root.set_attribute(DICT, 'version', VERSION)
 
-      counters = { openings: 0, columns: 0, rooms: [] }
+      counters = { openings: 0, columns: 0, rooms: [], stairs: 0, railings: 0, roofs: 0 }
       floors.each do |floor|
         label = floor[:name] || (floor[:level] && "第 #{floor[:level]} 层") || '平面'
         attempt(warnings, "楼层 #{label}") { build_floor(root, floor, opts, mats, tags, warnings, counters) }
+        attempt(warnings, "楼层 #{label} 竖向构件") { build_vertical(root, floor, opts, mats, tags, warnings, counters) }
       end
 
       model.commit_operation
@@ -400,6 +600,9 @@ module DesignAgentPlanBuilder
         walls: floors.sum { |f| (f[:plan]['walls'] || []).length },
         openings: counters[:openings],
         columns: counters[:columns],
+        stairs: counters[:stairs],
+        railings: counters[:railings],
+        roofs: counters[:roofs],
         rooms: counters[:rooms],
         bounds_mm: { width: (bb.width * 25.4).round, depth: (bb.height * 25.4).round, height: (bb.depth * 25.4).round },
         preview_out: exports[:preview],

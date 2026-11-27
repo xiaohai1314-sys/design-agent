@@ -969,3 +969,31 @@
 - **补看：资源打包。** 清单逐文件校验、暂存后原子写入与回滚、断点续传、gzip 魔数检查、resources-bundle.json 带整包 sha256，都扎实；test:resources 覆盖了回滚和续传。补 1 处：fetch 只拦逃出仓库根的路径，包里若有 `src/`、`package.json`、`.git/hooks/` 照样会覆盖 → 现在包内文件必须都在 `resources/` 下，否则整包中止不落盘。gh-token.txt 已 gitignore，提交的文件里没有令牌。
 - **补看：规范证据登记（regulationTool.ts）。** 只认本轮检索过的 cite、子问缺证必须给闭集原因、只给一轮补证，设计好。补 2 处：① `selected_clause_keys` 是 `.min(1)`，全部子问都查不到条文时交不上，只能编一条 cite 凑数 → 去掉下限，技能里写明可传空数组；② 主智能体和子智能体共用同一组工具实例（同一个提交计数），子智能体先登记一次就把主智能体唯一的补证机会用掉了 → 子智能体不再提供 submit_regulation_evidence（index.ts 过滤、asyncSubagents 白名单移除），检索结果仍共享。
 - inspiration-search、ai-scheme 技能与工具描述一致，未改。
+
+
+## 复查：plan_core 拆分与去重（2026-11-27 傍晚）
+
+- 拆成 plan_geom（底层）→ plan_axis / plan_column / plan_opening → plan_wall / plan_room → plan_core（只留 build_plan / validate_plan）。依赖自下而上、无循环；plan_core 用显式名字导入转发，不依赖 import *。
+- 核对：所有脚本和测试里 `plan_core.xxx` 用到的 15 个名字、`plan_geom.xxx` 用到的 15 个名字在拆分后全部可访问，无遗漏。
+- 补：plan_building.py 里的 `_axis_key` / `_intersect` 与 plan_axis 的 `axis_label_key` / `axis_intersection` 逐字重复，已删除副本、改为从 plan_axis 导入（保留原名作别名，调用处不变）。
+- 待办（不急）：plan_geom 混有房间类型 / 建筑类型 / 出图 / 读 plan.json 等非几何内容；plan_room 545 行，RoomRegions 可再拆。等实测后按问题集中处再动。
+
+
+## 楼梯、栏杆、屋面（2026-11-27 晚）
+
+新增 `plan_vertical.py`，plan.json 增加 `stairs` / `railings` / `roof`，房间增加 `stair_cuts`；plan_builder.rb 增加 `build_vertical`。
+
+| 构件 | 识别 | 生成 |
+|---|---|---|
+| 楼梯 | STAIR / 楼梯 / LT 图层上找一组等距（220–360）平行长线定位置和跑向；梯间宽取两侧墙内皮，中间平台靠端墙（两头都有墙时有门的那头是入口） | 按层高重排：踏步高 ≤175，踏步宽取图上间距（250–320），净宽 ≥ 2×900+梯井 160 按双跑，否则直跑；中间平台深 = max(梯段宽, 1200)；入口一侧不够一个梯段宽时报警告 |
+| 扶手 / 栏杆 | 梯井两侧斜扶手 + 平台端横段 + 上层到达处护栏；栏杆 / 阳台图层（RAILING / BALCONY / 栏杆 / 阳台）上成对平行线取中线；阳台类房间有闭合轮廓时，轮廓上没墙的边 | 竖板，高 1050（中小学按 GB 应 ≥1100，可用 options 改），厚 50 |
+| 楼板 | — | 底层以上每层一块（外轮廓），挖掉下一层「通上来的楼梯」洞口 |
+| 屋面 | 墙体外皮围成的外轮廓（栅格泛洪 + 贴墙外皮） | 屋面板 120 + 沿外轮廓内侧的女儿墙 1200（厚取外墙厚，凹角补齐）；屋顶层下面那层的屋面给通往屋顶层的楼梯开洞 |
+
+规则：楼梯只建「通到上一层」的（洞口中心在上一层外轮廓里）——教学楼五层两部楼梯只有一部通到屋顶楼梯间。plan_verify 按同一规则在上层房间面积里扣楼梯洞。多层对齐（translate_plan）同时平移楼梯、栏杆、屋面、stair_cuts。栏杆 / 阳台图层上与墙重合的边跳过：阳台轮廓常和栏杆画在同一层，不跳过会在墙里再立一道栏杆。
+
+实测（教学楼）：首层～五层每层认出 2 部双跑梯，位置一致；屋顶层楼梯按轴网对齐后与五层右侧楼梯洞口完全重合（54420–60360 × 11180–15960）。房间面积与之前一致。首层入口外台阶（两侧无墙）报警告不生成，符合预期。
+
+新增 test_stairs_railings_roof（27 项）。plan_builder.rb 的新代码没有实机执行过（本机没有 Ruby），只做了 do/end 配平检查；楼梯斜扶手、带洞楼板的 pushpull 是最可能出问题的地方。
+
+未做：坡屋顶、梁、栏杆立柱 / 扶手细节、弧形 / 剪刀梯、电梯井道；阳台没有闭合轮廓且栏板不在单独图层时识别不到。

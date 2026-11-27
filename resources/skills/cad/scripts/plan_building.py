@@ -24,6 +24,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import cad_core  # noqa: E402
+from plan_axis import axis_intersection as _intersect, axis_label_key as _axis_key  # noqa: E402
 
 SCHEMA = "design-agent/building@1"
 CN_DIGITS = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
@@ -82,24 +83,6 @@ def elevation_of(level, storey):
     return level * storey if level <= 0 else (level - 1) * storey
 
 
-def _axis_key(label):
-    if label.isdigit():
-        return (0, int(label), label)
-    if label.isalpha():
-        return (1, sum((ord(ch) - 64) * 26 ** k for k, ch in enumerate(reversed(label))), label)
-    return (2, 0, label)
-
-
-def _intersect(first, second):
-    (ax, ay), (dx, dy) = first["point"], first["dir"]
-    (bx, by), (ex, ey) = second["point"], second["dir"]
-    det = dx * (-ey) - dy * (-ex)
-    if abs(det) < 0.5:
-        return None
-    s = ((bx - ax) * (-ey) - (by - ay) * (-ex)) / det
-    return (ax + dx * s, ay + dy * s)
-
-
 def _axis_lines(plan):
     return {line["label"]: line for line in (plan.get("axes") or {}).get("lines", [])}
 
@@ -111,7 +94,7 @@ def _pair_point(lines, number, letter):
 
 
 def translate_plan(plan, dx, dy):
-    """把一层平面整体平移（墙端点、柱中心、房间轮廓与扣柱块、轴线）；门窗是沿墙的相对距离，不用动。"""
+    """把一层平面整体平移（墙端点、柱中心、房间轮廓与扣柱 / 楼梯洞块、楼梯、栏杆、屋面、轴线）；门窗是沿墙的相对距离，不用动。"""
     if abs(dx) < 1e-9 and abs(dy) < 1e-9:
         return
     move = lambda p: [round(p[0] + dx, 1), round(p[1] + dy, 1)]
@@ -122,8 +105,24 @@ def translate_plan(plan, dx, dy):
     for room in plan.get("rooms", []):
         room["polygon"] = [move(p) for p in room["polygon"]]
         # 扣柱块也要跟着走：建模时按它在地面上挖洞，不跟着平移会把洞挖到别处
-        for cut in room.get("column_cuts", []):
+        for cut in room.get("column_cuts", []) + room.get("stair_cuts", []):
             cut["polygon"] = [move(p) for p in cut["polygon"]]
+    move3 = lambda p: [round(p[0] + dx, 1), round(p[1] + dy, 1), p[2]]
+    # 楼梯、栏杆、屋面同样要跟着走：上一层的楼板按下一层的楼梯洞口挖洞，两层必须在同一坐标系
+    for stair in plan.get("stairs", []):
+        stair["box"] = [move(p) for p in stair["box"]]
+        stair["hole"] = [move(p) for p in stair["hole"]]
+        for part in [st for f in stair.get("flights", []) for st in f.get("steps", [])] + stair.get("landings", []):
+            part["polygon"] = [move(p) for p in part["polygon"]]
+        for rl in stair.get("railings", []):
+            rl["points"] = [move3(p) for p in rl["points"]]
+    for rl in plan.get("railings", []):
+        rl["points"] = [move3(p) for p in rl["points"]]
+    roof = plan.get("roof")
+    if roof:
+        roof["outline"] = [move(p) for p in roof["outline"]]
+        for pp in roof.get("parapets", []):
+            pp["start"], pp["end"] = move(pp["start"]), move(pp["end"])
     axes = plan.get("axes")
     if axes:
         for line in axes.get("lines", []):

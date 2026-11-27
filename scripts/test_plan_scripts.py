@@ -873,9 +873,11 @@ def test_axis_layer_roles():
     import plan_extract
 
     args = argparse.Namespace(
-        wall_layer=None, door_layer=None, window_layer=None, room_layer=None, column_layer=None, axis_layer=None
+        wall_layer=None, door_layer=None, window_layer=None, room_layer=None, column_layer=None, axis_layer=None,
+        stair_layer=None, railing_layer=None,
     )
-    layers = {"WALL": 10, "AXIS": 5, "DOTE": 3, "轴线": 2, "A-GRID": 2, "中心线": 1, "墙中心线": 4, "窗中心线": 2}
+    layers = {"WALL": 10, "AXIS": 5, "DOTE": 3, "轴线": 2, "A-GRID": 2, "中心线": 1, "墙中心线": 4, "窗中心线": 2,
+              "STAIR": 3, "BALCONY": 2}
     roles = plan_extract.assign_roles(layers, args)
     check("WALL 是墙", roles.get("WALL"), "wall")
     check("AXIS 是轴线", roles.get("AXIS"), "axis")
@@ -885,6 +887,8 @@ def test_axis_layer_roles():
     check("中心线 是轴线", roles.get("中心线"), "axis")
     check("墙中心线 是墙", roles.get("墙中心线"), "wall")
     check("窗中心线 是窗", roles.get("窗中心线"), "window")
+    check("STAIR 是楼梯", roles.get("STAIR"), "stair")
+    check("BALCONY 是栏杆", roles.get("BALCONY"), "railing")
 
 
 def furnish_plan():
@@ -1146,6 +1150,96 @@ def test_layout_polygon_rooms():
     check("矩形回退锚点 x", pdx.room_label_anchor({"x": 0, "y": 0, "w": 4000, "h": 3000})[0], 2000.0)
 
 
+def test_stairs_railings_roof():
+    section("楼梯 / 栏杆 / 屋面：按层高排踏步、阳台无墙边装栏杆、外轮廓出屋面和女儿墙")
+    import plan_core
+    import plan_building as pb
+
+    def line(a, b, layer="WALL"):
+        return {"layer": layer, "type": "LINE", "points": [a, b], "closed": False}
+
+    def wall(x0, y0, x1, y1, t=200):
+        h = t / 2
+        if y0 == y1:
+            return [line((x0 - h, y0 - h), (x1 + h, y0 - h)), line((x0 - h, y0 + h), (x1 + h, y0 + h))]
+        return [line((x0 - h, y0 - h), (x0 - h, y1 + h)), line((x0 + h, y0 - h), (x0 + h, y1 + h))]
+
+    # 楼梯间 x 0–6200、y 0–6000（墙中心线），北端有端墙、南端敞开到走廊；走廊南墙在 y=-3000
+    walls = wall(0, -3000, 0, 6000) + wall(6200, -3000, 6200, 6000) + wall(0, 6000, 6200, 6000) + wall(0, -3000, 6200, -3000)
+    # 踏步线：横线 10 条，间距 280，画在 y 1000–3520
+    treads = [line((100, 1000 + 280 * k), (6100, 1000 + 280 * k), "STAIR") for k in range(10)]
+    plan = plan_core.build_plan({"wall": walls, "door": [], "window": [], "room": [], "stair": treads}, [])
+    stairs = plan.get("stairs", [])
+    check("认出一部楼梯", len(stairs), 1)
+    s = stairs[0]
+    check("梯间 6000 宽按双跑", s["type"], "double")
+    check("层高 2800 排 16 级", s["risers"], 16)
+    check("每级 175", s["riser_height"], 175, tol=0.5)
+    check("踏步宽取图上的 280", s["tread"], 280, tol=1)
+    check("两跑", len(s["flights"]), 2)
+    check("每跑 7 个踏步（第 8 级上到平台）", [len(f["steps"]) for f in s["flights"]], [7, 7])
+    check("中间平台顶在半层 1400", s["landings"][0]["z1"], 1400, tol=0.5)
+    check("第二跑最后一级到 2625", s["flights"][1]["steps"][-1]["z1"], 2625, tol=0.5)
+    # 平台靠北端墙：平台北边 = 端墙内皮（6000-100）；梯间净宽 6100-100 = 6000，平台深 = 梯段宽 (6000-160)/2 = 2920
+    land = s["landings"][0]["polygon"]
+    ox, oy = plan["source"]["origin_offset"]
+    check("平台北边贴端墙内皮", max(p[1] for p in land) + oy, 5900, tol=1)
+    check("平台深 = 梯段宽", max(p[1] for p in land) - min(p[1] for p in land), 2920, tol=1)
+    check("梯井两侧扶手 + 平台端 + 上层护栏共 4 段", len(s["railings"]), 4)
+    hole = s["hole"]
+    # 每跑 8 级 7 个踏步宽：梯段长 7×280，洞口 = 平台 + 梯段
+    check("洞口北到端墙、南到第一跑起步", round(max(p[1] for p in hole) - min(p[1] for p in hole)), 2920 + 7 * 280, tol=1)
+    check("结构校验", plan_core.validate_plan(plan), [])
+
+    # 走廊南墙比端墙远：中间平台不会被放到走廊那头
+    check("平台在北头", min(p[1] for p in land) > min(p[1] for p in hole), True)
+
+    # 阳台：三边有墙，南边是栏板（栏杆图层上两条相距 100 的平行线）
+    bal_walls = wall(0, 0, 0, 1500) + wall(3000, 0, 3000, 1500) + wall(0, 1500, 3000, 1500)
+    rail_lines = [line((100, -50), (2900, -50), "BALCONY"), line((100, 50), (2900, 50), "BALCONY")]
+    bal = plan_core.build_plan({"wall": bal_walls, "door": [], "window": [], "room": [], "railing": rail_lines}, [])
+    rails = bal.get("railings", [])
+    check("两条平行栏板线合成一段栏杆", len(rails), 1)
+    if rails:
+        check("栏杆高 1050", rails[0]["height"], 1050)
+        check("栏杆取两线中线", rails[0]["points"][0][1] - rails[0]["points"][1][1], 0, tol=1)
+        check("栏杆长 2800", round(abs(rails[0]["points"][1][0] - rails[0]["points"][0][0])), 2800, tol=1)
+
+    # 阳台房间有闭合轮廓线时：轮廓上没墙的那条边装栏杆
+    room_poly = [{"layer": "ROOM", "type": "LWPOLYLINE", "points": [(100, 0), (2900, 0), (2900, 1400), (100, 1400)], "closed": True}]
+    texts = [{"text": "阳台", "anchor": (1400, 700), "point": (1500, 700), "height": 300, "layer": "T"}]
+    bal2 = plan_core.build_plan({"wall": bal_walls, "door": [], "window": [], "room": room_poly}, texts)
+    check("阳台轮廓上没墙的边装栏杆", len(bal2.get("railings", [])), 1)
+
+    # 阳台轮廓直接画在栏杆图层上（天正常见）：压在墙上的三条边不立栏杆，只留南边那条
+    outline = [{"layer": "BALCONY", "type": "LWPOLYLINE", "points": [(0, 0), (3000, 0), (3000, 1500), (0, 1500)], "closed": True}]
+    bal3 = plan_core.build_plan({"wall": bal_walls, "door": [], "window": [], "room": [], "railing": outline}, [])
+    check("栏杆图层上贴墙的边不立栏杆", len(bal3.get("railings", [])), 1)
+    if bal3.get("railings"):
+        p0, p1 = bal3["railings"][0]["points"][0], bal3["railings"][0]["points"][1]
+        check("只留南边那条水平边", [round(p0[1] - p1[1]), round(abs(p1[0] - p0[0]))], [0, 3000])
+
+    # 屋面：L 形外墙，外轮廓沿墙外皮
+    l_walls = []
+    for x0, y0, x1, y1 in ((0, 0, 6000, 0), (0, 6000, 3000, 6000), (0, 0, 0, 6000), (6000, 0, 6000, 3000), (3000, 3000, 6000, 3000), (3000, 3000, 3000, 6000)):
+        l_walls += wall(x0, y0, x1, y1)
+    roofed = plan_core.build_plan({"wall": l_walls, "door": [], "window": [], "room": []}, [])
+    roof = roofed.get("roof")
+    check("有屋面", bool(roof), True)
+    if roof:
+        # 外皮 6200×6200，缺掉右上角外皮以外的 3000×3000（x、y 都从 3200 到 6200）
+        check("屋面外轮廓 = 墙外皮围成的 L 形", round(plan_core.polygon_area(roof["outline"]) / 1e6, 2), round((6200 * 6200 - 3000 * 3000) / 1e6, 2))
+        check("L 形 6 条边各一段女儿墙", len(roof["parapets"]), 6)
+        check("女儿墙厚取外墙厚", roof["parapets"][0]["thickness"], 200)
+
+    # 多层对齐平移时楼梯、屋面跟着走
+    moved = json.loads(json.dumps(plan))
+    pb.translate_plan(moved, 1000, -500)
+    check("平移后楼梯洞口跟着走", moved["stairs"][0]["hole"][0], [plan["stairs"][0]["hole"][0][0] + 1000, plan["stairs"][0]["hole"][0][1] - 500])
+    check("平移后扶手 z 不变", moved["stairs"][0]["railings"][0]["points"][0][2], plan["stairs"][0]["railings"][0]["points"][0][2])
+    check("平移后屋面跟着走", moved["roof"]["outline"][0][0], plan["roof"]["outline"][0][0] + 1000)
+
+
 def main():
     test_quantity_bedroom()
     test_quantity_bathroom()
@@ -1182,6 +1276,7 @@ def main():
     test_roof_levels()
     test_plan_to_layout()
     test_layout_polygon_rooms()
+    test_stairs_railings_roof()
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")
     if FAIL:

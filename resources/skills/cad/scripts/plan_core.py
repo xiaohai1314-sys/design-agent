@@ -46,6 +46,7 @@ from plan_wall import (
     wall_net_volume_mm3,
 )
 from plan_opening import opening_candidates, parse_opening_code
+from plan_vertical import balcony_railings, building_outline, find_stairs, railings_from_layer, roof_from_outline, stair_cuts_for_room
 from plan_room import (
     is_label,
     room_confidence,
@@ -259,6 +260,59 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
             warnings.append("房间 %s 内没有找到房间名文字" % item["id"])
         out_rooms.append(item)
 
+    # 楼梯 / 阳台栏杆 / 屋面：坐标在原图里算，下面统一换到 plan 坐标
+    stairs, stair_warnings = find_stairs(records_by_role.get("stair", []), walls, storey, cfg)
+    warnings.extend(stair_warnings)
+    # 栏杆两个来源：栏杆 / 阳台图层上画的线；阳台类房间轮廓上没有墙的边（房间有闭合轮廓线时才有用）
+    railings = railings_from_layer(records_by_role.get("railing", []), walls, cfg) + balcony_railings(rooms, walls, cfg)
+    outline = building_outline(walls)
+    roof = roof_from_outline(outline, walls, cfg) if outline else None
+
+    def tr3(p):
+        q = tr((p[0], p[1]))
+        return [r(q[0]), r(q[1]), r(p[2])]
+
+    def tr_poly(poly):
+        return [rp(tr(p)) for p in poly]
+
+    out_stairs = []
+    for stair in stairs:
+        out_stairs.append(
+            {
+                "id": stair["id"],
+                "type": stair["type"],
+                "run_axis": stair["run_axis"],
+                "direction": stair["direction"],
+                "risers": stair["risers"],
+                "riser_height": r(stair["riser_height"], 1),
+                "tread": r(stair["tread"]),
+                "box": tr_poly(stair["box"]),
+                "hole": tr_poly(stair["hole"]),
+                "flights": [{"steps": [{"polygon": tr_poly(st["polygon"]), "z0": r(st["z0"], 1), "z1": r(st["z1"], 1)} for st in f["steps"]]} for f in stair["flights"]],
+                "landings": [{"polygon": tr_poly(l["polygon"]), "z0": r(l["z0"], 1), "z1": r(l["z1"], 1)} for l in stair["landings"]],
+                "railings": [dict(rl, points=[tr3(p) for p in rl["points"]], height=r(rl["height"])) for rl in stair["railings"]],
+            }
+        )
+    for item, room in zip(out_rooms, rooms):
+        cuts = stair_cuts_for_room(room["polygon"], stairs)
+        if cuts:
+            # 楼梯洞口：本层楼面不挖（梯段从这里起步），上一层楼面在同一位置挖掉；上层的地面面积要扣掉这一块
+            item["stair_cuts"] = [{"stair": cut["stair"], "polygon": tr_poly(cut["polygon"])} for cut in cuts]
+    out_railings = [{"id": "L%d" % (k + 1), "room": rl["room"], "points": [tr3(p) for p in rl["points"]], "height": r(rl["height"])} for k, rl in enumerate(railings)]
+    out_roof = None
+    if roof:
+        out_roof = {
+            "outline": tr_poly(roof["outline"]),
+            "thickness": r(roof["thickness"]),
+            "parapets": [{"start": rp(tr(p["start"])), "end": rp(tr(p["end"])), "thickness": r(p["thickness"]), "height": r(p["height"])} for p in roof["parapets"]],
+        }
+    if out_stairs:
+        assumptions.append(
+            "楼梯按层高 %s 重新排踏步（%s），不照抄图上的踏步数；梯间范围取两侧墙与端墙内皮，中间平台靠端墙。"
+            "上一层楼面在楼梯洞口（stairs[].hole）处挖空，各层楼梯默认在同一位置。"
+            % (r(storey), "；".join("%s %s %d 级×%.0f、踏步宽 %.0f" % (s["id"], "双跑" if s["type"] == "double" else "直跑", s["risers"], s["riser_height"], s["tread"]) for s in stairs))
+        )
+
     if column_cut_total > 0:
         assumptions.append("房间面积已扣除柱子凸出墙面的部分，共 %.2f㎡（polygon 是含柱的外轮廓，gross_area_m2 是扣柱前面积，扣掉的块在 column_cuts）。" % column_cut_total)
 
@@ -321,6 +375,9 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
         "openings": out_openings,
         "columns": out_columns,
         "rooms": out_rooms,
+        **({"stairs": out_stairs} if out_stairs else {}),
+        **({"railings": out_railings} if out_railings else {}),
+        **({"roof": out_roof} if out_roof else {}),
         **(
             {"axes": dict({"lines": out_axes, "ambiguous": ambiguous_axes}, **({"origin": rp(tr(origin[0])), "origin_labels": origin[1]} if origin else {}))}
             if out_axes or ambiguous_axes
@@ -334,6 +391,8 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
             "rooms": len(out_rooms),
             "columns": len(columns),
             "axes": len(axes),
+            "stairs": len(out_stairs),
+            "railings": len(out_railings),
             "room_area_m2": round(sum(x["area_m2"] for x in out_rooms), 2),
             "room_confidence": {key: sum(1 for x in out_rooms if x["confidence"] == key) for key in ("high", "medium", "low")},
         },
@@ -383,4 +442,19 @@ def validate_plan(plan):
                 problems.append("房间 %s 的扣柱块轮廓无效" % room.get("id"))
         if len(room.get("polygon", [])) < 3 or polygon_area(room["polygon"]) <= 0:
             problems.append("房间 %s 的轮廓无效" % room.get("id"))
+    for stair in plan.get("stairs", []):
+        for key in ("box", "hole"):
+            if len(stair.get(key) or []) < 3:
+                problems.append("楼梯 %s 的 %s 无效" % (stair.get("id"), key))
+        for flight in stair.get("flights", []):
+            for st in flight.get("steps", []):
+                if float(st.get("z1", 0)) <= float(st.get("z0", 0)):
+                    problems.append("楼梯 %s 有踏步高度不是正数" % stair.get("id"))
+                    break
+    for rl in plan.get("railings", []):
+        if len(rl.get("points", [])) < 2 or float(rl.get("height", 0)) <= 0:
+            problems.append("栏杆 %s 无效" % rl.get("id"))
+    roof = plan.get("roof")
+    if roof and (len(roof.get("outline", [])) < 3 or polygon_area(roof["outline"]) <= 0):
+        problems.append("屋面外轮廓无效")
     return problems
