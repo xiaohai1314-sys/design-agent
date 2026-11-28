@@ -56,6 +56,7 @@ import {
   rebuildInspirationIndex
 } from './inspirationModelService'
 import { discoverSkills } from '../runtime/prompts'
+import { SkillSyncService } from './skillSyncService'
 import {
   capturePreEditSnapshot,
   listFileSnapshots,
@@ -621,7 +622,9 @@ function registerIpcHandlers(): void {
     return store.reconcileTranscriptOnRead(task.id, liveRuntimeThreads.has(task.id))
   })
 
-  ipcMain.handle(IPC_CHANNELS.SkillsList, () => discoverSkills(join(resolveResourcesDir(), 'skills')))
+  ipcMain.handle(IPC_CHANNELS.SkillsList, () =>
+    discoverSkills(join(resolveResourcesDir(), 'skills'), join(app.getPath('userData'), 'skills-overlay'))
+  )
   ipcMain.handle(IPC_CHANNELS.RegulationStats, () => store.getRegulationStats())
 
   ipcMain.handle(IPC_CHANNELS.McpListConnectors, () => mcpManager.listConnectors())
@@ -1473,8 +1476,17 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   const userData = app.getPath('userData')
   const resourcesDir = resolveResourcesDir()
   const skillsRoot = join(resourcesDir, 'skills')
+  const skillsOverlayRoot = join(userData, 'skills-overlay')
   const presetsRoot = join(resourcesDir, 'presets')
   const runtimeDir = join(resourcesDir, 'runtime')
+
+  const skillSyncService = new SkillSyncService({
+    bundledSkillsRoot: skillsRoot,
+    overlaySkillsRoot: skillsOverlayRoot,
+    userDataDir: userData
+  })
+  // 启动后延迟后台增量热更新技能，不阻塞主窗口显示
+  skillSyncService.scheduleBackgroundSync(3000)
 
   store = new LocalAppStore(userData, app.getPath('documents'), resourcesDir)
   cadService = new CadPreviewService(join(userData, 'cache', 'cad'), skillsRoot)
@@ -1496,6 +1508,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
 
   runtimeHost = new AgentRuntimeHost({
     skillsRoot,
+    skillsOverlayRoot,
     presetsRoot,
     workspacesDir: store.getWorkspacesDir(),
     runtimeDir

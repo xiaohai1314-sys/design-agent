@@ -649,7 +649,8 @@ function buildProjectContext(
   presets?: ModelingPresetInfo[],
   visionReview?: boolean
 ): { projectMemoryFile: string; projectProfileFile: string; systemPrompt: string } {
-  const skills = discoverSkills(skillsRoot)
+  const skillsOverlayRoot = process.env.DESIGN_AGENT_SKILLS_OVERLAY_ROOT || ''
+  const skills = discoverSkills(skillsRoot, skillsOverlayRoot || undefined)
   const resolvedPresets = presets ?? discoverModelingPresets(undefined, skillsRoot)
   const workspacesBase = process.env.DESIGN_AGENT_WORKSPACES_DIR || join(rootDir, '.design-agent-workspaces')
   const projectMemoryFile = projectId

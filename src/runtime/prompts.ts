@@ -36,11 +36,11 @@ function capHead(text: string, max: number): string {
   return t.length > max ? `${t.slice(0, max)}\n…（内容过长，其余部分已省略）` : t
 }
 
-export function discoverSkills(skillsRoot: string): SkillInfo[] {
-  if (!skillsRoot || !existsSync(skillsRoot)) return []
-  const result: SkillInfo[] = []
+export function discoverSkills(skillsRoot: string, overlayRoot?: string): SkillInfo[] {
+  const byKey = new Map<string, SkillInfo>()
 
-  const scanDir = (baseDir: string): void => {
+  const scanDir = (baseDir: string, prefix = ''): void => {
+    if (!baseDir || !existsSync(baseDir)) return
     let entries
     try {
       entries = readdirSync(baseDir, { withFileTypes: true })
@@ -51,7 +51,7 @@ export function discoverSkills(skillsRoot: string): SkillInfo[] {
       if (!entry.isDirectory()) continue
       if (entry.name.startsWith('.')) continue
       if (entry.name === '_profiles') {
-        scanDir(join(baseDir, entry.name))
+        scanDir(join(baseDir, entry.name), `${prefix}_profiles/`)
         continue
       }
       const skillMdPath = join(baseDir, entry.name, 'SKILL.md')
@@ -68,7 +68,8 @@ export function discoverSkills(skillsRoot: string): SkillInfo[] {
           if (parsedName) name = parsedName
           if (parsedDesc) description = parsedDesc
         }
-        result.push({
+        const key = `${prefix}${entry.name}`
+        byKey.set(key, {
           name,
           description,
           path: skillMdPath.replace(/\\/g, '/')
@@ -80,7 +81,11 @@ export function discoverSkills(skillsRoot: string): SkillInfo[] {
   }
 
   scanDir(skillsRoot)
-  return result
+  // 远端热更新叠加层优先覆盖同名随包技能，同时支持新增远端技能
+  if (overlayRoot && overlayRoot !== skillsRoot) {
+    scanDir(overlayRoot)
+  }
+  return Array.from(byKey.values())
 }
 
 /**
