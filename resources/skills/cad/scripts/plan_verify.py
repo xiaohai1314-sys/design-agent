@@ -115,9 +115,50 @@ def compare_plan(plan, model, tol_mm=5.0, tol_area=0.02, upper=False, below_hole
     return passed, issues
 
 
-def compare(plan, model, tol_mm=5.0, tol_area=0.02):
+def check_layer_coverage(plan, strict_coverage=False):
+    """检查 plan.json 里的图层覆盖率审计结果：返回 (passed, issues, warnings)。"""
+    cov = plan.get("layer_coverage")
+    if not isinstance(cov, dict):
+        return 0, [], []
+    excluded = set(plan.get("layer_exclusions") or [])
+    excluded.update((plan.get("review") or {}).get("excluded_layers") or [])
+
+    issues, warnings = [], []
+    passed = 0
+
+    for gap in cov.get("coverage_gaps") or []:
+        layer = gap.get("layer", "")
+        if layer in excluded:
+            continue
+        role_name = gap.get("role", "")
+        detail = gap.get("detail") or f"图层 `{layer}` 映射为 {role_name} 但产出 0 对象"
+        msg = f"COVERAGE_GAP: {detail}"
+        if strict_coverage or role_name == "wall":
+            issues.append(msg)
+        else:
+            warnings.append(msg)
+
+    for sus in cov.get("unmapped_suspect") or []:
+        layer = sus.get("layer", "")
+        if layer in excluded:
+            continue
+        detail = sus.get("detail") or f"图层 `{layer}` 未映射，疑似遗漏构件层"
+        msg = f"UNMAPPED_SUSPECT: {detail}"
+        if strict_coverage:
+            issues.append(msg)
+        else:
+            warnings.append(msg)
+
+    if not issues:
+        passed += 1
+    return passed, issues, warnings
+
+
+def compare(plan, model, tol_mm=5.0, tol_area=0.02, strict_coverage=False):
     if not str(plan.get("schema", "")).startswith("design-agent/building@"):
-        return compare_plan(plan, model, tol_mm, tol_area)
+        p, iss = compare_plan(plan, model, tol_mm, tol_area)
+        cp, c_iss, _ = check_layer_coverage(plan, strict_coverage=strict_coverage)
+        return p + cp, iss + c_iss
     floors = model.get("floors")
     if not floors:
         return 0, ["模型实测里没有 floors：多层的模型要用 DesignAgentPlanBuilder.measure 重新测量"]
@@ -132,8 +173,9 @@ def compare(plan, model, tol_mm=5.0, tol_area=0.02):
             issues.append(f"第 {key} 层：模型里没有这一层")
             continue
         floor_passed, floor_issues = compare_plan(floor["plan"], m, tol_mm, tol_area, upper=index > 0, below_holes=below)
-        passed += floor_passed
-        issues += [f"第 {key} 层：{text}" for text in floor_issues]
+        cp, c_iss, _ = check_layer_coverage(floor["plan"], strict_coverage=strict_coverage)
+        passed += floor_passed + cp
+        issues += [f"第 {key} 层：{text}" for text in (floor_issues + c_iss)]
     extra = set(by_level) - {str(floor.get("level")) for floor in plan.get("floors", [])}
     if extra:
         issues.append("模型里多出的楼层：" + "、".join(sorted(extra)))
@@ -146,6 +188,7 @@ def main():
     parser.add_argument("--model", required=True, help="建模软件读回的实测 JSON")
     parser.add_argument("--tol-mm", type=float, default=5.0)
     parser.add_argument("--tol-area", type=float, default=0.02, help="面积相对误差，默认 2%%")
+    parser.add_argument("--strict-coverage", action="store_true", help="严格图层覆盖率闸门：存在 COVERAGE_GAP 或未排除的 UNMAPPED_SUSPECT 时失败")
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -155,12 +198,12 @@ def main():
     plan, model = load(args.plan), load(args.model)
     if model.get("status") == "error":
         sys.exit(f"ERROR: 模型实测失败：{model.get('error')}")
-    passed, issues = compare(plan, model, args.tol_mm, args.tol_area)
+    passed, issues = compare(plan, model, args.tol_mm, args.tol_area, strict_coverage=args.strict_coverage)
     print(f"# 建模核对：通过 {passed} 项，不一致 {len(issues)} 项")
     for text in issues:
         print(f"- ❌ {text}")
     if not issues:
-        print("- ✅ 墙体、洞口、柱、房间面积与外包尺寸均与 plan.json 一致")
+        print("- ✅ 墙体、洞口、柱、房间面积、外包尺寸与图层覆盖率均通过核对")
     sys.exit(1 if issues else 0)
 
 

@@ -35,6 +35,7 @@ import type {
 } from '@shared/ipc'
 import { LAYER_ROLES } from './planReviewModel'
 import { PlanReviewModal } from './PlanReviewModal'
+import { ModelViewerPanel } from './ModelViewerPanel'
 
 export interface CalibrationWorkbenchProps {
   rootDir?: string
@@ -119,6 +120,14 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   const [activeReviewLevel, setActiveReviewLevel] = useState<number | null>(null)
   const [reviewOverlayLevel, setReviewOverlayLevel] = useState<number | 'none'>('none')
   const [reviewReloadKey, setReviewReloadKey] = useState(0)
+
+  // 内置 3D GLB 预览弹窗
+  const [glbPreview, setGlbPreview] = useState<{
+    path: string
+    name: string
+    triangles: number
+    bytes: number
+  } | null>(null)
 
   const flashToast = useCallback((msg: string) => {
     setToast(msg)
@@ -592,15 +601,15 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
     }
   }
 
-  /** 无 SketchUp 兜底：纯 Python 零依赖一键导出标准 glTF 2.0 (.glb) 三维白模 */
+  /** 无 SketchUp 兜底：纯 Python 零依赖一键导出标准 glTF 2.0 (.glb) 三维白模并在内置 3D 视口直接预览 */
   const handleExportGlb = async (): Promise<void> => {
     if (!buildResult) return
     setBusyText('正在生成标准 GLB 三维白模…')
     try {
       const res = await window.designAgent.calibration.exportGlb({ sourcePath: buildResult.outputPath })
       const name = res.path.split(/[\\/]/).pop() ?? res.path
-      flashToast(`已导出 ${name}（${res.triangles} 面 · ${(res.bytes / 1024).toFixed(0)} KB）`)
-      void window.designAgent.shell.showItemInFolder(res.path)
+      setGlbPreview({ path: res.path, name, triangles: res.triangles, bytes: res.bytes })
+      flashToast(`已生成 ${name}（${res.triangles} 面 · ${(res.bytes / 1024).toFixed(0)} KB）`)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -705,11 +714,11 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
               <button
                 type="button"
                 onClick={() => void handleExportGlb()}
-                title="无需安装 SketchUp，直接导出标准 glTF 2.0 (.glb) 三维白模（可用桌面端 3D 预览器 / Blender / D5 打开）"
+                title="无需安装 SketchUp，生成标准 glTF 2.0 (.glb) 三维白模并在内置 3D 预览器中 360° 旋转、剖切检查"
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 hover:bg-zinc-50 cursor-pointer"
               >
                 <Building2 className="w-3.5 h-3.5" />
-                <span>导出 GLB</span>
+                <span>3D 预览 / GLB</span>
               </button>
               <button
                 type="button"
@@ -1746,6 +1755,50 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
               }}
               onCancel={async () => setStep(3)}
             />
+          </div>
+        </div>
+      )}
+
+      {/* 内置 3D 白模预览弹窗（复用 ModelViewerPanel：旋转/剖切/线框/测距/目录树） */}
+      {glbPreview && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-6">
+          <div className="w-full h-full max-w-[1280px] max-h-[860px] bg-white rounded-2xl shadow-2xl border border-zinc-200 flex flex-col overflow-hidden">
+            <div className="h-12 shrink-0 px-4 border-b border-zinc-200 flex items-center justify-between gap-3 bg-white">
+              <div className="flex items-center gap-2 min-w-0">
+                <Building2 className="w-4 h-4 text-blue-600 shrink-0" />
+                <span className="text-sm font-semibold text-zinc-900 truncate">{glbPreview.name}</span>
+                <span className="text-xs text-zinc-500 shrink-0">
+                  {glbPreview.triangles.toLocaleString()} 三角面 · {(glbPreview.bytes / 1024).toFixed(0)} KB
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void window.designAgent.shell.showItemInFolder(glbPreview.path)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>在文件夹中定位</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGlbPreview(null)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 text-xs text-zinc-700 hover:bg-zinc-200 cursor-pointer"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  <span>关闭</span>
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 relative">
+              <ModelViewerPanel
+                filePath={glbPreview.path}
+                title={glbPreview.name}
+                onAttachAnnotations={() => {
+                  flashToast('已保存标注，如需继续精修请点击右上角「发送到 AI 建模」')
+                }}
+              />
+            </div>
           </div>
         </div>
       )}

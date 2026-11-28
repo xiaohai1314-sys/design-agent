@@ -107,6 +107,7 @@ DesignAgentPlanBuilder.build('<工作区>/.design-agent/plans/xxx.plan.json', {
 
 - 建模依据里有平面参考图（户型图、总平面、楼层平面、CAD 导出图或照片等）时，先读取 [平面参考图读取](references/floor-plan-reading.md)，按其中的方法提取布局、对象、尺寸与方向并交接，再回到本文件的主流程建模。该文档只管读图；本图没有依据的内容仍按用户授权在主流程里处理。
 - 建模完成后执行交付前看图验收时，读取 [视觉验收规范](references/visual-acceptance.md) 并按其中的四视角检查清单和回执格式执行。
+- 涉及室内家具布置、墙挂电视/柜体朝向与精装布局验收时，读取 [语义验收清单](references/semantic-validation.md)，配合 `plan_verify.py --strict-coverage` 核对图层覆盖率与室内语义关系。
 
 ## 已知坑
 

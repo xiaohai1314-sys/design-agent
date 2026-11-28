@@ -102,6 +102,89 @@ def assign_roles(layers, args):
     return roles
 
 
+_EXPECTED_AUX_LAYER_RE = re.compile(
+    r"(^0$|DEFPOINTS|DIM|TEXT|TXT|NOTE|ANNO|PUB|TITLE|FRAME|BORDER|HATCH|FILL|"
+    r"FURN|EQUIP|SAN|GRID|ELEV|AXIS|SYM|SIGN|STAMP|VIEW|PLOT|NOPLOT|"
+    r"标注|尺寸|文字|说明|注释|图框|标题|填充|家具|洁具|设备|索引|标高|图签|定位)",
+    re.IGNORECASE,
+)
+_SUSPECT_ARCH_LAYER_RE = re.compile(
+    r"(WALL|QT|墙|DOOR|WIND|MC|门|窗|COL|柱|STAIR|梯|BAL|RAIL|栏|ROOF|屋|SITE|场|STEP|阶|RAMP|坡|CANOPY|雨篷)",
+    re.IGNORECASE,
+)
+
+
+def build_layer_coverage(layer_counts, roles, plan):
+    """统计本图幅所有非空图层的映射覆盖率，揪出「声明映射但产出 0 对象」与「高实体数未映射疑似构件层」。"""
+    summary = plan.get("summary") or {}
+    site = plan.get("site") or {}
+    total_openings = int(summary.get("doors", 0)) + int(summary.get("windows", 0))
+    role_produced = {
+        "wall": int(summary.get("walls", 0)),
+        "door": int(summary.get("doors", 0)) or total_openings,
+        "window": int(summary.get("windows", 0)) or total_openings,
+        "column": int(summary.get("columns", 0)),
+        "room": int(summary.get("rooms", 0)),
+        "axis": int(summary.get("axes", 0)),
+        "stair": int(summary.get("stairs", 0)) + len(site.get("steps", [])),
+        "railing": int(summary.get("railings", 0)),
+        "ground": len(site.get("steps", [])) + len(site.get("ramps", [])) + (1 if site.get("apron") else 0),
+        "canopy": len(site.get("canopies", [])),
+        "trim": len(site.get("trims", [])),
+    }
+
+    mapped, coverage_gaps, unmapped_suspect, ignored_expected, ignored_minor = [], [], [], [], []
+    # 分母只算「该映射的层」：标注/文字/填充这类辅助层本来就不该进模型，
+    # 把它们算进分母会让一张标注密集的图显示覆盖率 40%，而构件其实一个没漏。
+    relevant_entities = 0
+    mapped_entities = 0
+
+    for layer, count in layer_counts.items():
+        cnt = int(count)
+        if cnt <= 0:
+            continue
+        role = roles.get(layer)
+        if role:
+            produced = role_produced.get(role, 0)
+            if produced > 0:
+                mapped_entities += cnt
+                relevant_entities += cnt
+                mapped.append({"layer": layer, "role": role, "entity_count": cnt, "produced": produced, "status": "mapped"})
+            else:
+                relevant_entities += cnt
+                coverage_gaps.append({
+                    "layer": layer,
+                    "role": role,
+                    "entity_count": cnt,
+                    "code": "COVERAGE_GAP",
+                    "detail": f"图层 `{layer}` 映射为 {role}（{cnt} 个图元）但提取产出 0 个对象",
+                })
+        elif _EXPECTED_AUX_LAYER_RE.search(layer):
+            ignored_expected.append({"layer": layer, "entity_count": cnt, "status": "ignored_expected"})
+        elif cnt >= 8 or _SUSPECT_ARCH_LAYER_RE.search(layer):
+            relevant_entities += cnt
+            unmapped_suspect.append({
+                "layer": layer,
+                "entity_count": cnt,
+                "code": "UNMAPPED_SUSPECT",
+                "detail": f"图层 `{layer}` 有 {cnt} 个图元未映射，疑似遗漏建筑构件层",
+            })
+        else:
+            ignored_minor.append({"layer": layer, "entity_count": cnt, "status": "ignored_minor"})
+
+    return {
+        "mapped": mapped,
+        "coverage_gaps": coverage_gaps,
+        "unmapped_suspect": unmapped_suspect,
+        "ignored_expected": ignored_expected,
+        "ignored_minor": ignored_minor,
+        "total_layers": len([c for c in layer_counts.values() if int(c) > 0]),
+        # 只统计该进模型的层：辅助层（标注/文字/填充）与零碎小层不进分母
+        "relevant_entities": relevant_entities,
+        "mapped_entity_ratio": round(mapped_entities / relevant_entities, 3) if relevant_entities > 0 else 1.0,
+    }
+
+
 def main():
     cad_core.configure_stdio()
     parser = argparse.ArgumentParser(description="平面图 → plan.json")
@@ -249,6 +332,13 @@ def main():
         except ValueError as error:
             raise CadError(str(error)) from error
         plan["warnings"] = list(warnings) + notes + plan["warnings"]
+        coverage = build_layer_coverage(plan["source"]["layer_counts"], roles, plan)
+        plan["layer_coverage"] = coverage
+        for gap in coverage["coverage_gaps"]:
+            if gap["entity_count"] >= 2:
+                plan["warnings"].append(f"图层覆盖缺口（{gap['code']}）：{gap['detail']}")
+        for sus in coverage["unmapped_suspect"]:
+            plan["warnings"].append(f"疑似遗漏图层（{sus['code']}）：{sus['detail']}")
         if args.building_type:
             plan["building_type"] = args.building_type
         problems = plan_core.validate_plan(plan)

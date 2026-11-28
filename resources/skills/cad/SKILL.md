@@ -1,15 +1,15 @@
 ---
 name: cad
-description: 只读的 DWG/DXF 解析工具箱：概览图幅与图名，按范围和图层查文字、尺寸、几何线条、块引用，按图幅或任意范围出图，截取已有几何作建模底图。读图纸内容、按图建模、核对尺寸与标高时使用。只解析，不能编辑或生成 CAD 图纸；要画图、改图请用 CAD 的 MCP 服务（multicad）。
+description: CAD 读图解析与实时绘图工具箱：离线侧可解析 DWG/DXF 图幅、文字、尺寸、几何、提取结构化 plan.json/building.json、立面校准、算量报价与规范初查；实时侧通过 multicad MCP 连接本机 AutoCAD/中望CAD/浩辰CAD 直接新建图纸、批量绘制图元、管理图层/块、加标注与视觉验收。读图纸、按图建模、画图或改图时使用。
 ---
 
-# CAD 解析工具箱
+# CAD 解析与实时绘图工具箱
 
-## 能力边界
+## 能力分流（先选对路径）
 
-- 本技能只提供**解析**：读取已有的 DWG/DXF，不修改原件。
-- **不提供编辑或生成 CAD 图纸的能力**。新建图纸、在图上加改内容、按要求出施工图等，需要用 CAD 的 MCP 服务（multicad，连接 AutoCAD 绘图与编辑）；这类需求不要用本技能的脚本去拼凑。
-- `export` 输出的 DXF 只是把原图里已有的几何原样截取、平移到原点，给 SU/Rhino 建模当参考底图或做叠合校核用，不是出图或改图。
+- **读图解析 / 建模提取 / 算量 / 规范初查（离线，不改原图）**：使用下方 `cad.py`、`plan_extract.py`、`plan_building.py`、`plan_codecheck.py`、`plan_quantity.py`、`plan_furnish.py` 系列工具。
+- **新建 CAD 图纸 / 在实时 CAD 里画图、改图、加标注、插块**：使用 **`multicad` MCP 服务**（连接本机 AutoCAD 2018+ / 中望CAD / 浩辰CAD / BricsCAD）。**动手画图前必须先读 [references/multicad-drafting.md](references/multicad-drafting.md)**，严格遵循其中的 7 大工具速查、标准图层约定、落图前闸门与视口截图验收流程。
+- `cad.py export` 输出的 DXF 仅用于把已有几何平移到原点供 SU/Rhino 建模或叠合校核，不替代 `multicad` 正式制图。
 
 ```bash
 python <技能目录>/scripts/cad.py <命令> <图纸.dwg|.dxf> [参数]
@@ -71,6 +71,27 @@ python <技能目录>/scripts/plan_verify.py --plan xxx.building.json --model me
 ```
 
 `measure.json` 是 `DesignAgentPlanBuilder.measure` 返回的 JSON 原样保存的文件；多层时它按层输出，核对也按层号逐层比。退出码 0 表示全部一致；有差异时逐条修正（改 plan.json 重建，或在模型里补改）后再核对一次，**核对通过之前不要交付**。
+
+### 图层覆盖率闸门：数值核对发现不了「漏图层」
+
+`plan_extract.py` 会把每个非空图层的去向记进 `plan.json` 的 `layer_coverage`：
+
+- `coverage_gaps` —— 图层已映射成某个角色，但实际产出 0 个对象（例如映射成 `wall` 却一段墙都没提到）；
+- `unmapped_suspect` —— 图层没映射，但图元数 ≥ 8 或名字像构件层（`WALL` / `墙` / `门` / `窗` / `楼梯` / `屋面` / `柱` / `栏杆` …）；
+- `ignored_expected` —— `DIM` / `TEXT` / `HATCH` / `图框` 这类辅助层，属于正常忽略，不用管。
+
+提取完先看 `layer_coverage`，再用严格模式跑一次核对：
+
+```bash
+python <技能目录>/scripts/plan_verify.py --plan xxx.plan.json --model measure.json --strict-coverage
+```
+
+带 `--strict-coverage` 时，未排除的 `COVERAGE_GAP` 与 `UNMAPPED_SUSPECT` 都算失败；墙体缺口在任何模式下都是失败。
+
+**这是最容易翻车、而数值核对完全发现不了的一类错误**：施工图里同时有 `0-100承重墙`、`0-112加建墙体`、`0-112拆改墙体` 三张墙层，只映射了第一张，模型就少一半墙——`plan_verify` 拿剩下的墙去比，尺寸分毫不差，照样退出码 0。
+
+处理方式：先在 `--list-plans` 的图层清单里确认漏的那层是什么，补进 `plan_extract.py` 的对应 `--*-layer` 参数重新提取。确认某个图层确实不该用（例如纯标注层被名字误判），把它写进 `plan.json` 的 `layer_exclusions` 数组再跑一次。**不要把 `UNMAPPED_SUSPECT` 当噪音跳过**——先看清它到底是什么层，说不清就报给用户。
+
 
 ## 基于 plan.json 的规范初查与工程量
 

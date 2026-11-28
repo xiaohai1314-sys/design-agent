@@ -2464,6 +2464,41 @@ def test_glb_and_web_report():
         )
 
 
+def test_layer_coverage_gate():
+    print("\n图层覆盖率闸门：COVERAGE_GAP / UNMAPPED_SUSPECT / 显式排除")
+    import plan_extract
+    import plan_verify
+
+    fake_plan = {
+        "summary": {"walls": 4, "doors": 0, "windows": 0, "columns": 0, "rooms": 1, "axes": 0, "stairs": 0, "railings": 0},
+        "walls": [],
+        "openings": [],
+        "columns": [],
+        "rooms": [],
+    }
+    layer_counts = {
+        "A-WALL": 16,
+        "A-DOOR": 6,        # 映射了但产出 0 门 -> COVERAGE_GAP
+        "WALL_NEW": 12,     # 未映射但命名疑似墙体且图元多 -> UNMAPPED_SUSPECT
+        "DIM": 20,          # 辅助标注层 -> ignored_expected
+    }
+    roles = {"A-WALL": "wall", "A-DOOR": "door"}
+    cov = plan_extract.build_layer_coverage(layer_counts, roles, fake_plan)
+    check("识别出 1 个 COVERAGE_GAP (A-DOOR)", [g["layer"] for g in cov["coverage_gaps"]], ["A-DOOR"])
+    check("识别出 1 个 UNMAPPED_SUSPECT (WALL_NEW)", [s["layer"] for s in cov["unmapped_suspect"]], ["WALL_NEW"])
+    check("辅助层 DIM 归入 ignored_expected", [i["layer"] for i in cov["ignored_expected"]], ["DIM"])
+    check("覆盖率分母只算该进模型的层（16 / (16+6+12)）", cov["mapped_entity_ratio"], round(16 / 34, 3))
+    check("辅助层 DIM 的 20 个图元不进分母", cov["relevant_entities"], 34)
+
+    fake_plan["layer_coverage"] = cov
+    _, strict_issues, _ = plan_verify.check_layer_coverage(fake_plan, strict_coverage=True)
+    check("严格模式拦截 2 项图层覆盖问题", len(strict_issues), 2)
+
+    fake_plan["layer_exclusions"] = ["A-DOOR", "WALL_NEW"]
+    _, after_excl, _ = plan_verify.check_layer_coverage(fake_plan, strict_coverage=True)
+    check("显式声明排除后严格模式通过", len(after_excl), 0)
+
+
 def main():
     test_quantity_bedroom()
     test_quantity_bathroom()
@@ -2513,6 +2548,7 @@ def main():
     test_calibration_workbench()
     test_calibration_dxf_export()
     test_glb_and_web_report()
+    test_layer_coverage_gate()
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")
     if FAIL:
