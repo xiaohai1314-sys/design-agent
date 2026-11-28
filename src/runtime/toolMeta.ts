@@ -19,6 +19,8 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   ppt_workbench: 'PPT 工作台',
   deliver: '交付成品',
   ask_image_edit: '图片标注',
+  review_plan: '平面人工审核',
+  plan_revise: '合入审核修改',
   ask_user: '需求澄清',
   remember: '标记项目记忆',
   project_profile: '项目档案',
@@ -83,6 +85,9 @@ export function toolDelta(name: string, args?: Record<string, unknown>): string 
       return singleLine(a.query) || undefined
     case 'submit_regulation_evidence':
       return singleLine(a.question_type) || undefined
+    case 'review_plan':
+    case 'plan_revise':
+      return shortPathLabel(strOf(a.plan))
     case 'search_inspiration':
       return singleLine(a.query) || undefined
     case 'web_search':

@@ -1,10 +1,13 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { basename, extname, join } from 'node:path'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, extname, join } from 'node:path'
 import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import { resolvePathWithinRoot } from '@shared/workspacePaths'
+import { editedPlanPath, planStem } from '@shared/planPaths'
+import type { PlanReviewAnswer } from '@shared/protocol'
+import { resolveToolCallId } from './callId'
 
 const execFileAsync = promisify(execFile)
 /** 内联进上下文的 JSON 上限，超过就只回路径，让模型自己 read_file */
@@ -26,6 +29,8 @@ export function createPlanTools(params: {
   pythonExe: string
   skillsRoot: string
   signal?: AbortSignal
+  /** 弹出平面审核框并等用户确认；不给（如子智能体）就不提供 review_plan */
+  waitForPlanReview?: (toolCallId: string, planPath: string, prepPath: string, hint: string) => Promise<PlanReviewAnswer>
 }): DynamicStructuredTool[] {
   const scriptDir = join(params.skillsRoot, 'cad', 'scripts')
   const plansDir = join(params.rootDir, '.design-agent', 'plans')
@@ -77,6 +82,47 @@ export function createPlanTools(params: {
     }
   }
 
+  const LAYER_FLAGS: Array<[string, string]> = [
+    ['wall_layer', '--wall-layer'],
+    ['room_layer', '--room-layer'],
+    ['door_layer', '--door-layer'],
+    ['window_layer', '--window-layer'],
+    ['column_layer', '--column-layer'],
+    ['axis_layer', '--axis-layer'],
+    ['stair_layer', '--stair-layer'],
+    ['railing_layer', '--railing-layer'],
+    ['ground_layer', '--ground-layer'],
+    ['canopy_layer', '--canopy-layer'],
+    ['trim_layer', '--trim-layer']
+  ]
+
+  function extractArgs(input: Record<string, unknown>): string[] {
+    const args: string[] = []
+    if (input.frame) args.push('--frame', String(input.frame))
+    if (input.bbox) args.push('--bbox', String(input.bbox))
+    for (const [key, flag] of LAYER_FLAGS) {
+      if (typeof input[key] === 'string' && (input[key] as string).trim()) args.push(flag, (input[key] as string).trim())
+    }
+    if (input.height) args.push('--height', String(input.height))
+    if (input.building_type) args.push('--building-type', String(input.building_type))
+    if (input.force) args.push('--force')
+    return args
+  }
+
+  function readPlan(path: string): Record<string, any> | null {
+    try {
+      return JSON.parse(readFileSync(path, 'utf8')) as Record<string, any>
+    } catch {
+      return null
+    }
+  }
+
+  async function revisePlan(target: string, edited: string): Promise<string> {
+    const result = await run('plan_revise.py', ['--plan', target, '--edited', edited])
+    const report = loadJson(join(dirname(target), `${planStem(target)}.revise.json`))
+    return render(result, target, report)
+  }
+
   function digest(plan: Record<string, any>): Record<string, unknown> {
     return {
       schema: plan.schema,
@@ -97,9 +143,9 @@ export function createPlanTools(params: {
   }
 
   function render(result: RunResult, outPath: string, data: unknown): string {
-    const parts = [result.text, `输出文件：${outPath}`]
+    // 失败时不报输出文件：模型看到「输出文件：…」会以为已经写出去了
+    const parts = result.code === 0 ? [result.text, `输出文件：${outPath}`] : [result.text, `（脚本退出码 ${result.code}，没有生成结果）`]
     if (data) parts.push(JSON.stringify(data, null, 1))
-    if (result.code !== 0) parts.push(`（脚本退出码 ${result.code}）`)
     return parts.filter(Boolean).join('\n\n')
   }
 
@@ -117,20 +163,24 @@ export function createPlanTools(params: {
       bbox: z.string().optional().describe('只提取这个范围：x0,y0,x1,y1（与 frame 二选一）'),
       wall_layer: z.string().optional().describe('墙体图层，逗号分隔；自动识别不对时指定'),
       room_layer: z.string().optional().describe('房间轮廓图层（闭合多段线），指定后房间面积比从房间名推断可靠'),
+      door_layer: z.string().optional().describe('门图层，逗号分隔'),
+      window_layer: z.string().optional().describe('窗图层，逗号分隔'),
+      column_layer: z.string().optional().describe('柱图层，逗号分隔'),
+      axis_layer: z.string().optional().describe('轴线图层，逗号分隔'),
+      stair_layer: z.string().optional().describe('楼梯图层，逗号分隔'),
+      railing_layer: z.string().optional().describe('栏杆 / 阳台栏板图层，逗号分隔'),
+      ground_layer: z.string().optional().describe('室外场地 / 台阶 / 坡道 / 散水图层，逗号分隔'),
+      canopy_layer: z.string().optional().describe('入口雨篷 / 挑板看线图层，逗号分隔'),
+      trim_layer: z.string().optional().describe('平面外附装饰壁柱 / 翼墙图层，逗号分隔'),
       height: z.number().optional().describe('层高 mm，默认 2800'),
       building_type: z.enum(buildingTypes).optional().describe('建筑类型，写进 plan.json，规范初查按它选规则库'),
+      force: z.boolean().optional().describe('输出文件已人工审核过时也覆盖（人工修改会丢失）；只在用户明确要求重新识别时用'),
       out: z.string().optional().describe('输出路径，默认 .design-agent/plans/<图名>.plan.json；必须以 .plan.json 结尾')
     }),
-    func: async ({ file, frame, bbox, wall_layer, room_layer, height, building_type, out }) => {
-      const source = inside(file, 'file')
-      const outPath = out ? outPathOf(out, ['.plan.json']) : defaultOut(source, '.plan.json')
-      const args = [source, '--out', outPath]
-      if (frame) args.push('--frame', frame)
-      if (bbox) args.push('--bbox', bbox)
-      if (wall_layer) args.push('--wall-layer', wall_layer)
-      if (room_layer) args.push('--room-layer', room_layer)
-      if (height) args.push('--height', String(height))
-      if (building_type) args.push('--building-type', building_type)
+    func: async (input) => {
+      const source = inside(input.file, 'file')
+      const outPath = input.out ? outPathOf(input.out, ['.plan.json']) : defaultOut(source, '.plan.json')
+      const args = [source, '--out', outPath, ...extractArgs(input)]
       const result = await run('plan_extract.py', args)
       const plan = loadJson(outPath)
       return render(result, outPath, plan ? digest(plan) : null)
@@ -140,34 +190,45 @@ export function createPlanTools(params: {
   const buildingTool = new DynamicStructuredTool({
     name: 'plan_building',
     description:
-      '把施工图里的各层平面合并成 building.json（层号、标高、每层完整 plan），供建模时按层堆叠。' +
-      'auto=true 按图名认层号（一层 / 二层 / 负一层 / 十一层），标准层、屋顶层、机房层认不出；也可以用 levels 显式指定。' +
-      '同一层号认出多个图幅时结果里会带警告，要按警告用 levels 指定具体图幅。',
+      '把施工图里的各层平面合并成 building.json（逐层标高、层高、每层完整 plan 及外立面构造校准），供建模时按层堆叠。' +
+      'auto=true 按图名认层号（一层 / 二层 / 负一层 / 十一层 / 屋顶层），并自动扫描同图里的立面图 / 剖面图校准真实层高、女儿墙高、外窗窗台高与腰线；' +
+      '也可通过 heights 逐层指定层高（如 "1=4500,2=4200,default=3600"），或通过 elev_files 传入独立立面/剖面 DWG/DXF。',
     schema: z.object({
       file: z.string().describe('图纸路径（工作区内）'),
       auto: z.boolean().optional().describe('按图名自动认层号'),
-      levels: z.array(z.string()).optional().describe('显式指定，如 ["1=frame-5","2=frame-9","-1=frame-2"]'),
-      storey: z.number().optional().describe('层高 mm，默认取平面里的 storey.height'),
+      levels: z.array(z.string()).optional().describe('显式指定，如 ["1=frame-5","2=frame-9","roof=frame-8"]'),
+      storey: z.number().optional().describe('统一层高 mm；不传时优先从立面/剖面标高链读取，再退回平面默认值'),
+      heights: z.string().optional().describe('逐层指定层高 mm，如 "1=4500,2=4200,default=3600"'),
+      elev_frames: z.array(z.string()).optional().describe('同图里的立面/剖面图幅编号，如 ["frame-3","frame-6"]'),
+      elev_files: z.array(z.string()).optional().describe('独立的立面/剖面图纸路径列表（工作区内）'),
+      no_auto_elev: z.boolean().optional().describe('禁用同图立面/剖面自动扫描'),
       wall_layer: z.string().optional().describe('墙体图层，透传给提取'),
       building_type: z.enum(buildingTypes).optional().describe('建筑类型，写进每一层'),
       out: z.string().optional().describe('输出路径，默认 .design-agent/plans/<图名>.building.json；必须以 .building.json 结尾')
     }),
-    func: async ({ file, auto, levels, storey, wall_layer, building_type, out }) => {
+    func: async ({ file, auto, levels, storey, heights, elev_frames, elev_files, no_auto_elev, wall_layer, building_type, out }) => {
       const source = inside(file, 'file')
       const outPath = out ? outPathOf(out, ['.building.json']) : defaultOut(source, '.building.json')
       const args = [source, '--out', outPath]
       if (auto) args.push('--auto')
       for (const level of levels ?? []) args.push('--level', level)
       if (storey) args.push('--storey', String(storey))
+      if (heights?.trim()) args.push('--heights', heights.trim())
+      for (const ef of elev_frames ?? []) args.push('--elev-frame', ef)
+      for (const efile of elev_files ?? []) args.push('--elev-file', inside(efile, 'elev_files'))
+      if (no_auto_elev) args.push('--no-auto-elev')
       if (wall_layer) args.push('--wall-layer', wall_layer)
       if (building_type) args.push('--building-type', building_type)
       const result = await run('plan_building.py', args)
       const building = loadJson(outPath)
       const data = building
         ? {
+            storey: building.storey,
+            elevation_info: building.elevation_info,
             floors: (building.floors as any[] | undefined)?.map((floor) => ({
               level: floor.level,
               name: floor.name,
+              height: floor.height,
               elevation: floor.elevation,
               alignment: floor.alignment,
               summary: floor.plan?.summary
@@ -268,5 +329,83 @@ export function createPlanTools(params: {
     }
   })
 
-  return [extractTool, buildingTool, checkTool, quantityTool, furnishTool]
+  const reviseTool = new DynamicStructuredTool({
+    name: 'plan_revise',
+    description:
+      '把人工审核改过的 plan.json 合进来：按改过的墙重算房间轮廓、柱区段、扣柱、楼梯踏步与洞口、屋面，输出修订记录（人改了什么、连带变了什么）。' +
+      '通常 review_plan 确认后会自动调用；只有在提示「编辑后的平面保存在 …edited.json」时才需要手动调。',
+    schema: z.object({
+      plan: z.string().describe('审核前的 plan.json 路径（工作区内），合入结果覆盖它'),
+      edited: z.string().describe('编辑框交回的 .edited.json 路径（工作区内）')
+    }),
+    func: async ({ plan, edited }) => revisePlan(inside(plan, 'plan'), inside(edited, 'edited'))
+  })
+
+  const tools: DynamicStructuredTool[] = [extractTool, buildingTool, checkTool, quantityTool, furnishTool, reviseTool]
+
+  const waitForPlanReview = params.waitForPlanReview
+  if (waitForPlanReview) {
+    tools.push(
+      new DynamicStructuredTool({
+        name: 'review_plan',
+        description:
+          '弹出平面审核框，让用户在识别结果上直接改：删 / 加 / 拖墙、改墙厚，门窗互改、改尺寸、挪位置，加删柱，改房间名、拖房间轮廓，改楼梯单双跑和方向，或改图层用途后重新识别。' +
+          '用户点确认后自动合入（重算房间、柱、楼梯洞、屋面），返回修订记录，再按修订后的 plan.json 继续算量、初查或建模。' +
+          '要精确建模、或 plan_extract 的结果有警告 / 低置信度房间时，在建模和算量之前调用；用户取消则 plan.json 不变。只接受单层 plan.json，多层逐层审核后用 plan_building 合并（会自动用审核过的平面）。',
+        schema: z.object({
+          plan: z.string().describe('单层 plan.json 路径（工作区内）'),
+          hint: z.string().optional().describe('显示在审核框顶部的提示，例如「重点看楼梯间和走廊两侧的门」')
+        }),
+        func: async ({ plan, hint }, runManager, config) => {
+          const target = inside(plan, 'plan')
+          if (!/\.json$/i.test(target) || /\.building\.json$/i.test(target)) {
+            return '平面审核只接受单层 plan.json；多层请先逐层 plan_extract 再分别审核。'
+          }
+          if (!existsSync(target)) return `找不到 ${target}`
+          const callId = resolveToolCallId(runManager, config)
+          const prepPath = join(dirname(target), 'review', `${planStem(target)}.review.json`)
+          const notes: string[] = []
+          // 用户可能改图层用途后要求重新识别，最多来回几轮
+          for (let round = 0; round < 5; round += 1) {
+            const prep = await run('plan_review_prep.py', ['--plan', target])
+            if (prep.code !== 0 || !existsSync(prepPath)) {
+              return `审核准备失败，未弹出审核框：\n${prep.text}`
+            }
+            const answer = await waitForPlanReview(callId, target, prepPath, hint?.trim() || '核对识别出的墙、门窗、柱、房间和楼梯，改好后点确认')
+            if (answer.action === 'cancel') {
+              return [...notes, '用户取消了平面审核，plan.json 未改动。请询问用户是按自动识别结果继续，还是先修改图纸。'].join('\n')
+            }
+            if (answer.action === 'reextract') {
+              const current = readPlan(target) ?? {}
+              const source = (current.source ?? {}) as Record<string, any>
+              const input: Record<string, unknown> = {
+                frame: source.frame,
+                bbox: Array.isArray(source.bbox) && !source.frame ? source.bbox.join(',') : undefined,
+                height: current.storey?.height,
+                building_type: current.building_type,
+                force: true
+              }
+              for (const [role, names] of Object.entries(answer.layers)) {
+                if (names.length > 0) input[`${role}_layer`] = names.join(',')
+              }
+              if (!source.file) return '原图路径不在 plan.json 里，无法重新识别。'
+              const result = await run('plan_extract.py', [String(source.file), '--out', target, ...extractArgs(input)])
+              if (result.code !== 0) {
+                return [...notes, `按新图层重新识别失败，plan.json 保持上一版：\n${result.text}`].join('\n')
+              }
+              notes.push(`已按用户指定的图层重新识别（${Object.entries(answer.layers).filter(([, v]) => v.length).map(([k, v]) => `${k}=${v.join(',')}`).join('；')}）。`)
+              continue
+            }
+            const edited = editedPlanPath(target)
+            writeFileSync(edited, JSON.stringify(answer.plan, null, 1) + '\n', 'utf8')
+            const merged = await revisePlan(target, edited)
+            return [...notes, '用户已确认平面审核，修改已合入 plan.json：', merged, '后续算量、初查、建模都用这份 plan.json；人工改过的构件带 manual 标记，不要再按图纸重新识别覆盖。'].join('\n\n')
+          }
+          return [...notes, '重新识别次数过多，已停止。请和用户确认图层设置。'].join('\n')
+        }
+      })
+    )
+  }
+
+  return tools
 }

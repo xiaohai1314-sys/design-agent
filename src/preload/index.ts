@@ -42,6 +42,7 @@ const api: DesignAgentBridgeApi = {
     resume: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentResume, payload),
     userAnswer: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentUserAnswer, payload),
     imageEditAnswer: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentImageEditAnswer, payload),
+    planReviewAnswer: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentPlanReviewAnswer, payload),
     saveAnnotatedImage: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentSaveAnnotatedImage, payload),
     writeTempImage: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentWriteTempImage, payload),
     stop: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.AgentAbort, threadId),
@@ -150,6 +151,21 @@ const api: DesignAgentBridgeApi = {
   },
   cadPreview: {
     prepare: (filePath) => ipcRenderer.invoke(IPC_CHANNELS.CadPreviewPrepare, filePath)
+  },
+  calibration: {
+    pickFiles: () => ipcRenderer.invoke(IPC_CHANNELS.CalibrationPickFiles),
+    inspect: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationInspect, payload),
+    layerPreview: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationLayerPreview, payload),
+    layerVectors: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationLayerVectors, payload),
+    listTemplates: () => ipcRenderer.invoke(IPC_CHANNELS.CalibrationListTemplates),
+    saveTemplate: (template) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationSaveTemplate, template),
+    deleteTemplate: (id) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationDeleteTemplate, id),
+    build: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationBuild, payload),
+    applyDecisions: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationApplyDecisions, payload),
+    reviseFloor: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationReviseFloor, payload),
+    reextractFloor: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationReextractFloor, payload),
+    exportDxf: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationExportDxf, payload),
+    exportGlb: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationExportGlb, payload)
   },
   modelPreview: {
     prepare: (filePath) => ipcRenderer.invoke(IPC_CHANNELS.ModelPreviewPrepare, filePath)

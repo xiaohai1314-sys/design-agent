@@ -7,6 +7,7 @@ import type {
   ConversationRef,
   Deliverable,
   ImageEditAnswer,
+  PlanReviewAnswer,
   ImageChannelTestLevel,
   ImageChannelTestResult,
   ImageGenChannel,
@@ -41,6 +42,7 @@ export const IPC_CHANNELS = {
   AgentResume: 'agent:resume',
   AgentUserAnswer: 'agent:user-answer',
   AgentImageEditAnswer: 'agent:image-edit-answer',
+  AgentPlanReviewAnswer: 'agent:plan-review-answer',
   AgentAbort: 'agent:abort',
   AgentGetPermissionMode: 'agent:get-permission-mode',
   AgentSetPermissionMode: 'agent:set-permission-mode',
@@ -115,6 +117,20 @@ export const IPC_CHANNELS = {
 
   CadPreviewPrepare: 'cad-preview:prepare',
   ModelPreviewPrepare: 'model-preview:prepare',
+
+  CalibrationPickFiles: 'calibration:pick-files',
+  CalibrationInspect: 'calibration:inspect',
+  CalibrationLayerPreview: 'calibration:layer-preview',
+  CalibrationLayerVectors: 'calibration:layer-vectors',
+  CalibrationListTemplates: 'calibration:list-templates',
+  CalibrationSaveTemplate: 'calibration:save-template',
+  CalibrationDeleteTemplate: 'calibration:delete-template',
+  CalibrationBuild: 'calibration:build',
+  CalibrationApplyDecisions: 'calibration:apply-decisions',
+  CalibrationReviseFloor: 'calibration:revise-floor',
+  CalibrationReextractFloor: 'calibration:reextract-floor',
+  CalibrationExportDxf: 'calibration:export-dxf',
+  CalibrationExportGlb: 'calibration:export-glb',
 
   FilesListWorkspace: 'files:list-workspace',
   FilesListLibrary: 'files:list-library',
@@ -275,6 +291,157 @@ export interface ModelSettingsState {
   vision?: VisionConfig
 }
 
+export interface CalibrationCheck {
+  severity: 'ok' | 'info' | 'warn' | 'error'
+  code: string
+  title: string
+  detail: string
+}
+
+export interface CalibrationFrameInfo {
+  index: number
+  frame: string
+  label: string
+  kind: 'plan' | 'elevation' | 'section' | 'ignore'
+  level: number | 'roof' | null
+  bbox: [number, number, number, number]
+  size_mm: [number, number]
+  entities: number
+  texts: number
+  layers: Record<string, number>
+  thumb: string | null
+}
+
+export interface CalibrationInspectResult {
+  file: string
+  name: string
+  units: string
+  scale_to_mm: number
+  tangent_warning: string | null
+  checks: CalibrationCheck[]
+  frames: CalibrationFrameInfo[]
+}
+
+export interface CalibrationLayerPreviewResult {
+  file: string
+  frame: string
+  image: string
+  extent: [number, number, number, number]
+  size_px: [number, number]
+  layers: Array<{ name: string; count: number; role: string; vectorCount: number; totalVectors?: number }>
+  layer_vectors: Record<string, Array<[number, number, number, number]>>
+  layer_vector_totals?: Record<string, number>
+}
+
+export interface CalibrationLayerVectorsResult {
+  layer: string
+  total: number
+  segments: Array<[number, number, number, number]>
+}
+
+export interface CalibrationExportGlbResult {
+  path: string
+  bytes: number
+  vertices: number
+  triangles: number
+  meshes: number
+  bounds_m: [number, number, number]
+}
+
+export interface CalibrationLayerTemplate {
+  id: string
+  name: string
+  builtin?: boolean
+  description?: string
+  roles: Record<string, string>
+  updatedAt: number
+}
+
+export interface CalibrationFloorSummary {
+  level: number
+  name: string
+  elevation: number
+  height: number
+  plan_path?: string
+  align_offset: [number, number]
+  wall_count: number
+  opening_count: number
+  room_count: number
+  low_conf_rooms: number
+  warnings_count: number
+  has_site: boolean
+  wall_segments: Array<[number, number, number, number]>
+}
+
+export interface CalibrationConflictItem {
+  id: string
+  severity: 'warn' | 'info'
+  category: 'storey_height' | 'window_sill' | 'opening_code' | 'parapet' | 'alignment' | 'site_grade'
+  level: number | null
+  target?: string | null
+  title: string
+  detail: string
+  plan_value?: string | null
+  elev_value?: string | null
+  current_choice: 'plan' | 'elev' | 'custom'
+}
+
+export interface CalibrationBuildingReport {
+  path: string
+  schema: string
+  building_type?: string
+  floors: CalibrationFloorSummary[]
+  facade: {
+    ground_elevation?: number | null
+    parapet_height?: number | null
+    cornice_count: number
+    base_zone?: Record<string, unknown> | null
+  }
+  conflicts: CalibrationConflictItem[]
+  /** apply-decisions 时同步各层独立 plan.json 失败等需要人看一眼的问题 */
+  warnings?: string[]
+}
+
+export interface CalibrationExportDxfResult {
+  path: string
+  floors: Array<{ level: number | string; tag: string; name?: string }>
+  counts: Record<string, number>
+  layers: string[]
+}
+
+export interface CalibrationBuildPayload {
+  rootDir?: string
+  planEntries: Array<{ file: string; frame: string; level: number | 'roof'; label: string }>
+  elevEntries: Array<{ file: string; frame: string; kind: 'elevation' | 'section' }>
+  layerRoles: Record<string, string>
+  defaultHeight?: number
+  buildingType?: string
+}
+
+export interface CalibrationBuildResult {
+  ok: boolean
+  outputPath: string
+  isBuilding: boolean
+  floorPlans: Array<{ level: number; name: string; planPath: string; prepPath: string }>
+  report: CalibrationBuildingReport
+  log: string
+}
+
+export interface CalibrationDecisionPayload {
+  floor_heights?: Record<string, number>
+  floor_offsets?: Record<string, [number, number]>
+  parapet_height?: number | null
+  ground_elevation?: number | null
+  opening_overrides?: Array<{
+    level: number
+    id?: string
+    only_calibrated?: boolean
+    width?: number
+    height?: number
+    sill?: number
+  }>
+}
+
 export interface SkillInfo {
   name: string
   description: string
@@ -419,6 +586,7 @@ export interface DesignAgentBridgeApi {
     resume: (payload: { threadId: string; decision: AgentDecision }) => Promise<void>
     userAnswer: (payload: { threadId: string; answers: AskAnswer[] }) => Promise<void>
     imageEditAnswer: (payload: { threadId: string; id: string; answer: ImageEditAnswer }) => Promise<void>
+    planReviewAnswer: (payload: { threadId: string; id: string; answer: PlanReviewAnswer }) => Promise<void>
     saveAnnotatedImage: (payload: { sourcePath: string; dataUrl: string; rootDir?: string }) => Promise<string>
     writeTempImage: (payload: { base64: string; name?: string; rootDir?: string }) => Promise<AgentAttachment>
     stop: (threadId: string) => Promise<void>
@@ -518,6 +686,34 @@ export interface DesignAgentBridgeApi {
   }
   cadPreview: {
     prepare: (filePath: string) => Promise<CadPreviewResult>
+  }
+  calibration: {
+    pickFiles: () => Promise<Array<{ path: string; name: string }>>
+    inspect: (payload: { filePath: string; rootDir?: string }) => Promise<CalibrationInspectResult>
+    layerPreview: (payload: { filePath: string; frame?: string; rootDir?: string }) => Promise<CalibrationLayerPreviewResult>
+    layerVectors: (payload: { filePath: string; frame?: string; layer: string; rootDir?: string }) => Promise<CalibrationLayerVectorsResult>
+    listTemplates: () => Promise<CalibrationLayerTemplate[]>
+    saveTemplate: (template: { id?: string; name: string; description?: string; roles: Record<string, string> }) => Promise<CalibrationLayerTemplate[]>
+    deleteTemplate: (id: string) => Promise<CalibrationLayerTemplate[]>
+    build: (payload: CalibrationBuildPayload) => Promise<CalibrationBuildResult>
+    applyDecisions: (payload: {
+      outputPath: string
+      decisions: CalibrationDecisionPayload
+    }) => Promise<CalibrationBuildingReport>
+    reviseFloor: (payload: {
+      planPath: string
+      buildingPath?: string
+      level?: number
+      editedPlan: Record<string, unknown>
+    }) => Promise<{ ok: boolean; prepPath: string; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }>
+    reextractFloor: (payload: {
+      planPath: string
+      buildingPath?: string
+      level?: number
+      layers: Record<string, string[]>
+    }) => Promise<{ ok: boolean; prepPath: string; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }>
+    exportDxf: (payload: { outputPath: string; levels?: string }) => Promise<CalibrationExportDxfResult>
+    exportGlb: (payload: { sourcePath: string }) => Promise<CalibrationExportGlbResult>
   }
   modelPreview: {
     prepare: (filePath: string) => Promise<ModelPreviewResult>

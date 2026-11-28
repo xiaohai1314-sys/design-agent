@@ -20,6 +20,7 @@ import type {
   AuthorizationRequestContext,
   ConversationRef,
   ImageEditAnswer,
+  PlanReviewAnswer,
   ModelAnnotationRef,
   ModelProviderProfile,
   PermissionMode,
@@ -161,6 +162,14 @@ export interface PendingImageEditState {
   imagePath: string
 }
 
+export interface PendingPlanReviewState {
+  requestId: string
+  id: string
+  hint: string
+  planPath: string
+  prepPath: string
+}
+
 export type ComposerMode = 'general' | 'image' | 'modeling' | 'report' | 'regulation'
 
 export interface ThreadSlice {
@@ -169,6 +178,7 @@ export interface ThreadSlice {
   pendingInterrupt: PendingInterruptState | null
   pendingAskUser: PendingAskUserState | null
   pendingImageEdit: PendingImageEditState | null
+  pendingPlanReview: PendingPlanReviewState | null
   latestTodos: TodoItem[]
 }
 
@@ -192,7 +202,7 @@ interface WorkspaceState {
   activeProjectId: string | null
   activeTaskId: string | null
   openTabIds: string[]
-  activeView: 'chat' | 'toolbox' | 'library'
+  activeView: 'chat' | 'toolbox' | 'library' | 'calibration'
   composerMode: ComposerMode
   recentFiles: RecentFileEntry[]
   regulationStats: RegulationStatsResult | null
@@ -223,7 +233,7 @@ interface WorkspaceState {
   deleteProject: (projectId: string) => Promise<void>
   setActiveProjectId: (projectId: string | null) => void
   closeTab: (taskId: string) => void
-  setActiveView: (view: 'chat' | 'toolbox' | 'library') => void
+  setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'calibration') => void
   setComposerMode: (mode: ComposerMode) => void
   refreshRecentFiles: () => Promise<void>
   refreshRegulationStats: () => Promise<void>
@@ -253,6 +263,7 @@ interface WorkspaceState {
   resolveInterrupt: (threadId: string, decision: AgentDecision) => Promise<void>
   submitUserAnswer: (threadId: string, answers: AskAnswer[]) => Promise<void>
   submitImageEditAnswer: (threadId: string, id: string, answer: ImageEditAnswer) => Promise<void>
+  submitPlanReviewAnswer: (threadId: string, id: string, answer: PlanReviewAnswer) => Promise<void>
   stopTask: (threadId: string) => Promise<void>
 
   setPermissionMode: (mode: PermissionMode) => Promise<void>
@@ -281,6 +292,7 @@ function emptySlice(): ThreadSlice {
     pendingInterrupt: null,
     pendingAskUser: null,
     pendingImageEdit: null,
+    pendingPlanReview: null,
     latestTodos: []
   }
 }
@@ -298,10 +310,10 @@ function extractLatestTodos(turns: PersistedTurnItem[]): TodoItem[] {
 
 function extractPendingFromTurns(
   turns: PersistedTurnItem[]
-): Pick<ThreadSlice, 'pendingInterrupt' | 'pendingAskUser' | 'pendingImageEdit'> {
+): Pick<ThreadSlice, 'pendingInterrupt' | 'pendingAskUser' | 'pendingImageEdit' | 'pendingPlanReview'> {
   const lastAssistant = [...turns].reverse().find((t) => t.role === 'assistant')
   if (!lastAssistant || lastAssistant.role !== 'assistant' || !lastAssistant.pendingInteraction) {
-    return { pendingInterrupt: null, pendingAskUser: null, pendingImageEdit: null }
+    return { pendingInterrupt: null, pendingAskUser: null, pendingImageEdit: null, pendingPlanReview: null }
   }
   const pending = lastAssistant.pendingInteraction
   if (pending.kind === 'interrupt') {
@@ -314,7 +326,8 @@ function extractPendingFromTurns(
         delta: pending.delta
       },
       pendingAskUser: null,
-      pendingImageEdit: null
+      pendingImageEdit: null,
+      pendingPlanReview: null
     }
   }
   if (pending.kind === 'ask_user') {
@@ -326,7 +339,22 @@ function extractPendingFromTurns(
         questions: pending.questions,
         interaction: pending.interaction
       },
-      pendingImageEdit: null
+      pendingImageEdit: null,
+      pendingPlanReview: null
+    }
+  }
+  if (pending.kind === 'ask_plan_review') {
+    return {
+      pendingInterrupt: null,
+      pendingAskUser: null,
+      pendingImageEdit: null,
+      pendingPlanReview: {
+        requestId: pending.requestId,
+        id: pending.id,
+        hint: pending.hint,
+        planPath: pending.planPath,
+        prepPath: pending.prepPath
+      }
     }
   }
   return {
@@ -337,7 +365,8 @@ function extractPendingFromTurns(
       id: pending.id,
       hint: pending.hint,
       imagePath: pending.imagePath
-    }
+    },
+    pendingPlanReview: null
   }
 }
 
@@ -440,7 +469,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         restoredPending &&
           (restoredPending.pendingInterrupt ||
             restoredPending.pendingAskUser ||
-            restoredPending.pendingImageEdit)
+            restoredPending.pendingImageEdit ||
+            restoredPending.pendingPlanReview)
       )
       const openTabIds = state.openTabIds.includes(taskId)
         ? state.openTabIds
@@ -708,6 +738,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
             pendingInterrupt: null,
             pendingAskUser: null,
             pendingImageEdit: null,
+            pendingPlanReview: null,
             latestTodos: inheritedTodos
           }
         }
@@ -760,6 +791,20 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       }
     })
     await window.designAgent.agent.imageEditAnswer({ threadId, id, answer })
+  },
+
+  submitPlanReviewAnswer: async (threadId, id, answer) => {
+    set((state) => {
+      const slice = state.slices[threadId]
+      if (!slice) return state
+      return {
+        slices: {
+          ...state.slices,
+          [threadId]: { ...slice, running: true, pendingPlanReview: null }
+        }
+      }
+    })
+    await window.designAgent.agent.planReviewAnswer({ threadId, id, answer })
   },
 
   stopTask: async (threadId) => {
@@ -901,6 +946,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       let nextInterrupt = slice.pendingInterrupt
       let nextAskUser = slice.pendingAskUser
       let nextImageEdit = slice.pendingImageEdit
+      let nextPlanReview = slice.pendingPlanReview
       let nextTodos = slice.latestTodos
 
       switch (event.type) {
@@ -987,6 +1033,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
             imagePath: event.imagePath
           }
           break
+        case 'ask_plan_review':
+          nextPlanReview = {
+            requestId: event.requestId,
+            id: event.id,
+            hint: event.hint,
+            planPath: event.planPath,
+            prepPath: event.prepPath
+          }
+          break
         case 'suggestions':
           if (asst) {
             asst.suggestions = event.items
@@ -1015,6 +1070,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           nextInterrupt = null
           nextAskUser = null
           nextImageEdit = null
+          nextPlanReview = null
           break
         case 'aborted':
           if (asst) {
@@ -1027,6 +1083,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           nextInterrupt = null
           nextAskUser = null
           nextImageEdit = null
+          nextPlanReview = null
           break
         case 'error':
           if (asst) {
@@ -1040,6 +1097,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           nextInterrupt = null
           nextAskUser = null
           nextImageEdit = null
+          nextPlanReview = null
           break
       }
 
@@ -1052,6 +1110,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
             pendingInterrupt: nextInterrupt,
             pendingAskUser: nextAskUser,
             pendingImageEdit: nextImageEdit,
+            pendingPlanReview: nextPlanReview,
             latestTodos: nextTodos
           }
         }

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import type { AgentAttachment, SceneParam } from '@shared/protocol'
-import type { ProjectMeta, ProjectSummary } from '@shared/ipc'
+import type { CalibrationLayerTemplate, ProjectMeta, ProjectSummary } from '@shared/ipc'
 import type { FeatureSubmission } from './features/taskForm/compose'
 import {
   filterActiveRecognizedCandidates,
@@ -33,6 +33,8 @@ import { AssistantTurnView } from './components/AssistantTurnView'
 import { RightWorkbench } from './components/RightWorkbench'
 import { ModelSettingsModal } from './components/ModelSettingsModal'
 import { ImageEditModal } from './components/ImageEditModal'
+import { PlanReviewModal } from './components/PlanReviewModal'
+import { CalibrationWorkbench } from './components/CalibrationWorkbench'
 import { DeliveryPopover } from './components/DeliveryPopover'
 import {
   ToolboxPanel,
@@ -139,6 +141,7 @@ export const App: React.FC = () => {
     resolveInterrupt,
     submitUserAnswer,
     submitImageEditAnswer,
+    submitPlanReviewAnswer,
     stopTask,
     setPermissionMode,
     setThinkingEnabled,
@@ -172,6 +175,7 @@ export const App: React.FC = () => {
   const [sceneParamValues, setSceneParamValues] = useState<Record<string, string>>({})
   const [initialToolboxCode, setInitialToolboxCode] = useState<string | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
+  const [layerTemplates, setLayerTemplates] = useState<CalibrationLayerTemplate[]>([])
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const scrollBottomRef = useRef<HTMLDivElement | null>(null)
   const taskSearchInputRef = useRef<HTMLInputElement | null>(null)
@@ -186,6 +190,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     void init()
     void window.designAgent.window.isMaximized().then(setIsMaximized)
+    void window.designAgent.calibration.listTemplates().then(setLayerTemplates).catch(() => {})
     const offMax = window.designAgent.window.onMaximizeChanged(setIsMaximized)
     return () => offMax()
   }, [init])
@@ -197,11 +202,12 @@ export const App: React.FC = () => {
   const pendingInterrupt = activeSlice?.pendingInterrupt ?? null
   const pendingAskUser = activeSlice?.pendingAskUser ?? null
   const pendingImageEdit = activeSlice?.pendingImageEdit ?? null
+  const pendingPlanReview = activeSlice?.pendingPlanReview ?? null
   const latestTodos = activeSlice?.latestTodos ?? []
 
   useEffect(() => {
     scrollBottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [turns.length, turns[turns.length - 1], pendingInterrupt, pendingAskUser, pendingImageEdit])
+  }, [turns.length, turns[turns.length - 1], pendingInterrupt, pendingAskUser, pendingImageEdit, pendingPlanReview])
 
   const configuredProfiles = (modelSettings?.profiles ?? []).filter((p) =>
     Boolean(p.apiKey?.trim())
@@ -497,6 +503,8 @@ export const App: React.FC = () => {
       <WindowTitleBar
         toolboxActive={activeView === 'toolbox'}
         onToggleToolbox={() => setActiveView(activeView === 'toolbox' ? 'chat' : 'toolbox')}
+        calibrationActive={activeView === 'calibration'}
+        onToggleCalibration={() => setActiveView(activeView === 'calibration' ? 'chat' : 'calibration')}
         tabs={openTabIds.flatMap((tid) => {
           const t = tasks.find((x) => x.id === tid)
           return t
@@ -521,6 +529,18 @@ export const App: React.FC = () => {
       <UpdateBanner />
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
+      {activeView === 'calibration' ? (
+        <CalibrationWorkbench
+          rootDir={activeTask?.rootDir}
+          onBackToChat={() => setActiveView('chat')}
+          onSendToModeling={({ outputPath, summary }) => {
+            setComposerMode('modeling')
+            setActiveView('chat')
+            setInputText(`${summary}\n\n已校准数据文件路径：${outputPath}`)
+          }}
+        />
+      ) : (
+      <>
       <WorkspaceSidebar
         activeView={activeView}
         composerMode={composerMode}
@@ -530,6 +550,7 @@ export const App: React.FC = () => {
           void createNewTask()
         }}
         onSwitchMode={(mode) => void switchLeftMode(mode)}
+        onOpenCalibration={() => setActiveView('calibration')}
         onOpenLibrary={() => {
           void refreshRecentFiles()
           setActiveView('library')
@@ -644,7 +665,7 @@ export const App: React.FC = () => {
         </header>
 
         {(() => {
-          const replacesComposer = Boolean(pendingAskUser || pendingImageEdit)
+          const replacesComposer = Boolean(pendingAskUser || pendingImageEdit || pendingPlanReview)
           const isHomeEmpty = turns.length === 0 && !replacesComposer && !pendingInterrupt
           const showTodoBar =
             !isHomeEmpty &&
@@ -736,6 +757,15 @@ export const App: React.FC = () => {
                         </button>
                       )
                     })}
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('calibration')}
+                      title="进入独立全屏图纸校准台（体检分幅、图层悬停映射、平立剖校准、精修与导出分层 DXF）"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs border border-blue-200 bg-blue-50/80 text-blue-700 font-semibold hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-all cursor-pointer shadow-2xs"
+                    >
+                      <Compass className="w-3.5 h-3.5" />
+                      <span>图纸校准台</span>
+                    </button>
                   </div>
 
                   {!hasApiKey && (
@@ -1023,6 +1053,8 @@ export const App: React.FC = () => {
           onClose={() => setWorkbenchOpen(false)}
         />
       )}
+      </>
+      )}
 
       </div>
 
@@ -1048,6 +1080,23 @@ export const App: React.FC = () => {
             await window.designAgent.projects.saveCharter(activeTask.rootDir, charterDraft)
             setCharterOpen(false)
           }}
+        />
+      )}
+
+      {pendingPlanReview && activeTaskId && (
+        <PlanReviewModal
+          key={pendingPlanReview.id}
+          hint={pendingPlanReview.hint}
+          planPath={pendingPlanReview.planPath}
+          prepPath={pendingPlanReview.prepPath}
+          layerTemplates={layerTemplates}
+          onSaveLayerTemplate={async (name, roles) => {
+            const next = await window.designAgent.calibration.saveTemplate({ name, roles })
+            setLayerTemplates(next)
+          }}
+          onConfirm={(plan) => submitPlanReviewAnswer(activeTaskId, pendingPlanReview.id, { action: 'confirm', plan })}
+          onReextract={(layers) => submitPlanReviewAnswer(activeTaskId, pendingPlanReview.id, { action: 'reextract', layers })}
+          onCancel={() => submitPlanReviewAnswer(activeTaskId, pendingPlanReview.id, { action: 'cancel' })}
         />
       )}
 

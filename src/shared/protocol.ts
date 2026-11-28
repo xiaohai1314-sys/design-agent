@@ -139,6 +139,22 @@ export interface WriteTodosToolData {
 
 export type ImageEditAnswer = { action: 'confirm'; imagePath: string } | { action: 'cancel' }
 
+/**
+ * 平面人工审核的回复：确认时带回编辑后的整份 plan.json；reextract 表示按新的图层用途重新识别
+ * （layers：用途 → 图层名列表，用途取 wall / door / window / column / room / axis / stair / railing）。
+ */
+export type PlanReviewAnswer =
+  | { action: 'confirm'; plan: Record<string, unknown> }
+  | { action: 'cancel' }
+  | { action: 'reextract'; layers: Record<string, string[]> }
+
+export interface PlanReviewToolData {
+  kind: 'review_plan'
+  planPath: string
+  result: 'confirmed' | 'cancelled' | 'reextract'
+  revisions?: string[]
+}
+
 export type ApiProtocol = 'openai' | 'anthropic'
 export type AnthropicAuthStyle = 'auto' | 'bearer' | 'x-api-key'
 
@@ -549,6 +565,14 @@ export type PersistedPendingInteraction =
       hint: string
       imagePath: string
     }
+  | {
+      kind: 'ask_plan_review'
+      requestId: string
+      id: string
+      hint: string
+      planPath: string
+      prepPath: string
+    }
 
 export type RuntimeInbound =
   | {
@@ -599,6 +623,7 @@ export type RuntimeInbound =
         | { kind: 'interrupt'; decision: AgentDecision }
         | { kind: 'ask_user'; answers: AskAnswer[] }
         | { kind: 'ask_image_edit'; id: string; answer: ImageEditAnswer }
+        | { kind: 'ask_plan_review'; id: string; answer: PlanReviewAnswer }
     }
   | { type: 'resume'; requestId: string; threadId: string; decision: AgentDecision }
   | { type: 'set_permission_mode'; permissionMode: PermissionMode }
@@ -609,6 +634,13 @@ export type RuntimeInbound =
       threadId: string
       id: string
       answer: ImageEditAnswer
+    }
+  | {
+      type: 'plan_review_answer'
+      requestId: string
+      threadId: string
+      id: string
+      answer: PlanReviewAnswer
     }
   | { type: 'abort'; requestId: string; threadId: string }
   | { type: 'flush_pending'; requestId: string }
@@ -674,6 +706,15 @@ export type RuntimeOutbound =
       id: string
       hint: string
       imagePath: string
+    }
+  | {
+      type: 'ask_plan_review'
+      requestId: string
+      threadId: string
+      id: string
+      hint: string
+      planPath: string
+      prepPath: string
     }
   | {
       type: 'ask_user'

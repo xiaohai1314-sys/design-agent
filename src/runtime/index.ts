@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages'
@@ -11,6 +11,7 @@ import type {
   ConversationRef,
   Deliverable,
   ImageEditAnswer,
+  PlanReviewAnswer,
   InputFile,
   ModelAnnotationRef,
   ModelProviderProfile,
@@ -24,6 +25,7 @@ import type {
   TurnUsageStats
 } from '@shared/protocol'
 import type { SelectedMcpConnector } from '@shared/mcp'
+import { editedPlanPath } from '@shared/planPaths'
 import { createChatModel } from './modelFactory'
 import { buildSupervisorSystemPrompt, discoverSkills } from './prompts'
 import {
@@ -145,6 +147,12 @@ interface PendingImageEdit {
   reject: (err: Error) => void
 }
 
+interface PendingPlanReview {
+  id: string
+  resolve: (answer: PlanReviewAnswer) => void
+  reject: (err: Error) => void
+}
+
 interface ActiveTurnState {
   requestId: string
   threadId: string
@@ -152,6 +160,7 @@ interface ActiveTurnState {
   pendingApproval: PendingApproval | null
   pendingClarification: PendingClarification | null
   pendingImageEdit: PendingImageEdit | null
+  pendingPlanReview: PendingPlanReview | null
   deliverables: Deliverable[]
   /** 本轮权限模式：「全部允许」只提升当前这一轮，不影响其他会话 */
   permissionMode: PermissionMode
@@ -874,6 +883,46 @@ async function applySuspendedResolution(params: {
     return
   }
 
+  if (resolution.kind === 'ask_plan_review') {
+    // 审核框挂起时应用被关掉了：工具函数已经不在了，这里只把结果交给模型，由它调 plan_revise / plan_extract 接着做
+    const planPath = typeof pendingSuspension.args?.plan_path === 'string' ? pendingSuspension.args.plan_path : ''
+    const ans = resolution.answer
+    let content: string
+    let result: 'confirmed' | 'cancelled' | 'reextract' = 'cancelled'
+    if (ans.action === 'confirm' && planPath) {
+      const edited = editedPlanPath(planPath)
+      writeFileSync(edited, JSON.stringify(ans.plan, null, 1) + '\n', 'utf8')
+      result = 'confirmed'
+      content = `用户已在审核框里确认修改，编辑后的平面保存在 ${edited.replace(/\\/g, '/')}。请调用 plan_revise（plan=${planPath.replace(/\\/g, '/')}，edited=上述文件）合入修改，再按合入结果继续。`
+    } else if (ans.action === 'reextract') {
+      result = 'reextract'
+      const listing = Object.entries(ans.layers)
+        .filter(([, names]) => names.length > 0)
+        .map(([role, names]) => `${role}=${names.join(',')}`)
+        .join('；')
+      content = `用户要求按新的图层用途重新识别：${listing || '（未指定）'}。请用 plan_extract 带上这些图层参数和 force=true 重新提取到同一路径，再调用 review_plan 让用户审核。`
+    } else {
+      content = '用户取消了平面审核，plan.json 未改动。请询问用户是按自动识别结果继续，还是先修改图纸。'
+    }
+    post({
+      type: 'tool-result',
+      requestId,
+      threadId,
+      id: pendingSuspension.toolCallId,
+      name: pendingSuspension.toolName,
+      ok: true,
+      toolData: { kind: 'review_plan', planPath, result }
+    })
+    history.push(
+      new ToolMessage({
+        tool_call_id: pendingSuspension.toolCallId,
+        name: pendingSuspension.toolName,
+        content
+      })
+    )
+    return
+  }
+
   if (resolution.kind === 'ask_image_edit') {
     const hint = typeof pendingSuspension.args?.hint === 'string' ? pendingSuspension.args.hint : ''
     const rawPath =
@@ -974,6 +1023,7 @@ async function executeTurn(
     pendingApproval: null,
     pendingClarification: null,
     pendingImageEdit: null,
+    pendingPlanReview: null,
     deliverables: [],
     permissionMode: initialPermissionMode
   }
@@ -1165,6 +1215,39 @@ async function executeTurn(
       turnState.pendingImageEdit = { id: callId, resolve: resolveEdit, reject: rejectEdit }
     })
     turnState.pendingImageEdit = null
+    saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history)
+    return answer
+  })
+
+  const waitForPlanReview = async (
+    _id: string,
+    planPath: string,
+    prepPath: string,
+    hint: string
+  ): Promise<PlanReviewAnswer> => runExclusive(async () => {
+    abortController.signal.throwIfAborted()
+    const callId = _id || currentActiveToolCallId
+    saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history, {
+      kind: 'ask_plan_review',
+      toolCallId: callId,
+      toolName: 'review_plan',
+      args: { plan_path: planPath, prep_path: prepPath, hint },
+      requestId,
+      turnNum
+    })
+    post({
+      type: 'ask_plan_review',
+      requestId,
+      threadId,
+      id: callId,
+      hint,
+      planPath,
+      prepPath
+    })
+    const answer = await new Promise<PlanReviewAnswer>((resolveReview, rejectReview) => {
+      turnState.pendingPlanReview = { id: callId, resolve: resolveReview, reject: rejectReview }
+    })
+    turnState.pendingPlanReview = null
     saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history)
     return answer
   })
@@ -1412,7 +1495,8 @@ async function executeTurn(
       rootDir,
       pythonExe,
       skillsRoot,
-      signal: abortController.signal
+      signal: abortController.signal,
+      waitForPlanReview
     })
     const imageReviewTool = visionProfile
       ? createImageReviewTool({
@@ -1460,7 +1544,8 @@ async function executeTurn(
     // 子智能体能力对齐原版 SubagentMcpScope + SubagentSkills：透传 MCP 工具、规范检索与联网检索
     const subagentAllTools: DynamicStructuredTool[] = [
       ...subWorkspaceTools,
-      ...planTools,
+      // 平面审核要弹框等用户，子智能体在后台跑、没有界面可弹，只给主智能体
+      ...planTools.filter((tool) => tool.name !== 'review_plan'),
       // 证据登记是主智能体作答前的门槛，子智能体不登记：两边共用同一个提交计数，
       // 子智能体先交一次就把主智能体唯一的补证机会用掉了。检索结果仍共享，主智能体可以引用子智能体查到的条
       ...regulationTools.filter((tool) => tool.name !== 'submit_regulation_evidence'),
@@ -1800,6 +1885,14 @@ onInbound((msg) => {
       }
       break
     }
+    case 'plan_review_answer': {
+      const turn = activeTurns.get(msg.threadId)
+      // 重新识别会连着弹好几轮审核框：对不上 id 的回复是上一轮迟到的，丢掉，别解掉这一轮的等待
+      if (turn?.pendingPlanReview && turn.pendingPlanReview.id === msg.id) {
+        turn.pendingPlanReview.resolve(msg.answer)
+      }
+      break
+    }
     case 'set_permission_mode':
       globalPermissionMode = msg.permissionMode
       for (const turn of activeTurns.values()) turn.permissionMode = msg.permissionMode
@@ -1811,6 +1904,7 @@ onInbound((msg) => {
         turn.pendingApproval?.reject(new Error('Aborted'))
         turn.pendingClarification?.reject(new Error('Aborted'))
         turn.pendingImageEdit?.reject(new Error('Aborted'))
+        turn.pendingPlanReview?.reject(new Error('Aborted'))
       }
       break
     }

@@ -30,6 +30,7 @@ import type {
   DownloadStartRequest,
   ImageChannelTestLevel,
   ImageEditAnswer,
+  PlanReviewAnswer,
   ImageGenChannel,
   ModelProviderProfile,
   PermissionMode,
@@ -42,6 +43,7 @@ import { LocalAppStore } from './store'
 import { DownloadCenter } from './downloadCenter'
 import { AgentRuntimeHost } from './runtimeHost'
 import { CadPreviewService } from './cadService'
+import { CalibrationService } from './calibrationService'
 import { ModelPreviewService } from './modelService'
 import { McpConnectorManager } from './mcpManager'
 import { UpdateService } from './updateService'
@@ -176,6 +178,7 @@ function isSafeExternalUrl(raw: string): boolean {
   }
 }
 let cadService: CadPreviewService
+let calibrationService: CalibrationService
 let modelService: ModelPreviewService
 let mcpManager: McpConnectorManager
 let updateService: UpdateService | null = null
@@ -302,6 +305,28 @@ function assertAuthorizedModelFolder(
     throw new Error(`模型或素材库目录必须是已配置、已选择或位于工作区内的目录：${candidate}`)
   }
   return candidate
+}
+
+/** 平面审核回复来自渲染进程：确认时的 plan 必须是对象、不超过 8MB；重新识别的图层表只收字符串数组 */
+function sanitizePlanReviewAnswer(raw: PlanReviewAnswer): PlanReviewAnswer {
+  if (raw?.action === 'confirm') {
+    const plan = raw.plan
+    if (!plan || typeof plan !== 'object' || Array.isArray(plan)) throw new Error('审核结果不是有效的 plan.json')
+    if (JSON.stringify(plan).length > 8 * 1024 * 1024) throw new Error('审核结果超过 8MB')
+    return { action: 'confirm', plan }
+  }
+  if (raw?.action === 'reextract') {
+    const roles = ['wall', 'door', 'window', 'column', 'room', 'axis', 'stair', 'railing', 'ground', 'canopy', 'trim']
+    const layers: Record<string, string[]> = {}
+    for (const role of roles) {
+      const names = (raw.layers ?? {})[role]
+      if (Array.isArray(names)) {
+        layers[role] = names.filter((n): n is string => typeof n === 'string' && n.length > 0 && n.length < 256).slice(0, 64)
+      }
+    }
+    return { action: 'reextract', layers }
+  }
+  return { action: 'cancel' }
 }
 
 function assertAuthorizedReadPath(targetPath: string): string {
@@ -722,6 +747,148 @@ function registerIpcHandlers(): void {
     pickedFiles.add(candidate)
     return candidate
   })
+
+  // ---------------- 图纸校准台（独立全屏模式） ----------------
+  const resolveCalibrationRoot = (rootDir?: string): string => {
+    if (rootDir?.trim()) return assertWorkspaceRoot(rootDir)
+    const fallback = join(store.getWorkspacesDir(), '_calibration')
+    mkdirSync(fallback, { recursive: true })
+    return fallback
+  }
+
+  ipcMain.handle(IPC_CHANNELS.CalibrationPickFiles, async () => {
+    if (!mainWindow) return []
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: '选择待校准的 CAD 图纸（支持多选）',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'CAD 图纸 (DWG / DXF)', extensions: ['dwg', 'dxf'] },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    })
+    if (res.canceled) return []
+    const out: Array<{ path: string; name: string }> = []
+    for (const p of res.filePaths) {
+      try {
+        if (!statSync(p).isFile()) continue
+        const resolved = resolve(p)
+        pickedFiles.add(resolved)
+        out.push({ path: resolved, name: basename(resolved) })
+      } catch {
+        // ignore unreadable
+      }
+    }
+    return out
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.CalibrationInspect,
+    async (_e, payload: { filePath: string; rootDir?: string }) => {
+      const target = assertAuthorizedReadPath(payload.filePath)
+      const workRoot = resolveCalibrationRoot(payload.rootDir)
+      return calibrationService.inspect(target, workRoot)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.CalibrationLayerPreview,
+    async (_e, payload: { filePath: string; frame?: string; rootDir?: string }) => {
+      const target = assertAuthorizedReadPath(payload.filePath)
+      const workRoot = resolveCalibrationRoot(payload.rootDir)
+      return calibrationService.layerPreview(target, payload.frame, workRoot)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.CalibrationLayerVectors,
+    async (_e, payload: { filePath: string; frame?: string; layer: string; rootDir?: string }) => {
+      const target = assertAuthorizedReadPath(payload.filePath)
+      const workRoot = resolveCalibrationRoot(payload.rootDir)
+      return calibrationService.layerVectors(target, payload.frame, payload.layer, workRoot)
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.CalibrationListTemplates, () => calibrationService.listTemplates())
+
+  ipcMain.handle(
+    IPC_CHANNELS.CalibrationSaveTemplate,
+    (_e, template: { id?: string; name: string; description?: string; roles: Record<string, string> }) =>
+      calibrationService.saveTemplate(template)
+  )
+
+  ipcMain.handle(IPC_CHANNELS.CalibrationDeleteTemplate, (_e, id: string) =>
+    calibrationService.deleteTemplate(id)
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.CalibrationBuild,
+    async (_e, payload: import('@shared/ipc').CalibrationBuildPayload) => {
+      const workRoot = resolveCalibrationRoot(payload.rootDir)
+      const checkedPayload = {
+        ...payload,
+        planEntries: (payload.planEntries ?? []).map((e) => ({ ...e, file: assertAuthorizedReadPath(e.file) })),
+        elevEntries: (payload.elevEntries ?? []).map((e) => ({ ...e, file: assertAuthorizedReadPath(e.file) }))
+      }
+      return calibrationService.build(checkedPayload, workRoot)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.CalibrationApplyDecisions,
+    async (
+      _e,
+      payload: { outputPath: string; decisions: import('@shared/ipc').CalibrationDecisionPayload }
+    ) => {
+      const target = assertWritableWorkspacePath(payload.outputPath)
+      return calibrationService.applyDecisions(target, payload.decisions, dirname(dirname(target)))
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.CalibrationReviseFloor,
+    async (
+      _e,
+      payload: { planPath: string; buildingPath?: string; level?: number; editedPlan: Record<string, unknown> }
+    ) => {
+      const target = assertWritableWorkspacePath(payload.planPath)
+      const bPath = payload.buildingPath ? assertWritableWorkspacePath(payload.buildingPath) : undefined
+      return calibrationService.reviseFloor(
+        { ...payload, planPath: target, buildingPath: bPath },
+        dirname(dirname(target))
+      )
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.CalibrationReextractFloor,
+    async (
+      _e,
+      payload: { planPath: string; buildingPath?: string; level?: number; layers: Record<string, string[]> }
+    ) => {
+      const target = assertWritableWorkspacePath(payload.planPath)
+      const bPath = payload.buildingPath ? assertWritableWorkspacePath(payload.buildingPath) : undefined
+      return calibrationService.reextractFloor(
+        { ...payload, planPath: target, buildingPath: bPath },
+        dirname(dirname(target))
+      )
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.CalibrationExportDxf,
+    async (_e, payload: { outputPath: string; levels?: string }) => {
+      const target = assertWritableWorkspacePath(payload.outputPath)
+      return calibrationService.exportDxf(target, dirname(dirname(target)), payload.levels)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.CalibrationExportGlb,
+    async (_e, payload: { sourcePath: string }) => {
+      const source = assertWritableWorkspacePath(payload.sourcePath)
+      return calibrationService.exportGlb(source, dirname(dirname(source)))
+    }
+  )
 
   ipcMain.handle(
     IPC_CHANNELS.FilesListWorkspace,
@@ -1244,6 +1411,31 @@ function registerIpcHandlers(): void {
     }
   )
 
+  ipcMain.handle(
+    IPC_CHANNELS.AgentPlanReviewAnswer,
+    (_e, payload: { threadId: string; id: string; answer: PlanReviewAnswer }) => {
+      const task = requireKnownTask(payload.threadId)
+      assertWorkspaceRoot(task.rootDir)
+      const answer = sanitizePlanReviewAnswer(payload.answer)
+      if (!liveRuntimeThreads.has(payload.threadId)) {
+        void dispatchSuspendedResume(payload.threadId, {
+          kind: 'ask_plan_review',
+          id: payload.id,
+          answer
+        })
+        return
+      }
+      store.clearPendingInteraction(payload.threadId)
+      runtimeHost.send({
+        type: 'plan_review_answer',
+        requestId: randomUUID(),
+        threadId: payload.threadId,
+        id: payload.id,
+        answer
+      })
+    }
+  )
+
   ipcMain.handle(IPC_CHANNELS.AgentAbort, (_e, threadId: string) => {
     const task = requireKnownTask(threadId)
     assertWorkspaceRoot(task.rootDir)
@@ -1286,6 +1478,12 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
 
   store = new LocalAppStore(userData, app.getPath('documents'), resourcesDir)
   cadService = new CadPreviewService(join(userData, 'cache', 'cad'), skillsRoot)
+  const bundledPy = join(runtimeDir, 'python', 'python.exe')
+  calibrationService = new CalibrationService({
+    pythonExe: existsSync(bundledPy) ? bundledPy : 'python',
+    skillsRoot,
+    userDataDir: userData
+  })
   modelService = new ModelPreviewService(join(userData, 'cache', 'models'))
   mcpManager = new McpConnectorManager(userData, resourcesDir)
 
@@ -1353,6 +1551,8 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
       maybeNotifyBackground('智能体向您发起提问', event.questions[0]?.question || '点击回复', event.threadId)
     } else if (event.type === 'ask_image_edit') {
       maybeNotifyBackground('等待局部涂抹标注', event.hint, event.threadId)
+    } else if (event.type === 'ask_plan_review') {
+      maybeNotifyBackground('平面识别完成，等待人工审核', event.hint, event.threadId)
     }
 
     if (mainWindow && !mainWindow.isDestroyed()) {

@@ -987,6 +987,16 @@ export class LocalAppStore {
           imagePath: event.imagePath
         }
         break
+      case 'ask_plan_review':
+        asst.pendingInteraction = {
+          kind: 'ask_plan_review',
+          requestId: event.requestId,
+          id: event.id,
+          hint: event.hint,
+          planPath: event.planPath,
+          prepPath: event.prepPath
+        }
+        break
       case 'usage':
         asst.usage = event.usage
         break

@@ -3,6 +3,7 @@ import {
   BookOpenCheck,
   Box,
   ChevronRight,
+  Compass,
   Download,
   FolderPlus,
   Image as ImageIcon,
@@ -30,6 +31,7 @@ export interface WorkspaceSidebarProps {
   composerMode: string
   onNewTask: () => void
   onSwitchMode: (mode: LeftNavMode) => void
+  onOpenCalibration: () => void
   onOpenLibrary: () => void
   onOpenWorkbench: () => void
   onOpenToolbox: () => void
@@ -71,6 +73,7 @@ export function WorkspaceSidebar({
   composerMode,
   onNewTask,
   onSwitchMode,
+  onOpenCalibration,
   onOpenLibrary,
   onOpenWorkbench,
   onOpenToolbox,
@@ -120,6 +123,33 @@ export function WorkspaceSidebar({
         >
           <MessageSquarePlus className="w-4 h-4 text-zinc-600 shrink-0" />
           <span>新建任务</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMoreMenuOpen(false)
+            onOpenCalibration()
+          }}
+          className={clsx(
+            'w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-all cursor-pointer',
+            activeView === 'calibration'
+              ? 'bg-blue-600 text-white font-semibold shadow-2xs'
+              : 'bg-blue-50/70 text-blue-900 font-medium hover:bg-blue-100/80'
+          )}
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <Compass className={clsx('w-4 h-4 shrink-0', activeView === 'calibration' ? 'text-white' : 'text-blue-600')} />
+            <span className="truncate">图纸校准台</span>
+          </span>
+          <span
+            className={clsx(
+              'px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0',
+              activeView === 'calibration' ? 'bg-white/20 text-white' : 'bg-white text-blue-700'
+            )}
+          >
+            主入口
+          </span>
         </button>
 
         {NAV_ITEMS.map((nav) => {
