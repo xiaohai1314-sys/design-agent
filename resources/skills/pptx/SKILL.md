@@ -1,10 +1,12 @@
 ---
 name: pptx
-description: 任何涉及 .pptx 或 .potx 文件的任务（作为输入、输出或两者）都使用本技能：制作幻灯片 / 演示文稿（deck、slides、presentation）、读取或提取其中的文本、修改现有演示、合并或拆分幻灯片文件、处理模板（.potx）、版式、演讲者备注与批注。只要用户提到“幻灯片”“演示文稿”“deck”，或给出 .pptx/.potx 文件名，无论后续拿内容做什么，都应触发。
+description: 底层 PPTX / POTX 校验、解包与轻量局部 XML 修改工具：用于对已有 .pptx 文件运行 OOXML 结构校验（office/validate.py）、导出页面缩略图网格（thumbnail.py）、复制或清理单页 XML（add_slide.py / clean.py），以及读取文本内容。新建、美化、重做或套模板生成完整演示文稿请优先使用 `ppt-master` 技能。
 license: Proprietary. LICENSE.txt has complete terms
 ---
 
-# PPTX creation, editing, and analysis
+# PPTX 底层校验与轻量编辑工具
+
+> **分工说明**：从零创建、美化、按图重建或套模板生成完整演示文稿请优先使用 `ppt-master` 技能；本技能专用于轻量读取、底层 OOXML 校验（`scripts/office/validate.py`）、缩略图导出（`scripts/thumbnail.py`）以及对已有 `.pptx` 做极小范围 XML 修补。
 
 A `.pptx` is a ZIP archive of XML files. Choose your approach by task:
 
