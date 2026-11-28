@@ -41,6 +41,8 @@ import { createAskUserTool, formatAnswersForModel } from './tools/askUser'
 import { createWorkspaceTools } from './tools/workspaceTools'
 import { createImageTools, hasImageGenCapability, profileSeesImages, resolveVisionProfile, subagentModelProfile } from './tools/imageTools'
 import { createLocalRegulationTools } from './tools/regulationTool'
+import { createDocumentTools } from './tools/documentTool'
+import { createSkillAuthoringTool } from './tools/skillAuthoringTool'
 import { createPlanTools } from './tools/planTools'
 import { createSearchInspirationTool } from './tools/inspirationTool'
 import { createWebSearchTool } from './tools/webSearchTool'
@@ -67,6 +69,7 @@ import {
   type PendingSuspension
 } from './checkpoint'
 import { distillProjectMemory, generateNextSuggestions } from './distiller'
+import { DiagnosticRecorder, clearLastError, formatDiagnosticHint } from './diagnostics'
 import { resolveToolCallId } from './tools/callId'
 import { createProjectProfileTool } from './tools/projectProfileTool'
 import { createImageReviewTool } from './tools/imageReviewTool'
@@ -370,6 +373,10 @@ export async function runAgentLoop(params: {
   signal: AbortSignal
   maxIterations?: number
   offloadRootDir?: string
+  /** 出错时把诊断写进 <root>/.design-agent/diagnostics/ */
+  diagnosticsRoot?: string
+  /** 复用调用方的记录器，好让外层 catch 拿到本轮的工具轨迹 */
+  diagnosticRecorder?: DiagnosticRecorder
   enableAnthropicCache?: boolean
   /** 用于判断该接口能否接收工具结果里的图片块 */
   profile?: ModelProviderProfile
@@ -393,6 +400,7 @@ export async function runAgentLoop(params: {
   const forwardToolImages =
     !toolImagesSupported && profileSeesImages(params.profile)
   const toolMap = new Map(tools.map((t) => [t.name, t]))
+  const diagnostics = params.diagnosticRecorder ?? new DiagnosticRecorder(params.diagnosticsRoot)
   let lastBoundCount = -1
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let boundModel: any = model
@@ -520,11 +528,17 @@ export async function runAgentLoop(params: {
       const callName = inv.name || 'unknown_tool'
       params.onToolStart(callId, callName, { raw: inv.args ?? '' })
       params.onToolEnd(callId, callName, false, null)
+      diagnostics.note(callName, false, '参数 JSON 解析失败')
+      const diag = diagnostics.record({
+        kind: 'invalid-args',
+        tool: callName,
+        message: `工具 "${callName}" 参数 JSON 解析失败（${inv.error ?? '语法不合法'}）`
+      })
       history.push(
         new ToolMessage({
           tool_call_id: callId,
           name: callName,
-          content: `工具 "${callName}" 参数 JSON 解析失败（${inv.error ?? '语法不合法'}），请修正为合法 JSON 参数后重试。`,
+          content: `工具 "${callName}" 参数 JSON 解析失败（${inv.error ?? '语法不合法'}），请修正为合法 JSON 参数后重试。${formatDiagnosticHint(diag)}`,
           status: 'error'
         })
       )
@@ -543,6 +557,8 @@ export async function runAgentLoop(params: {
       if (!targetTool) {
         const errMsg = `未找到工具 "${callName}"，请从已注册工具中选择。`
         params.onToolEnd(callId, callName, false, null)
+        diagnostics.note(callName, false, '未找到工具')
+        diagnostics.record({ kind: 'unknown-tool', tool: callName, args: callArgs, message: errMsg })
         history.push(
           new ToolMessage({
             tool_call_id: callId,
@@ -569,6 +585,7 @@ export async function runAgentLoop(params: {
           : rawOutput
         const recorded = params.takeRecordedToolData(callId)
         params.onToolEnd(callId, callName, true, recorded ?? null)
+        diagnostics.note(callName, true)
         let toolContent: unknown = safeOutput
         if (forwardToolImages) {
           const split = splitToolImageBlocks(safeOutput)
@@ -591,11 +608,18 @@ export async function runAgentLoop(params: {
         }
         const msg = err instanceof Error ? err.message : String(err)
         params.onToolEnd(callId, callName, false, null)
+        diagnostics.note(callName, false, msg)
+        const diag = diagnostics.record({
+          kind: 'tool-error',
+          tool: callName,
+          args: callArgs,
+          message: msg
+        })
         history.push(
           new ToolMessage({
             tool_call_id: callId,
             name: callName,
-            content: `工具执行出错：${msg}`,
+            content: `工具执行出错：${msg}${formatDiagnosticHint(diag)}`,
             status: 'error'
           })
         )
@@ -982,11 +1006,13 @@ async function executeTurn(
     imageGenConfig,
     visionConfig,
     regulationFolder,
+    documentFolder,
     inspirationFolder,
     clipModelDir,
     webSearchConfig,
     profile
   } = msg
+  const turnDiagnostics = new DiagnosticRecorder(rootDir)
 
   if (activeTurns.has(threadId)) {
     post({
@@ -1468,6 +1494,13 @@ async function executeTurn(
       recordToolData
     })
 
+    const documentTools = createDocumentTools({ documentFolder, pythonExe })
+
+    const skillAuthoringTools = createSkillAuthoringTool({
+      overlayRoot: process.env.DESIGN_AGENT_SKILLS_OVERLAY_ROOT,
+      bundledSkillsRoot: skillsRoot
+    })
+
     const webSearchTool = createWebSearchTool({
       config: webSearchConfig,
       signal: abortController.signal,
@@ -1550,6 +1583,7 @@ async function executeTurn(
       // 证据登记是主智能体作答前的门槛，子智能体不登记：两边共用同一个提交计数，
       // 子智能体先交一次就把主智能体唯一的补证机会用掉了。检索结果仍共享，主智能体可以引用子智能体查到的条
       ...regulationTools.filter((tool) => tool.name !== 'submit_regulation_evidence'),
+      ...documentTools,
       inspirationTool,
       ...(webSearchTool ? [webSearchTool] : []),
       ...(mcpBundle?.tools ?? [])
@@ -1596,6 +1630,7 @@ async function executeTurn(
           signal: abortController.signal,
           maxIterations: 15,
           offloadRootDir: rootDir,
+          diagnosticsRoot: rootDir,
           enableAnthropicCache:
             modelProfile.protocol === 'anthropic' && modelProfile.enablePromptCache !== false,
           profile: subProfile,
@@ -1651,6 +1686,8 @@ async function executeTurn(
       askUserTool,
       ...imageTools,
       ...regulationTools,
+      ...documentTools,
+      ...skillAuthoringTools,
       inspirationTool,
       ...(webSearchTool ? [webSearchTool] : []),
       ...(pptWorkbenchTool ? [pptWorkbenchTool] : []),
@@ -1698,6 +1735,8 @@ async function executeTurn(
       tools: allTools,
       signal: abortController.signal,
       offloadRootDir: rootDir,
+      diagnosticsRoot: rootDir,
+      diagnosticRecorder: turnDiagnostics,
       enableAnthropicCache:
         modelProfile.protocol === 'anthropic' && modelProfile.enablePromptCache !== false,
       profile: modelProfile,
@@ -1777,6 +1816,7 @@ async function executeTurn(
       deliverables: turnState.deliverables,
       ...(finalUsage ? { usage: finalUsage } : {})
     })
+    clearLastError(rootDir)
 
     // 异步旁路生成「下一步建议」（不阻塞 done，对齐原版 YKs scheduleNextSuggestions）
     if (process.env.DESIGN_AGENT_NEXT_SUGGESTIONS !== '0') {
@@ -1820,6 +1860,7 @@ async function executeTurn(
       })
     } else {
       const errMsg = err instanceof Error ? err.message : String(err)
+      turnDiagnostics.record({ kind: 'turn-error', message: errMsg })
       post({
         type: 'error',
         requestId,
@@ -1855,6 +1896,7 @@ onInbound((msg) => {
       executeTurn(msg).catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err)
         console.error('[runtime] executeTurn failed before start:', err)
+        new DiagnosticRecorder(msg.rootDir).record({ kind: 'turn-error', message })
         post({
           type: 'error',
           requestId: msg.requestId,

@@ -30,6 +30,14 @@ import {
 } from '../src/runtime/checkpoint'
 import { applyProfilePatch, emptyProfile, summarizeProfile } from '../src/runtime/projectProfile'
 import {
+  DiagnosticRecorder,
+  classifyError,
+  clearLastError,
+  diagnosticsDir,
+  formatDiagnosticHint,
+  sanitizeArgs
+} from '../src/runtime/diagnostics'
+import {
   isVisionCapableModel,
   profileGeneratesImages,
   profileSeesImages,
@@ -42,6 +50,9 @@ import {
   restoreFileSnapshot
 } from '../src/shared/fileSnapshots'
 import { createLocalRegulationTool } from '../src/runtime/tools/regulationTool'
+import { createDocumentTools } from '../src/runtime/tools/documentTool'
+import { createSkillAuthoringTool } from '../src/runtime/tools/skillAuthoringTool'
+import { scoreText, tokenizeQuery } from '../src/runtime/tools/textSearch'
 import {
   buildModelingPresetDirective,
   discoverModelingPresets,
@@ -2742,6 +2753,187 @@ async function main(): Promise<void> {
   console.log('   - Event trace:', events.join(' -> '))
 }
 
+async function verifyDiagnostics(tempRoot: string): Promise<void> {
+  const cases: Array<[string, string]> = [
+    ['spawn python ENOENT', 'PYTHON_MISSING'],
+    ["'python' 不是内部或外部命令，也不是可运行的程序", 'PYTHON_MISSING'],
+    ['ENOENT: no such file or directory, open C:\\skills\\cad\\scripts\\plan_extract.py', 'SKILL_SCRIPT_MISSING'],
+    ['ERROR: 这张图里有天正（Tangent）自定义对象，墙体和门窗在读取时已被丢弃', 'CAD_TANGENT_OBJECTS'],
+    ['ERROR: 没有识别到墙体图层，请用 --wall-layer 指定', 'CAD_NO_WALL_LAYER'],
+    ['connect ECONNREFUSED 127.0.0.1:9876', 'MCP_UNAVAILABLE'],
+    ['EPERM: operation not permitted, open report.xlsx', 'PERMISSION_DENIED'],
+    ['ENOSPC: no space left on device', 'DISK_FULL'],
+    ['request timed out after 15000ms', 'TIMEOUT'],
+    ['401 Unauthorized', 'MODEL_AUTH'],
+    ['429 Too Many Requests', 'MODEL_RATE_LIMIT'],
+    ['ENOENT: no such file or directory, open C:\\work\\a.txt', 'FILE_NOT_FOUND'],
+    ['something weird happened', 'UNKNOWN']
+  ]
+  for (const [message, expected] of cases) {
+    const got = classifyError(message).code
+    if (got !== expected) {
+      throw new Error(`classifyError(${JSON.stringify(message)}) => ${got}, expected ${expected}`)
+    }
+  }
+
+  const clean = sanitizeArgs({
+    apiKey: 'sk-secret',
+    command: 'x'.repeat(600),
+    nested: { token: 'abc', path: 'a' }
+  })
+  if (clean.apiKey !== '***' || (clean.nested as Record<string, unknown>).token !== '***') {
+    throw new Error(`sanitizeArgs did not redact secrets: ${JSON.stringify(clean)}`)
+  }
+  if (typeof clean.command !== 'string' || !clean.command.endsWith('…（已截断）')) {
+    throw new Error('sanitizeArgs did not truncate long strings')
+  }
+
+  const recorder = new DiagnosticRecorder(tempRoot)
+  recorder.note('read_file', true)
+  recorder.note('execute', false, 'ERROR: 没有识别到墙体图层')
+  const diag = recorder.record({
+    kind: 'tool-error',
+    tool: 'execute',
+    args: { command: 'python plan_extract.py', apiKey: 'sk-1' },
+    message: 'ERROR: 没有识别到墙体图层，请用 --wall-layer 指定'
+  })
+  if (diag.code !== 'CAD_NO_WALL_LAYER') throw new Error(`Unexpected code: ${diag.code}`)
+  if (diag.recent.length !== 2) throw new Error(`Expected 2 recent entries, got ${diag.recent.length}`)
+  if ((diag.args as Record<string, unknown>).apiKey !== '***') throw new Error('args were not redacted')
+
+  const lastPath = join(diagnosticsDir(tempRoot), 'last-error.json')
+  const historyPath = join(diagnosticsDir(tempRoot), 'errors.jsonl')
+  if (!existsSync(lastPath)) throw new Error('last-error.json was not written')
+  const saved = JSON.parse(readFileSync(lastPath, 'utf8')) as { code: string; recent: unknown[] }
+  if (saved.code !== 'CAD_NO_WALL_LAYER' || saved.recent.length !== 2) {
+    throw new Error(`last-error.json content mismatch: ${JSON.stringify(saved)}`)
+  }
+  if (!existsSync(historyPath) || readFileSync(historyPath, 'utf8').trim().split('\n').length !== 1) {
+    throw new Error('errors.jsonl was not appended')
+  }
+
+  const hint = formatDiagnosticHint(diag)
+  if (!hint.includes('[诊断 CAD_NO_WALL_LAYER]') || !hint.includes('--wall-layer')) {
+    throw new Error(`formatDiagnosticHint output unexpected: ${hint}`)
+  }
+
+  clearLastError(tempRoot)
+  if (existsSync(lastPath)) throw new Error('clearLastError did not remove last-error.json')
+  if (!existsSync(historyPath)) throw new Error('clearLastError removed error history')
+  console.log('✅ [Diagnostics] classify + redact + persist + clear passed')
+}
+
+async function verifyDocuments(tempRoot: string): Promise<void> {
+  const tokens = tokenizeQuery('无障碍坡道')
+  if (!tokens.includes('坡道')) throw new Error(`tokenizeQuery missed 2-gram: ${tokens.join(',')}`)
+  if (scoreText('无障碍坡道设置扶手', tokens, '无障碍坡道') <= 0) throw new Error('scoreText returned no score')
+
+  const folder = join(tempRoot, 'docs')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(
+    join(folder, '任务书.md'),
+    '# 任务书\n\n本项目要求消防水泵房设置排水地漏，并做无障碍坡道。\n\n地下车库净高不低于 2.2 米。',
+    'utf8'
+  )
+  writeFileSync(join(folder, 'notes.txt'), '会议室需要吸音处理。', 'utf8')
+
+  const [tool] = createDocumentTools({ documentFolder: folder, pythonExe: 'python' })
+  const searchRes = JSON.parse((await tool.invoke({ query: '消防水泵房 地漏' })) as string) as {
+    vectorUsed: boolean
+    total: number
+    hits: Array<{ file: string; text: string }>
+  }
+  if (searchRes.total === 0) throw new Error('search_documents returned no hits')
+  if (!searchRes.hits[0].file.includes('任务书')) {
+    throw new Error(`Unexpected top hit: ${JSON.stringify(searchRes.hits[0])}`)
+  }
+  if (searchRes.vectorUsed !== false) throw new Error('vectorUsed should be false (keyword retrieval)')
+
+  const listRes = JSON.parse((await tool.invoke({ query: '', action: 'list' })) as string) as {
+    files: Array<{ file: string }>
+  }
+  if (listRes.files.length !== 2) throw new Error(`Expected 2 indexed files, got ${listRes.files.length}`)
+  if (!existsSync(join(folder, '.design-agent-doc-index.json'))) {
+    throw new Error('document index cache was not written')
+  }
+
+  // 目录没配好时要给出可操作的提示，而不是抛错
+  const [emptyTool] = createDocumentTools({ documentFolder: join(tempRoot, 'missing'), pythonExe: 'python' })
+  const emptyMsg = (await emptyTool.invoke({ query: '任意' })) as string
+  if (!emptyMsg.includes('尚未配置')) throw new Error(`Unexpected empty-folder reply: ${emptyMsg}`)
+
+  console.log('✅ [Documents] index + search + list + missing-folder hint passed')
+}
+
+async function verifySkillAuthoring(tempRoot: string): Promise<void> {
+  const overlay = join(tempRoot, 'skills-overlay')
+  const bundled = join(tempRoot, 'bundled-skills')
+  mkdirSync(join(bundled, 'cad'), { recursive: true })
+  writeFileSync(join(bundled, 'cad', 'SKILL.md'), '---\nname: cad\n---\n内置\n', 'utf8')
+
+  const [tool] = createSkillAuthoringTool({ overlayRoot: overlay, bundledSkillsRoot: bundled })
+  const body = '## 什么时候用\n核对墙体工程量时使用。\n\n## 步骤\n先 plan_quantity 再对图。'
+
+  const first = JSON.parse(
+    (await tool.invoke({ name: 'wall-quantity-check', description: '用户要核对墙体工程量时使用', body })) as string
+  ) as { ok: boolean; path: string }
+  if (!first.ok) throw new Error(`save_skill failed: ${JSON.stringify(first)}`)
+  const saved = readFileSync(first.path, 'utf8')
+  if (!saved.startsWith('---\nname: wall-quantity-check\n')) throw new Error(`frontmatter missing: ${saved.slice(0, 60)}`)
+  if (!saved.includes('## 什么时候用')) throw new Error('body missing from saved skill')
+
+  const dup = JSON.parse(
+    (await tool.invoke({ name: 'wall-quantity-check', description: '重复保存同名技能应当被拒绝', body })) as string
+  ) as { ok: boolean; reason?: string }
+  if (dup.ok || dup.reason !== 'exists') throw new Error(`duplicate save was not rejected: ${JSON.stringify(dup)}`)
+
+  const overwritten = JSON.parse(
+    (await tool.invoke({
+      name: 'wall-quantity-check',
+      description: '用户要核对墙体工程量时使用',
+      body,
+      overwrite: true
+    })) as string
+  ) as { ok: boolean }
+  if (!overwritten.ok) throw new Error('overwrite=true did not replace the skill')
+
+  // 正文自带 frontmatter 时要被剥掉，不能顶掉工具生成的 name
+  const [tool2] = createSkillAuthoringTool({ overlayRoot: join(tempRoot, 'overlay-2') })
+  const stripped = JSON.parse(
+    (await tool2.invoke({
+      name: 'strip-check',
+      description: '检查正文 frontmatter 被剥离',
+      body: '---\nname: hacked\n---\n\n## 正文\n正常内容在这里，长度足够通过正文校验。'
+    })) as string
+  ) as { ok: boolean; path: string }
+  if (!stripped.ok) throw new Error('strip-check save failed')
+  const strippedText = readFileSync(stripped.path, 'utf8')
+  if (strippedText.includes('name: hacked')) throw new Error('body frontmatter was not stripped')
+  if (!strippedText.includes('name: strip-check')) throw new Error('generated frontmatter missing')
+
+  // 越界技能名必须被 schema 拦掉
+  let rejected = false
+  try {
+    await tool.invoke({ name: '../../evil', description: '越界路径应当被拒绝', body })
+  } catch {
+    rejected = true
+  }
+  if (!rejected) throw new Error('path-traversal skill name was accepted')
+
+  // 覆盖随包技能要给出警告
+  const shadow = JSON.parse(
+    (await tool.invoke({
+      name: 'cad',
+      description: '用户需要覆盖内置 cad 技能时使用',
+      body,
+      overwrite: true
+    })) as string
+  ) as { ok: boolean; warning?: string }
+  if (!shadow.ok || !shadow.warning) throw new Error(`shadowing warning missing: ${JSON.stringify(shadow)}`)
+
+  console.log('✅ [Skill Authoring] save + duplicate guard + overwrite + frontmatter strip + traversal guard passed')
+}
+
 const run = process.argv.includes('--workspace-boundary-only')
   ? (async () => {
       const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-boundary-verify-'))
@@ -2757,6 +2949,33 @@ const run = process.argv.includes('--workspace-boundary-only')
       const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-hardening-verify-'))
       try {
         await verifyHardeningChecks(tempRoot)
+      } finally {
+        rmSync(tempRoot, { recursive: true, force: true })
+      }
+    })()
+  : process.argv.includes('--diagnostics-only')
+  ? (async () => {
+      const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-diagnostics-verify-'))
+      try {
+        await verifyDiagnostics(tempRoot)
+      } finally {
+        rmSync(tempRoot, { recursive: true, force: true })
+      }
+    })()
+  : process.argv.includes('--documents-only')
+  ? (async () => {
+      const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-documents-verify-'))
+      try {
+        await verifyDocuments(tempRoot)
+      } finally {
+        rmSync(tempRoot, { recursive: true, force: true })
+      }
+    })()
+  : process.argv.includes('--skill-authoring-only')
+  ? (async () => {
+      const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-skill-authoring-verify-'))
+      try {
+        await verifySkillAuthoring(tempRoot)
       } finally {
         rmSync(tempRoot, { recursive: true, force: true })
       }

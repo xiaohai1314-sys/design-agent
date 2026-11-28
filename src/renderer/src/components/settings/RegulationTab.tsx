@@ -14,6 +14,7 @@ export interface RegulationTabProps {
   rebuildProgress: string
   rebuildResult: InspirationRebuildResult | null
   onPickRegulationFolder: () => void
+  onPickDocumentsFolder: () => void
   onPickInspirationFolder: () => void
   onPickClipModelDir: () => void
   onDownloadClipModel: () => void
@@ -32,6 +33,7 @@ export function RegulationTab({
   rebuildProgress,
   rebuildResult,
   onPickRegulationFolder,
+  onPickDocumentsFolder,
   onPickInspirationFolder,
   onPickClipModelDir,
   onDownloadClipModel,
@@ -58,6 +60,34 @@ export function RegulationTab({
           <button
             type="button"
             onClick={onPickRegulationFolder}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>浏览文件夹</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-100 text-sky-900 leading-relaxed">
+        内置 <code className="font-mono">search_documents</code> 工具会检索该目录中的{' '}
+        <code className="font-mono">.pdf</code>、<code className="font-mono">.docx</code>、
+        <code className="font-mono">.xlsx</code>、<code className="font-mono">.md</code>、
+        <code className="font-mono">.txt</code> 全文，用来回答「我之前那份资料里怎么写的」。首次检索会抽取全文并缓存索引
+        （<code className="font-mono">.design-agent-doc-index.json</code>），之后只重抽改动过的文件。
+      </div>
+
+      <div>
+        <label className="block font-medium text-zinc-700 mb-1.5">本地文档知识库目录</label>
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={draft.documents?.folderPath ?? ''}
+            onChange={(e) => setDraft({ ...draft, documents: { folderPath: e.target.value } })}
+            className="flex-1 px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:border-blue-500 outline-none"
+          />
+          <button
+            type="button"
+            onClick={onPickDocumentsFolder}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 cursor-pointer"
           >
             <FolderOpen className="w-3.5 h-3.5" />

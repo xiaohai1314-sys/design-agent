@@ -5,6 +5,7 @@ import { dirname, extname, join } from 'node:path'
 import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import { resolveToolCallId } from './callId'
+import { scoreText, tokenizeQuery } from './textSearch'
 import type { RegulationChunk, RegulationToolData } from '@shared/protocol'
 
 function findRegIndexerExe(pythonExe: string): string | null {
@@ -100,37 +101,6 @@ function collectRegulationFiles(root: string, acc: string[] = []): string[] {
     // ignore
   }
   return acc
-}
-
-function tokenizeQuery(query: string): string[] {
-  const cleaned = query
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\-./]/gu, ' ')
-    .trim()
-  const words = cleaned.split(/\s+/).filter(Boolean)
-  const grams = new Set<string>(words)
-  // 对中文短语补切 2-gram 与 3-gram 提高模糊召回率
-  for (const w of words) {
-    if (/[\u4e00-\u9fff]/.test(w) && w.length >= 2) {
-      for (let i = 0; i <= w.length - 2; i++) grams.add(w.slice(i, i + 2))
-      if (w.length >= 3) {
-        for (let i = 0; i <= w.length - 3; i++) grams.add(w.slice(i, i + 3))
-      }
-    }
-  }
-  return [...grams]
-}
-
-function scoreText(haystack: string, tokens: string[], rawQuery: string): number {
-  const lower = haystack.toLowerCase()
-  let score = 0
-  if (lower.includes(rawQuery.toLowerCase())) score += 20
-  for (const t of tokens) {
-    if (lower.includes(t)) {
-      score += t.length >= 3 ? 3 : 1
-    }
-  }
-  return score
 }
 
 async function tryExtractPdfText(pdfPath: string, pythonExe: string, signal?: AbortSignal): Promise<string | null> {

@@ -596,6 +596,7 @@ export type RuntimeInbound =
       imageGenConfig?: ImageGenConfig
       visionConfig?: VisionConfig
       regulationFolder?: string
+      documentFolder?: string
       inspirationFolder?: string
       clipModelDir?: string
       webSearchConfig?: WebSearchConfig
@@ -615,6 +616,7 @@ export type RuntimeInbound =
       imageGenConfig?: ImageGenConfig
       visionConfig?: VisionConfig
       regulationFolder?: string
+      documentFolder?: string
       inspirationFolder?: string
       clipModelDir?: string
       webSearchConfig?: WebSearchConfig

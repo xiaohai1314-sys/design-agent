@@ -135,6 +135,7 @@ export class LocalAppStore {
   private readonly workspacesDir: string
   private readonly defaultWorkspaceRoot: string
   private readonly defaultRegulationDir: string
+  private readonly defaultDocumentsDir: string
   private readonly defaultInspirationDir: string
   private readonly defaultClipModelDir: string
   private readonly regIndexerExe: string
@@ -154,12 +155,14 @@ export class LocalAppStore {
     const bundledReg = join(bundledResourcesDir, 'regulations')
     const userReg = join(userDataDir, 'regulations')
     this.defaultRegulationDir = existsSync(bundledReg) ? bundledReg : userReg
+    this.defaultDocumentsDir = join(userDataDir, 'documents')
     this.defaultInspirationDir = join(userDataDir, 'inspiration')
     this.defaultClipModelDir = join(userDataDir, 'models', 'chinese-clip-vit-b16')
     this.regIndexerExe = join(bundledResourcesDir, 'runtime', 'reg-indexer.exe')
     mkdirSync(this.workspacesDir, { recursive: true })
     mkdirSync(this.defaultWorkspaceRoot, { recursive: true })
     mkdirSync(this.defaultRegulationDir, { recursive: true })
+    mkdirSync(this.defaultDocumentsDir, { recursive: true })
     mkdirSync(this.defaultInspirationDir, { recursive: true })
     mkdirSync(this.defaultClipModelDir, { recursive: true })
   }
@@ -224,6 +227,9 @@ export class LocalAppStore {
     }
     const defaultRegulation: RegulationConfig = {
       folderPath: this.defaultRegulationDir
+    }
+    const defaultDocuments: RegulationConfig = {
+      folderPath: this.defaultDocumentsDir
     }
     const defaultInspiration: InspirationConfig = {
       folderPath: this.defaultInspirationDir,
@@ -299,6 +305,7 @@ export class LocalAppStore {
       activeProfileId: envProfiles[0]?.id ?? '',
       imageGen: defaultImageGen,
       regulation: defaultRegulation,
+      documents: defaultDocuments,
       inspiration: defaultInspiration,
       webSearch: defaultWebSearch,
       vision: defaultVision,
@@ -327,6 +334,7 @@ export class LocalAppStore {
       profiles: cleanedProfiles,
       imageGen: migratedImageGen,
       regulation: saved.regulation ?? defaultRegulation,
+      documents: saved.documents ?? defaultDocuments,
       vision: saved.vision ?? defaultVision,
       inspiration: {
         folderPath: saved.inspiration?.folderPath ?? defaultInspiration.folderPath,

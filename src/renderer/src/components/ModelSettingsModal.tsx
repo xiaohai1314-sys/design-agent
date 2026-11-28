@@ -502,6 +502,13 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     }
   }
 
+  const handlePickDocumentsFolder = async (): Promise<void> => {
+    const folder = await window.designAgent.agent.pickFolder('model-settings')
+    if (folder) {
+      setDraft({ ...draft, documents: { folderPath: folder } })
+    }
+  }
+
   const handlePickInspirationFolder = async (): Promise<void> => {
     const folder = await window.designAgent.agent.pickFolder('model-settings')
     if (folder) {
@@ -759,6 +766,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
             rebuildProgress={rebuildProgress}
             rebuildResult={rebuildResult}
             onPickRegulationFolder={() => void handlePickRegulationFolder()}
+            onPickDocumentsFolder={() => void handlePickDocumentsFolder()}
             onPickInspirationFolder={() => void handlePickInspirationFolder()}
             onPickClipModelDir={() => void handlePickClipModelDir()}
             onDownloadClipModel={() => void handleDownloadClipModel()}

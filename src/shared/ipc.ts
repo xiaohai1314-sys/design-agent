@@ -285,6 +285,8 @@ export interface ModelSettingsState {
   profiles: ModelProviderProfile[]
   imageGen: ImageGenConfig
   regulation: RegulationConfig
+  /** 通用文档知识库（PDF / Word / Excel / Markdown / TXT），与规范库分开 */
+  documents?: RegulationConfig
   inspiration: InspirationConfig
   webSearch?: WebSearchConfig
   /** 独立视觉模型；未配置时审图退回主模型（仅当主模型支持视觉） */
