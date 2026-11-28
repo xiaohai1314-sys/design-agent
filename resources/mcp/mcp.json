@@ -102,6 +102,17 @@
       "enabled": false,
       "hostState": "host-outdated",
       "hostError": "需要 AutoCAD 2018 或更高（检测到 R19）"
+    },
+    "revit": {
+      "description": "Autodesk Revit（2023–2027）—— 操作用户本机正在运行的 Revit：创建与修改标高、轴网、墙梁板门窗房间，管理视图/图纸/参数/明细表/材料/链接与模型审计，并支持导出视图进行视觉验收。需要已安装对应年份 Revit MCP Add-In 并在 Revit 中开启 Revit MCP Switch。",
+      "command": "${MCP_NODE}",
+      "args": [
+        "${SELF}/build/index.js"
+      ],
+      "defer": true,
+      "connectTimeoutMs": 15000,
+      "enabled": false,
+      "hostState": "host-missing"
     }
   }
 }

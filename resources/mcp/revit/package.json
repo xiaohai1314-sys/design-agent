@@ -1,0 +1,11 @@
+{
+  "name": "mcp-server-for-revit",
+  "version": "2.2.1",
+  "description": "MCP stdio server for Autodesk Revit. Connects to the in-process Revit add-in over localhost TCP.",
+  "main": "./build/index.js",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}

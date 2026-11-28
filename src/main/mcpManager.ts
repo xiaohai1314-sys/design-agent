@@ -11,6 +11,7 @@ const HOST_PROCESS_NAMES: Record<string, string[]> = {
   multicad: ['acad.exe', 'zwcad.exe', 'gcad.exe', 'bricscad.exe'],
   '3dsmax': ['3dsmax.exe'],
   rhino: ['Rhino.exe'],
+  revit: ['Revit.exe'],
   photoshop: ['Photoshop.exe'],
   'computer-use': []
 }
