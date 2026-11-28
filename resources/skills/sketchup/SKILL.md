@@ -85,19 +85,28 @@ DesignAgentPlanBuilder.build('<工作区>/.design-agent/plans/xxx.plan.json', {
 })
 ```
 
-   - 墙按洞口拆成墙段、窗台、过梁，不依赖布尔运算；门扇、推拉门、窗框玻璃，各房间地面与顶棚一并生成，分别放在 `DA_墙体`、`DA_门窗`、`DA_地面`、`DA_顶棚` 标记里，并建好 `DA_轴测`、`DA_俯视` 两个场景。
-   - 所有几何都在 `DesignAgentPlan_Root` 组里；重复执行只替换这个组，不动模型里其他内容。可选参数：`include_floors`、`include_ceilings`、`include_doors`、`include_windows`（默认都为 true）、`replace_existing`。
-   - 竖向构件：`include_stairs`（楼梯踏步、中间平台、梯井扶手）、`include_slabs`（底层以上的楼板，挖楼梯洞）、`include_roof`（屋面板 + 女儿墙）对 building.json 默认开、对单张 plan.json 默认关；`include_railings`（梯井扶手、阳台栏杆）默认开。楼梯只建「通到上一层」的那几部（洞口落在上一层外轮廓里），单张平面要强制建楼梯传 `stairs_on_top: true`。分别放在 `DA_楼梯`、`DA_栏杆`、`DA_楼板`、`DA_屋面` 标记里。
-   - 楼梯踏步是按层高重排的（≤175 高，踏步宽取图上量到的），不是照抄图上的级数；没有坡屋顶、梁、栏杆立柱细节。
-   - 返回 JSON：`status`、墙和洞口数量、各房间地面实测面积、外包尺寸、`warnings`。单个构件建失败只跳过它自己，错误连构件名写进 `warnings`（形如「墙 W3 建模失败：…」），其余照建、`status` 为 `partial_ok`。不要因为有一条警告就整体重来，按构件名定位后改 plan.json 重建。
-3. **核对**：执行 `DesignAgentPlanBuilder.measure`，把返回的 JSON 原样写成 `measure.json`，再运行 cad 技能的 `plan_verify.py --plan … --model measure.json`。有不一致时修正后重建、再核对，通过后再导出和 `deliver`。
+   - 文件分工：`plan_builder.rb` 只是入口（常量、材质、`build` / `measure` / 核对），几何、竖向、屋面、楼面、家具、场地、立面分别在 `plan_builder_geom.rb`、`plan_builder_vertical.rb`、`plan_builder_roof.rb`、`plan_builder_floor.rb`、`plan_builder_furniture.rb`、`plan_builder_site.rb`、`plan_builder_facade.rb`。子文件由入口用 `load` 引入（不是 `require`，改了要能重载），**只 load 入口这一个文件**，不要单独 load 子文件。改了 Ruby 先跑 `npm run test:builder`（桩件 65 项，用假 SketchUp API 校验组层级、板厚、标高、材质），再去 SketchUp 里实测。
+   - 墙按洞口拆成墙段、窗台、过梁，不依赖布尔运算；门窗与各房间地面、顶棚一并生成，分别放在 `DA_墙体`、`DA_门窗`、`DA_地面`、`DA_顶棚` 标记里，并建好 `DA_轴测`、`DA_俯视` 两个场景：
+     - **精细门窗**：外窗自动按分格生成窗框、竖梃/横档、可开启扇框与双层玻璃，支持飘窗（`bay`，含外挑底板、顶板与三面转角窗）、落地窗、高窗、百叶窗（`louver`）、幕墙（`curtain`）及楼梯半层跨层窗（`spanning`）；门支持单/双开平开门（含门套与门扇）、双轨带框推拉门、卷帘门。
+     - **栏杆与挑空区**：栏杆支持 `picket`（立杆）、`solid`（实心栏板）、`glass`（玻璃夹栏）、`louver`（百叶护栏）四种样式；房间 `type == 'void'`（客厅上空 / 挑空）不铺地面与顶棚，并在楼板上自动挖出挑空洞口。
+   - 所有几何都在 `DesignAgentPlan_Root` 组里；重复执行只替换这个组，不动模型里其他内容。可选参数：`include_floors`、`include_ceilings`、`include_doors`、`include_windows`、`include_facade`、`include_site`（默认都为 true）、`replace_existing`。
+   - 竖向构件：`include_stairs`（楼梯踏步、中间平台、梯井扶手）、`include_slabs`（底层以上的楼板，挖楼梯洞与挑空洞）、`include_roof`（屋面板 + 校准高度女儿墙；plan.json 里有 `roofs` 时改建坡屋顶）对 building.json 默认开、对单张 plan.json 默认关（单张 plan.json 里有用户画的 `roofs` 时 `include_roof` 默认开）；`include_railings`（梯井扶手、阳台与挑空栏杆）默认开。楼梯只建「通到上一层」的那几部（洞口落在上一层外轮廓里），单张平面要强制建楼梯传 `stairs_on_top: true`。分别放在 `DA_楼梯`、`DA_栏杆`、`DA_楼板`、`DA_屋面` 标记里。
+   - **建筑外立面与首层室外场地**：当 `building.json` 含立面校准出的 `facade`（勒脚、水平挑出腰线、首层石材基座分色贴面，自动避让首层门窗洞口）或首层含 `site`（局部高差勒脚、散水、直跑/三面回字室外台阶 + 垂带矮墙、直跑/L 形楔形无障碍坡道 + 挡坎 + 扶手、入口雨篷、附墙装饰壁柱与竖向遮阳翼墙）时，分别建在 `DA_立面装饰` 与 `DA_室外场地` 标记里；纯室内平面无此类数据时零影响。
+   - 楼梯踏步按各层实际层高重排（≤175 高，踏步宽取图上量到的），不是照抄图上的级数；坡屋顶按 plan.json 的 `roofs` 建（每块坡面 120 厚板、山墙用墙材质、檐口标高 = 楼层 + 层高），轮廓和屋脊由用户在审核框里定；没有梁。
+   - 家具：`include_furniture` 默认关，只在出室内效果图时打开，同时传 `furniture_path`（`design-agent/furniture@1` 清单，和 `plan_furnish` 用同一份）。按 `category` 拼成两三个体块（床、沙发、桌、椅、衣柜、马桶、台盆、橱柜、冰箱、洗衣机等），认不出的类别退回一个方块，放在 `DA_家具` 标记里。building.json 要按层放家具时传 `{层号 => 路径}`，只传一个路径则放在底层。
+   - 返回 JSON：`status`、墙和洞口数量、各房间地面实测面积、结构外包尺寸 `bounds_mm`（按墙柱外皮计算，与 `plan_verify.py` 严格对齐；另附含飘窗/雨篷/台阶的总外包 `full_bounds_mm`）、`warnings`。单个构件建失败只跳过它自己，错误连构件名写进 `warnings`（形如「墙 W3 建模失败：…」），其余照建、`status` 为 `partial_ok`。不要因为有一条警告就整体重来，按构件名定位后改 plan.json 重建。
+3. **数值 + 视觉双闭环核对（交付前必做）**：
+   - **数值核对**：执行 `DesignAgentPlanBuilder.measure`，把返回的 JSON 原样写成 `measure.json`，再运行 cad 技能的 `plan_verify.py --plan … --model measure.json`。有不一致时修正后重建、再核对。
+   - **视觉验收闸门**：数值通过不等于画面无穿插/悬空。建完后调用 `DesignAgentPlanBuilder.export_acceptance_views('<工作区>/renders/qa')`（或在 `build` 参数传 `export_acceptance_dir`）导出轴测、俯视、南立面、西立面四张着色图，用 `read_file` 看图核对并按 [视觉验收规范](references/visual-acceptance.md) 写出【实际所见】与【验收结论】，通过后再导出和 `deliver`。
 4. 用户要改尺寸、开间、门窗位置时，改 plan.json 后重新 `build`，不要在模型里手工拉伸墙体（否则下次重建会覆盖，核对也会失效）。
+5. **无 SketchUp / MCP 始终连不上时的 `.glb` 兜底路径**：当用户本机未安装 SketchUp 或连接器确实无法连通、且用户仍需要三维白模预览或交付时，不要卡死等待，直接调用 cad 技能的 `plan_export_glb.py --input <xxx.plan.json|xxx.building.json> --out <工作区>/model.glb` 生成标准 glTF 2.0 白模并通过 `deliver` 交付（桌面端右侧 3D 预览器可直接 360° 旋转查看，也可导入 Blender / Rhino / D5）。
 
 家具、软装仍可沿用客厅预置包的模块，或在 `DesignAgentPlan_Root` 之外另建组。
 
 ## 按需读取的二级文档
 
 - 建模依据里有平面参考图（户型图、总平面、楼层平面、CAD 导出图或照片等）时，先读取 [平面参考图读取](references/floor-plan-reading.md)，按其中的方法提取布局、对象、尺寸与方向并交接，再回到本文件的主流程建模。该文档只管读图；本图没有依据的内容仍按用户授权在主流程里处理。
+- 建模完成后执行交付前看图验收时，读取 [视觉验收规范](references/visual-acceptance.md) 并按其中的四视角检查清单和回执格式执行。
 
 ## 已知坑
 

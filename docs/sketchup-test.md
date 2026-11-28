@@ -87,6 +87,35 @@ File.write('F:/design-agengt/.design-agent/test/school.measure.json', DesignAgen
 - 楼梯间各层地面挖空（只有首层有地面）；
 - 五层（屋顶层下面那层）有顶棚，其他层没有顶棚。
 
+## 第 5.5 步：坡屋顶
+
+测试数据在 `scripts\fixtures\roof\`（合成平面，不来自图纸；层高 3000、外墙 200，已入库，任何机器上都能跑）：
+
+| 文件 | 屋顶 | 应读回（measure 的 `roofs[0]`，±2mm） |
+|---|---|---|
+| `L形四坡_挑檐600.plan.json` | L 形四坡 30°，挑檐 600 | 坡面 6、山墙 0、bottom 2655、top 4872 |
+| `矩形双坡_挑檐500.plan.json` | 12×8m 双坡 30°，脊沿长向，挑檐 500 | 坡面 2、山墙 2、bottom 2712、top 5449 |
+| `T形四坡_无挑檐.plan.json` | T 形四坡 35°，无挑檐 | 坡面 8、山墙 0、bottom 3001、top 4548 |
+
+数值也在同目录 `expected.json`。每份各新建一个空白模型：
+
+```ruby
+load 'F:/design-agengt/resources/skills/sketchup/scripts/plan_builder.rb'
+puts DesignAgentPlanBuilder.build('F:/design-agengt/scripts/fixtures/roof/L形四坡_挑檐600.plan.json', { replace_existing: true })
+puts DesignAgentPlanBuilder.measure
+```
+
+单张 plan.json 里有 `roofs` 时默认就建屋顶，不用加 `include_roof`。
+
+目测：
+- `build` 返回 `status: ok`，`warnings` 里没有「坡屋面」字样（有就说明某块板建失败被回滚了，把那条贴给 Quick）；
+- 屋面连续：L 形、T 形两翼交接处是一条斜向下的天沟，没有台阶、没有竖直的断崖；
+- 板底压在外墙顶上：从侧面看，外墙顶和屋面板之间没有缝，墙也没有从屋面板里穿出来；
+- 挑檐：外墙外伸出 600（双坡 500），檐口外沿比墙顶低一点；
+- 双坡：两端山墙是 200 厚的三角形实体，外皮和下面外墙外皮齐平，顶尖顶到屋面板底，不悬在墙外；
+- 坡面之间（斜脊、天沟）沿竖直面对齐，没有互相穿插或者漏缝；
+- 所有构件在 `DA_屋面` 标签里。
+
 ## 第 6 步：容错（可选）
 
 复制一份 `school-f1.plan.json`，把某一面墙的 `thickness` 改成 `0`，再 build 一次。预期：`status: partial_ok`，`warnings` 里点名那面墙，其他构件正常，模型里没有残留的半截墙。
@@ -97,4 +126,5 @@ File.write('F:/design-agengt/.design-agent/test/school.measure.json', DesignAgen
 - 两次 `build` 打印的 JSON
 - `.design-agent\test\` 下的两个 measure.json
 - 两次 `plan_verify` 的输出
+- 第 5.5 步三次 `build` 和 `measure` 的输出
 - 截图（俯视、透视、有问题的局部）
