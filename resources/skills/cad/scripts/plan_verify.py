@@ -92,8 +92,8 @@ def compare_plan(plan, model, tol_mm=5.0, tol_area=0.02, upper=False, below_hole
     for r in plan.get("rooms", []):
         m = rooms.get(r["id"])
         if not m:
-            # 楼梯间 / 电梯井在上层是通高洞口，本来就不铺地面
-            if r.get("type") == "stair":
+            # 楼梯间 / 电梯井在上层是通高洞口，挑空区（void）同样不铺地面
+            if r.get("type") in ("stair", "void"):
                 continue
             issues.append(f"房间 {r['id']}（{r['name']}）：模型里没有地面")
             continue

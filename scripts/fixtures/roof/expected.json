@@ -1,0 +1,32 @@
+{
+ "说明": "DesignAgentPlanBuilder.measure 读回的 roofs[0] 应与这里一致（±2mm）",
+ "cases": {
+  "L形四坡_挑檐600": {
+   "panels": 6,
+   "gables": 0,
+   "bottom_mm": 2655,
+   "top_mm": 4872,
+   "ridge_h": 1732.1,
+   "tv": 138.6,
+   "drop": 346.4
+  },
+  "矩形双坡_挑檐500": {
+   "panels": 2,
+   "gables": 2,
+   "bottom_mm": 2712,
+   "top_mm": 5449,
+   "ridge_h": 2309.4,
+   "tv": 138.6,
+   "drop": 288.7
+  },
+  "T形四坡_无挑檐": {
+   "panels": 8,
+   "gables": 0,
+   "bottom_mm": 3001,
+   "top_mm": 4548,
+   "ridge_h": 1400.4,
+   "tv": 146.5,
+   "drop": 0.0
+  }
+ }
+}

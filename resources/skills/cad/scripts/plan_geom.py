@@ -94,7 +94,7 @@ def room_coverage(plan):
     footprint = float(bounds.get("width", 0) or 0) * float(bounds.get("depth", 0) or 0) / 1e6
     if footprint <= 0 or not rooms:
         return None
-    return sum(float(room.get("area_m2", 0) or 0) for room in rooms) / footprint
+    return sum(float(room.get("area_m2", 0) or 0) + float(room.get("void_area_m2", 0) or 0) for room in rooms) / footprint
 
 
 def is_wet(name):

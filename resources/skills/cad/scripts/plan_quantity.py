@@ -51,6 +51,8 @@ def compute(plan, ceiling_height=None):
 
     rooms = []
     for room in plan.get("rooms", []):
+        if room.get("type") == "void":
+            continue
         poly = room["polygon"]
         cuts = room.get("column_cuts", [])
         # 扣掉柱子凸出墙面的部分：地面 / 顶棚减面积，露在房间里的柱边算进周长（墙面抹灰、踢脚线都要包柱）

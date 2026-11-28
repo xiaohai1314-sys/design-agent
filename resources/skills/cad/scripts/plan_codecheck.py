@@ -65,6 +65,8 @@ def check(plan, rules, ceiling_height=None):
         return "（面积置信度低，请先核对房间轮廓）" if room.get("confidence") == "low" else ""
 
     for room in plan.get("rooms", []):
+        if room.get("type") == "void":
+            continue
         rtype = pg.room_type(room["name"])
         area = float(room["area_m2"])
         xy = centroid(room["polygon"])
@@ -130,7 +132,7 @@ def check(plan, rules, ceiling_height=None):
                 add("warn", "外窗防护", f"{o['id']}（{inner[0]['name']}）", xy, f"窗台 {float(o['sill']):.0f}mm < {guard['min_sill_mm']}mm，需设防护设施（窗外有阳台或平台时除外）", guard)
     if daylight:
         for room in plan.get("rooms", []):
-            if pg.room_type(room["name"]) not in daylight["types"]:
+            if room.get("type") == "void" or pg.room_type(room["name"]) not in daylight["types"]:
                 continue
             xy = centroid(room["polygon"])
             if room["id"] in lit_rooms:

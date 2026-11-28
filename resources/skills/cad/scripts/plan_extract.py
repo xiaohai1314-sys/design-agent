@@ -41,6 +41,9 @@ ROLE_PATTERNS = {
     "door": re.compile(r"door|门|^men$|[-_]men", re.I),
     "window": re.compile(r"wind|窗|chuang|glaz", re.I),
     "room": re.compile(r"room|房间|空间|space", re.I),
+    "ground": re.compile(r"ground|散水|坡道|台阶|室外|ramp|apron", re.I),
+    "canopy": re.compile(r"^kx$|[-_]kx$|雨篷|雨棚|挑板|canopy", re.I),
+    "trim": re.compile(r"立面墙线|wall[-_]?elev|壁柱|pilaster|装饰柱|遮阳", re.I),
 }
 NOT_PLAN_LAYER_RE = re.compile(r"立面|剖面|elev|sect|hatch|填充|text|文字|dim|标注|txt", re.I)
 # 图纸单位 → 毫米（$INSUNITS：1 英寸，2 英尺，4 毫米，5 厘米，6 米）
@@ -69,6 +72,9 @@ def assign_roles(layers, args):
         "axis": split_layers(args.axis_layer),
         "stair": split_layers(args.stair_layer),
         "railing": split_layers(args.railing_layer),
+        "ground": split_layers(getattr(args, "ground_layer", None)),
+        "canopy": split_layers(getattr(args, "canopy_layer", None)),
+        "trim": split_layers(getattr(args, "trim_layer", None)),
     }
     roles = {}
     for layer in layers:
@@ -79,15 +85,18 @@ def assign_roles(layers, args):
                 chosen = role
                 break
         if chosen is None:
-            # 立面 / 剖面 / 填充 / 文字类图层名里带“墙”也不是平面墙线（如“立面墙线”“WALL_HATCH”）
-            if NOT_PLAN_LAYER_RE.search(layer):
-                continue
-            for role in ("axis", "stair", "railing", "window", "door", "room", "column", "wall"):
-                if explicit[role]:
+            if not explicit["trim"] and ROLE_PATTERNS["trim"].search(layer) and not re.search(r"hatch|填充|text|文字|dim|标注", layer, re.I):
+                chosen = "trim"
+            else:
+                # 立面 / 剖面 / 填充 / 文字类图层名里带“墙”也不是平面墙线（如“立面墙线”“WALL_HATCH”）
+                if NOT_PLAN_LAYER_RE.search(layer):
                     continue
-                if ROLE_PATTERNS[role].search(layer):
-                    chosen = role
-                    break
+                for role in ("axis", "stair", "railing", "ground", "canopy", "window", "door", "room", "column", "wall"):
+                    if explicit[role]:
+                        continue
+                    if ROLE_PATTERNS[role].search(layer):
+                        chosen = role
+                        break
         if chosen:
             roles[layer] = chosen
     return roles
@@ -107,7 +116,11 @@ def main():
     parser.add_argument("--room-layer", help="房间轮廓图层（闭合多段线）")
     parser.add_argument("--column-layer", help="柱图层（闭合轮廓）；不填按名称自动识别（COLUMN / 柱）")
     parser.add_argument("--railing-layer", help="栏杆 / 阳台栏板图层；不填按名称自动识别（RAILING / BALCONY / 栏杆 / 阳台）")
+    parser.add_argument("--force", action="store_true", help="输出文件已人工审核过时也覆盖（人工修改会丢失）")
     parser.add_argument("--stair-layer", help="楼梯图层；不填按名称自动识别（STAIR / 楼梯 / LT）")
+    parser.add_argument("--ground-layer", help="室外场地 / 台阶 / 坡道 / 散水图层（默认自动识别 GROUND / 2D_GROUND / 台阶 / 坡道）")
+    parser.add_argument("--canopy-layer", help="入口雨篷 / 挑板看线图层（默认自动识别 KX / 雨篷 / CANOPY）")
+    parser.add_argument("--trim-layer", help="平面外附装饰壁柱 / 翼墙图层（默认自动识别 立面墙线 / WALL_ELEV / 壁柱）")
     parser.add_argument("--axis-layer", help="轴线图层；不填按名称自动识别（AXIS / DOTE / GRID / 轴线），多层合并时按轴网对齐各层")
     parser.add_argument(
         "--building-type",
@@ -163,7 +176,7 @@ def main():
         records = list(cad_core.iter_geometry(spec, region=region, tolerance=1.0, extents=extents))
         layers = Counter(rec["layer"] for rec in records)
         roles = assign_roles(layers, args)
-        by_role = {"wall": [], "door": [], "window": [], "room": [], "column": [], "axis": [], "stair": [], "railing": []}
+        by_role = {"wall": [], "door": [], "window": [], "room": [], "column": [], "axis": [], "stair": [], "railing": [], "ground": [], "canopy": [], "trim": []}
         for rec in records:
             role = roles.get(rec["layer"])
             if role:
@@ -227,6 +240,9 @@ def main():
                     "units": unit_name,
                     "scale_to_mm": scale,
                     "layers": {role: sorted({name for name, rl in roles.items() if rl == role}) for role in by_role},
+                    # 各图层图元数：人工审核时按它改图层用途后重新识别
+                    "layer_counts": dict(layers.most_common(80)),
+                    **({"frame": args.frame} if args.frame else {}),
                 },
                 options=options,
             )
@@ -242,6 +258,16 @@ def main():
         sys.exit(f"ERROR: {error}")
 
     target = Path(args.out) if args.out else Path.cwd() / ".design-agent" / "plans" / f"{source.stem}.plan.json"
+    if target.exists() and not args.force:
+        try:
+            previous = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous = {}
+        if (previous.get("review") or {}).get("status") == "confirmed":
+            sys.exit(
+                "ERROR: %s 已经人工审核过（%d 处修改），重新识别会把这些修改冲掉。"
+                "确实要重来就加 --force；只想换个输出就用别的 --out。" % (target, (previous.get("review") or {}).get("count", 0))
+            )
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(plan, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 

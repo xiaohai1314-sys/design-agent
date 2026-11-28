@@ -19,6 +19,7 @@ from plan_column import piece_point
 from plan_room import merge_collinear_points, simplify_closed
 
 BALCONY_RE = re.compile(r"阳台|露台|平台|外廊|晒台", re.I)
+VOID_RE = re.compile(r"上空|挑空|吹拔|中庭上空|^void$", re.I)
 
 VERTICAL_DEFAULTS = {
     "max_riser": 175.0,  # 踏步高上限（GB 50352 公共建筑 ≤ 175，住宅 ≤ 175）
@@ -29,6 +30,7 @@ VERTICAL_DEFAULTS = {
     "stair_slab": 150.0,  # 梯段板厚（每级踏步下挂的厚度）
     "landing_slab": 120.0,
     "railing_height": 1050.0,  # 临空栏杆高（GB 50352：≥ 1050；中小学 ≥ 1100，可用 options 改）
+    "railing_style": "picket",  # 栏杆默认样式：picket（立杆）| solid（实心栏板）| glass（玻璃护栏）| louver（百叶）
     "roof_thickness": 120.0,
     "parapet_height": 1200.0,  # 女儿墙高（从屋面板顶算起）
     "parapet_thickness": None,  # None = 取所在外墙的墙厚
@@ -144,6 +146,96 @@ def _pt3(run_axis, c, rr, z):
     return (c, rr, z) if run_axis == "y" else (rr, c, z)
 
 
+def layout_stair(run_axis, left, right, entry, far, direction, tread, storey, cfg=None, sid="S1", kind=None):
+    """按梯间范围排踏步。left/right 是横向两侧内皮，far 是中间平台（双跑）或梯段尽头（直跑）那头的内皮，
+    entry 是入口那头（None 时按梯段长度推算），direction=+1 表示沿坐标增大方向上楼。
+    kind 给 "double" / "straight" 时强制跑数（人工审核改了单双跑），否则按净宽判断。返回 (stair, warnings)。"""
+    vc = _cfg(cfg)
+    warnings = []
+    width = right - left
+    risers = int(math.ceil(storey / vc["max_riser"] - 1e-9))
+    double = width >= 2 * vc["min_flight_width"] + vc["well_width"] if kind is None else kind == "double"
+    if double and risers % 2:
+        risers += 1
+    riser = storey / risers
+    stair = {"id": sid, "type": "double" if double else "straight", "run_axis": run_axis, "direction": direction,
+             "box": None, "hole": None, "risers": risers, "riser_height": riser, "tread": tread,
+             "flights": [], "landings": [], "railings": []}
+    slab = vc["stair_slab"]
+
+    def steps(c0, c1, start, count, z0, sign):
+        out = []
+        for i in range(count):
+            a = start + sign * i * tread
+            b = start + sign * (i + 1) * tread
+            top = z0 + (i + 1) * riser
+            out.append({"polygon": _rect(run_axis, c0, c1, min(a, b), max(a, b)), "z0": max(0.0, top - riser - slab), "z1": top})
+        return out
+
+    if double:
+        fw = (width - vc["well_width"]) / 2.0
+        per = risers // 2
+        run = (per - 1) * tread
+        landing = max(fw, vc["min_landing"])
+        turn = far - direction * landing  # 梯段与中间平台的交界
+        start = turn - direction * run  # 第一跑起步 / 第二跑到达上层
+        if entry is not None and (start - entry) * direction < fw:
+            warnings.append("%s：按层高 %.0f 排 %d 级（每级 %.0f×%.0f）后，入口一侧只剩 %.0f mm，小于梯段宽 %.0f" % (sid, storey, risers, riser, tread, (start - entry) * direction, fw))
+        if entry is None:
+            entry = start - direction * fw
+        # 第一跑在左、第二跑在右（相对跑向）；方向反了左右互换，保证还是逆时针上
+        up, down = ((left, left + fw), (right - fw, right)) if direction > 0 else ((right - fw, right), (left, left + fw))
+        stair["flights"].append({"steps": steps(up[0], up[1], start, per - 1, 0.0, direction)})
+        stair["landings"].append({"polygon": _rect(run_axis, left, right, min(turn, far), max(turn, far)), "z0": per * riser - vc["landing_slab"], "z1": per * riser})
+        stair["flights"].append({"steps": steps(down[0], down[1], turn, per - 1, per * riser, -direction)})
+        well = (left + fw, right - fw)
+        rail_h = vc["railing_height"]
+        # 梯井两侧的扶手沿踏步前缘斜着走；中间平台在梯井端头横一段；上层到达处护住第一跑上空
+        for c, z_a, z_b, r_a, r_b in (
+            (well[0] if direction > 0 else well[1], riser, per * riser, start, turn),
+            (well[1] if direction > 0 else well[0], per * riser + riser, storey, turn, start),
+        ):
+            stair["railings"].append({"points": [_pt3(run_axis, c, r_a, z_a), _pt3(run_axis, c, r_b, z_b)], "height": rail_h})
+        stair["railings"].append({"points": [_pt3(run_axis, well[0], turn, per * riser), _pt3(run_axis, well[1], turn, per * riser)], "height": rail_h})
+        stair["railings"].append({"points": [_pt3(run_axis, up[0], start, storey), _pt3(run_axis, up[1], start, storey)], "height": rail_h, "upper": True})
+        stair["hole"] = _rect(run_axis, left, right, min(start, far), max(start, far))
+    else:
+        run = (risers - 1) * tread
+        if entry is None:
+            # 没给入口时反推：梯段 + 一个入口平台正好占满到 far，顶步落在 far 那头
+            entry = far - direction * (run + min(width, vc["min_landing"]))
+        start = entry + direction * min(width, vc["min_landing"])
+        end = start + direction * run
+        if (far - end) * direction < 0:
+            warnings.append("%s：直跑梯按层高 %.0f 需要 %.0f mm 长，梯间放不下" % (sid, storey, run))
+        stair["flights"].append({"steps": steps(left, right, start, risers - 1, 0.0, direction)})
+        stair["hole"] = _rect(run_axis, left, right, min(start, end), max(start, end))
+    stair["box"] = _rect(run_axis, left, right, min(entry, far), max(entry, far))
+    return stair, warnings
+
+
+def stair_frame(stair):
+    """plan.json 里的楼梯 → (run_axis, left, right, entry, far, direction)，供重排踏步用。"""
+    box = stair["box"]
+    xs = [p[0] for p in box]
+    ys = [p[1] for p in box]
+    run_axis = stair.get("run_axis", "y")
+    direction = 1 if stair.get("direction", 1) >= 0 else -1
+    (c0, c1), (r0, r1) = ((min(xs), max(xs)), (min(ys), max(ys))) if run_axis == "y" else ((min(ys), max(ys)), (min(xs), max(xs)))
+    entry, far = (r0, r1) if direction > 0 else (r1, r0)
+    return run_axis, c0, c1, entry, far, direction
+
+
+def relayout_stair(stair, storey, cfg=None, kind=None, flip=False):
+    """按 plan.json 里楼梯的外框重新排踏步：人工改了单双跑（kind）、上楼方向（flip）或层高时用。"""
+    run_axis, left, right, entry, far, direction = stair_frame(stair)
+    if flip:
+        entry, far, direction = far, entry, -direction
+    tread = float(stair.get("tread") or _cfg(cfg)["default_tread"])
+    out, warnings = layout_stair(run_axis, left, right, entry, far, direction, tread, storey, cfg, sid=stair.get("id", "S1"), kind=kind or stair.get("type"))
+    return out, warnings
+
+
 def find_stairs(stair_records, walls, storey, cfg=None):
     """返回 (stairs, warnings)。stairs 里坐标为原图坐标，z 相对本层楼面。"""
     vc = _cfg(cfg)
@@ -178,65 +270,10 @@ def find_stairs(stair_records, walls, storey, cfg=None):
         else:
             # 两头都是实墙：踏步线更靠近哪头，哪头就是中间平台
             far, direction = (front, +1) if abs(front - r_mid) <= abs(back - r_mid) else (back, -1)
-        entry = (back if direction > 0 else front)
-        width = right - left
+        entry = back if direction > 0 else front
         tread = min(max(spacing, 250.0), 320.0) if spacing else vc["default_tread"]
-        risers = int(math.ceil(storey / vc["max_riser"] - 1e-9))
-        double = width >= 2 * vc["min_flight_width"] + vc["well_width"]
-        if double and risers % 2:
-            risers += 1
-        riser = storey / risers
-        sid = "S%d" % (len(stairs) + 1)
-        stair = {"id": sid, "type": "double" if double else "straight", "run_axis": run_axis, "direction": direction,
-                 "box": None, "hole": None, "risers": risers, "riser_height": riser, "tread": tread,
-                 "flights": [], "landings": [], "railings": []}
-        slab = vc["stair_slab"]
-
-        def steps(c0, c1, start, count, z0, sign):
-            out = []
-            for i in range(count):
-                a = start + sign * i * tread
-                b = start + sign * (i + 1) * tread
-                top = z0 + (i + 1) * riser
-                out.append({"polygon": _rect(run_axis, c0, c1, min(a, b), max(a, b)), "z0": max(0.0, top - riser - slab), "z1": top})
-            return out
-
-        if double:
-            fw = (width - vc["well_width"]) / 2.0
-            per = risers // 2
-            run = (per - 1) * tread
-            landing = max(fw, vc["min_landing"])
-            turn = far - direction * landing  # 梯段与中间平台的交界
-            start = turn - direction * run  # 第一跑起步 / 第二跑到达上层
-            if entry is not None and (start - entry) * direction < fw:
-                warnings.append("%s：按层高 %.0f 排 %d 级（每级 %.0f×%.0f）后，入口一侧只剩 %.0f mm，小于梯段宽 %.0f" % (sid, storey, risers, riser, tread, (start - entry) * direction, fw))
-            if entry is None:
-                entry = start - direction * fw
-            # 第一跑在左、第二跑在右（相对跑向）；方向反了左右互换，保证还是逆时针上
-            up, down = ((left, left + fw), (right - fw, right)) if direction > 0 else ((right - fw, right), (left, left + fw))
-            stair["flights"].append({"steps": steps(up[0], up[1], start, per - 1, 0.0, direction)})
-            stair["landings"].append({"polygon": _rect(run_axis, left, right, min(turn, far), max(turn, far)), "z0": per * riser - vc["landing_slab"], "z1": per * riser})
-            stair["flights"].append({"steps": steps(down[0], down[1], turn, per - 1, per * riser, -direction)})
-            well = (left + fw, right - fw)
-            rail_h = vc["railing_height"]
-            # 梯井两侧的扶手沿踏步前缘斜着走；中间平台在梯井端头横一段；上层到达处护住第一跑上空
-            for c, z_a, z_b, r_a, r_b in (
-                (well[0] if direction > 0 else well[1], riser, per * riser, start, turn),
-                (well[1] if direction > 0 else well[0], per * riser + riser, storey, turn, start),
-            ):
-                stair["railings"].append({"points": [_pt3(run_axis, c, r_a, z_a), _pt3(run_axis, c, r_b, z_b)], "height": rail_h})
-            stair["railings"].append({"points": [_pt3(run_axis, well[0], turn, per * riser), _pt3(run_axis, well[1], turn, per * riser)], "height": rail_h})
-            stair["railings"].append({"points": [_pt3(run_axis, up[0], start, storey), _pt3(run_axis, up[1], start, storey)], "height": rail_h, "upper": True})
-            stair["hole"] = _rect(run_axis, left, right, min(start, far), max(start, far))
-        else:
-            run = (risers - 1) * tread
-            start = (entry if entry is not None else far - direction * (run + width)) + direction * min(width, vc["min_landing"])
-            end = start + direction * run
-            if (far - end) * direction < 0:
-                warnings.append("%s：直跑梯按层高 %.0f 需要 %.0f mm 长，梯间放不下" % (sid, storey, run))
-            stair["flights"].append({"steps": steps(left, right, start, risers - 1, 0.0, direction)})
-            stair["hole"] = _rect(run_axis, left, right, min(start, end), max(start, end))
-        stair["box"] = _rect(run_axis, left, right, min(entry, far), max(entry, far))
+        stair, layout_warnings = layout_stair(run_axis, left, right, entry, far, direction, tread, storey, cfg, sid="S%d" % (len(stairs) + 1))
+        warnings.extend(layout_warnings)
         stairs.append(stair)
     return stairs, warnings
 
@@ -264,21 +301,70 @@ def _edge_has_wall(a, b, walls, tol):
     return False
 
 
+def _uncovered_edge_spans(a, b, walls, tol):
+    """轴对齐边 (a, b) 扣掉所有压在它上面的墙段后，剩下的无墙区间列表 [(p0, p1), ...]。"""
+    horizontal = abs(a[1] - b[1]) < 1e-6
+    if not horizontal and abs(a[0] - b[0]) >= 1e-6:
+        return []
+    across = a[1] if horizontal else a[0]
+    s0, s1 = (a[0], b[0]) if horizontal else (a[1], b[1])
+    lo_e, hi_e = min(s0, s1), max(s0, s1)
+    spans = [(lo_e, hi_e)]
+    for wall in walls:
+        line = _wall_line(wall)
+        if not line or (line[0] == "h") != horizontal:
+            continue
+        _, pos, lo, hi, half = line
+        if abs(across - pos) > half + tol:
+            continue
+        c0, c1 = lo - tol, hi + tol
+        next_spans = []
+        for x0, x1 in spans:
+            if c1 <= x0 or c0 >= x1:
+                next_spans.append((x0, x1))
+            else:
+                if c0 > x0:
+                    next_spans.append((x0, c0))
+                if c1 < x1:
+                    next_spans.append((c1, x1))
+        spans = next_spans
+    out = []
+    for x0, x1 in spans:
+        if x1 - x0 < 300:
+            continue
+        if horizontal:
+            out.append(((x0, across), (x1, across)) if s0 <= s1 else ((x1, across), (x0, across)))
+        else:
+            out.append(((across, x0), (across, x1)) if s0 <= s1 else ((across, x1), (across, x0)))
+    return out
+
+
 def balcony_railings(rooms, walls, cfg=None, tol=60.0):
-    """阳台 / 露台类房间轮廓上没有墙的边装栏杆。rooms 是 build_plan 内部的房间（原图坐标）。"""
+    """阳台 / 露台类房间及室内挑空区（void）轮廓上没有墙的边（或半截无墙段）装栏杆。rooms 是 build_plan 内部的房间（原图坐标）。"""
     vc = _cfg(cfg)
     out = []
+    seen = set()
     for room in rooms:
-        if not BALCONY_RE.search(room.get("name") or ""):
+        name = room.get("name") or ""
+        is_void = room.get("type") == "void" or bool(VOID_RE.search(name))
+        is_balcony = bool(BALCONY_RE.search(name))
+        if not is_balcony and not is_void:
             continue
+        style = "glass" if is_void and vc["railing_style"] == "picket" else vc["railing_style"]
         poly = room["polygon"]
         for k, a in enumerate(poly):
             b = poly[(k + 1) % len(poly)]
-            if math.dist(a, b) < 300 or not (abs(a[0] - b[0]) < 1e-6 or abs(a[1] - b[1]) < 1e-6):
+            if math.dist(a, b) < 300:
                 continue
-            if _edge_has_wall(a, b, walls, tol):
-                continue
-            out.append({"room": room.get("name"), "points": [(a[0], a[1], 0.0), (b[0], b[1], 0.0)], "height": vc["railing_height"]})
+            for sa, sb in _uncovered_edge_spans(a, b, walls, tol):
+                edge_key = tuple(sorted(((round(sa[0] / 20), round(sa[1] / 20)), (round(sb[0] / 20), round(sb[1] / 20)))))
+                if edge_key in seen:
+                    continue
+                seen.add(edge_key)
+                item = {"room": room.get("name"), "points": [(sa[0], sa[1], 0.0), (sb[0], sb[1], 0.0)], "height": vc["railing_height"]}
+                if style != "picket":
+                    item["style"] = style
+                out.append(item)
     return out
 
 
@@ -328,10 +414,17 @@ def railings_from_layer(records, walls=None, cfg=None, min_length=300.0, max_gap
             mid = off / 2.0
             p0 = (a[0] + d[0] * lo + n[0] * mid, a[1] + d[1] * lo + n[1] * mid, 0.0)
             p1 = (a[0] + d[0] * hi + n[0] * mid, a[1] + d[1] * hi + n[1] * mid, 0.0)
+            thickness = round(gap, 1) if gap >= 80.0 else None
         else:
             used[i] = True
             p0, p1 = (a[0], a[1], 0.0), (b[0], b[1], 0.0)
-        out.append({"room": None, "points": [p0, p1], "height": vc["railing_height"]})
+            thickness = None
+        item = {"room": None, "points": [p0, p1], "height": vc["railing_height"]}
+        if vc["railing_style"] != "picket":
+            item["style"] = vc["railing_style"]
+        if thickness:
+            item["thickness"] = thickness
+        out.append(item)
     return out
 
 

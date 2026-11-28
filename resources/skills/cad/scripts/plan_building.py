@@ -24,6 +24,8 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import cad_core  # noqa: E402
+import plan_elevation  # noqa: E402
+import plan_site  # noqa: E402
 from plan_axis import axis_intersection as _intersect, axis_label_key as _axis_key  # noqa: E402
 
 SCHEMA = "design-agent/building@1"
@@ -79,8 +81,43 @@ def roof_rank(label):
 
 
 def elevation_of(level, storey):
-    """一层楼面标高为 0，二层 +层高，地下一层 -层高。"""
+    """一层楼面标高为 0，二层 +层高，地下一层 -层高（等层高快捷计算）。"""
     return level * storey if level <= 0 else (level - 1) * storey
+
+
+def parse_heights_spec(spec_text):
+    """解析逐层层高参数，如 '1=4500,2=4200,default=3600' → ({1: 4500.0, 2: 4200.0}, 3600.0)。"""
+    per_level = {}
+    default_h = None
+    for part in str(spec_text or "").replace("，", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" in part:
+            k, _, v = part.partition("=")
+            k = k.strip().lower()
+            val = float(v.strip())
+            if k in ("default", "std", "标准", "*"):
+                default_h = val
+            else:
+                per_level[int(k)] = val
+        else:
+            default_h = float(part)
+    return per_level, default_h
+
+
+def compute_cumulative_elevations(floors):
+    """按每层各自的 height 计算累积标高：第 1 层标高为 0，往上累加下层层高，地下层往下递减本层层高。"""
+    above = sorted((f for f in floors if int(f["level"]) >= 1), key=lambda f: int(f["level"]))
+    below = sorted((f for f in floors if int(f["level"]) < 1), key=lambda f: -int(f["level"]))
+    cur = 0.0
+    for f in above:
+        f["elevation"] = round(cur, 1)
+        cur += float(f["height"])
+    cur = 0.0
+    for f in below:
+        cur -= float(f["height"])
+        f["elevation"] = round(cur, 1)
 
 
 def _axis_lines(plan):
@@ -123,6 +160,19 @@ def translate_plan(plan, dx, dy):
         roof["outline"] = [move(p) for p in roof["outline"]]
         for pp in roof.get("parapets", []):
             pp["start"], pp["end"] = move(pp["start"]), move(pp["end"])
+    # 坡屋顶：轮廓、屋脊、坡面、山墙、折线都在同一坐标系里，一起平移
+    for block in plan.get("roofs") or []:
+        block["outline"] = [move(p) for p in block.get("outline") or []]
+        if block.get("ridge"):
+            block["ridge"] = [move(p) for p in block["ridge"]]
+        if block.get("ridge_line"):
+            block["ridge_line"] = [move3(p) for p in block["ridge_line"]]
+        block["faces"] = [[move3(p) for p in face] for face in block.get("faces") or []]
+        block["gables"] = [[move3(p) for p in gable] for gable in block.get("gables") or []]
+        for crease in block.get("creases") or []:
+            crease["points"] = [move3(p) for p in crease["points"]]
+    if plan.get("site"):
+        plan_site.translate_site(plan["site"], dx, dy)
     axes = plan.get("axes")
     if axes:
         for line in axes.get("lines", []):
@@ -247,7 +297,18 @@ def main():
     parser.add_argument("input", help="DWG / DXF 图纸路径")
     parser.add_argument("--level", action="append", default=[], help="层号=图幅，可重复：--level 1=frame-5 --level 2=frame-9；屋顶层写 roof=frame-8")
     parser.add_argument("--auto", action="store_true", help="按图名里的层数自动挑各层平面")
-    parser.add_argument("--storey", type=float, help="层高（mm），默认取平面里的 storey.height")
+    parser.add_argument(
+        "--use-plan",
+        action="append",
+        default=[],
+        help="这一层用已有（人工审核过）的 plan.json，不重新提取：--use-plan 2=.design-agent/plans/xx.frame-4.plan.json；"
+        "不给时也会自动用默认位置 <图名>.<图幅>.plan.json 里已审核的那份",
+    )
+    parser.add_argument("--storey", type=float, help="统一层高（mm），默认取立面标高链或平面里的 storey.height")
+    parser.add_argument("--heights", help="逐层指定层高（mm），如 1=4500,2=4200,default=3600")
+    parser.add_argument("--elev-frame", action="append", default=[], help="同图中的立面/剖面图幅编号（可重复），用于校准各层标高、窗台高与女儿墙")
+    parser.add_argument("--elev-file", action="append", default=[], help="独立的立面/剖面 DWG/DXF 路径（可重复）")
+    parser.add_argument("--no-auto-elev", action="store_true", help="不自动扫描同图里的立面/剖面图幅")
     parser.add_argument("--building-type", help="建筑类型，写进 building.json 和每一层，规范初查按它选规则库")
     parser.add_argument("--wall-layer", help="墙体图层，透传给 plan_extract")
     parser.add_argument("--room-layer", help="房间轮廓图层，透传给 plan_extract")
@@ -288,6 +349,9 @@ def main():
                 picks.append((top + index + 1, frame, None))
                 roof_levels.add(top + index + 1)
 
+        per_level_h, default_custom_h = parse_heights_spec(args.heights) if args.heights else ({}, None)
+        base_storey = args.storey or default_custom_h
+
         extra = []
         if args.wall_layer:
             extra += ["--wall-layer", args.wall_layer]
@@ -295,22 +359,51 @@ def main():
             extra += ["--room-layer", args.room_layer]
         if args.axis_layer:
             extra += ["--axis-layer", args.axis_layer]
-        if args.storey:
-            # 层高必须同时传给提取：墙高、柱高、窗台校正都按 plan 里的 storey 算，
-            # 只改标高不改墙高的话，层高 4200 时每层墙只有 2800，楼层之间空出 1400 的缝
-            extra += ["--height", str(args.storey)]
+        if base_storey:
+            extra += ["--height", str(base_storey)]
 
+        # 人工审核过的平面优先：--use-plan 层号=plan.json，或按图幅在默认位置找 <图名>.<图幅>.plan.json 且已审核的
+        reviewed = {}
+        for spec in args.use_plan:
+            level_text, _, path = spec.partition("=")
+            if not path:
+                raise SystemExit("--use-plan 的格式是 层号=plan.json，收到「%s」" % spec)
+            reviewed[level_text.strip()] = Path(path)
+
+        def load_or_extract(level, frame, tmp):
+            path = reviewed.get(str(level))
+            if path is None:
+                guess = Path.cwd() / ".design-agent" / "plans" / ("%s.%s.plan.json" % (source.stem, frame))
+                if guess.exists():
+                    try:
+                        if (json.loads(guess.read_text(encoding="utf-8")).get("review") or {}).get("status") == "confirmed":
+                            path = guess
+                    except (OSError, ValueError):
+                        path = None
+            lvl_h = per_level_h.get(level) or base_storey
+            if path is not None:
+                plan = json.loads(Path(path).read_text(encoding="utf-8"))
+                if lvl_h:
+                    plan_elevation.update_plan_storey_height(plan, float(lvl_h))
+                used_reviewed.append((level, str(Path(path).resolve()), (plan.get("review") or {}).get("count", 0)))
+                return plan
+            lvl_extra = list(extra)
+            if level in per_level_h:
+                lvl_extra = [x for i, x in enumerate(extra) if not (x == "--height" or (i > 0 and extra[i - 1] == "--height"))]
+                lvl_extra += ["--height", str(per_level_h[level])]
+            return extract(source, frame, tmp, lvl_extra)
+
+        used_reviewed = []
         with tempfile.TemporaryDirectory() as tmp:
-            plans = [(level, name, frame, extract(source, frame, tmp, extra)) for level, frame, name in picks]
+            plans = [(level, name, frame, load_or_extract(level, frame, tmp)) for level, frame, name in picks]
 
-        storey = args.storey or plans[0][3].get("storey", {}).get("height") or 2800.0
-        heights = {float(plan.get("storey", {}).get("height") or storey) for _level, _name, _frame, plan in plans}
-        if len(heights) > 1:
-            raise RuntimeError("各层平面的层高不一致（%s），请用 --storey 统一指定" % "、".join(str(h) for h in sorted(heights)))
+        fallback_storey = base_storey or plans[0][3].get("storey", {}).get("height") or 2800.0
         floors = []
         for level, name, frame, plan in plans:
             if args.building_type:
                 plan["building_type"] = args.building_type
+            fh = float(per_level_h.get(level) or base_storey or (plan.get("storey") or {}).get("height") or fallback_storey)
+            plan_elevation.update_plan_storey_height(plan, fh)
             floors.append(
                 {
                     "level": level,
@@ -318,20 +411,27 @@ def main():
                     "frame": frame,
                     # roof：屋顶层 / 机房层，只有楼梯间、机房和女儿墙；建模时它下面那一层也要做顶棚
                     "kind": "roof" if level in roof_levels else "floor",
-                    "elevation": elevation_of(level, storey),
+                    "height": fh,
+                    "elevation": 0.0,
                     "plan": plan,
                 }
             )
+        compute_cumulative_elevations(floors)
         align_warnings, _ = align_floors(floors)
         aligned = [floor for floor in floors if floor["alignment"]["method"] == "axis"]
         width = max(float(floor["plan"]["bounds"]["width"]) for floor in floors)
         depth = max(float(floor["plan"]["bounds"]["depth"]) for floor in floors)
+        unique_heights = sorted({float(f["height"]) for f in floors})
+        storey_summary = unique_heights[0] if len(unique_heights) == 1 else floors[0]["height"]
         building = {
             "schema": SCHEMA,
             "units": "mm",
             "source": {"file": str(source.resolve()), "levels": [{"level": floor["level"], "frame": floor["frame"]} for floor in floors]},
             **({"building_type": args.building_type} if args.building_type else {}),
-            "storey": {"height": storey},
+            "storey": {
+                "height": storey_summary,
+                **({"per_floor": {str(f["level"]): f["height"] for f in floors}} if len(unique_heights) > 1 else {}),
+            },
             "bounds": {"width": width, "depth": depth},
             "floors": floors,
             "assumptions": [
@@ -342,10 +442,39 @@ def main():
                     if aligned
                     else "各层按自己的外包框左下角对齐；各层外轮廓差得多时，模型里会有错位，需要手动调整。"
                 ),
-                "层高 %s 是统一值，不是从图上读的；不同层高时用 --storey 分别合并。" % storey,
+                (
+                    "逐层层高已按指定设置：%s。" % "、".join("%s层=%g" % (f["level"], f["height"]) for f in floors)
+                    if args.heights or len(unique_heights) > 1
+                    else "层高 %s 是统一值，不是从图上读的；不同层高时可用 --heights 或提供立面/剖面校准。" % storey_summary
+                ),
             ],
             "warnings": align_warnings + sorted({text for floor in floors for text in floor["plan"].get("warnings", [])}),
         }
+
+        # 立面与剖面配准校准：显式给了 --elev-frame / --elev-file，或未显式锁死层高且开启自动扫描同图立面图框时执行
+        elev_views = []
+        if args.elev_frame:
+            elev_views.extend(plan_elevation.collect_elevation_views_from_file(source, frame_ids=args.elev_frame))
+        elif not args.no_auto_elev and not args.storey and not args.heights:
+            try:
+                elev_views.extend(plan_elevation.collect_elevation_views_from_file(source))
+            except Exception as elev_err:
+                building["warnings"].append("自动扫描同图立面/剖面失败，保留默认层高：%s" % elev_err)
+        for ef in args.elev_file:
+            elev_views.extend(plan_elevation.collect_elevation_views_from_file(Path(ef)))
+        if elev_views:
+            if args.storey or args.heights:
+                # 用户显式指定了层高时，只拿立面校准窗台、女儿墙、腰线与分色，不覆盖人工给的层高
+                saved_specs = [(f["level"], f["elevation"], f["height"]) for f in floors]
+                plan_elevation.apply_elevations_to_building(building, elev_views)
+                for (lvl, elv, fh), fl in zip(saved_specs, floors):
+                    fl["elevation"], fl["height"] = elv, fh
+                    plan_elevation.update_plan_storey_height(fl["plan"], fh)
+            else:
+                plan_elevation.apply_elevations_to_building(building, elev_views)
+        storey = building["storey"]["height"]
+        for level, path, count in used_reviewed:
+            building["assumptions"].append("第 %s 层用的是人工审核过的平面（%s，%s 处修改），没有重新识别。" % (level, path, count))
         for level, frame, label in auto_skipped:
             if isinstance(level, str):
                 building["warnings"].append("%s还认出一个图幅 %s（%s），没有选进来；需要它时用 --level roof=%s 手动指定。" % (level, frame, label or "无图名", frame))

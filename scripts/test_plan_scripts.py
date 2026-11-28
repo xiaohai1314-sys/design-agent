@@ -10,6 +10,7 @@
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ sys.path.insert(0, str(LAYOUT_SCRIPTS))
 import plan_quantity as pq  # noqa: E402
 import plan_codecheck as pc  # noqa: E402
 import plan_geom as pg  # noqa: E402
+import plan_roof as pr  # noqa: E402
 import plan_to_layout as ptl  # noqa: E402
 import plan_dxf as pdx  # noqa: E402
 
@@ -1240,6 +1242,1228 @@ def test_stairs_railings_roof():
     check("平移后屋面跟着走", moved["roof"]["outline"][0][0], plan["roof"]["outline"][0][0] + 1000)
 
 
+def test_plan_revise():
+    section("人工审核合入：按改过的墙重算房间 / 门窗 / 楼梯，输出修订记录")
+    import plan_core
+    import plan_revise as prv
+
+    def line(a, b, layer="WALL"):
+        return {"layer": layer, "type": "LINE", "points": [a, b], "closed": False}
+
+    def wall(x0, y0, x1, y1, t=200):
+        h = t / 2
+        if y0 == y1:
+            return [line((x0 - h, y0 - h), (x1 + h, y0 - h)), line((x0 - h, y0 + h), (x1 + h, y0 + h))]
+        return [line((x0 - h, y0 - h), (x0 - h, y1 + h)), line((x0 + h, y0 - h), (x0 + h, y1 + h))]
+
+    # 两间 4000×3000 的房（墙中心线），中间一道隔墙；南墙上一樘门
+    walls = wall(0, 0, 8000, 0) + wall(0, 3000, 8000, 3000) + wall(0, 0, 0, 3000) + wall(8000, 0, 8000, 3000) + wall(4000, 0, 4000, 3000)
+    texts = [
+        {"text": "卧室", "anchor": (2000, 1500), "point": (2000, 1500), "height": 300, "layer": "T"},
+        {"text": "书房", "anchor": (6000, 1500), "point": (6000, 1500), "height": 300, "layer": "T"},
+    ]
+    base = plan_core.build_plan({"wall": walls, "door": [], "window": [], "room": []}, texts)
+    areas = sorted(r["area_m2"] for r in base["rooms"])
+    check("基准：两间各 3.8×2.8", areas, [10.64, 10.64])
+
+    same, report = prv.revise(json.loads(json.dumps(base)), json.loads(json.dumps(base)))
+    check("不改：没有修订", report["revisions"], [])
+    check("不改：房间面积不变", sorted(r["area_m2"] for r in same["rooms"]), areas)
+    check("不改：带审核标记", same["review"]["status"], "confirmed")
+
+    def partition(plan):
+        # plan 坐标以墙外皮左下角为原点：中心线 x=4000 的隔墙在 plan 里是 x=4100
+        return next(w for w in plan["walls"] if abs(w["start"][0] - w["end"][0]) < 1 and 4000 < w["start"][0] < 4200)
+
+    # 删掉中间隔墙：两间并成一间，名字合并、置信度降为中、报警
+    edited = json.loads(json.dumps(base))
+    pid = partition(edited)["id"]
+    edited["walls"] = [w for w in edited["walls"] if w["id"] != pid]
+    merged, report = prv.revise(json.loads(json.dumps(base)), edited)
+    check("删隔墙：修订记录", report["text"], ["删除墙 %s" % pid])
+    check("删隔墙：并成一间", len(merged["rooms"]), 1)
+    check("删隔墙：名字合并", merged["rooms"][0]["name"], "卧室/书房")
+    check("删隔墙：面积 7.8×2.8", merged["rooms"][0]["area_m2"], 21.84)
+    check("删隔墙：报警", any("合成了一间" in w for w in report["warnings"]), True)
+
+    # 加一扇门（编辑框给的是临时 id），再把它改成窗
+    edited = json.loads(json.dumps(base))
+    south = next(w for w in edited["walls"] if abs(w["start"][1] - w["end"][1]) < 1 and w["start"][1] < 500)
+    edited["openings"].append({"id": "new-D-1", "type": "door", "wall": south["id"], "offset": 1000, "width": 900, "height": 2100, "sill": 0, "manual": True})
+    with_door, report = prv.revise(json.loads(json.dumps(base)), edited)
+    door = next(o for o in with_door["openings"] if o.get("manual"))
+    check("新门换成正式编号", door["id"], "D1")
+    check("新门挂在南墙", door["wall"], south["id"])
+    check("修订记录写新增门", report["text"][0].startswith("新增门窗 D1"), True)
+    edited2 = json.loads(json.dumps(with_door))
+    for o in edited2["openings"]:
+        if o["id"] == "D1":
+            o.update({"type": "window", "sill": 900, "height": 1500})
+    as_window, report = prv.revise(with_door, edited2)
+    check("门改窗：修订记录", "门 → 窗" in report["text"][0], True)
+    check("门改窗：窗数 1", as_window["summary"]["windows"], 1)
+
+    # 墙改短：落在墙外的门删掉并报警
+    edited3 = json.loads(json.dumps(with_door))
+    for w in edited3["walls"]:
+        if w["id"] == south["id"]:
+            w["end"] = [w["start"][0] + 800, w["start"][1]] if w["end"][0] > w["start"][0] else [w["start"][0] - 800, w["start"][1]]
+    shortened, report = prv.revise(with_door, edited3)
+    check("墙改短：门被删", any(o["id"] == "D1" for o in shortened["openings"]), False)
+    check("墙改短：报警", any("D1 落在墙" in w for w in report["warnings"]), True)
+
+    # 手拖房间轮廓：保留手画轮廓，不按墙重算
+    edited4 = json.loads(json.dumps(base))
+    room = edited4["rooms"][0]
+    xs = [p[0] for p in room["polygon"]]
+    ys = [p[1] for p in room["polygon"]]
+    room["polygon"] = [[min(xs), min(ys)], [min(xs) + 2000, min(ys)], [min(xs) + 2000, min(ys) + 2000], [min(xs), min(ys) + 2000]]
+    room["manual_polygon"] = True
+    manual, report = prv.revise(json.loads(json.dumps(base)), edited4)
+    kept = next(r for r in manual["rooms"] if r["id"] == room["id"])
+    check("手改轮廓：面积 2×2", kept["area_m2"], 4.0)
+    check("手改轮廓：来源 manual", kept["source"], "manual")
+
+    # 新加房间名（只有种子点）：按墙泛洪出轮廓
+    edited5 = json.loads(json.dumps(merged))
+    edited5["rooms"].append({"id": "new-R-1", "name": "储藏", "seed": [1000, 1000], "polygon": []})
+    # 把隔墙加回来，储藏落在左半间
+    edited5["walls"].append({"id": "new-W-1", "start": [4100, 100], "end": [4100, 3100], "thickness": 200, "manual": True})
+    split, report = prv.revise(merged, edited5)
+    names = sorted(r["name"] for r in split["rooms"])
+    check("加回隔墙 + 新房间名：两间", len(split["rooms"]), 2)
+    check("新房间按墙泛洪出 3.8×2.8", next(r for r in split["rooms"] if r["name"] == "储藏")["area_m2"], 10.64)
+    check("新墙换成正式编号", any(w["id"] == "W6" for w in split["walls"]), True)
+    check("结构校验", plan_core.validate_plan(split), [])
+
+
+def test_pitched_roof():
+    section("坡屋面：檐口轮廓 + 屋脊 → 坡面 / 斜脊 / 山墙，高度场逐点核对")
+    rect = [(0, 0), (8000, 0), (8000, 12000), (0, 12000)]
+    k30 = math.tan(math.radians(30))
+
+    def analytic(p, edges, pitch_deg):
+        kk = math.tan(math.radians(pitch_deg))
+        vals = []
+        for a, b in edges:
+            d = pr._unit(pr._sub(b, a))
+            n = (-d[1], d[0])
+            vals.append(kk * ((p[0] - a[0]) * n[0] + (p[1] - a[1]) * n[1]))
+        return min(vals)
+
+    def worst_error(result, edges, pitch_deg, points):
+        return max(abs(pr.surface_height(p, result) - analytic(p, edges, pitch_deg)) for p in points)
+
+    # 四坡：脊沿长边居中，高 = 半宽 × tan30
+    hip, warn = pr.roof_faces(rect, form="hip", pitch=30)
+    check("四坡 4 块面", len(hip["faces"]), 4)
+    check("四坡面积 = 轮廓面积", hip["area_m2"], 96.0, tol=0.1)
+    check("屋脊高 4000×tan30", round(hip["ridge"][0][2], 1), round(4000 * k30, 1), tol=0.5)
+    check("屋脊沿长边", sorted([round(hip["ridge"][0][1]), round(hip["ridge"][1][1])]), [4000, 8000])
+    check("4 条斜脊 + 1 条屋脊", sorted(c["kind"] for c in hip["creases"]), ["hip", "hip", "hip", "hip", "ridge"])
+    check("四坡没有山墙", len(hip["gables"]), 0)
+    check("四坡没有警告", warn, [])
+    hip_edges = [(rect[i], rect[(i + 1) % 4]) for i in range(4)]
+    check(
+        "四坡高度场逐点吻合（解析解）",
+        round(worst_error(hip, hip_edges, 30, [(1000, 1000), (4000, 4000), (4000, 8000), (7000, 11000), (500, 6000)]), 3),
+        0.0,
+        tol=0.01,
+    )
+
+    # 双坡：两块面 + 两端山墙，只有和屋脊平行的两条边起坡
+    gable, _ = pr.roof_faces(rect, form="gable", pitch=30, ridge=[(0, 6000), (8000, 6000)])
+    check("双坡 2 块面", len(gable["faces"]), 2)
+    check("双坡 2 面山墙", len(gable["gables"]), 2)
+    check("双坡脊高 6000×tan30", round(gable["ridge"][0][2], 1), round(6000 * k30, 1), tol=0.5)
+    gable_edges = [(rect[0], rect[1]), (rect[2], rect[3])]
+    check(
+        "双坡高度场逐点吻合",
+        round(worst_error(gable, gable_edges, 30, [(1000, 1000), (4000, 6000), (7000, 11000), (2000, 3000)]), 3),
+        0.0,
+        tol=0.01,
+    )
+
+    # 单坡：一块面
+    shed, _ = pr.roof_faces(rect, form="shed", pitch=15, ridge=[(0, 6000), (8000, 6000)])
+    check("单坡 1 块面", len(shed["faces"]), 1)
+
+    # 挑檐：轮廓外扩后面积变大
+    over, _ = pr.roof_faces(rect, form="hip", pitch=30, overhang=600)
+    check("挑檐 600 后面积 9200×13200", over["area_m2"], round(9200 * 13200 / 1e6, 2), tol=0.2)
+
+    # 凹轮廓：某条边的斜面在它外侧时失效，按这个条件裁剪后覆盖完整、高度仍然精确
+    L = [(0, 0), (10000, 0), (10000, 6000), (6000, 6000), (6000, 12000), (0, 12000)]
+    lres, lwarn = pr.roof_faces(L, form="hip", pitch=30)
+    check("L 形面积 = 轮廓面积", lres["area_m2"], 96.0, tol=0.1)
+    check("L 形没有警告", lwarn, [])
+    lring = pr.clean_ring(L)
+    lplanes = pr._planes(
+        [{"start": lring[i], "end": lring[(i + 1) % len(lring)]} for i in range(len(lring))], math.radians(30)
+    )
+
+    def active_height(p):
+        vals = [pr._height(q, p) for q in lplanes]
+        return min(v for v in vals if v >= -1e-6)
+
+    check(
+        "L 形高度场逐点吻合（凹角处取有效斜面）",
+        round(max(abs(pr.surface_height(p, lres) - active_height(p)) for p in [(5900, 5900), (5000, 9000), (1500, 2500), (9000, 3000), (3000, 10000)]), 3),
+        0.0,
+        tol=0.01,
+    )
+    check("L 形凹角处屋面很低（不是按最远墙算）", round(pr.surface_height((5900, 5900), lres), 1), round(100 * k30, 1), tol=0.5)
+
+    # plan_revise 接入：审核后按人工给的轮廓 / 屋脊重算坡面，派生字段全部覆盖
+    import plan_revise as pv
+
+    blocks = [{"outline": rect, "ridge": [[0, 6000], [8000, 6000]], "form": "gable", "pitch": 30, "overhang": 0}]
+    rebuild_warnings = []
+    rebuilt = pv._rebuild_roofs(blocks, rebuild_warnings)
+    check("revise 重算：2 块坡面", len(rebuilt[0]["faces"]), 2)
+    check("revise 重算：2 面山墙", len(rebuilt[0]["gables"]), 2)
+    check("revise 保留人工输入的形式和坡度", [rebuilt[0]["form"], rebuilt[0]["pitch"]], ["gable", 30])
+    check("revise 算出屋脊线", len(rebuilt[0]["ridge_line"]), 2)
+    check("revise 没有警告", rebuild_warnings, [])
+
+    # 审核框交回的块带 id：确认后要保留，不然再打开编辑框就选中不了、撤销也对不上
+    with_id = pv._rebuild_roofs(
+        [{"id": "RF1", "name": "主楼", "outline": rect, "ridge": None, "form": "hip", "pitch": 30, "overhang": 0}], []
+    )
+    check("revise 保留屋顶 id", with_id[0].get("id"), "RF1")
+    check("revise 保留屋顶名", with_id[0].get("name"), "主楼")
+
+    # 只加了块、还没画轮廓的：确认时跳过并报警，不留在 plan 里
+    skip_warnings = []
+    skipped = pv._rebuild_roofs([{"id": "RF2", "name": "附楼", "outline": [], "form": "hip", "pitch": 30}], skip_warnings)
+    check("没画轮廓的块被跳过", skipped, [])
+    check("没画轮廓时报警", any("附楼" in w and "轮廓" in w for w in skip_warnings), True)
+
+    # 修订记录要能看出屋顶改了哪一项
+    base_plan = {"roofs": [{"id": "RF1", "name": "主楼", "outline": rect, "ridge": None, "form": "hip", "pitch": 30, "overhang": 0}]}
+    edited_plan = {"roofs": [{"id": "RF1", "name": "主楼", "outline": rect, "ridge": [[0, 6000], [8000, 6000]], "form": "gable", "pitch": 35, "overhang": 600}]}
+    roof_revs = [x for x in pv.diff_plans(base_plan, edited_plan) if x["kind"] == "roof"]
+    check("屋顶改动进修订记录", len(roof_revs), 1)
+    check("屋顶修订写明屋脊/形式/坡度/挑檐", all(k in roof_revs[0]["detail"] for k in ("屋脊", "双坡", "坡度", "挑檐")), True)
+    check("屋顶修订不出现在没改的块上", [x for x in pv.diff_plans(base_plan, base_plan) if x["kind"] == "roof"], [])
+
+    # 多层对齐平移：轮廓、屋脊、坡面、山墙一起走
+    import plan_building as pb
+
+    moved = json.loads(json.dumps({"roofs": rebuilt, "walls": []}))
+    pb.translate_plan(moved, 1000, -500)
+    check("平移后轮廓跟着走", moved["roofs"][0]["outline"][0], [rebuilt[0]["outline"][0][0] + 1000, rebuilt[0]["outline"][0][1] - 500])
+    check("平移后屋脊跟着走", moved["roofs"][0]["ridge"][0], [rebuilt[0]["ridge"][0][0] + 1000, rebuilt[0]["ridge"][0][1] - 500])
+    check("平移后坡面顶点跟着走", moved["roofs"][0]["faces"][0][0][0], rebuilt[0]["faces"][0][0][0] + 1000)
+    check("平移后山墙 z 不变", moved["roofs"][0]["gables"][0][2][2], rebuilt[0]["gables"][0][2][2])
+
+
+def test_pitched_roof_concave():
+    section("坡屋面：凹轮廓（L / T / U / 十字 / 凸字）连续、不重叠，和「矩形四坡顶相交」逐点一致")
+    k30 = math.tan(math.radians(30))
+    shapes = {
+        "L": [(0, 0), (10000, 0), (10000, 5000), (5000, 5000), (5000, 10000), (0, 10000)],
+        "T": [(4000, 0), (6000, 0), (6000, 6000), (10000, 6000), (10000, 10000), (0, 10000), (0, 6000), (4000, 6000)],
+        "U": [(0, 0), (10000, 0), (10000, 10000), (7000, 10000), (7000, 4000), (3000, 4000), (3000, 10000), (0, 10000)],
+        "十字": [(4000, 0), (6000, 0), (6000, 4000), (10000, 4000), (10000, 6000), (6000, 6000), (6000, 10000), (4000, 10000), (4000, 6000), (0, 6000), (0, 4000), (4000, 4000)],
+        "凸字": [(0, 0), (12000, 0), (12000, 8000), (7000, 8000), (7000, 10000), (5000, 10000), (5000, 8000), (0, 8000)],
+    }
+    # 正交轮廓的四坡顶 = 轮廓里每个极大矩形各做一个四坡顶取最高：h = max_矩形 min(到四边距离) × tan
+    rects = {
+        "L": [(0, 10000, 0, 5000), (0, 5000, 0, 10000)],
+        "T": [(0, 10000, 6000, 10000), (4000, 6000, 0, 10000)],
+        "U": [(0, 10000, 0, 4000), (0, 3000, 0, 10000), (7000, 10000, 0, 10000)],
+        "十字": [(0, 10000, 4000, 6000), (4000, 6000, 0, 10000)],
+        "凸字": [(0, 12000, 0, 8000), (5000, 7000, 0, 10000)],
+    }
+
+    def ref(p, rs):
+        best = 0.0
+        for x0, x1, y0, y1 in rs:
+            if x0 <= p[0] <= x1 and y0 <= p[1] <= y1:
+                best = max(best, min(p[0] - x0, x1 - p[0], p[1] - y0, y1 - p[1]))
+        return best * k30
+
+    for name, poly in shapes.items():
+        res, warn = pr.roof_faces(poly, form="hip", pitch=30)
+        ring = pr.clean_ring(poly)
+        area = abs(pr.polygon_area(ring)) / 1e6
+        check(f"{name} 坡面面积 = 轮廓面积（不重叠）", res["area_m2"], round(area, 2), tol=0.05)
+        xs = [p[0] for p in ring]
+        ys = [p[1] for p in ring]
+        worst, multi, jump = 0.0, 0, 0.0
+        n = 40
+        for i in range(n):
+            for j in range(n):
+                q = (min(xs) + (max(xs) - min(xs)) * (i + 0.37) / n, min(ys) + (max(ys) - min(ys)) * (j + 0.61) / n)
+                if not pr.point_in_polygon(q, ring):
+                    continue
+                hits = [f for f in res["faces"] if pr.point_in_polygon(q, [(v[0], v[1]) for v in f["polygon"]])]
+                multi += len(hits) != 1
+                h = pr.surface_height(q, res)
+                worst = max(worst, abs(h - ref(q, rects[name])))
+                q2 = (q[0] + 40, q[1])
+                if pr.point_in_polygon(q2, ring):
+                    jump = max(jump, abs(pr.surface_height(q2, res) - h))
+        check(f"{name} 每点恰好一块坡面", multi, 0)
+        check(f"{name} 高度和相交四坡顶一致", round(worst, 1), 0.0, tol=0.5)
+        check(f"{name} 屋面连续（40mm 内高差不超过坡度）", jump <= 40 * k30 + 0.5, True)
+        reflex = sum(
+            1
+            for k in range(len(ring))
+            if (ring[k][0] - ring[k - 1][0]) * (ring[(k + 1) % len(ring)][1] - ring[k][1])
+            - (ring[k][1] - ring[k - 1][1]) * (ring[(k + 1) % len(ring)][0] - ring[k][0])
+            < 0
+        )
+        check(f"{name} 每个凹角一条天沟", sum(c["kind"] == "valley" for c in res["creases"]), reflex)
+        check(f"{name} 没有警告", warn, [])
+
+    t_res, _ = pr.roof_faces(shapes["T"], form="hip", pitch=30)
+    check("T 形横条屋脊是一整条（不被天沟切断）", sorted(round(p[0]) for p in t_res["ridge"]), [2000, 8000])
+
+    # 双坡 / 单坡 + 凹轮廓：一条脊盖不住，要报警让人分块
+    _, gw = pr.roof_faces(shapes["L"], form="gable", pitch=30, ridge=[(0, 2500), (10000, 2500)])
+    check("双坡用在 L 形上报警", any("凹角" in w for w in gw), True)
+
+    # 山墙：立在外墙线上，三角形不出重合点（SketchUp add_face 遇到重合点会报错，整块屋顶被回滚）
+    rect = [(0, 0), (12000, 0), (12000, 8000), (0, 8000)]
+    for over in (0, 600):
+        g, _ = pr.roof_faces(rect, form="gable", pitch=30, ridge=[(0, 4000), (12000, 4000)], overhang=over)
+        pts_ok = all(
+            math.dist(poly["polygon"][i - 1], poly["polygon"][i]) > 1.0 for poly in g["gables"] for i in range(len(poly["polygon"]))
+        )
+        check(f"双坡山墙没有重合点（挑檐 {over}）", pts_ok, True)
+        check(f"双坡山墙是三角形（挑檐 {over}）", [len(x["polygon"]) for x in g["gables"]], [3, 3])
+        check(f"山墙立在外墙线 x=0 / 12000 上（挑檐 {over}）", sorted({round(x["polygon"][0][0]) for x in g["gables"]}), [0, 12000])
+        check(f"山墙尖 = 半跨×tan30（挑檐 {over}）", round(max(p[2] for x in g["gables"] for p in x["polygon"]), 1), round(4000 * k30, 1), tol=0.5)
+    s, _ = pr.roof_faces(rect, form="shed", pitch=15, ridge=[(0, 8000), (12000, 8000)])
+    check("单坡：两侧三角山墙 + 高侧矩形墙", sorted(len(x["polygon"]) for x in s["gables"]), [3, 3, 4])
+
+    # 挑檐：外墙线处屋面 = 层顶（z=0），檐口外沿往下落 overhang×tan，外墙顶和屋面板之间不留缝
+    over, _ = pr.roof_faces(rect, form="hip", pitch=30, overhang=600)
+    check("挑檐时外墙线处屋面 z=0", round(pr.surface_height((6000, 1), over), 0), 1.0, tol=1.0)
+    check("挑檐外沿 z = -600×tan30", round(over["outline"][0][2], 1), round(-600 * k30, 1), tol=0.5)
+    check("挑檐后屋脊高不变", round(over["ridge"][0][2], 1), round(4000 * k30, 1), tol=0.5)
+
+
+def test_roof_fixtures():
+    section("坡屋面 fixture：SketchUp 实测清单用的三份合成平面，几何数值和 expected.json 一致")
+    fixtures = ROOT / "scripts" / "fixtures" / "roof"
+    cases = json.loads((fixtures / "expected.json").read_text(encoding="utf-8"))["cases"]
+    for stem, want in cases.items():
+        path = fixtures / ("%s.plan.json" % stem)
+        check("%s 有测试文件" % stem, path.exists(), True)
+        if not path.exists():
+            continue
+        block = (json.loads(path.read_text(encoding="utf-8")).get("roofs") or [{}])[0]
+        res, warnings = pr.roof_faces(
+            block["outline"],
+            form=block.get("form") or "hip",
+            pitch=float(block.get("pitch") or 30),
+            ridge=block.get("ridge"),
+            overhang=float(block.get("overhang") or 0),
+        )
+        check("%s 坡面数" % stem, len(res["faces"]), want["panels"])
+        check("%s 山墙数" % stem, len(res["gables"]), want["gables"])
+        check("%s 屋脊高" % stem, round(res["ridge"][0][2], 1), want["ridge_h"], tol=0.2)
+        check("%s 没有警告" % stem, warnings, [])
+        # bottom_mm / top_mm 是 SketchUp 里量出来的（含板厚），由 docs/sketchup-test.md 第 5.5 步核对
+
+
+def test_stair_layout_invariants():
+    section("楼梯排布：没给入口时，直跑梯正好占满到 far")
+    import plan_vertical as pvv
+
+    stair, warnings = pvv.layout_stair("y", 0.0, 1400.0, None, 6000.0, 1, 270.0, 3000.0)
+    ys = [p[1] for step in stair["flights"][0]["steps"] for p in step["polygon"]]
+    check("直跑梯顶步落在 far", round(max(ys), 1), 6000.0, tol=1.0)
+    check("直跑梯洞口到 far", round(max(p[1] for p in stair["hole"]), 1), 6000.0, tol=1.0)
+    check("直跑梯没有「放不下」警告", [w for w in warnings if "放不下" in w], [])
+
+
+def test_package_a():
+    section("包 A：精细门窗分格 / 飘窗 / 多样式栏板 / 挑空区（Python + Ruby 桩件闭环）")
+    import shutil
+    import subprocess
+    import tempfile
+    import plan_codecheck as pc
+    import plan_core
+    import plan_opening as po
+    import plan_quantity as pq
+    import plan_revise as prv
+    import plan_verify as pv
+
+    # 1. 门窗编号与子样式解析
+    check("PC1815 识别为飘窗", po.parse_opening_code("PC1815"), {"code": "PC1815", "kind": "window", "width": 1800, "height": 1500, "window_style": "bay", "sill": 500, "bay_depth": 600})
+    check("LC2424 识别为落地窗", po.parse_opening_code("LC2424"), {"code": "LC2424", "kind": "window", "width": 2400, "height": 2400, "sill": 0})
+    check("GC1206 识别为高窗", po.parse_opening_code("GC1206"), {"code": "GC1206", "kind": "window", "width": 1200, "height": 600, "sill": 1600})
+    check("BC1512 识别为百叶窗", po.parse_opening_code("BC1512"), {"code": "BC1512", "kind": "window", "width": 1500, "height": 1200, "window_style": "louver"})
+    check("MQ3628 识别为幕墙", po.parse_opening_code("MQ3628"), {"code": "MQ3628", "kind": "window", "width": 3600, "height": 2800, "window_style": "curtain", "sill": 0})
+    check("TLM1821 识别为推拉门", po.parse_opening_code("TLM1821"), {"code": "TLM1821", "kind": "door", "width": 1800, "height": 2100, "door_style": "sliding"})
+    check("纯数字不当门窗编号", po.parse_opening_code("2026"), None)
+
+    def line(a, b, layer="WALL"):
+        return {"layer": layer, "type": "LINE", "points": [a, b], "closed": False}
+
+    def wall(x0, y0, x1, y1, t=200):
+        h = t / 2
+        if y0 == y1:
+            return [line((x0 - h, y0 - h), (x1 + h, y0 - h)), line((x0 - h, y0 + h), (x1 + h, y0 + h))]
+        return [line((x0 - h, y0 - h), (x0 - h, y1 + h)), line((x0 + h, y0 - h), (x0 + h, y1 + h))]
+
+    # 2. 图上外挑飘窗 + 双开门 + 复式挑空区（二层一半卧室、一半客厅上空，中间无隔墙时用房间轮廓，有半道栏杆边）
+    walls = (
+        wall(0, 0, 8000, 0)
+        + wall(0, 5000, 8000, 5000)
+        + wall(0, 0, 0, 5000)
+        + wall(8000, 0, 8000, 5000)
+        + wall(4000, 2000, 4000, 5000)
+    )
+    # 南墙 (y=0) 上画一扇往南外挑 650mm 的飘窗（x=1200..3000，墙内线 + 外挑框 y=-750）
+    bay_geom = [
+        line((1200, -50), (3000, -50), "WINDOW"),
+        line((1200, 50), (3000, 50), "WINDOW"),
+        line((1200, -100), (1200, -750), "WINDOW"),
+        line((1200, -750), (3000, -750), "WINDOW"),
+        line((3000, -750), (3000, -100), "WINDOW"),
+    ]
+    # 北墙双开门 M1621
+    arc_l = {"layer": "DOOR", "type": "ARC", "points": [(5200, 5000), (5200, 4200), (6000, 5000)], "center": (5200, 5000), "radius": 800, "ends": [(5200, 4200), (6000, 5000)], "closed": False}
+    arc_r = {"layer": "DOOR", "type": "ARC", "points": [(6800, 5000), (6800, 4200), (6000, 5000)], "center": (6800, 5000), "radius": 800, "ends": [(6800, 4200), (6000, 5000)], "closed": False}
+    room_polys = [
+        {"layer": "ROOM", "type": "LWPOLYLINE", "points": [(100, 100), (3900, 100), (3900, 4900), (100, 4900)], "closed": True},
+        {"layer": "ROOM", "type": "LWPOLYLINE", "points": [(4100, 100), (7900, 100), (7900, 4900), (4100, 4900)], "closed": True},
+    ]
+    texts = [
+        {"text": "客厅上空", "anchor": (2000, 2500), "point": (2000, 2500), "height": 300, "layer": "T"},
+        {"text": "主卧", "anchor": (6000, 2500), "point": (6000, 2500), "height": 300, "layer": "T"},
+        {"text": "M1621", "anchor": (6000, 5200), "point": (6000, 5200), "height": 200, "layer": "T"},
+    ]
+    plan = plan_core.build_plan({"wall": walls, "door": [arc_l, arc_r], "window": bay_geom, "room": room_polys}, texts, options={"storey_height": 3000})
+    win = next(o for o in plan["openings"] if o["type"] == "window")
+    door = next(o for o in plan["openings"] if o["type"] == "door")
+    void_rm = next(r for r in plan["rooms"] if r["name"] == "客厅上空")
+    bed_rm = next(r for r in plan["rooms"] if r["name"] == "主卧")
+
+    check("几何识别出飘窗样式", win.get("window_style"), "bay")
+    check("几何量出飘窗挑深 650", win.get("bay_depth"), 650)
+    check("飘窗默认低窗台 500", win.get("sill"), 500)
+    check("双开门 leaves=2", door.get("leaves"), 2)
+    check("挑空区 type=void", void_rm["type"], "void")
+    check("挑空区不计地面面积", void_rm["area_m2"], 0.0)
+    check("挑空区记录轮廓面积", void_rm.get("void_area_m2"), round(3.8 * 4.8, 2))
+    check("挑空区不触发覆盖率不足报警", any("只占外包面积" in w for w in plan["warnings"]), False)
+    # 挑空区在 x=4000, y=100..2000 处没有墙，应自动补一段玻璃护栏
+    check("挑空临空边自动补玻璃护栏", any(rl.get("style") == "glass" for rl in plan.get("railings", [])), True)
+
+    q = pq.compute(plan)["quantities"]
+    check("算量不含挑空区地面", q["floor_area_all"], bed_rm["area_m2"])
+    check("算量房间数只计实房间", q["room_count"], 1)
+
+    rules = json.loads((SCRIPTS / "plan_rules.residential.json").read_text(encoding="utf-8"))
+    findings = pc.check(plan, rules)
+    check("规范初查不把挑空当 0㎡ 客厅判挂", [f for f in findings if f["location"] == "客厅上空"], [])
+
+    # revise 保留栏杆样式切换与门窗样式修改
+    edited = json.loads(json.dumps(plan))
+    edited["railings"][0]["style"] = "solid"
+    revised, rep = prv.revise(plan, edited)
+    check("revise 记录栏杆样式修改", any("样式 glass → solid" in t for t in rep["text"]), True)
+
+    # 3. Ruby SketchUp API 桩件：验证飘窗、分格窗、双开门、多样式栏板、挑空楼板与 plan_verify 闭环
+    if shutil.which("ruby"):
+        rb_path = (ROOT / "resources" / "skills" / "sketchup" / "scripts" / "plan_builder.rb").as_posix()
+        with tempfile.TemporaryDirectory() as td:
+            p_file = Path(td) / "pkg_a.plan.json"
+            p_file.write_text(json.dumps(revised, ensure_ascii=False), encoding="utf-8")
+            stub = f"""
+require 'json'
+module Geom
+  class Point3d
+    attr_accessor :x, :y, :z
+    def initialize(x=0, y=0, z=0); @x=x.to_f; @y=y.to_f; @z=z.to_f; end
+    def offset(v, dist=1.0); len = Math.sqrt(v.x**2 + v.y**2 + v.z**2); Point3d.new(@x + v.x/len*dist, @y + v.y/len*dist, @z + v.z/len*dist); end
+  end
+  class Vector3d
+    attr_accessor :x, :y, :z
+    def initialize(x=0, y=0, z=0); @x=x.to_f; @y=y.to_f; @z=z.to_f; end
+  end
+  class BoundingBox
+    attr_accessor :min, :max
+    def initialize(min=Point3d.new, max=Point3d.new); @min=min; @max=max; end
+    def width; @max.x - @min.x; end
+    def height; @max.y - @min.y; end
+    def depth; @max.z - @min.z; end
+    def center; Point3d.new((@min.x+@max.x)/2, (@min.y+@max.y)/2, (@min.z+@max.z)/2); end
+    def diagonal; Math.sqrt(width**2 + height**2 + depth**2); end
+  end
+end
+module Sketchup
+  NEXT_ID = [1]
+  class Color; def initialize(*_); end; end
+  class Material; attr_accessor :color, :alpha, :name; def initialize(n); @name=n; end; end
+  class Materials < Array
+    def [](k); k.is_a?(String) ? find {{ |m| m.name == k }} : super; end
+    def add(n); m = Material.new(n); self << m; m; end
+  end
+  class Layer; attr_accessor :name; def initialize(n); @name=n; end; end
+  class Layers < Array
+    def [](k); k.is_a?(String) ? find {{ |l| l.name == k }} : super; end
+    def add(n); l = Layer.new(n); self << l; l; end
+  end
+  class Vertex; attr_reader :position; def initialize(p); @position=p; end; end
+  class Face
+    attr_accessor :material, :back_material, :pts, :valid_flag, :owner
+    def initialize(pts, owner)
+      @pts = pts; @owner = owner; @valid_flag = true
+      @normal = compute_normal
+    end
+    def compute_normal
+      nx = ny = nz = 0.0
+      @pts.each_with_index do |p, i|
+        q = @pts[(i+1)%@pts.length]
+        nx += (p.y - q.y)*(p.z + q.z); ny += (p.z - q.z)*(p.x + q.x); nz += (p.x - q.x)*(p.y + q.y)
+      end
+      l = Math.sqrt(nx**2 + ny**2 + nz**2)
+      l < 1e-9 ? Geom::Vector3d.new(0,0,1) : Geom::Vector3d.new(nx/l, ny/l, nz/l)
+    end
+    def normal; @normal; end
+    def reverse!; @pts.reverse!; @normal = Geom::Vector3d.new(-@normal.x, -@normal.y, -@normal.z); end
+    def vertices; @pts.map {{ |p| Vertex.new(p) }}; end
+    def valid?; @valid_flag; end
+    def erase!; @valid_flag = false; @owner.delete(self); end
+    def area
+      s = 0.0
+      @pts.each_with_index {{ |p, i| q = @pts[(i+1)%@pts.length]; s += p.x*q.y - q.x*p.y }}
+      s.abs / 2.0
+    end
+    def pushpull(d)
+      @extruded = d.abs
+      @pts_top = @pts.map {{ |p| Geom::Point3d.new(p.x + @normal.x*d, p.y + @normal.y*d, p.z + @normal.z*d) }}
+    end
+    def all_pts; @pts + (@pts_top || []); end
+    def vol; (@extruded || 0.0) * area; end
+  end
+  class Entities < Array
+    def add_group; g = Group.new(self); self << g; g; end
+    def add_face(pts)
+      return nil if pts.length < 3
+      f = Face.new(pts, self); self << f; f
+    end
+    def add_cpoint(p); self << p; p; end
+  end
+  class Group
+    attr_accessor :name, :layer, :material, :entities, :entityID
+    def initialize(parent=nil); @entities = Entities.new; @attrs = {{}}; @valid = true; @entityID = (NEXT_ID[0] += 1); @parent = parent; end
+    def valid?; @valid; end
+    def erase!; @valid = false; @parent.delete(self) if @parent; end
+    def set_attribute(d, k, v); (@attrs[d] ||= {{}})[k] = v; end
+    def get_attribute(d, k); (@attrs[d] || {{}})[k]; end
+    def manifold?; true; end
+    def volume; @entities.grep(Face).sum(&:vol); end
+    def all_pts
+      @entities.flat_map do |e|
+        if e.is_a?(Group) then e.all_pts
+        elsif e.is_a?(Face) then e.all_pts
+        elsif e.is_a?(Geom::Point3d) then [e]
+        else []
+        end
+      end
+    end
+    def bounds
+      pts = all_pts
+      return Geom::BoundingBox.new if pts.empty?
+      Geom::BoundingBox.new(
+        Geom::Point3d.new(pts.map(&:x).min, pts.map(&:y).min, pts.map(&:z).min),
+        Geom::Point3d.new(pts.map(&:x).max, pts.map(&:y).max, pts.map(&:z).max)
+      )
+    end
+  end
+  class Camera; attr_accessor :perspective; def initialize(*_); end; end
+  class View; attr_accessor :camera; def zoom_extents; end; def write_image(*_); end; end
+  class Pages < Hash; attr_accessor :selected_page; def add(n); self[n]=n; end; def erase(n); delete(n); end; end
+  class Model
+    attr_reader :entities, :materials, :layers, :active_view, :pages
+    def initialize; @entities=Entities.new; @materials=Materials.new; @layers=Layers.new; @active_view=View.new; @pages=Pages.new; end
+    def start_operation(*_); end; def commit_operation; end; def abort_operation; end
+  end
+  @model = Model.new
+  def self.active_model; @model; end
+end
+load '{rb_path}'
+build_res = JSON.parse(DesignAgentPlanBuilder.build('{p_file.as_posix()}'))
+meas_res = JSON.parse(DesignAgentPlanBuilder.measure)
+root = Sketchup.active_model.entities.grep(Sketchup::Group).find {{ |g| g.name == 'DesignAgentPlan_Root' }}
+win_grp = root.entities.grep(Sketchup::Group).find {{ |g| g.get_attribute('design_agent', 'kind') == 'window' }}
+door_grp = root.entities.grep(Sketchup::Group).find {{ |g| g.get_attribute('design_agent', 'kind') == 'door' }}
+rail_grp = root.entities.grep(Sketchup::Group).find {{ |g| g.get_attribute('design_agent', 'kind') == 'railing' }}
+puts JSON.generate({{ build: build_res, measure: meas_res, win_parts: win_grp.entities.map(&:name), door_parts: door_grp.entities.map(&:name), rail_style: rail_grp.get_attribute('design_agent', 'style') }})
+"""
+            proc = subprocess.run(["ruby", "-e", stub], capture_output=True, text=True, encoding="utf-8", check=True)
+            out = json.loads(proc.stdout.strip().splitlines()[-1])
+            check("Ruby build 状态 ok", out["build"]["status"], "ok")
+            check("飘窗生成台板与顶板", "飘窗台板" in out["win_parts"] and "飘窗顶板" in out["win_parts"], True)
+            check("飘窗生成中梃与扇框", "中梃" in out["win_parts"] and "扇框" in out["win_parts"], True)
+            check("双开门生成门套与左右双扇", "门套" in out["door_parts"] and "门扇左" in out["door_parts"] and "门扇右" in out["door_parts"], True)
+            check("实心栏板属性正确", out["rail_style"], "solid")
+            check("外挑飘窗不污染结构外包宽深", out["measure"]["bounds_mm"]["depth"], 5200, tol=5)
+            check("full_bounds_mm 包含外挑飘窗深度", out["measure"]["full_bounds_mm"]["depth"] > 5700, True)
+            _, v_issues = pv.compare(revised, out["measure"])
+            check("plan_verify 精细门窗与挑空闭环 0 差异", v_issues, [])
+
+
+def test_package_b():
+    section("包 B：逐层独立层高 + 立面/剖面标高链与轴网配准（窗台/半层窗/女儿墙/腰线/分色）")
+    import shutil
+    import plan_building as pb
+    import plan_core
+    import plan_elevation as pe
+    import plan_verify as pv
+
+    # 1. 逐层层高解析与累积标高
+    per_h, def_h = pb.parse_heights_spec("1=4500,2=3900,default=3600")
+    check("逐层层高解析", (per_h, def_h), ({1: 4500.0, 2: 3900.0}, 3600.0))
+    dummy_floors = [{"level": -1, "height": 3900}, {"level": 1, "height": 4500}, {"level": 2, "height": 3600}, {"level": 3, "height": 3600}]
+    pb.compute_cumulative_elevations(dummy_floors)
+    check("不等层高累积标高（含地下室）", {f["level"]: f["elevation"] for f in dummy_floors}, {-1: -3900.0, 1: 0.0, 2: 4500.0, 3: 8100.0})
+
+    def line(a, b, layer="WALL"):
+        return {"layer": layer, "type": "LINE", "points": [a, b], "closed": False}
+
+    def wall(x0, y0, x1, y1, t=200):
+        h = t / 2
+        if y0 == y1:
+            return [line((x0 - h, y0 - h), (x1 + h, y0 - h)), line((x0 - h, y0 + h), (x1 + h, y0 + h))]
+        return [line((x0 - h, y0 - h), (x0 - h, y1 + h)), line((x0 + h, y0 - h), (x0 + h, y1 + h))]
+
+    # 构造一栋两层小楼（轴 1=0, 轴 2=8000；A=0, B=5000）：
+    # 南墙 (y=0) 左半扇高窗 (x=1000..2200)，右半扇楼梯间窗 (x=5500..6700)
+    base_walls = wall(0, 0, 8000, 0) + wall(0, 5000, 8000, 5000) + wall(0, 0, 0, 5000) + wall(8000, 0, 8000, 5000) + wall(4800, 0, 4800, 5000)
+    axes_geom = [
+        line((0, -1000), (0, 6000), "AXIS"),
+        line((8000, -1000), (8000, 6000), "AXIS"),
+        line((-1000, 0), (9000, 0), "AXIS"),
+        line((-1000, 5000), (9000, 5000), "AXIS"),
+    ]
+    win_geom = [
+        line((1000, -40), (2200, -40), "WINDOW"),
+        line((1000, 40), (2200, 40), "WINDOW"),
+        line((5500, -40), (6700, -40), "WINDOW"),
+        line((5500, 40), (6700, 40), "WINDOW"),
+    ]
+    stair_geom = [line((5000, 1200 + i * 280), (6200, 1200 + i * 280), "STAIR") for i in range(9)]
+    plan_texts = [
+        {"text": "1", "anchor": (0, -1200), "point": (0, -1200), "height": 300, "layer": "AXIS"},
+        {"text": "2", "anchor": (8000, -1200), "point": (8000, -1200), "height": 300, "layer": "AXIS"},
+        {"text": "A", "anchor": (-1200, 0), "point": (-1200, 0), "height": 300, "layer": "AXIS"},
+        {"text": "B", "anchor": (-1200, 5000), "point": (-1200, 5000), "height": 300, "layer": "AXIS"},
+        {"text": "大堂", "anchor": (2400, 2500), "point": (2400, 2500), "height": 300, "layer": "T"},
+        {"text": "楼梯间", "anchor": (6400, 4200), "point": (6400, 4200), "height": 300, "layer": "T"},
+    ]
+    f1_plan = plan_core.build_plan({"wall": base_walls, "window": win_geom, "stair": stair_geom, "axis": axes_geom}, plan_texts)
+    f2_texts = [dict(t, text="办公" if t["text"] == "大堂" else t["text"]) for t in plan_texts]
+    f2_plan = plan_core.build_plan({"wall": base_walls, "window": win_geom, "stair": stair_geom, "axis": axes_geom}, f2_texts)
+
+    building = {
+        "schema": "design-agent/building@1",
+        "units": "mm",
+        "storey": {"height": 2800},
+        "bounds": f1_plan["bounds"],
+        "floors": [
+            {"level": 1, "name": "一层平面图", "frame": "f1", "kind": "floor", "height": 2800, "elevation": 0, "plan": f1_plan},
+            {"level": 2, "name": "二层平面图", "frame": "f2", "kind": "floor", "height": 2800, "elevation": 2800, "plan": f2_plan},
+        ],
+        "assumptions": ["层高 2800 是统一值，不是从图上读的；不同层高时用 --storey 分别合并。"],
+        "warnings": [],
+    }
+
+    # 2. 构造合成南立面图（原点偏移 x+10000, y_zero=20000）：
+    # 标高链：-0.300, ±0.000, 4.500（首层高 4500！）, 8.100（二层高 3600！）, 9.600（女儿墙高 1500！）
+    # 首层左窗高窗 z=1600..2800（双竖梃 3 格）；右侧楼梯半层窗跨在 4.500 楼板线上 z=3200..5400！
+    # 首层顶腰线 z=4300..4500 + 外墙标注“首层干挂石材”
+    ox_e, y0_e = 10000.0, 20000.0
+    elev_texts = [
+        {"text": "1-2 立面图", "anchor": (ox_e + 3500, y0_e - 2500), "point": (ox_e + 3500, y0_e - 2500), "height": 400, "layer": "PUB_TEXT"},
+        {"text": "1", "anchor": (ox_e + 0, y0_e - 1200), "point": (ox_e + 0, y0_e - 1200), "height": 300, "layer": "AXIS_TEXT"},
+        {"text": "2", "anchor": (ox_e + 8000, y0_e - 1200), "point": (ox_e + 8000, y0_e - 1200), "height": 300, "layer": "AXIS_TEXT"},
+        {"text": "-0.300", "anchor": (ox_e - 2000, y0_e - 300 + 400), "point": (ox_e - 2000, y0_e + 100), "height": 250, "layer": "DIM_ELEV"},
+        {"text": "±0.000", "anchor": (ox_e - 2000, y0_e + 400), "point": (ox_e - 2000, y0_e + 400), "height": 250, "layer": "DIM_ELEV"},
+        {"text": "4.500", "anchor": (ox_e - 2000, y0_e + 4500 + 400), "point": (ox_e - 2000, y0_e + 4900), "height": 250, "layer": "DIM_ELEV"},
+        {"text": "8.100", "anchor": (ox_e - 2000, y0_e + 8100 + 400), "point": (ox_e - 2000, y0_e + 8500), "height": 250, "layer": "DIM_ELEV"},
+        {"text": "9.600", "anchor": (ox_e - 2000, y0_e + 9600 + 400), "point": (ox_e - 2000, y0_e + 10000), "height": 250, "layer": "DIM_ELEV"},
+        {"text": "首层干挂石材", "anchor": (ox_e + 3000, y0_e + 2000), "point": (ox_e + 3000, y0_e + 2000), "height": 250, "layer": "PUB_TEXT"},
+    ]
+    elev_recs = [
+        # 室外地平线 y = y0_e - 300（用来锁死几何零点 y0_e）
+        line((ox_e - 1500, y0_e - 300), (ox_e + 9500, y0_e - 300), "E_GROUND"),
+        # 首层左窗 (x=1000..2200, z=1600..2800)，内含两根竖梃（3 格）
+        {"layer": "E_WINDOW", "type": "LWPOLYLINE", "points": [(ox_e + 1000, y0_e + 1600), (ox_e + 2200, y0_e + 1600), (ox_e + 2200, y0_e + 2800), (ox_e + 1000, y0_e + 2800)], "closed": True},
+        line((ox_e + 1400, y0_e + 1600), (ox_e + 1400, y0_e + 2800), "E_WINDOW"),
+        line((ox_e + 1800, y0_e + 1600), (ox_e + 1800, y0_e + 2800), "E_WINDOW"),
+        # 右侧跨层半层窗 (x=5500..6700, z=3200..5400，跨在 4500 二层楼板线上！)
+        {"layer": "E_WINDOW", "type": "LWPOLYLINE", "points": [(ox_e + 5500, y0_e + 3200), (ox_e + 6700, y0_e + 3200), (ox_e + 6700, y0_e + 5400), (ox_e + 5500, y0_e + 5400)], "closed": True},
+        # 首层顶横向腰线 z=4300..4500
+        line((ox_e, y0_e + 4300), (ox_e + 8000, y0_e + 4300), "分隔线"),
+        line((ox_e, y0_e + 4500), (ox_e + 8000, y0_e + 4500), "分隔线"),
+    ]
+    view = pe.analyze_elevation_frame(elev_recs, elev_texts, title="1-2 立面图")
+    pe.apply_elevations_to_building(building, [view])
+
+    check("立面校准：首层层高 4500", building["floors"][0]["height"], 4500)
+    check("立面校准：二层标高 4500、层高 3600", (building["floors"][1]["elevation"], building["floors"][1]["height"]), (4500, 3600))
+    check("立面校准：首层墙高同步为 4500", building["floors"][0]["plan"]["walls"][0]["height"], 4500)
+    check("立面校准：首层楼梯按 4500 重排踏步 (26 级)", building["floors"][0]["plan"]["stairs"][0]["risers"], 26)
+    check("立面校准：屋面女儿墙高改为 1500", building["floors"][1]["plan"]["roof"]["parapets"][0]["height"], 1500)
+    check("立面校准：室外地坪标高 -300", building["elevation_info"]["ground_elevation"], -300)
+    check("立面校准：提取横向腰线 z=4300, h=200", building["elevation_info"]["cornices"], [{"z": 4300, "height": 200, "projection": 80}])
+    check("立面校准：识别首层石材基座分色区", any(z["role"] == "base" and z["z1"] == 4500 for z in building["elevation_info"]["facade_zones"]), True)
+
+    f1_opens = building["floors"][0]["plan"]["openings"]
+    left_win = next(o for o in f1_opens if o["type"] == "window" and o["offset"] < 3000)
+    span_win = next(o for o in f1_opens if o["type"] == "window" and o["offset"] > 3000)
+    check("外窗窗台按立面校准为 1600、高 1200", (left_win["sill"], left_win["height"], left_win.get("mullions")), (1600, 1200, 3))
+    check("楼梯半层窗识别为跨层 lower (full_height=2200)", (span_win.get("spanning"), span_win["sill"], span_win["height"], span_win.get("full_height")), ("lower", 3200, 1300, 2200))
+    check("二层对应墙底自动补切跨层上半洞口 (900mm)", any(o.get("spanning") == "upper" and o["height"] == 900 for o in building["floors"][1]["plan"]["openings"]), True)
+
+    # 3. Ruby 桩件验证立面勒脚、腰线、基座分色饰面与跨层半层窗，且不破坏 plan_verify 体积闭环
+    if shutil.which("ruby"):
+        rb_path = (ROOT / "resources" / "skills" / "sketchup" / "scripts" / "plan_builder.rb").as_posix()
+        with tempfile.TemporaryDirectory() as td:
+            b_file = Path(td) / "pkg_b.building.json"
+            b_file.write_text(json.dumps(building, ensure_ascii=False), encoding="utf-8")
+            # 复用最小 SketchUp API 桩件
+            stub_src = Path(__file__).read_text(encoding="utf-8")
+            stub_body = stub_src.split('stub = f"""', 1)[1].split("load '{rb_path}'", 1)[0]
+            runner = (
+                stub_body.replace("{{", "{").replace("}}", "}")
+                + f"""
+load '{rb_path}'
+build_res = JSON.parse(DesignAgentPlanBuilder.build('{b_file.as_posix()}'))
+meas_res = JSON.parse(DesignAgentPlanBuilder.measure)
+root = Sketchup.active_model.entities.grep(Sketchup::Group).find {{ |g| g.name == 'DesignAgentPlan_Root' }}
+facade_kinds = root.entities.grep(Sketchup::Group).select {{ |g| g.get_attribute('design_agent', 'kind') == 'facade' }}.map {{ |g| g.get_attribute('design_agent', 'subkind') }}
+puts JSON.generate({{ build: build_res, measure: meas_res, facade_kinds: facade_kinds }})
+"""
+            )
+            proc = subprocess.run(["ruby", "-e", runner], capture_output=True, text=True, encoding="utf-8", check=True)
+            out = json.loads(proc.stdout.strip().splitlines()[-1])
+            check("包 B Ruby build 状态 ok", out["build"]["status"], "ok")
+            check("生成勒脚 + 腰线 + 基座分色三类外立面构造", sorted(out["facade_kinds"]), ["cladding", "cornice", "plinth"])
+            _, b_issues = pv.compare(building, out["measure"])
+            check("包 B 多层不等层高 + 跨层窗 + 外立面饰面 plan_verify 0 差异", b_issues, [])
+
+
+def test_package_c():
+    section("包 C：首层室外场地与平面外附构件（室内零污染 / 局部高差勒脚 / 直跑与三面台阶 / L形无障碍坡道 / 雨篷 / 壁柱）")
+    import shutil
+    import plan_building as pb
+    import plan_core
+    import plan_revise as prv
+    import plan_site as ps
+    import plan_verify as pv
+
+    def line(a, b, layer="WALL"):
+        return {"layer": layer, "type": "LINE", "points": [a, b], "closed": False}
+
+    def wall(x0, y0, x1, y1, t=200):
+        h = t / 2
+        if y0 == y1:
+            return [line((x0 - h, y0 - h), (x1 + h, y0 - h)), line((x0 - h, y0 + h), (x1 + h, y0 + h))]
+        return [line((x0 - h, y0 - h), (x0 - h, y1 + h)), line((x0 + h, y0 - h), (x0 + h, y1 + h))]
+
+    # 1. 纯室内户型：没有室外图元、没有负标高 → site 必须不存在（绝不污染家装平面）
+    indoor_walls = wall(0, 0, 6000, 0) + wall(0, 4000, 6000, 4000) + wall(0, 0, 0, 4000) + wall(6000, 0, 6000, 4000)
+    indoor_plan = plan_core.build_plan({"wall": indoor_walls}, [{"text": "客厅", "anchor": (3000, 2000), "point": (3000, 2000), "height": 300, "layer": "T"}])
+    check("纯室内平面不生成 site 字段", "site" in indoor_plan, False)
+
+    # 2. 单体首层平面（10000×6000）：
+    # - 南侧主入口标高 -0.450：带 1200 深缓冲平台 + 3 级直跑台阶 + 两侧 240 宽垂带矮墙 + 3600×1600 雨篷 (KX) + 两根外附装饰壁柱 (立面墙线)
+    # - 西侧次入口标高 -0.300（坡地不同高差！）：STAIR 图层上的回字形三面踏步（不再报「两侧没墙」警告！）
+    # - 东侧无障碍坡道（L 形折返，从 z=-450 到 -20）
+    b_walls = wall(0, 0, 10000, 0) + wall(0, 6000, 10000, 6000) + wall(0, 0, 0, 6000) + wall(10000, 0, 10000, 6000)
+    ground_recs = [
+        # 南门直跑台阶（x=3200..6800，外皮 y=-100，缓冲平台到 y=-1300，3 道踏步 y=-1300/-1600/-1900）+ 左右 240 垂带
+        line((3200, -1300), (6800, -1300), "GROUND"),
+        line((3200, -1600), (6800, -1600), "GROUND"),
+        line((3200, -1900), (6800, -1900), "GROUND"),
+        line((2960, -2100), (2960, -100), "GROUND"),
+        line((3200, -2100), (3200, -100), "GROUND"),
+        line((2960, -2100), (3200, -2100), "GROUND"),
+        line((6800, -2100), (6800, -100), "GROUND"),
+        line((7040, -2100), (7040, -100), "GROUND"),
+        line((6800, -2100), (7040, -2100), "GROUND"),
+        # 环绕北侧和东侧的 800 宽散水线
+        line((-900, 6900), (10900, 6900), "GROUND"),
+        line((10900, -900), (10900, 6900), "GROUND"),
+    ]
+    # 西门回字形三面踏步（画在 STAIR 图层上，位于 x=-100 外侧：x=-400, -700 两圈 U 形）
+    west_wrap_stair = [
+        line((-400, 2200), (-100, 2200), "STAIR"),
+        line((-400, 2200), (-400, 3800), "STAIR"),
+        line((-400, 3800), (-100, 3800), "STAIR"),
+        line((-700, 1900), (-100, 1900), "STAIR"),
+        line((-700, 1900), (-700, 4100), "STAIR"),
+        line((-700, 4100), (-100, 4100), "STAIR"),
+    ]
+    canopy_recs = [
+        {"layer": "KX", "type": "LWPOLYLINE", "points": [(3000, -1700), (7000, -1700), (7000, -100), (3000, -100)], "closed": True}
+    ]
+    trim_recs = [
+        # 装饰壁柱 (400×250) 与竖向遮阳翼墙 (100×500)
+        {"layer": "立面墙线", "type": "LWPOLYLINE", "points": [(1800, -350), (2200, -350), (2200, -100), (1800, -100)], "closed": True},
+        {"layer": "立面墙线", "type": "LWPOLYLINE", "points": [(8200, -600), (8300, -600), (8300, -100), (8200, -100)], "closed": True},
+    ]
+    site_texts = [
+        {"text": "门厅", "anchor": (5000, 3000), "point": (5000, 3000), "height": 300, "layer": "T"},
+        {"text": "-0.450", "anchor": (5000, -2600), "point": (5000, -2600), "height": 250, "layer": "DIM_ELEV"},
+        {"text": "-0.300", "anchor": (-1500, 3000), "point": (-1500, 3000), "height": 250, "layer": "DIM_ELEV"},
+    ]
+    site_plan = plan_core.build_plan(
+        {"wall": b_walls, "stair": west_wrap_stair, "ground": ground_recs, "canopy": canopy_recs, "trim": trim_recs},
+        site_texts,
+        options={"storey_height": 3900},
+    )
+    check("室外 STAIR 台阶不再误报「两侧没找到墙」", [w for w in site_plan["warnings"] if "两侧没找到墙" in w], [])
+    site = site_plan.get("site") or {}
+    check("识别出 2 处室外台阶（南直跑 + 西三面回字）", sorted(s["kind"] for s in site.get("steps", [])), ["straight", "wrap3"])
+    south_step = next(s for s in site["steps"] if s["kind"] == "straight")
+    west_step = next(s for s in site["steps"] if s["kind"] == "wrap3")
+    check("南门台阶按就近标高落到 -450 且带双侧垂带", (south_step["z_bottom"], len(south_step.get("cheeks", []))), (-450, 2))
+    check("西门三面台阶按就近标高落到 -300（非写死 -450）", west_step["z_bottom"], -300)
+    check("识别出散水 apron=800", site.get("apron", {}).get("width"), 800, tol=30)
+    check("识别出入口雨篷 CP1", len(site.get("canopies", [])), 1)
+    check("识别出壁柱 pilaster 与遮阳翼墙 fin", sorted(t["kind"] for t in site.get("trims", [])), ["fin", "pilaster"])
+
+    # 3. 人工审核框添加一条 L 形折返无障碍坡道 → plan_revise 自动重算两段楔形斜坡 + 转角水平休息平台 + 两侧扶手
+    edited = json.loads(json.dumps(site_plan))
+    edited["site"]["ramps"] = [
+        {"id": "new-RP-1", "points": [[12500, -1500], [12500, 2500], [10200, 2500]], "width": 1500, "z_start": -450, "z_end": -20, "manual": True}
+    ]
+    revised_site_plan, _ = prv.revise(site_plan, edited)
+    ramp = revised_site_plan["site"]["ramps"][0]
+    check("L 形无障碍坡道生成 2 段斜坡 + 1 块转角水平平台", (len(ramp["segments"]), len(ramp.get("landings", []))), (2, 1))
+    check("L 形坡道生成 4 条两侧护栏路径", len(ramp.get("railings", [])), 4)
+
+    # 平移同步测试
+    moved = json.loads(json.dumps(revised_site_plan))
+    pb.translate_plan(moved, 500, -300)
+    check("多层平移时室外雨篷与坡道同步移动", moved["site"]["canopies"][0]["polygon"][0], [revised_site_plan["site"]["canopies"][0]["polygon"][0][0] + 500, revised_site_plan["site"]["canopies"][0]["polygon"][0][1] - 300])
+
+    # 4. Ruby 桩件端到端验证：建出场地勒脚、散水、台阶+垂带、L形楔形坡道+挡坎+扶手、雨篷、壁柱、翼墙，且 plan_verify 0 差异
+    if shutil.which("ruby"):
+        rb_path = (ROOT / "resources" / "skills" / "sketchup" / "scripts" / "plan_builder.rb").as_posix()
+        with tempfile.TemporaryDirectory() as td:
+            s_file = Path(td) / "pkg_c.plan.json"
+            s_file.write_text(json.dumps(revised_site_plan, ensure_ascii=False), encoding="utf-8")
+            stub_src = Path(__file__).read_text(encoding="utf-8")
+            stub_body = stub_src.split('stub = f"""', 1)[1].split("load '{rb_path}'", 1)[0]
+            runner = (
+                stub_body.replace("{{", "{").replace("}}", "}")
+                + f"""
+load '{rb_path}'
+build_res = JSON.parse(DesignAgentPlanBuilder.build('{s_file.as_posix()}'))
+meas_res = JSON.parse(DesignAgentPlanBuilder.measure)
+root = Sketchup.active_model.entities.grep(Sketchup::Group).find {{ |g| g.name == 'DesignAgentPlan_Root' }}
+site_subkinds = root.entities.grep(Sketchup::Group).select {{ |g| %w[site facade].include?(g.get_attribute('design_agent', 'kind')) }}.map {{ |g| g.get_attribute('design_agent', 'subkind') }}
+puts JSON.generate({{ build: build_res, measure: meas_res, subkinds: site_subkinds }})
+"""
+            )
+            proc = subprocess.run(["ruby", "-e", runner], capture_output=True, text=True, encoding="utf-8", check=True)
+            out = json.loads(proc.stdout.strip().splitlines()[-1])
+            check("包 C Ruby build 状态 ok", out["build"]["status"], "ok")
+            for sk in ("plinth", "apron", "step", "ramp", "canopy", "pilaster", "fin"):
+                check(f"Ruby 成功生成 {sk} 三维构件组", sk in out["subkinds"], True)
+            _, c_issues = pv.compare(revised_site_plan, out["measure"])
+            check("包 C 室外台阶坡道雨篷壁柱不干扰室内墙体房间核对（0 差异）", c_issues, [])
+
+
+def test_revise_site_and_storey():
+    section("审核合入：室外场地与层高的改动要进修订记录，临时 id 换成正式编号")
+    import plan_revise as pvr
+
+    base = {
+        "schema": "design-agent/plan@1",
+        "storey": {"height": 2800},
+        "walls": [],
+        "openings": [],
+        "rooms": [],
+        "site": {
+            "steps": [{"id": "ST1", "box": [[0, 0], [1500, 0], [1500, 1200], [0, 1200]], "count": 3, "z_top": -20, "z_bottom": -450}],
+            "ramps": [],
+        },
+    }
+    edited = json.loads(json.dumps(base))
+    edited["storey"]["height"] = 3000
+    edited["site"]["steps"][0]["count"] = 4
+    edited["site"]["steps"][0]["z_bottom"] = -600
+    edited["site"]["ramps"].append({"id": "new-site-abc", "points": [[0, 0], [0, 3000]], "width": 1500, "z_start": -600, "z_end": -20})
+
+    revs = pvr.diff_plans(base, edited)
+    check("层高改动进修订记录", any(x["kind"] == "storey" and x["action"] == "changed" for x in revs), True)
+    check("台阶改动进修订记录", any(x["kind"] == "site_step" and x["action"] == "changed" for x in revs), True)
+    check("新坡道进修订记录", any(x["kind"] == "site_ramp" and x["action"] == "added" for x in revs), True)
+    step_detail = next((x["detail"] for x in revs if x["kind"] == "site_step"), "")
+    check("台阶修订写明级数和底标高", all(k in step_detail for k in ("级数", "底标高")), True)
+    check("没改的场地构件不进记录", [x for x in pvr.diff_plans(base, base) if x["kind"].startswith("site_")], [])
+
+    pvr.normalize_ids(edited)
+    check("临时坡道 id 换成 RP1", edited["site"]["ramps"][0]["id"], "RP1")
+    check("换 id 后打上 manual", edited["site"]["ramps"][0].get("manual"), True)
+    check("已有正式编号的台阶不动", edited["site"]["steps"][0]["id"], "ST1")
+
+
+def test_calibration_workbench():
+    print("\n图纸校准台：体检分幅 + 单层轻量悬停矢量 + 平立剖冲突诊断与一键裁决")
+    import ezdxf
+
+    cal_script = ROOT / "resources" / "skills" / "cad" / "scripts" / "plan_calibrate.py"
+    ext_script = ROOT / "resources" / "skills" / "cad" / "scripts" / "plan_extract.py"
+    prep_script = ROOT / "resources" / "skills" / "cad" / "scripts" / "plan_review_prep.py"
+
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        dxf_path = td_p / "cal_sample.dxf"
+        doc = ezdxf.new("R2010")
+        doc.header["$INSUNITS"] = 4
+        msp = doc.modelspace()
+
+        # Frame 1：一层平面图（使用缩写图层 QT 测试未自动命中墙层提示 + 悬停高亮矢量）
+        msp.add_lwpolyline([(0, 0), (12000, 0), (12000, 9000), (0, 9000)], close=True, dxfattribs={"layer": "FRAME"})
+        msp.add_text("一层平面图", dxfattribs={"layer": "TITLE", "height": 500}).set_placement((4500, 500))
+        # 外墙双线（x=2000..8000, y=2000..6000, 墙厚 200，画在 QT 层）
+        for pts in (
+            [(1900, 1900), (8100, 1900)], [(2100, 2100), (7900, 2100)],
+            [(1900, 6100), (8100, 6100)], [(2100, 5900), (7900, 5900)],
+            [(1900, 1900), (1900, 6100)], [(2100, 2100), (2100, 5900)],
+            [(8100, 1900), (8100, 6100)], [(7900, 2100), (7900, 5900)],
+        ):
+            msp.add_line(pts[0], pts[1], dxfattribs={"layer": "QT"})
+        msp.add_text("门厅", dxfattribs={"layer": "TEXT", "height": 300}).set_placement((5000, 4000))
+
+        # Frame 2：南立面图（右移 16000）
+        msp.add_lwpolyline([(16000, 0), (28000, 0), (28000, 9000), (16000, 9000)], close=True, dxfattribs={"layer": "FRAME"})
+        msp.add_text("南立面图", dxfattribs={"layer": "TITLE", "height": 500}).set_placement((20500, 500))
+        msp.add_line((18000, 2000), (26000, 2000), dxfattribs={"layer": "E_WALL"})
+        doc.saveas(str(dxf_path))
+
+        # 1. inspect：体检 + 分幅 + 缩略图
+        r_ins = subprocess.run(
+            [sys.executable, str(cal_script), "inspect", str(dxf_path), "--thumbs-dir", str(td_p / "thumbs")],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        check("校准台 inspect 退出码 0", r_ins.returncode, 0)
+        ins = json.loads(r_ins.stdout)
+        check("inspect 分出 2 个图幅", len(ins["frames"]), 2)
+        check("图幅角色自动识别为 plan + elevation", [f["kind"] for f in ins["frames"]], ["plan", "elevation"])
+        check("图幅缩略图文件已生成", all(f["thumb"] and Path(f["thumb"]).exists() for f in ins["frames"]), True)
+        check("未命中常规 WALL 层时体检给出映射提示", any(c["code"] == "no_auto_wall" for c in ins["checks"]), True)
+
+        # 2. layer-preview：只截取 frame-1 范围 + 导出 QT 悬停高亮线段
+        r_lp = subprocess.run(
+            [sys.executable, str(cal_script), "layer-preview", str(dxf_path), "--frame", "frame-1", "--out-dir", str(td_p / "previews")],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        check("layer-preview 退出码 0", r_lp.returncode, 0)
+        lp = json.loads(r_lp.stdout)
+        check("layer-preview 底图 PNG 存在", Path(lp["image"]).exists(), True)
+        check("layer-preview 范围精准落在 frame-1（非整张 28m 大图）", lp["extent"][2], 12000.0, tol=50)
+        check("layer-preview 导出 QT 图层悬停矢量线段", len(lp["layer_vectors"].get("QT", [])) >= 8, True)
+        check("layer-preview 附带原始总段数 layer_vector_totals", lp.get("layer_vector_totals", {}).get("QT", 0) >= 8, True)
+
+        r_lv = subprocess.run(
+            [sys.executable, str(cal_script), "layer-vectors", str(dxf_path), "--frame", "frame-1", "--layer", "QT"],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        check("按需拉取单层全量 layer-vectors 退出码 0", r_lv.returncode, 0)
+        lv_json = json.loads(r_lv.stdout)
+        check("layer-vectors 返回完整 QT 线段", lv_json["total"] == len(lv_json["segments"]) and lv_json["total"] >= 8, True)
+
+        # 3. 按 QT 提取后 plan_review_prep 同样带 layer_vectors
+        f1_plan = td_p / "f1.plan.json"
+        r_ext = subprocess.run(
+            [sys.executable, str(ext_script), str(dxf_path), "--frame", "frame-1", "--wall-layer", "QT", "--out", str(f1_plan)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        check("映射 QT 提取成功", r_ext.returncode, 0)
+        r_prep = subprocess.run(
+            [sys.executable, str(prep_script), "--plan", str(f1_plan), "--out-dir", str(td_p / "review")],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        check("plan_review_prep 退出码 0", r_prep.returncode, 0)
+        prep_json = json.loads((td_p / "review" / "f1.review.json").read_text(encoding="utf-8"))
+        check("review.json 顺带产出 QT 悬停高亮矢量", len(prep_json.get("layer_vectors", {}).get("QT", [])) >= 8, True)
+
+        # 4. diagnose-building + apply-decisions（层高、轴网平移、女儿墙、室外标高、窗台裁决同步）
+        f1_data = json.loads(f1_plan.read_text(encoding="utf-8"))
+        f1_data["openings"] = [
+            {"id": "W1", "type": "window", "wall": f1_data["walls"][0]["id"], "offset": 1000, "width": 1500, "height": 1500, "sill": 1500, "sill_source": "elevation"}
+        ]
+        f1_plan.write_text(json.dumps(f1_data, ensure_ascii=False), encoding="utf-8")
+        f2_data = json.loads(json.dumps(f1_data))
+        f2_data["roof"] = {"outline": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], "thickness": 120, "parapets": [{"start": [0, 0], "end": [6000, 0], "thickness": 200, "height": 1500}]}
+        b_path = td_p / "cal.building.json"
+        b_doc = {
+            "schema": "design-agent/building@1",
+            "units": "mm",
+            "elevation_calibration": {"parapet_height": 1500},
+            "facade": {"plinth": {"ground_elevation": -450}, "cornices": [{"z": 3600}]},
+            "floors": [
+                {"level": 1, "name": "首层", "height": 3600, "elevation": 0, "plan_path": str(f1_plan), "plan": f1_data, "alignment": {"method": "axis", "shift": [0, 0]}},
+                {"level": 2, "name": "二层", "height": 3000, "elevation": 3600, "plan": f2_data, "alignment": {"method": "bbox", "shift": [0, 0]}},
+            ],
+            "warnings": [],
+        }
+        b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+
+        r_diag = subprocess.run([sys.executable, str(cal_script), "diagnose-building", "--building", str(b_path)], capture_output=True, text=True, encoding="utf-8")
+        check("diagnose-building 退出码 0", r_diag.returncode, 0)
+        diag = json.loads(r_diag.stdout)
+        check("diagnose 输出 2 层墙线供 2D 叠图", [len(f["wall_segments"]) > 0 for f in diag["floors"]], [True, True])
+        check("diagnose 识别窗台与女儿墙校准项", {c["category"] for c in diag["conflicts"]} >= {"window_sill", "parapet"}, True)
+
+        dec_path = td_p / "decisions.json"
+        dec_path.write_text(json.dumps({
+            "floor_heights": {"1": 4200},
+            "floor_offsets": {"2": [150, -80]},
+            "parapet_height": 1100,
+            "ground_elevation": -300,
+            "opening_overrides": [{"level": 1, "only_calibrated": True, "sill": 900}],
+        }), encoding="utf-8")
+        r_app = subprocess.run(
+            [sys.executable, str(cal_script), "apply-decisions", "--building", str(b_path), "--decisions", str(dec_path)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        check("apply-decisions 退出码 0", r_app.returncode, 0)
+        diag2 = json.loads(r_app.stdout)
+        check("首层改 4200 后二层累积标高自动变为 4200", diag2["floors"][1]["elevation"], 4200.0)
+        check("二层手动平移偏移记录为 [150, -80]", diag2["floors"][1]["align_offset"], [150.0, -80.0])
+        check("女儿墙裁决为 1100、室外标高更新为 -300", (diag2["facade"]["parapet_height"], diag2["facade"]["ground_elevation"]), (1100.0, -300.0))
+        synced_f1 = json.loads(f1_plan.read_text(encoding="utf-8"))
+        check("单层 plan.json 同步采纳平面窗台 900 与新层高 4200", (synced_f1["openings"][0]["sill"], synced_f1["storey"]["height"]), (900.0, 4200.0))
+
+
+def test_calibration_dxf_export():
+    section("校准台：导出标准分层 DXF（1F-WALL / 1F-DOOR …，可被 plan_extract 认回来）")
+    import ezdxf
+
+    cal_script = ROOT / "resources" / "skills" / "cad" / "scripts" / "plan_calibrate.py"
+    plan = {
+        "schema": "design-agent/plan@1",
+        "storey": {"height": 3000},
+        "walls": [
+            {"id": "W1", "start": [0, 0], "end": [8000, 0], "thickness": 200},
+            {"id": "W2", "start": [8000, 0], "end": [8000, 6000], "thickness": 200},
+        ],
+        "openings": [
+            {"id": "D1", "type": "door", "wall": "W1", "offset": 1000, "width": 900, "height": 2100, "sill": 0},
+            {"id": "C1", "type": "window", "wall": "W2", "offset": 1000, "width": 1500, "height": 1500, "sill": 900},
+        ],
+        "rooms": [{"id": "R1", "name": "客厅", "polygon": [[0, 0], [8000, 0], [8000, 6000], [0, 6000]], "seed": [4000, 3000], "area_m2": 48}],
+        "axes": {"lines": [{"label": "1", "point": [0, 0], "dir": [0, 1]}]},
+        "roofs": [{"outline": [[0, 0], [8000, 0], [8000, 6000], [0, 6000]], "ridge": [[0, 3000], [8000, 3000]]}],
+        "site": {"steps": [{"id": "ST1", "box": [[3000, -1500], [5000, -1500], [5000, -500], [3000, -500]]}]},
+    }
+
+    def export(building_path, out_path, extra=None):
+        return subprocess.run(
+            [sys.executable, str(cal_script), "export-dxf", "--building", str(building_path), "--out", str(out_path), *(extra or [])],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        p_path = td_p / "demo.plan.json"
+        p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        out = td_p / "demo.dxf"
+        proc = export(p_path, out)
+        check("单层导出退出码 0", proc.returncode, 0)
+        check("DXF 已生成", out.exists(), True)
+
+        doc = ezdxf.readfile(str(out))
+        names = {layer.dxf.name for layer in doc.layers}
+        for name in ("1F-WALL", "1F-DOOR", "1F-WINDOW", "1F-ROOM", "1F-AXIS", "1F-ROOF", "1F-SITE"):
+            check("图层 %s" % name, name in names, True)
+        msp = doc.modelspace()
+        walls = [e for e in msp if e.dxf.layer == "1F-WALL"]
+        check("墙 2 段", len(walls), 2)
+        check("墙是闭合多段线", walls[0].closed, True)
+        ys = [pt[1] for pt in walls[0].get_points("xy")]
+        check("墙按外皮画（厚度 200）", round(max(ys) - min(ys), 1), 200.0)
+        check("窗画成双线", len([e for e in msp if e.dxf.layer == "1F-WINDOW"]), 2)
+        check("门画成单线", len([e for e in msp if e.dxf.layer == "1F-DOOR"]), 1)
+        check("房间名写成文字", len([e for e in msp if e.dxf.layer == "1F-ROOM" and e.dxftype() == "TEXT"]), 1)
+
+        # 多层：每层一套图层；--levels 只导指定层
+        b_path = td_p / "demo.building.json"
+        b_path.write_text(
+            json.dumps(
+                {
+                    "schema": "design-agent/building@1",
+                    "floors": [
+                        {"level": 1, "name": "一层", "plan": plan},
+                        {"level": 2, "name": "二层", "plan": plan},
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        out_b = td_p / "demo.building.dxf"
+        proc_b = export(b_path, out_b)
+        check("多层导出退出码 0", proc_b.returncode, 0)
+        names_b = {layer.dxf.name for layer in ezdxf.readfile(str(out_b)).layers}
+        check("一层图层", "1F-WALL" in names_b, True)
+        check("二层图层", "2F-WALL" in names_b, True)
+
+        out_lv = td_p / "demo.level2.dxf"
+        proc_lv = export(b_path, out_lv, ["--levels", "2"])
+        check("按层号筛选退出码 0", proc_lv.returncode, 0)
+        names_lv = {layer.dxf.name for layer in ezdxf.readfile(str(out_lv)).layers}
+        check("只导出二层", ("2F-WALL" in names_lv, "1F-WALL" in names_lv), (True, False))
+
+
+def test_glb_and_web_report():
+    print("\n第二批交付闭环：纯 Python GLB 兜底导出 + 单文件离线交互汇报 HTML 与自动校验")
+    import struct
+    glb_script = ROOT / "resources" / "skills" / "cad" / "scripts" / "plan_export_glb.py"
+    web_script = ROOT / "resources" / "skills" / "report-pack" / "scripts" / "build_web_report.py"
+    val_script = ROOT / "resources" / "skills" / "report-pack" / "scripts" / "validate_web_report.py"
+
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        # 构造带飘窗、挑空、栏杆、室外台阶、坡道、女儿墙和腰线的 2 层 building.json
+        f1 = {
+            "schema": "design-agent/plan@1",
+            "storey": {"height": 3600},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [8000, 0], "thickness": 200, "height": 3600},
+                {"id": "W2", "start": [8000, 0], "end": [8000, 5000], "thickness": 200, "height": 3600},
+                {"id": "W3", "start": [8000, 5000], "end": [0, 5000], "thickness": 200, "height": 3600},
+                {"id": "W4", "start": [0, 5000], "end": [0, 0], "thickness": 200, "height": 3600},
+            ],
+            "openings": [
+                {"id": "D1", "type": "door", "wall": "W1", "offset": 1200, "width": 1200, "height": 2200, "sill": 0},
+                {"id": "C1", "type": "window", "window_style": "bay", "bay_depth": 600, "wall": "W1", "offset": 4000, "width": 2000, "height": 1800, "sill": 500},
+            ],
+            "rooms": [
+                {"id": "R1", "name": "客厅", "type": "room", "polygon": [[100, 100], [7900, 100], [7900, 4900], [100, 4900]], "area_m2": 37.44},
+            ],
+            "roof": {"outline": [[-100, -100], [8100, -100], [8100, 5100], [-100, 5100]], "thickness": 120, "parapets": [{"start": [-100, -100], "end": [8100, -100], "thickness": 200, "height": 1100}]},
+            "site": {
+                "ground_elevation": -450,
+                "apron": {"width": 800, "z": -450},
+                "steps": [{"id": "ST1", "treads": [{"polygon": [[1000, -1200], [2600, -1200], [2600, -100], [1000, -100]], "z0": -450, "z1": -20}]}],
+                "ramps": [{"id": "RP1", "segments": [{"start": [8200, -1500], "end": [8200, 2000], "width": 1500, "z0": -450, "z1": -20, "z_base": -450}]}],
+                "canopies": [{"id": "CP1", "polygon": [[900, -1400], [2700, -1400], [2700, -100], [900, -100]], "z": 2600, "thickness": 160}],
+            },
+        }
+        f2 = json.loads(json.dumps(f1))
+        f2.pop("site")
+        f2["rooms"] = [
+            {"id": "R2", "name": "客厅上空", "type": "void", "polygon": [[100, 100], [4000, 100], [4000, 4900], [100, 4900]], "area_m2": 0.0, "void_area_m2": 18.7},
+            {"id": "R3", "name": "主卧", "type": "room", "polygon": [[4000, 100], [7900, 100], [7900, 4900], [4000, 4900]], "area_m2": 18.7},
+        ]
+        f2["railings"] = [{"id": "L1", "style": "glass", "height": 1100, "points": [[4000, 100, 0], [4000, 4900, 0]]}]
+        f2["roof"]["parapets"] = [{"start": [-100, -100], "end": [8100, -100], "thickness": 200, "height": 1200}]
+
+        b_path = td_p / "demo.building.json"
+        b_doc = {
+            "schema": "design-agent/building@1",
+            "units": "mm",
+            "facade": {"cornices": [{"z": 3500, "height": 200, "projection": 180}]},
+            "floors": [
+                {"level": 1, "name": "首层", "elevation": 0, "height": 3600, "plan": f1},
+                {"level": 2, "name": "二层", "elevation": 3600, "height": 3200, "plan": f2},
+            ],
+        }
+        b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+
+        # 1. 纯 Python 导出 GLB
+        glb_path = td_p / "demo.glb"
+        r_glb = subprocess.run([sys.executable, str(glb_script), "--input", str(b_path), "--out", str(glb_path)], capture_output=True, text=True, encoding="utf-8")
+        check("plan_export_glb 退出码 0", r_glb.returncode, 0)
+        glb_meta = json.loads(r_glb.stdout)
+        raw = glb_path.read_bytes()
+        magic, ver, total_len = struct.unpack("<4sII", raw[:12])
+        check("GLB 文件头为合法 glTF 2.0", (magic, ver, total_len == len(raw)), (b"glTF", 2, True))
+        check("GLB 包含墙/玻璃/场地/饰面等多材质网格且三角面 > 150", glb_meta["meshes"] >= 5 and glb_meta["triangles"] > 150, True)
+
+        # 单层 plan.json 也必须带平屋面与女儿墙（曾因 is_top 只看 roofs 而漏掉）
+        single = json.loads(json.dumps(f1))
+        single.pop("site")  # 去掉室外场地，总高只反映 层高 + 屋面 + 女儿墙
+        single_path = td_p / "single.plan.json"
+        single_path.write_text(json.dumps(single, ensure_ascii=False), encoding="utf-8")
+        r_one = subprocess.run([sys.executable, str(glb_script), "--input", str(single_path)], capture_output=True, text=True, encoding="utf-8")
+        check("单层 plan.json 导出退出码 0", r_one.returncode, 0)
+        one_meta = json.loads(r_one.stdout)
+        check(
+            "单层 plan.json 含屋面与女儿墙（总高 = 层高 + 屋面 + 女儿墙）",
+            round(one_meta["bounds_m"][2], 2),
+            round((3600 + 120 + 1100) / 1000.0, 2),
+        )
+        check(
+            "单层 plan.json 未指定 --out 时写到同名 .glb",
+            Path(one_meta["path"]).name,
+            "single.glb",
+        )
+
+        # 2. 单文件离线交互汇报 HTML + 自动校验
+        # 写一张 1×1 合法 PNG 作为效果图素材
+        png_path = td_p / "render1.png"
+        png_path.write_bytes(
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+            b"\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        manifest_path = td_p / "deck.json"
+        manifest_path.write_text(json.dumps({
+            "title": "现代教学楼与室内一体化方案",
+            "subtitle": "方案汇报 · 离线交互版",
+            "date": "2026-11-28",
+            "building_json": str(b_path),
+            "renders": [{"path": str(png_path), "caption": "主入口与客厅空间"}],
+            "analysis": [{"title": "动线与挑空", "bullets": ["二层局部挑空形成通高客厅", "首层带无障碍坡道与雨篷"]}],
+            "next_steps": ["确认外立面石材色号", "深化机电管综"],
+        }, ensure_ascii=False), encoding="utf-8")
+
+        html_path = td_p / "report.html"
+        r_web = subprocess.run([sys.executable, str(web_script), "--manifest", str(manifest_path), "--out", str(html_path)], capture_output=True, text=True, encoding="utf-8")
+        check("build_web_report 退出码 0", r_web.returncode, 0)
+        web_meta = json.loads(r_web.stdout)
+        check("离线 HTML 嵌入了 3D 交互视口与素材图片", (web_meta["has_3d_viewer"], web_meta["embedded_images"] >= 1, web_meta["chapter_count"] >= 4), (True, True, True))
+
+        r_val = subprocess.run([sys.executable, str(val_script), "--manifest", str(manifest_path), "--html", str(html_path)], capture_output=True, text=True, encoding="utf-8")
+        check("validate_web_report 正常通过", (r_val.returncode, json.loads(r_val.stdout)["ok"]), (0, True))
+
+        # 篡改外链脚本 → 校验器必须拦截失败
+        bad_html = td_p / "bad.html"
+        bad_html.write_text(html_path.read_text(encoding="utf-8").replace("</head>", '<script src="https://cdn.example.com/x.js"></script></head>'), encoding="utf-8")
+        r_bad = subprocess.run([sys.executable, str(val_script), "--manifest", str(manifest_path), "--html", str(bad_html)], capture_output=True, text=True, encoding="utf-8")
+        check("validate_web_report 拦截外部 CDN 依赖", r_bad.returncode != 0 and json.loads(r_bad.stdout)["ok"] is False, True)
+
+        good_html = html_path.read_text(encoding="utf-8")
+
+        def reject(label, mutate):
+            path = td_p / "tampered.html"
+            path.write_text(mutate(good_html), encoding="utf-8")
+            r = subprocess.run([sys.executable, str(val_script), "--manifest", str(manifest_path), "--html", str(path)], capture_output=True, text=True, encoding="utf-8")
+            check(label, r.returncode != 0 and json.loads(r.stdout)["ok"] is False, True)
+
+        reject(
+            "validate_web_report 拦截协议相对外链",
+            lambda s: s.replace("</head>", '<script src="//cdn.example.com/x.js"></script></head>'),
+        )
+        reject(
+            "validate_web_report 拦截运行时 fetch 外链",
+            lambda s: s.replace("</body>", "<script>fetch('https://cdn.example.com/api')</script></body>"),
+        )
+        reject(
+            "validate_web_report 拦截章节序号断号",
+            lambda s: re.sub(r'data-motion-index="2"', 'data-motion-index="9"', s, count=1),
+        )
+
+
 def main():
     test_quantity_bedroom()
     test_quantity_bathroom()
@@ -1277,6 +2501,18 @@ def main():
     test_plan_to_layout()
     test_layout_polygon_rooms()
     test_stairs_railings_roof()
+    test_pitched_roof()
+    test_pitched_roof_concave()
+    test_roof_fixtures()
+    test_stair_layout_invariants()
+    test_revise_site_and_storey()
+    test_plan_revise()
+    test_package_a()
+    test_package_b()
+    test_package_c()
+    test_calibration_workbench()
+    test_calibration_dxf_export()
+    test_glb_and_web_report()
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")
     if FAIL:

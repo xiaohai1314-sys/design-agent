@@ -46,6 +46,7 @@ from plan_wall import (
     wall_net_volume_mm3,
 )
 from plan_opening import opening_candidates, parse_opening_code
+from plan_site import extract_site, partition_stair_records
 from plan_vertical import balcony_railings, building_outline, find_stairs, railings_from_layer, roof_from_outline, stair_cuts_for_room
 from plan_room import (
     is_label,
@@ -78,6 +79,7 @@ CODE_SNAP_TOL = 0.05
 # 楼梯间、电梯井在模型里是通高的洞口：本层不铺地面、不做顶棚，上层也不铺地面
 # 注意不含「前室」：消防前室 / 合用前室是有楼板的房间，不是通高洞口
 STAIR_ROOM_RE = re.compile(r"楼梯|电梯|梯井", re.I)
+VOID_ROOM_RE = re.compile(r"上空|挑空|吹拔|中庭上空|^void$", re.I)
 
 
 def build_plan(records_by_role, texts, *, source=None, options=None):
@@ -189,13 +191,31 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
             item = {"id": oid, "type": kind, "wall": wid, "offset": r(off0), "width": r(width)}
             if kind == "window":
                 height = float(code["height"]) if code else cfg["window_head"] - cfg["window_sill"]
-                sill = cfg["window_sill"]
+                wstyle = (code and code.get("window_style")) or o.get("window_style")
+                if code and "sill" in code:
+                    sill = float(code["sill"])
+                elif wstyle == "bay":
+                    sill = min(cfg["window_sill"], 500.0)
+                else:
+                    sill = cfg["window_sill"]
                 if sill + height > storey:
                     sill = max(0.0, storey - height - 300)
+                    if sill + height > storey:
+                        height = max(200.0, storey - sill)
                 item.update({"sill": r(sill), "height": r(height)})
+                if wstyle:
+                    item["window_style"] = wstyle
+                bay_depth = o.get("bay_depth") or (code and code.get("bay_depth"))
+                if bay_depth:
+                    item["bay_depth"] = r(bay_depth)
+                if o.get("bay_side") in (1, -1):
+                    item["bay_side"] = int(o["bay_side"])
             elif kind == "door":
                 height = float(code["height"]) if code else cfg["door_height"]
-                item.update({"sill": 0, "height": r(min(height, storey)), "style": "swing" if o.get("has_arc") else "sliding"})
+                dstyle = (code and code.get("door_style")) or ("swing" if o.get("has_arc") else "sliding")
+                item.update({"sill": 0, "height": r(min(height, storey)), "style": dstyle})
+                if dstyle == "swing" and width >= 1400:
+                    item["leaves"] = 2
             else:
                 item.update({"sill": 0, "height": r(cfg["passage_height"]), "inferred": True})
             if code:
@@ -241,15 +261,20 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
         cuts = room_column_cuts(room["polygon"], columns) if columns else []
         cut_area = sum(polygon_area(piece) for piece, _ in cuts) / 1e6
         area = gross - cut_area
+        rname = room["name"] or "房间%d" % (ri + 1)
+        is_void = bool(VOID_ROOM_RE.search(rname))
+        rtype = "void" if is_void else ("stair" if STAIR_ROOM_RE.search(rname) else "room")
         item = {
             "id": "R%d" % (ri + 1),
-            "name": room["name"] or "房间%d" % (ri + 1),
-            "type": "stair" if STAIR_ROOM_RE.search(room["name"] or "") else "room",
+            "name": rname,
+            "type": rtype,
             "polygon": [rp(p) for p in poly],
-            "area_m2": round(area, 2),
+            "area_m2": 0.0 if is_void else round(area, 2),
             "source": room["source"],
             "confidence": room_confidence(room, area, room.get("enclosed")),
         }
+        if is_void:
+            item["void_area_m2"] = round(area, 2)
         if cuts:
             column_cut_total += cut_area
             item["gross_area_m2"] = round(gross, 2)
@@ -260,9 +285,13 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
             warnings.append("房间 %s 内没有找到房间名文字" % item["id"])
         out_rooms.append(item)
 
-    # 楼梯 / 阳台栏杆 / 屋面：坐标在原图里算，下面统一换到 plan 坐标
-    stairs, stair_warnings = find_stairs(records_by_role.get("stair", []), walls, storey, cfg)
+    # 楼梯 / 阳台栏杆 / 屋面 / 首层室外场地：坐标在原图里算，下面统一换到 plan 坐标
+    indoor_stair_recs, outdoor_stair_recs = partition_stair_records(records_by_role.get("stair", []), walls)
+    stairs, stair_warnings = find_stairs(indoor_stair_recs, walls, storey, cfg)
     warnings.extend(stair_warnings)
+    out_site, site_assumptions, site_warnings = extract_site(records_by_role, outdoor_stair_recs, walls, texts, storey, tr)
+    assumptions.extend(site_assumptions)
+    warnings.extend(site_warnings)
     # 栏杆两个来源：栏杆 / 阳台图层上画的线；阳台类房间轮廓上没有墙的边（房间有闭合轮廓线时才有用）
     railings = railings_from_layer(records_by_role.get("railing", []), walls, cfg) + balcony_railings(rooms, walls, cfg)
     outline = building_outline(walls)
@@ -298,7 +327,14 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
         if cuts:
             # 楼梯洞口：本层楼面不挖（梯段从这里起步），上一层楼面在同一位置挖掉；上层的地面面积要扣掉这一块
             item["stair_cuts"] = [{"stair": cut["stair"], "polygon": tr_poly(cut["polygon"])} for cut in cuts]
-    out_railings = [{"id": "L%d" % (k + 1), "room": rl["room"], "points": [tr3(p) for p in rl["points"]], "height": r(rl["height"])} for k, rl in enumerate(railings)]
+    out_railings = []
+    for k, rl in enumerate(railings):
+        r_item = {"id": "L%d" % (k + 1), "room": rl["room"], "points": [tr3(p) for p in rl["points"]], "height": r(rl["height"])}
+        if rl.get("style"):
+            r_item["style"] = rl["style"]
+        if rl.get("thickness"):
+            r_item["thickness"] = r(rl["thickness"])
+        out_railings.append(r_item)
     out_roof = None
     if roof:
         out_roof = {
@@ -330,11 +366,12 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
         warnings.append("以下房间的面积置信度低，算量和报价前请人工核对轮廓：" + "、".join("%s %s㎡" % (x["name"], x["area_m2"]) for x in low_rooms))
     footprint = ((max(p[0] for p in all_pts) - ox) * (max(p[1] for p in all_pts) - oy)) / 1e6
     room_area = sum(x["area_m2"] for x in out_rooms)
-    if footprint > 0 and room_area < footprint * 0.5:
+    covered_area = sum(x["area_m2"] + float(x.get("void_area_m2", 0)) for x in out_rooms)
+    if footprint > 0 and covered_area < footprint * 0.5:
         warnings.append(
             "识别到的房间合计 %s㎡，只占外包面积 %s㎡ 的 %d%%：可能有房间没识别出来，或者墙体识别不完整。"
             "这个比例明显偏低时，房间数据不要直接用于算量和报价，先对照图面核对。"
-            % (round(room_area, 2), round(footprint, 2), round(room_area / footprint * 100))
+            % (round(covered_area, 2), round(footprint, 2), round(covered_area / footprint * 100))
         )
     checks = []
     for room in out_rooms:
@@ -378,6 +415,7 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
         **({"stairs": out_stairs} if out_stairs else {}),
         **({"railings": out_railings} if out_railings else {}),
         **({"roof": out_roof} if out_roof else {}),
+        **({"site": out_site} if out_site else {}),
         **(
             {"axes": dict({"lines": out_axes, "ambiguous": ambiguous_axes}, **({"origin": rp(tr(origin[0])), "origin_labels": origin[1]} if origin else {}))}
             if out_axes or ambiguous_axes

@@ -230,6 +230,11 @@ def merge_overlapping_openings(openings):
             if ov >= 0.5 * min(m["t1"] - m["t0"], o["t1"] - o["t0"]):
                 m["t0"], m["t1"] = min(m["t0"], o["t0"]), max(m["t1"], o["t1"])
                 m["has_arc"] = m.get("has_arc") or o.get("has_arc")
+                if o.get("window_style") and not m.get("window_style"):
+                    m["window_style"] = o["window_style"]
+                if o.get("bay_depth") and float(o["bay_depth"]) > float(m.get("bay_depth") or 0):
+                    m["bay_depth"] = o["bay_depth"]
+                    m["bay_side"] = o.get("bay_side")
                 break
         else:
             merged.append(dict(o))

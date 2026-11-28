@@ -14,7 +14,12 @@ from plan_geom import (
 
 DOOR_BLOCK_RE = re.compile(r"door|dor|门|men", re.I)
 
-OPENING_CODE_RE = re.compile(r"^(?P<prefix>[A-Z]{0,3}?(?P<kind>MC|M|C))[甲乙丙]?(?P<w>\d{2})(?P<h>\d{2})[a-z]?$", re.I)
+OPENING_CODE_RE = re.compile(
+    r"^(?P<cn>飘窗?|凸窗?|落地窗?|高窗?|百叶窗?|幕墙|推拉门?|卷帘门?)?"
+    r"(?P<prefix>[A-Z]{0,4}?)?(?P<kind>MC|MQ|BY|M|C)?"
+    r"[甲乙丙丁]?[-_]?(?P<w>\d{2})(?P<h>\d{2})[a-z]?$",
+    re.I,
+)
 
 
 def place_swing_door(arc, pieces, cfg):
@@ -77,8 +82,8 @@ def opening_candidates(groups, kind, pieces, cfg):
         points = [p for rec in g["records"] for p in rec["points"]]
         best = None
         for idx, p in enumerate(pieces):
-            # 窗线、推拉门扇这类图元画在墙厚范围内，取落在墙厚内的那部分沿墙方向的投影
-            inside = [q for q in points if in_strip(q, p, tol)]
+            # 窗线、推拉门扇这类图元画在墙厚范围内，外挑飘窗框可能贴在墙外皮（±half 附近 30mm）起挑
+            inside = [q for q in points if in_strip(q, p, max(tol, 35.0))]
             if not inside:
                 continue
             ts_in = [dot(q, p["d"]) for q in inside]
@@ -97,14 +102,51 @@ def opening_candidates(groups, kind, pieces, cfg):
             out.append({"kind": group_kind, "unplaced": True, "bbox": g["bbox"], "has_arc": bool(arcs)})
             continue
         _, idx, span = best
-        out.append({"kind": group_kind, "piece": idx, "t0": span[0], "t1": span[1], "has_arc": False, "bbox": g["bbox"]})
+        cand = {"kind": group_kind, "piece": idx, "t0": span[0], "t1": span[1], "has_arc": False, "bbox": g["bbox"]}
+        # 飘窗 / 凸窗：图元在墙厚一侧整体外挑 250~1000mm（另一侧仍在墙内）
+        if group_kind == "window":
+            pc = pieces[idx]
+            half = pc["thickness"] / 2.0
+            ns = [dot(q, pc["n"]) - pc["offset"] for q in points]
+            pos_out = max(ns) - half
+            neg_out = -min(ns) - half
+            if 250.0 <= pos_out <= 1000.0 and neg_out <= max(tol, 80.0):
+                cand.update({"window_style": "bay", "bay_depth": round(pos_out), "bay_side": 1})
+            elif 250.0 <= neg_out <= 1000.0 and pos_out <= max(tol, 80.0):
+                cand.update({"window_style": "bay", "bay_depth": round(neg_out), "bay_side": -1})
+        out.append(cand)
     return out
 
 
 def parse_opening_code(text):
-    """门窗编号 → (类型, 宽, 高)：M1021 = 门 1000×2100，C1815 = 窗 1800×1500，FM甲1022 = 防火门。"""
-    m = OPENING_CODE_RE.match((text or "").strip())
+    """门窗编号 → 字典：M1021 = 门 1000×2100，C1815 = 窗 1800×1500，PC1815 = 飘窗，LC1824 = 落地窗，BC1209 = 百叶窗，MQ3630 = 幕墙。"""
+    raw = (text or "").strip()
+    m = OPENING_CODE_RE.match(raw)
     if not m:
         return None
-    kind = "door" if m.group("kind").upper() in ("M", "MC") else "window"
-    return {"code": text.strip(), "kind": kind, "width": int(m.group("w")) * 100, "height": int(m.group("h")) * 100}
+    cn = (m.group("cn") or "").strip()
+    prefix = (m.group("prefix") or "").upper()
+    kind_tok = (m.group("kind") or "").upper()
+    if not cn and not kind_tok:
+        return None
+    is_door = kind_tok in ("M", "MC") or ("门" in cn)
+    kind = "door" if is_door else "window"
+    head = prefix + kind_tok
+    res = {"code": raw, "kind": kind, "width": int(m.group("w")) * 100, "height": int(m.group("h")) * 100}
+    if kind == "window":
+        if head in ("PC", "TC", "PW") or prefix in ("PC", "TC", "PW") or cn.startswith(("飘", "凸")):
+            res.update({"window_style": "bay", "sill": 500, "bay_depth": 600})
+        elif head in ("LC", "LD") or prefix in ("LC", "LD") or cn.startswith("落地"):
+            res["sill"] = 0
+        elif head in ("GC", "GW") or prefix in ("GC", "GW") or cn.startswith("高"):
+            res["sill"] = 1600
+        elif kind_tok == "BY" or head in ("BC", "BY", "BYC") or prefix in ("BC", "BY") or cn.startswith("百叶"):
+            res["window_style"] = "louver"
+        elif kind_tok == "MQ" or head == "MQ" or prefix == "MQ" or cn == "幕墙":
+            res.update({"window_style": "curtain", "sill": 0})
+    else:
+        if head in ("TLM", "TL", "PM") or prefix in ("TLM", "TL", "PM") or cn.startswith("推拉"):
+            res["door_style"] = "sliding"
+        elif head in ("JM", "JL") or prefix in ("JM", "JL") or cn.startswith("卷帘"):
+            res["door_style"] = "roller"
+    return res
