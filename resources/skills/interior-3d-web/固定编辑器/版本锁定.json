@@ -1,0 +1,27 @@
+{
+  "version": "jzxz-interior/1.0.0",
+  "source": {
+    "name": "住宅原图重新识别-三维交互编辑网页.html",
+    "sha256": "de747177522f8ee9cad9d04afef5c7da43e6c5123d5a4f94e98d33ecf9a7707b"
+  },
+  "files": {
+    "固定编辑器代码.json": "6a691ea0cb336e1cbc62a872221038d0642345c5c7ae08c604e3d8dce1eed97d",
+    "场景校验.cjs": "5cf471b50d30d3fe96fbcb9eb7fdfe88b6a929578b875e29fabc4c02a1c249ef",
+    "组装网页.cjs": "754c8baad68ede22c5db79aba9d8886325afcc0f619ad8b2a0e1e22ffea5dd64",
+    "固定数据适配层.js": "155e8721aed324ab0d05d7db6f82096fcfcf3a4543486bdbb1cfbea15a1cfc7c",
+    "风格统一配置.json": "5e1d7684b4d4f6ba9d9082e56070a24442e602897fe4d2ddba71ad738caa3018",
+    "交付阶段校验.cjs": "ee96a1816f9b6a8c094c422a3d3609704ac1d9e81af3b0f3237124a68ae68a85",
+    "家具精细化配置.json": "dca3782dcefdfbc2074b70bce0212d69ee78e576f4992cc35359cfa9200030b3",
+    "家具精细化接口.md": "ba142e6fe09c990c71278bb077246fcfdf7f9cc1805ee931c886262e7e895184",
+    "材质与软装配置.json": "f12d8336d36ac61adab2ea4985459a4fe642328e1b4eee8ff2d329cf01e8dcda",
+    "材质与软装接口.md": "f5ee5d6014db67e711f43131568a1e366f8919d98c964cf79aa75a12d1bb76c3",
+    "可复用组件.cjs": "bd153b3c75762a0f058ce1d156e316ccb31648f4b9a7380b413c0f98165f0bae",
+    "组件复用与灯光规范.md": "42ce59ea85dfefa34184f17bfe5ccf2f9f39fe634778253819927f16e406b5ec",
+    "场景数据规范.md": "cc4c045e621e46f96c7e9a39731332df467d2ede0015e1776e049a87cb9dc6e6",
+    "新户型稳定性测试.md": "646938292f01e451207c310ca35215cd667804e1d5931a3af9131978bf0a9003",
+    "分空间风格配置.json": "a1138eb9c19fa296376ab1546fe8edef171bb9733185a0865c44b9761018602c",
+    "分空间风格与参考图规范.md": "89d4c5c7853e86dbe1d5f764a87259d2f050adef8939b65dedf328c6d607fba0"
+  },
+  "presentationRevision": "viewcube-measure-1.0",
+  "documentationRevision": "stability-docs/1.0"
+}

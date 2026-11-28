@@ -1,0 +1,20 @@
+import * as THREE from './vendor/three.module.js';
+import {validPolygon,polygonArea} from './geometry.js';
+const EPS=1e-7;
+function signed(points){return points.reduce((s,p,i)=>{const q=points[(i+1)%points.length];return s+p[0]*q[1]-q[0]*p[1];},0);}
+function side(p,a,b){return(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]);}
+function clip(poly,a,b,inside){const out=[];for(let i=0;i<poly.length;i++){const p=poly[i],q=poly[(i+1)%poly.length],dp=side(p,a,b)*(inside?1:-1),dq=side(q,a,b)*(inside?1:-1);if(dp>=-EPS)out.push(p);if(dp>EPS&&dq<-EPS||dp<-EPS&&dq>EPS){const t=dp/(dp-dq);out.push(p.map((v,k)=>v+(q[k]-v)*t));}}return out;}
+function intersection(poly,cut){for(let i=0;i<cut.length;i++)poly=clip(poly,cut[i],cut[(i+1)%cut.length],true);return poly;}
+function subtract(poly,cut){const pieces=[];for(let i=0;i<cut.length&&poly.length;i++){const outside=clip(poly,cut[i],cut[(i+1)%cut.length],false);if(outside.length>=3&&polygonArea(outside)>EPS)pieces.push(outside);poly=clip(poly,cut[i],cut[(i+1)%cut.length],true);}return pieces;}
+function simpleRing(ring){for(let i=0;i<ring.length;i++)for(let j=i+1;j<ring.length;j++)if(Math.hypot(ring[i][0]-ring[j][0],ring[i][1]-ring[j][1])<1e-5)return false;const on=(p,a,b)=>Math.abs(side(p,a,b))<EPS&&p[0]>=Math.min(a[0],b[0])-EPS&&p[0]<=Math.max(a[0],b[0])+EPS&&p[1]>=Math.min(a[1],b[1])-EPS&&p[1]<=Math.max(a[1],b[1])+EPS;for(let i=0;i<ring.length;i++)for(let j=i+2;j<ring.length;j++){if(i===0&&j===ring.length-1)continue;const a=ring[i],b=ring[(i+1)%ring.length],c=ring[j],d=ring[(j+1)%ring.length];if(on(a,c,d)||on(b,c,d)||on(c,a,b)||on(d,a,b))return false;}return true;}
+export function extrudePolygonRegion(geometry,frame,input,depth){
+ if(!Number.isFinite(depth)||Math.abs(depth)<1e-6||Math.abs(depth)>10000)throw Error('无效推拉距离');if(input.length>64||!validPolygon(input)||!simpleRing(input))throw Error('区域须为至少三个顶点的简单多边形，不能自交、重叠或面积过小');
+ let ring=input.map(p=>[...p]);if(signed(ring)<0)ring.reverse();const ears=THREE.ShapeUtils.triangulateShape(ring.map(p=>new THREE.Vector2(...p)),[]),cuts=ears.map(ids=>ids.map(i=>ring[i]));if(!ears.length)throw Error('无法闭合该区域');for(const cut of cuts)if(signed(cut)<0)cut.reverse();
+ const o=new THREE.Vector3(...frame.origin),u=new THREE.Vector3(...frame.u),v=new THREE.Vector3(...frame.v),n=new THREE.Vector3(...frame.n),local=p=>{const q=p.clone().sub(o);return[q.dot(u),q.dot(v),q.dot(n)];},world=p=>o.clone().addScaledVector(u,p[0]).addScaledVector(v,p[1]).addScaledVector(n,p[2]);
+ const g=geometry.index?geometry.toNonIndexed():geometry,attr=g.attributes.position,triangles=[];let coverage=0,limit=Infinity;
+ for(let i=0;i<attr.count;i+=3){const ps=[0,1,2].map(k=>new THREE.Vector3().fromBufferAttribute(attr,i+k)),tri=ps.map(local),normal=ps[1].clone().sub(ps[0]).cross(ps[2].clone().sub(ps[0])).normalize(),coplanar=tri.every(p=>Math.abs(p[2])<1e-5)&&normal.dot(n)>.9999;triangles.push({tri,coplanar});for(const cut of cuts){const part=intersection(tri,cut);if(part.length<3||polygonArea(part)<EPS)continue;if(coplanar)coverage+=polygonArea(part);else{const ds=part.map(p=>p[2]*Math.sign(depth));if(Math.max(...ds)>1e-5)limit=Math.min(limit,Math.max(0,Math.min(...ds)));}}}
+ if(g!==geometry)g.dispose();const expected=polygonArea(ring);if(Math.abs(coverage-expected)>Math.max(1e-4,expected*1e-5))throw Error('区域必须完整位于同一平面内，不能跨边界或孔洞');if(Math.abs(depth)>=limit-.01)throw Error('推拉将穿透或碰到其他表面，请减小距离');
+ const out=[];function emit(poly){for(let i=1;i<poly.length-1;i++){const a=world(poly[0]),b=world(poly[i]),c=world(poly[i+1]);if(b.clone().sub(a).cross(c.clone().sub(a)).lengthSq()>1e-14)out.push(...a.toArray(),...b.toArray(),...c.toArray());}if(out.length>270000)throw Error('局部编辑面数已达上限，请简化区域');}
+ for(const {tri,coplanar}of triangles){if(!coplanar){emit(tri);continue;}let pieces=[tri];for(const cut of cuts){pieces=pieces.flatMap(poly=>subtract(poly,cut));if(pieces.length>12000)throw Error('区域过于复杂，请减少顶点');}pieces.forEach(emit);}
+ for(const ids of ears)emit(ids.map(i=>[...ring[i],depth]));for(let i=0;i<ring.length;i++){const a=ring[i],b=ring[(i+1)%ring.length];emit([[...a,0],[...b,0],[...b,depth],[...a,depth]]);}return out;
+}

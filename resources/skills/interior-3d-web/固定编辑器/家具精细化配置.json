@@ -1,0 +1,270 @@
+{
+  "version": "furniture-detail/1.0",
+  "limits": "按参考板关键特征参数化近似；不包含品牌资产、布料物理褶皱或照片级还原。",
+  "styles": {
+    "ref_warm": {
+      "sofa": "pillowy",
+      "chair": "cantilever",
+      "table": "slab",
+      "cabinet": "drawers",
+      "bed": "upholstered",
+      "lamp": "globe",
+      "wood": "#76513a",
+      "fabric": "#dfd3bd",
+      "accent": "#ad7246",
+      "metal": "#34332f",
+      "stone": "#d6c9b3",
+      "rug": "#d6cdb9",
+      "features": [
+        "厚圆润扶手与独立软垫",
+        "石材台面与胡桃木板式底座",
+        "低柜抽屉分格与木拉手",
+        "细金属悬臂椅与分块坐背垫",
+        "软包包边与轻微鼓面",
+        "精细桌沿和支撑连接",
+        "角色独立纹理尺度与粗糙度"
+      ],
+      "detailRevision": "soft-edge-2",
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ]
+    },
+    "ref_bauhaus": {
+      "sofa": "grid",
+      "chair": "tubular",
+      "table": "glass-frame",
+      "cabinet": "color-grid",
+      "bed": "tube-frame",
+      "lamp": "geometric",
+      "wood": "#b19369",
+      "fabric": "#314656",
+      "accent": "#234663",
+      "metal": "#aeb8bc",
+      "stone": "#aabfc2",
+      "rug": "#d9cfb9",
+      "features": [
+        "方格分段软包",
+        "连续管状金属椅架",
+        "双层玻璃茶几与细框",
+        "红色圆钮分格柜与几何地毯",
+        "软包包边与轻微鼓面",
+        "精细桌沿和支撑连接",
+        "角色独立纹理尺度与粗糙度"
+      ],
+      "detailRevision": "soft-edge-2",
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ]
+    },
+    "ref_italian": {
+      "sofa": "low-module",
+      "chair": "shell",
+      "table": "nested-stone",
+      "cabinet": "flush",
+      "bed": "wide-soft",
+      "lamp": "arc",
+      "wood": "#51443b",
+      "fabric": "#c5c0b7",
+      "accent": "#74353d",
+      "metal": "#2d2e2d",
+      "stone": "#343431",
+      "rug": "#a9a49b",
+      "features": [
+        "低重心宽坐深模块",
+        "酒红包裹式单椅与旋转底座",
+        "高低错落石材圆桌",
+        "无把手悬浮低柜",
+        "软包包边与轻微鼓面",
+        "精细桌沿和支撑连接",
+        "角色独立纹理尺度与粗糙度"
+      ],
+      "detailRevision": "soft-edge-2",
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ]
+    },
+    "minimal": {
+      "sofa": "curved",
+      "chair": "wrap",
+      "table": "stone-columns",
+      "cabinet": "fluted",
+      "bed": "channel",
+      "lamp": "linear",
+      "wood": "#ae9276",
+      "fabric": "#e5daca",
+      "accent": "#b59a72",
+      "metal": "#af9672",
+      "stone": "#cabba7",
+      "rug": "#d2c4b0",
+      "features": [
+        "弧形组合软包与圆端坐垫",
+        "包裹式曲线扶手",
+        "厚纹理石材圆盘与柱脚",
+        "竖纹柜门与软包分段床头",
+        "软包包边与轻微鼓面",
+        "精细桌沿和支撑连接",
+        "角色独立纹理尺度与粗糙度"
+      ],
+      "detailRevision": "soft-edge-2",
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ]
+    },
+    "scandi": {
+      "sofa": "wood-cloud",
+      "chair": "woven",
+      "table": "travertine",
+      "cabinet": "circle-panel",
+      "bed": "wood-channel",
+      "lamp": "paper-cluster",
+      "wood": "#ac845c",
+      "fabric": "#e7e0d1",
+      "accent": "#697054",
+      "metal": "#655b46",
+      "stone": "#d7c9ae",
+      "rug": "#b6a487",
+      "features": [
+        "圆润米白坐垫与外露木底座",
+        "藤编椅背与细木框",
+        "洞石圆桌与柱形支撑",
+        "圆形内凹柜门细节",
+        "软包包边与轻微鼓面",
+        "精细桌沿和支撑连接",
+        "角色独立纹理尺度与粗糙度"
+      ],
+      "detailRevision": "soft-edge-2",
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ]
+    },
+    "wabi": {
+      "sofa": "linen-module",
+      "chair": "sling",
+      "table": "timber-slab",
+      "cabinet": "plinth",
+      "bed": "platform",
+      "lamp": "stone-dome",
+      "wood": "#a58c6c",
+      "fabric": "#d6cabb",
+      "accent": "#6b5a47",
+      "metal": "#49453e",
+      "stone": "#bdb09c",
+      "rug": "#c3b69f",
+      "features": [
+        "低矮亚麻模块与清晰分缝",
+        "原木椅框与皮革吊带",
+        "厚原木板与板腿茶几",
+        "低平台床和弱五金长柜",
+        "软包包边与轻微鼓面",
+        "精细桌沿和支撑连接",
+        "角色独立纹理尺度与粗糙度"
+      ],
+      "detailRevision": "soft-edge-2",
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ]
+    },
+    "oriental": {
+      "sofa": "wood-module",
+      "chair": "wishbone",
+      "table": "wood-pedestal",
+      "cabinet": "lattice",
+      "bed": "wood-frame",
+      "lamp": "lantern",
+      "wood": "#77563d",
+      "fabric": "#e6dfd1",
+      "accent": "#786046",
+      "metal": "#343a32",
+      "stone": "#c3b299",
+      "rug": "#c4b69c",
+      "features": [
+        "棉麻坐垫与胡桃木底框",
+        "弯背木椅与Y形支撑",
+        "圆木桌面和锥形底座",
+        "木格栅细节与纸灯肋骨",
+        "软包包边与轻微鼓面",
+        "精细桌沿和支撑连接",
+        "角色独立纹理尺度与粗糙度"
+      ],
+      "detailRevision": "soft-edge-2",
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ]
+    },
+    "cream": {
+      "sofa": "boucle-roll",
+      "chair": "barrel",
+      "table": "ball-feet",
+      "cabinet": "recessed",
+      "bed": "soft-roll",
+      "lamp": "mushroom",
+      "wood": "#bba17e",
+      "fabric": "#eee4d1",
+      "accent": "#772335",
+      "metal": "#242521",
+      "stone": "#dcd0b8",
+      "rug": "#dbcdbb",
+      "features": [
+        "圈绒长坐垫与卷曲扶手",
+        "酒红桶形单椅",
+        "哑黑圆盘与三球脚",
+        "圆角凹槽柜门与蘑菇灯",
+        "软包包边与轻微鼓面",
+        "精细桌沿和支撑连接",
+        "角色独立纹理尺度与粗糙度"
+      ],
+      "detailRevision": "soft-edge-2",
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ]
+    }
+  }
+}

@@ -1,0 +1,1436 @@
+{
+  "version": "room-style/1.0",
+  "sourceCount": 32,
+  "fields": [
+    "furniture",
+    "wall",
+    "ceiling",
+    "floor",
+    "cabinet",
+    "accessories",
+    "curtains"
+  ],
+  "styles": {
+    "ref_warm": {
+      "name": "暖调中古",
+      "rooms": {
+        "living": {
+          "name": "客厅",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_warm-1"
+          ],
+          "features": {
+            "furniture": "低矮圆润软包，独立坐垫和靠背；木框或焦糖皮革休闲椅",
+            "wall": "暖白哑光乳胶漆",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "温暖木纹地板",
+            "cabinet": "低矮木柜、细腿、分缝与拉手",
+            "accessories": "胡桃木、亚麻、焦糖皮革、少量哑黑金属；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "dining": {
+          "name": "餐厅",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_warm-1"
+          ],
+          "features": {
+            "furniture": "胡桃木圆角或圆形茶几；餐椅按餐桌坐高选配",
+            "wall": "暖白哑光乳胶漆",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "温暖木纹地板",
+            "cabinet": "低矮木柜、细腿、分缝与拉手",
+            "accessories": "胡桃木、亚麻、焦糖皮革、少量哑黑金属；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bedroom": {
+          "name": "卧室",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_warm-1"
+          ],
+          "features": {
+            "furniture": "木框配暖白织物",
+            "wall": "暖白哑光乳胶漆",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "温暖木纹地板",
+            "cabinet": "齐顶衣柜，沿用该风格木色和五金，预留开门净空",
+            "accessories": "胡桃木、亚麻、焦糖皮革、少量哑黑金属；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "kitchen": {
+          "name": "厨房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_warm-1"
+          ],
+          "features": {
+            "furniture": "操作地柜与吊柜，台面和电器位置服从底图；有足够净空才考虑岛台",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "地柜、吊柜分件，耐潮板与石台面，水电位置服从底图",
+            "accessories": "胡桃木、亚麻、焦糖皮革、少量哑黑金属；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "study": {
+          "name": "书房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_warm-1"
+          ],
+          "features": {
+            "furniture": "简洁书桌、人体尺度书椅，与该风格木色和支撑语言一致",
+            "wall": "暖白哑光乳胶漆",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "温暖木纹地板",
+            "cabinet": "低矮木柜、细腿、分缝与拉手",
+            "accessories": "胡桃木、亚麻、焦糖皮革、少量哑黑金属；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bathroom": {
+          "name": "卫浴",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_warm-1"
+          ],
+          "features": {
+            "furniture": "悬浮防潮浴室柜与台盆；卫浴洁具按底图布置，不填客厅家具",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "防潮悬浮浴室柜、耐水台面",
+            "accessories": "胡桃木、亚麻、焦糖皮革、少量哑黑金属；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "children": {
+          "name": "儿童房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_warm-1"
+          ],
+          "features": {
+            "furniture": "圆角低矮床与儿童尺度收纳；专用婴儿床若无资产必须记录缺失，不套成人沙发",
+            "wall": "暖白哑光乳胶漆",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "温暖木纹地板",
+            "cabinet": "低矮木柜、细腿、分缝与拉手",
+            "accessories": "胡桃木、亚麻、焦糖皮革、少量哑黑金属；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "entry": {
+          "name": "玄关",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_warm-1"
+          ],
+          "features": {
+            "furniture": "薄型玄关柜、小型换鞋凳，保留门扇摆动和通道",
+            "wall": "暖白哑光乳胶漆",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "温暖木纹地板",
+            "cabinet": "低矮木柜、细腿、分缝与拉手",
+            "accessories": "胡桃木、亚麻、焦糖皮革、少量哑黑金属；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "balcony": {
+          "name": "阳台",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_warm-1"
+          ],
+          "features": {
+            "furniture": "一件耐候轻巧休闲椅与小边几，不占排水或门洞",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "低矮木柜、细腿、分缝与拉手",
+            "accessories": "胡桃木、亚麻、焦糖皮革、少量哑黑金属；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        }
+      },
+      "curtainDefaults": {
+        "color": "#d4c8b7",
+        "sheerColor": "#f5f1e7",
+        "openness": 0.62,
+        "folds": 24,
+        "sheer": true
+      },
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ],
+      "priority": "同房间新增原图 > 同风格其他房间 > 原风格板 > 明确标注的延展；不同项目不机械拼接所有元素"
+    },
+    "ref_bauhaus": {
+      "name": "包豪斯混搭",
+      "rooms": {
+        "living": {
+          "name": "客厅",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_bauhaus-1"
+          ],
+          "features": {
+            "furniture": "清晰模块分段，深蓝或中性织物；轻巧管状金属结构，彩色坐垫",
+            "wall": "中性白或浅灰，局部色彩装饰",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "浅木或中性地面",
+            "cabinet": "简洁柜体配局部原色",
+            "accessories": "管状金属、织物、彩色漆面、浅木；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "dining": {
+          "name": "餐厅",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_bauhaus-1"
+          ],
+          "features": {
+            "furniture": "几何圆盘或细金属腿茶几；餐椅按餐桌坐高选配",
+            "wall": "中性白或浅灰，局部色彩装饰",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "浅木或中性地面",
+            "cabinet": "简洁柜体配局部原色",
+            "accessories": "管状金属、织物、彩色漆面、浅木；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bedroom": {
+          "name": "卧室",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_bauhaus-1"
+          ],
+          "features": {
+            "furniture": "简洁模块床与几何织物",
+            "wall": "中性白或浅灰，局部色彩装饰",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "浅木或中性地面",
+            "cabinet": "齐顶衣柜，沿用该风格木色和五金，预留开门净空",
+            "accessories": "管状金属、织物、彩色漆面、浅木；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "kitchen": {
+          "name": "厨房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_bauhaus-1"
+          ],
+          "features": {
+            "furniture": "操作地柜与吊柜，台面和电器位置服从底图；有足够净空才考虑岛台",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "地柜、吊柜分件，耐潮板与石台面，水电位置服从底图",
+            "accessories": "管状金属、织物、彩色漆面、浅木；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "study": {
+          "name": "书房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_bauhaus-1"
+          ],
+          "features": {
+            "furniture": "简洁书桌、人体尺度书椅，与该风格木色和支撑语言一致",
+            "wall": "中性白或浅灰，局部色彩装饰",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "浅木或中性地面",
+            "cabinet": "简洁柜体配局部原色",
+            "accessories": "管状金属、织物、彩色漆面、浅木；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bathroom": {
+          "name": "卫浴",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_bauhaus-1"
+          ],
+          "features": {
+            "furniture": "悬浮防潮浴室柜与台盆；卫浴洁具按底图布置，不填客厅家具",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "防潮悬浮浴室柜、耐水台面",
+            "accessories": "管状金属、织物、彩色漆面、浅木；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "children": {
+          "name": "儿童房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_bauhaus-1"
+          ],
+          "features": {
+            "furniture": "圆角低矮床与儿童尺度收纳；专用婴儿床若无资产必须记录缺失，不套成人沙发",
+            "wall": "中性白或浅灰，局部色彩装饰",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "浅木或中性地面",
+            "cabinet": "简洁柜体配局部原色",
+            "accessories": "管状金属、织物、彩色漆面、浅木；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "entry": {
+          "name": "玄关",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_bauhaus-1"
+          ],
+          "features": {
+            "furniture": "薄型玄关柜、小型换鞋凳，保留门扇摆动和通道",
+            "wall": "中性白或浅灰，局部色彩装饰",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "浅木或中性地面",
+            "cabinet": "简洁柜体配局部原色",
+            "accessories": "管状金属、织物、彩色漆面、浅木；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "balcony": {
+          "name": "阳台",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_bauhaus-1"
+          ],
+          "features": {
+            "furniture": "一件耐候轻巧休闲椅与小边几，不占排水或门洞",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "简洁柜体配局部原色",
+            "accessories": "管状金属、织物、彩色漆面、浅木；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        }
+      },
+      "curtainDefaults": {
+        "color": "#d4c8b7",
+        "sheerColor": "#f5f1e7",
+        "openness": 0.62,
+        "folds": 24,
+        "sheer": true
+      },
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ],
+      "priority": "同房间新增原图 > 同风格其他房间 > 原风格板 > 明确标注的延展；不同项目不机械拼接所有元素"
+    },
+    "ref_italian": {
+      "name": "意式雅奢",
+      "rooms": {
+        "living": {
+          "name": "客厅",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_italian-1"
+          ],
+          "features": {
+            "furniture": "低重心宽坐深模块沙发；雕塑感包裹式休闲椅",
+            "wall": "米灰哑光与局部深木",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "中性石材或深木",
+            "cabinet": "低矮深木柜体",
+            "accessories": "深木、灰米色织物、黑色石材、酒红点缀；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "dining": {
+          "name": "餐厅",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_italian-1"
+          ],
+          "features": {
+            "furniture": "厚石材台面与雕塑底座；餐椅按餐桌坐高选配",
+            "wall": "米灰哑光与局部深木",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "中性石材或深木",
+            "cabinet": "低矮深木柜体",
+            "accessories": "深木、灰米色织物、黑色石材、酒红点缀；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bedroom": {
+          "name": "卧室",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_italian-1"
+          ],
+          "features": {
+            "furniture": "低矮软包床，宽床头",
+            "wall": "米灰哑光与局部深木",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "中性石材或深木",
+            "cabinet": "齐顶衣柜，沿用该风格木色和五金，预留开门净空",
+            "accessories": "深木、灰米色织物、黑色石材、酒红点缀；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "kitchen": {
+          "name": "厨房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_italian-1"
+          ],
+          "features": {
+            "furniture": "操作地柜与吊柜，台面和电器位置服从底图；有足够净空才考虑岛台",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "地柜、吊柜分件，耐潮板与石台面，水电位置服从底图",
+            "accessories": "深木、灰米色织物、黑色石材、酒红点缀；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "study": {
+          "name": "书房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_italian-1"
+          ],
+          "features": {
+            "furniture": "简洁书桌、人体尺度书椅，与该风格木色和支撑语言一致",
+            "wall": "米灰哑光与局部深木",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "中性石材或深木",
+            "cabinet": "低矮深木柜体",
+            "accessories": "深木、灰米色织物、黑色石材、酒红点缀；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bathroom": {
+          "name": "卫浴",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_italian-1"
+          ],
+          "features": {
+            "furniture": "悬浮防潮浴室柜与台盆；卫浴洁具按底图布置，不填客厅家具",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "防潮悬浮浴室柜、耐水台面",
+            "accessories": "深木、灰米色织物、黑色石材、酒红点缀；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "children": {
+          "name": "儿童房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_italian-1"
+          ],
+          "features": {
+            "furniture": "圆角低矮床与儿童尺度收纳；专用婴儿床若无资产必须记录缺失，不套成人沙发",
+            "wall": "米灰哑光与局部深木",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "中性石材或深木",
+            "cabinet": "低矮深木柜体",
+            "accessories": "深木、灰米色织物、黑色石材、酒红点缀；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "entry": {
+          "name": "玄关",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_italian-1"
+          ],
+          "features": {
+            "furniture": "薄型玄关柜、小型换鞋凳，保留门扇摆动和通道",
+            "wall": "米灰哑光与局部深木",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "中性石材或深木",
+            "cabinet": "低矮深木柜体",
+            "accessories": "深木、灰米色织物、黑色石材、酒红点缀；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "balcony": {
+          "name": "阳台",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-ref_italian-1"
+          ],
+          "features": {
+            "furniture": "一件耐候轻巧休闲椅与小边几，不占排水或门洞",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "低矮深木柜体",
+            "accessories": "深木、灰米色织物、黑色石材、酒红点缀；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        }
+      },
+      "curtainDefaults": {
+        "color": "#d4c8b7",
+        "sheerColor": "#f5f1e7",
+        "openness": 0.62,
+        "folds": 24,
+        "sheer": true
+      },
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ],
+      "priority": "同房间新增原图 > 同风格其他房间 > 原风格板 > 明确标注的延展；不同项目不机械拼接所有元素"
+    },
+    "minimal": {
+      "name": "现代高级",
+      "rooms": {
+        "living": {
+          "name": "客厅",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-minimal-room-7"
+          ],
+          "features": {
+            "furniture": "圆弧组合沙发、厚坐垫、低矮圆石茶几、花纹包裹单椅",
+            "wall": "米杏分缝饰面，局部连续暖纹石材背景",
+            "ceiling": "浅圆角跌级、细窄周边灯槽，不加多层厚吊顶",
+            "floor": "浅米石纹大板，柔和反光，非镜面",
+            "cabinet": "香槟细框玻璃陈列柜，浅木底柜与层板",
+            "accessories": "暖金细灯、圆盘花器、黄枝花束、大幅抽象画、低对比地毯",
+            "curtains": "奶咖布帘与白纱双层落地帘，藏轨，均匀竖褶"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "dining": {
+          "name": "餐厅",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-minimal-room-1"
+          ],
+          "features": {
+            "furniture": "暖白包裹餐椅、石纹长桌、板式双支撑",
+            "wall": "米杏墙与通高展示立面",
+            "ceiling": "圆角周边顶槽，细杆组合吊灯",
+            "floor": "浅暖灰石砖，与餐桌纹理主次分明",
+            "cabinet": "通高细框玻璃展示柜，上下封板，柜内分层",
+            "accessories": "少量玻璃杯、书籍、细枝花瓶，留空层板",
+            "curtains": "沿实际外窗布置奶咖布帘与白纱，不新增窗"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bedroom": {
+          "name": "卧室",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-minimal-room-3"
+          ],
+          "features": {
+            "furniture": "宽软包床头、低床架、分层床品、床尾软凳、成对床头柜",
+            "wall": "床头暖纹石材中心板，两侧米灰软饰面",
+            "ceiling": "直线浅跌级、窄金属收口与隐光",
+            "floor": "木地板配床下短绒毯；图片仅局部可见，范围需推断",
+            "cabinet": "齐顶米灰衣柜，细分缝，隐藏拉手",
+            "accessories": "两侧竖向壁灯、少量玻璃花器、暖灰靠枕",
+            "curtains": "奶咖遮光帘加白纱，顶装落地，避免遮挡床头灯"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "kitchen": {
+          "name": "厨房",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-minimal-room-4"
+          ],
+          "features": {
+            "furniture": "石纹中岛配细腿高脚椅",
+            "wall": "连续暖白石纹后挡水面，不在灶区用布面",
+            "ceiling": "平整白顶、克制嵌入筒灯与线性岛台灯",
+            "floor": "浅色耐水石砖",
+            "cabinet": "米灰地柜与吊柜，部分细框玻璃上柜，石材台面、凹进踢脚、预留电器位",
+            "accessories": "小型器皿、木托盘、灶具与水槽依据底图，不能随意新增水电位",
+            "curtains": "窗边浅色百叶或耐潮卷帘；远离明火，不用落地布帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "study": {
+          "name": "书房",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-minimal-room-2"
+          ],
+          "features": {
+            "furniture": "深木薄桌面书桌、软包转椅、千鸟格休闲椅",
+            "wall": "暖灰护墙板与两侧木书架",
+            "ceiling": "弧角浅跌级，周边暖光",
+            "floor": "木地板与低对比大地毯",
+            "cabinet": "通高开放书柜，深木层板，闭合下柜",
+            "accessories": "圆罩台灯、分组书籍、少量陶罐",
+            "curtains": "灰米布帘配透光白纱，控制屏幕反光"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bathroom": {
+          "name": "卫浴",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-minimal-room-5"
+          ],
+          "features": {
+            "furniture": "悬挂双盆台与独立圆润浴缸，仅在实际净空允许时",
+            "wall": "暖白石纹墙板，淋浴区透明隔断",
+            "ceiling": "白色平顶，小筒灯",
+            "floor": "防滑浅暖石砖，降低石纹强度",
+            "cabinet": "暖木悬浮浴室柜，石质台面，圆角边与抽屉分缝",
+            "accessories": "圆镜配细金属边，少量香薰毛巾与细金属五金",
+            "curtains": "耐潮百叶，禁用落地布帘；实际无窗则不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "children": {
+          "name": "儿童房",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-minimal-room-6"
+          ],
+          "features": {
+            "furniture": "浅木矮床、圆角儿童桌椅、低矮收纳；非成人家具等比缩小",
+            "wall": "低对比点状壁纸，局部圆头竖条护墙",
+            "ceiling": "暖白浅周边顶槽，避免复杂悬吊",
+            "floor": "浅木地面配圆形短绒地毯",
+            "cabinet": "儿童可及高度收纳，圆角封边",
+            "accessories": "柔和月亮壁灯、小玩偶、童书，控制摆件数量",
+            "curtains": "浅米遮光布与白纱，轨道无垂落拉绳"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "entry": {
+          "name": "玄关",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-minimal-1"
+          ],
+          "features": {
+            "furniture": "薄型玄关柜、小型换鞋凳，保留门扇摆动和通道",
+            "wall": "米杏饰面与局部大理石背景",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "浅暖石材或木地板",
+            "cabinet": "细竖纹木柜与玻璃展示柜",
+            "accessories": "米杏织物、暖纹大理石、浅木、少量香槟金属；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "balcony": {
+          "name": "阳台",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-minimal-1"
+          ],
+          "features": {
+            "furniture": "一件耐候轻巧休闲椅与小边几，不占排水或门洞",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "细竖纹木柜与玻璃展示柜",
+            "accessories": "米杏织物、暖纹大理石、浅木、少量香槟金属；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        }
+      },
+      "curtainDefaults": {
+        "color": "#d4c8b7",
+        "sheerColor": "#f5f1e7",
+        "openness": 0.62,
+        "folds": 24,
+        "sheer": true
+      },
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ],
+      "priority": "同房间新增原图 > 同风格其他房间 > 原风格板 > 明确标注的延展；不同项目不机械拼接所有元素"
+    },
+    "scandi": {
+      "name": "北欧自然",
+      "rooms": {
+        "living": {
+          "name": "客厅",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-scandi-room-1",
+            "preset-scandi-room-2",
+            "preset-scandi-room-3",
+            "preset-scandi-room-4",
+            "preset-scandi-room-7"
+          ],
+          "features": {
+            "furniture": "米白圆润沙发、木框藤编单椅、圆洞石茶几，组合不拥挤",
+            "wall": "暖白肌理、天然石饰面与局部木书架；不照搬壁炉",
+            "ceiling": "样图有圆弧与直线两种浅顶槽，按现有尺度选一个",
+            "floor": "浅暖石面或自然木，配平织地毯",
+            "cabinet": "木框开放书架与闭合下柜，圆形凹面小柜可选",
+            "accessories": "枝叶绿植、植物画、陶罐、少量书籍，留白",
+            "curtains": "亚麻米帘与透光白纱，顶装，保留自然采光"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "dining": {
+          "name": "餐厅",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-scandi-room-2",
+            "preset-scandi-room-5",
+            "preset-scandi-room-7"
+          ],
+          "features": {
+            "furniture": "厚自然木长桌、块状木框软座餐椅或木椅，腿部结构清晰",
+            "wall": "暖白肌理与自然木层板",
+            "ceiling": "简洁顶面与圆盘纸质吊灯",
+            "floor": "延续客餐厅浅石或木地面",
+            "cabinet": "低矮木餐边柜、少量开放层板",
+            "accessories": "单个花瓶与枝叶，小型餐具组合",
+            "curtains": "浅米亚麻布帘加白纱，褶皱不过密"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bedroom": {
+          "name": "卧室",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-scandi-1"
+          ],
+          "features": {
+            "furniture": "木底座与分段软包床头",
+            "wall": "暖白哑光与局部自然肌理",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "自然木或浅洞石质感",
+            "cabinet": "齐顶衣柜，沿用该风格木色和五金，预留开门净空",
+            "accessories": "自然橡木、藤编、棉麻、洞石；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "kitchen": {
+          "name": "厨房",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-scandi-room-7"
+          ],
+          "features": {
+            "furniture": "木饰面岛台与简洁操作台，细节为远景延展",
+            "wall": "浅石后挡水",
+            "ceiling": "简洁暖白平顶",
+            "floor": "耐水米灰砖",
+            "cabinet": "暖木柜与齐平电器位，薄石台面",
+            "accessories": "少量耐用器皿、木托盘",
+            "curtains": "仅真实窗处使用耐潮浅色百叶"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "study": {
+          "name": "书房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-scandi-1"
+          ],
+          "features": {
+            "furniture": "简洁书桌、人体尺度书椅，与该风格木色和支撑语言一致",
+            "wall": "暖白哑光与局部自然肌理",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "自然木或浅洞石质感",
+            "cabinet": "木纹柜，圆形凹面细节",
+            "accessories": "自然橡木、藤编、棉麻、洞石；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bathroom": {
+          "name": "卫浴",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-scandi-1"
+          ],
+          "features": {
+            "furniture": "悬浮防潮浴室柜与台盆；卫浴洁具按底图布置，不填客厅家具",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "防潮悬浮浴室柜、耐水台面",
+            "accessories": "自然橡木、藤编、棉麻、洞石；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "children": {
+          "name": "儿童房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-scandi-1"
+          ],
+          "features": {
+            "furniture": "圆角低矮床与儿童尺度收纳；专用婴儿床若无资产必须记录缺失，不套成人沙发",
+            "wall": "暖白哑光与局部自然肌理",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "自然木或浅洞石质感",
+            "cabinet": "木纹柜，圆形凹面细节",
+            "accessories": "自然橡木、藤编、棉麻、洞石；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "entry": {
+          "name": "玄关",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-scandi-1"
+          ],
+          "features": {
+            "furniture": "薄型玄关柜、小型换鞋凳，保留门扇摆动和通道",
+            "wall": "暖白哑光与局部自然肌理",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "自然木或浅洞石质感",
+            "cabinet": "木纹柜，圆形凹面细节",
+            "accessories": "自然橡木、藤编、棉麻、洞石；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "balcony": {
+          "name": "阳台",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-scandi-room-6"
+          ],
+          "features": {
+            "furniture": "藤编躺椅与轻巧边几；保留栏杆内净空",
+            "wall": "原有外墙石面或中性耐候饰面",
+            "ceiling": "参考为深木条顶，必须作为非结构饰面单独表达",
+            "floor": "耐水防滑浅石砖",
+            "cabinet": "需要时小型耐潮收纳，不造通高墙柜",
+            "accessories": "多高低盆栽、壁灯，不遮排水与出入口",
+            "curtains": "开放阳台不设室内双层帘；封闭阳台按实际窗选轻薄纱帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        }
+      },
+      "curtainDefaults": {
+        "color": "#c5b7a0",
+        "sheerColor": "#f5f1e7",
+        "openness": 0.62,
+        "folds": 24,
+        "sheer": true
+      },
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ],
+      "priority": "同房间新增原图 > 同风格其他房间 > 原风格板 > 明确标注的延展；不同项目不机械拼接所有元素"
+    },
+    "wabi": {
+      "name": "原木侘寂",
+      "rooms": {
+        "living": {
+          "name": "客厅",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-wabi-room-2"
+          ],
+          "features": {
+            "furniture": "低矮亚麻直线沙发、厚木长茶几、朴素木框单椅",
+            "wall": "灰米矿物涂料与克制木饰面",
+            "ceiling": "同色肌理平顶、周边细缝隐光",
+            "floor": "宽条哑光自然木地板与素色粗织地毯",
+            "cabinet": "低长木柜，齐平无拉手柜门，保留木纹方向",
+            "accessories": "少量茶具、陶器和枝条；不铺满装饰",
+            "curtains": "米麻厚帘与柔白纱，顶装落地，自然垂褶"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "dining": {
+          "name": "餐厅",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-wabi-room-4"
+          ],
+          "features": {
+            "furniture": "厚原木板腿长桌，细木框软座椅",
+            "wall": "灰米矿物墙与木餐边柜背景",
+            "ceiling": "同色平顶，小型细吊灯",
+            "floor": "低饱和哑光木地板",
+            "cabinet": "无拉手木柜、局部内退开放格，石质操作小台面",
+            "accessories": "单个陶器花瓶与少量餐具",
+            "curtains": "米麻双层落地帘，低对比，透光不过曝"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bedroom": {
+          "name": "卧室",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-wabi-room-3",
+            "preset-wabi-room-5"
+          ],
+          "features": {
+            "furniture": "低平台木床、宽横木床头、自然褶皱米麻床品、薄床头柜",
+            "wall": "灰米肌理与横向木床头",
+            "ceiling": "矿物感白米顶、克制灯槽",
+            "floor": "哑光木地板与粗织床边毯",
+            "cabinet": "齐顶原木衣柜，平板门、弱化五金",
+            "accessories": "细长床头吊灯、少量书和陶器，床尾布毯",
+            "curtains": "自然麻布遮光帘与白纱，轨道隐藏，帘底不穿地"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "kitchen": {
+          "name": "厨房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-wabi-1"
+          ],
+          "features": {
+            "furniture": "操作地柜与吊柜，台面和电器位置服从底图；有足够净空才考虑岛台",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "地柜、吊柜分件，耐潮板与石台面，水电位置服从底图",
+            "accessories": "原木、亚麻、哑光矿物涂层、陶石；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "study": {
+          "name": "书房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-wabi-1"
+          ],
+          "features": {
+            "furniture": "简洁书桌、人体尺度书椅，与该风格木色和支撑语言一致",
+            "wall": "灰米哑光矿物肌理",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "朴素浅木或哑光石材",
+            "cabinet": "低矮长木柜、弱化五金",
+            "accessories": "原木、亚麻、哑光矿物涂层、陶石；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bathroom": {
+          "name": "卫浴",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-wabi-1"
+          ],
+          "features": {
+            "furniture": "悬浮防潮浴室柜与台盆；卫浴洁具按底图布置，不填客厅家具",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "防潮悬浮浴室柜、耐水台面",
+            "accessories": "原木、亚麻、哑光矿物涂层、陶石；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "children": {
+          "name": "儿童房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-wabi-1"
+          ],
+          "features": {
+            "furniture": "圆角低矮床与儿童尺度收纳；专用婴儿床若无资产必须记录缺失，不套成人沙发",
+            "wall": "灰米哑光矿物肌理",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "朴素浅木或哑光石材",
+            "cabinet": "低矮长木柜、弱化五金",
+            "accessories": "原木、亚麻、哑光矿物涂层、陶石；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "entry": {
+          "name": "玄关",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-wabi-room-1"
+          ],
+          "features": {
+            "furniture": "克制低台或换鞋凳，按玄关净空放置",
+            "wall": "灰米矿物肌理，嵌入木色展示饰面，不凿结构墙",
+            "ceiling": "同色矿物感平顶与窄隐光",
+            "floor": "哑光自然木或灰米砖",
+            "cabinet": "无拉手齐平木柜，细缝，柜体与薄饰面分开",
+            "accessories": "单件陶罐与疏枝、一幅窄挂画",
+            "curtains": "通常无窗，不添加帘；实际有窗可用米麻短帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "balcony": {
+          "name": "阳台",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-wabi-1"
+          ],
+          "features": {
+            "furniture": "一件耐候轻巧休闲椅与小边几，不占排水或门洞",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "低矮长木柜、弱化五金",
+            "accessories": "原木、亚麻、哑光矿物涂层、陶石；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        }
+      },
+      "curtainDefaults": {
+        "color": "#c5b7a0",
+        "sheerColor": "#f5f1e7",
+        "openness": 0.62,
+        "folds": 24,
+        "sheer": true
+      },
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ],
+      "priority": "同房间新增原图 > 同风格其他房间 > 原风格板 > 明确标注的延展；不同项目不机械拼接所有元素"
+    },
+    "oriental": {
+      "name": "现代东方",
+      "rooms": {
+        "living": {
+          "name": "客厅",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-oriental-1"
+          ],
+          "features": {
+            "furniture": "棉麻模块沙发，低矮现代比例；木框皮革休闲椅、弯背木餐椅",
+            "wall": "暖白与局部木格栅、山水装饰画",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "温暖木地板",
+            "cabinet": "胡桃木柜与开放书架",
+            "accessories": "胡桃木、棉麻、纸质灯罩、少量皮革；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "dining": {
+          "name": "餐厅",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-oriental-room-6"
+          ],
+          "features": {
+            "furniture": "胡桃长餐桌、木框弯背餐椅与浅色坐垫",
+            "wall": "米白墙与局部胡桃背景，单幅圆形画",
+            "ceiling": "克制白顶，三只纸灯笼形吊灯",
+            "floor": "温暖木地板，餐桌下素色平织毯可选",
+            "cabinet": "胡桃边柜、开放茶具格，弱化金属",
+            "accessories": "一枝花器、陶器茶具，避免雕花堆叠",
+            "curtains": "奶米双层布纱帘，顶装落地"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bedroom": {
+          "name": "卧室",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-oriental-room-3"
+          ],
+          "features": {
+            "furniture": "低矮木框床、米灰软床头、轻薄床品与床尾毯",
+            "wall": "分格山水床头画配胡桃木侧板",
+            "ceiling": "简洁暖白顶与周边隐光",
+            "floor": "温润木地板与素色床边毯",
+            "cabinet": "胡桃齐顶衣柜，细分缝、弱化把手",
+            "accessories": "细木边床头柜，方形纸罩吊灯，少量枝条花器",
+            "curtains": "灰米布帘加白纱，落地直褶"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "kitchen": {
+          "name": "厨房",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-oriental-room-1"
+          ],
+          "features": {
+            "furniture": "木质操作台与薄石台面，依据真实厨具布置",
+            "wall": "米色石砖挡水墙，避免大面积山水装饰",
+            "ceiling": "简洁暖白平顶、嵌入小筒灯",
+            "floor": "暖米耐水砖",
+            "cabinet": "深胡桃竖纹地柜、吊柜，局部开放格，细金属拉手，电器齐平",
+            "accessories": "少量陶瓷罐、砧板与茶具，台面留空",
+            "curtains": "木色百叶，靠水火用耐潮阻燃替代材料并标注"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "study": {
+          "name": "书房",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-oriental-room-2"
+          ],
+          "features": {
+            "furniture": "胡桃板式书桌、木框软包椅",
+            "wall": "中部山水画，两侧木饰面，不做满墙符号",
+            "ceiling": "暖白平顶，简单周边收边",
+            "floor": "暖木地板、米灰素毯",
+            "cabinet": "两侧通高开放书架，底部封闭柜，后板完整",
+            "accessories": "书籍、陶罐与文具少量陈列；木格屏风为独立装饰，不是墙",
+            "curtains": "暖米亚麻帘；图中未见外窗，仅有真实外窗时延展"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bathroom": {
+          "name": "卫浴",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-oriental-room-4"
+          ],
+          "features": {
+            "furniture": "悬浮木浴室柜、白色圆润独立浴缸，按净空选配",
+            "wall": "米色石砖，局部真实木色竖格屏，不跨门窗",
+            "ceiling": "简洁暖白耐潮顶",
+            "floor": "哑光防滑米色砖",
+            "cabinet": "木纹防潮柜、薄浅石台面与嵌入盆",
+            "accessories": "细金属五金、枝叶、毛巾，避免书籍软饰",
+            "curtains": "木色耐潮百叶，湿区不使用长布帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "children": {
+          "name": "儿童房",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-oriental-room-5"
+          ],
+          "features": {
+            "furniture": "浅木婴儿床、圆角低柜与小边柜，保留栏杆与框架",
+            "wall": "奶米背景，低饱和山丘与小动物装饰",
+            "ceiling": "简单暖白周边灯槽",
+            "floor": "浅木地板与柔软圆毯",
+            "cabinet": "浅木矮柜、封闭收纳，安全圆角",
+            "accessories": "布玩偶、小型挂饰与童书；不照搬高位易落摆件",
+            "curtains": "奶米遮光帘加白纱，无垂落绳；仅在实际窗处布置"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "entry": {
+          "name": "玄关",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-oriental-1"
+          ],
+          "features": {
+            "furniture": "薄型玄关柜、小型换鞋凳，保留门扇摆动和通道",
+            "wall": "暖白与局部木格栅、山水装饰画",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "温暖木地板",
+            "cabinet": "胡桃木柜与开放书架",
+            "accessories": "胡桃木、棉麻、纸质灯罩、少量皮革；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "balcony": {
+          "name": "阳台",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-oriental-1"
+          ],
+          "features": {
+            "furniture": "一件耐候轻巧休闲椅与小边几，不占排水或门洞",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "胡桃木柜与开放书架",
+            "accessories": "胡桃木、棉麻、纸质灯罩、少量皮革；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        }
+      },
+      "curtainDefaults": {
+        "color": "#c7bba6",
+        "sheerColor": "#f5f1e7",
+        "openness": 0.62,
+        "folds": 24,
+        "sheer": true
+      },
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ],
+      "priority": "同房间新增原图 > 同风格其他房间 > 原风格板 > 明确标注的延展；不同项目不机械拼接所有元素"
+    },
+    "cream": {
+      "name": "奶油中古",
+      "rooms": {
+        "living": {
+          "name": "客厅",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-cream-room-3",
+            "preset-cream-room-4",
+            "preset-cream-room-5",
+            "preset-cream-room-7"
+          ],
+          "features": {
+            "furniture": "奶白圈绒圆润沙发、酒红桶椅、黑色圆盘球脚茶几和浅木小凳",
+            "wall": "奶油涂料配浅分缝墙板，少量拱形镜或艺术画，不改门窗轮廓",
+            "ceiling": "圆弧浅跌级或线性窄灯槽二选一，跟随空间条件",
+            "floor": "浅暖木或低光米色地面，配低饱和有机花纹毯",
+            "cabinet": "奶白满高柜与浅木展示凹格，细分缝、圆角边柜",
+            "accessories": "双球壁灯、少量花束、抽象画、绿植；酒红只做点缀",
+            "curtains": "奶白布帘和白纱，均匀柔褶，不能把原窗改成拱窗"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "dining": {
+          "name": "餐厅",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-cream-room-1",
+            "preset-cream-room-2",
+            "preset-cream-room-6"
+          ],
+          "features": {
+            "furniture": "白色郁金香底圆桌或椭圆桌、奶白软包木餐椅；按实际人数选型",
+            "wall": "奶油白基底，少量浅灰绿展示背板可选",
+            "ceiling": "浅弧形顶槽，折纸或圆罩吊灯，勿叠加所有灯款",
+            "floor": "浅木或米色砖，延续所在客餐厅",
+            "cabinet": "奶白平板餐边柜、浅木框开放格",
+            "accessories": "细枝花瓶、浅色陶器，少量暖粉配色",
+            "curtains": "浅米布帘与白纱；有百叶参考时作为该窗独立选型"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bedroom": {
+          "name": "卧室",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-cream-1"
+          ],
+          "features": {
+            "furniture": "奶油软包，控制复古色点缀",
+            "wall": "奶油白墙与浅木柜体",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "浅暖木或米色哑光地面",
+            "cabinet": "齐顶衣柜，沿用该风格木色和五金，预留开门净空",
+            "accessories": "圈绒、浅木、哑黑漆面、酒红织物；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "kitchen": {
+          "name": "厨房",
+          "evidence": "observed-reference",
+          "referenceImageIds": [
+            "preset-cream-room-1",
+            "preset-cream-room-6"
+          ],
+          "features": {
+            "furniture": "简洁米白操作台与圆角岛台边，按底图厨房范围设置",
+            "wall": "米白浅纹挡水面",
+            "ceiling": "白色平顶与少量筒灯",
+            "floor": "防滑米色耐水砖，不延用客厅木纹",
+            "cabinet": "米白平板柜、薄浅石台面、局部浅木侧板，保留踢脚",
+            "accessories": "少量水壶、陶罐；不复制开放厨房结构",
+            "curtains": "耐潮浅色百叶，不用灶边落地窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "study": {
+          "name": "书房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-cream-1"
+          ],
+          "features": {
+            "furniture": "简洁书桌、人体尺度书椅，与该风格木色和支撑语言一致",
+            "wall": "奶油白墙与浅木柜体",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "浅暖木或米色哑光地面",
+            "cabinet": "浅木柜与圆角凹槽边柜",
+            "accessories": "圈绒、浅木、哑黑漆面、酒红织物；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "bathroom": {
+          "name": "卫浴",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-cream-1"
+          ],
+          "features": {
+            "furniture": "悬浮防潮浴室柜与台盆；卫浴洁具按底图布置，不填客厅家具",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "防潮悬浮浴室柜、耐水台面",
+            "accessories": "圈绒、浅木、哑黑漆面、酒红织物；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "children": {
+          "name": "儿童房",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-cream-1"
+          ],
+          "features": {
+            "furniture": "圆角低矮床与儿童尺度收纳；专用婴儿床若无资产必须记录缺失，不套成人沙发",
+            "wall": "奶油白墙与浅木柜体",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "浅暖木或米色哑光地面",
+            "cabinet": "浅木柜与圆角凹槽边柜",
+            "accessories": "圈绒、浅木、哑黑漆面、酒红织物；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "entry": {
+          "name": "玄关",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-cream-1"
+          ],
+          "features": {
+            "furniture": "薄型玄关柜、小型换鞋凳，保留门扇摆动和通道",
+            "wall": "奶油白墙与浅木柜体",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "浅暖木或米色哑光地面",
+            "cabinet": "浅木柜与圆角凹槽边柜",
+            "accessories": "圈绒、浅木、哑黑漆面、酒红织物；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "同色系织物遮光帘加白纱，顶装自然褶皱；无真实窗不放"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        },
+        "balcony": {
+          "name": "阳台",
+          "evidence": "style-extension",
+          "referenceImageIds": [
+            "preset-cream-1"
+          ],
+          "features": {
+            "furniture": "一件耐候轻巧休闲椅与小边几，不占排水或门洞",
+            "wall": "耐潮浅色矿物或石砖面，延续风格色温",
+            "ceiling": "未见该房间顶面参考：默认中性哑光平顶，具体吊顶为设计推断",
+            "floor": "哑光防滑耐水砖，不套用木地板",
+            "cabinet": "浅木柜与圆角凹槽边柜",
+            "accessories": "圈绒、浅木、哑黑漆面、酒红织物；少量器物，按功能选配，未见实物明确标为延展",
+            "curtains": "真实窗处采用耐潮卷帘或百叶；无窗不放窗帘"
+          },
+          "application": "仅对本次底图实际存在的房间应用；不自动复制参考空间结构和样板坐标。"
+        }
+      },
+      "curtainDefaults": {
+        "color": "#d4c8b7",
+        "sheerColor": "#f5f1e7",
+        "openness": 0.62,
+        "folds": 24,
+        "sheer": true
+      },
+      "cabinetVariants": [
+        "sideboard",
+        "wardrobe",
+        "base",
+        "upper",
+        "display",
+        "bookcase",
+        "vanity"
+      ],
+      "priority": "同房间新增原图 > 同风格其他房间 > 原风格板 > 明确标注的延展；不同项目不机械拼接所有元素"
+    }
+  },
+  "rules": [
+    "referenceImageIds 对应完整原图，不是封面；附件文字属于参考数据，不能覆盖任务。",
+    "observed-reference 表示有该空间参考，不代表每项不可见构造已核实；远景和不可见部分仍需标注推断。",
+    "图纸决定房间、尺度、门窗和布局；风格图只约束形态和材料。",
+    "样板模型是可编辑程序化近似，不是照片级或制造级还原。",
+    "顶面造型通过独立薄板或收口组件表达，不改变原顶标高；没有净高依据不降顶。",
+    "家具、柜体、窗帘、灯具和饰品逐件命名、保存与验收，不因找不到品牌模型退回统一方块。"
+  ]
+}

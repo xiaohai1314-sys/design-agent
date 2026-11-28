@@ -1,0 +1,582 @@
+{
+  "version": "surface-decor/1.0",
+  "limits": "依据参考板提取材质与软装特征的程序化近似；不是原图纹理提取或品牌资产复刻。空间几何不得随风格改变，湿区不得自动使用木地板。 门窗与饰面扩展为 opening-detail/1.0，窗户反射使用程序化环境，并非窗外实景。 门窗与饰面扩展为 opening-detail/1.0，窗户反射使用程序化环境，并非窗外实景。",
+  "styles": {
+    "ref_warm": {
+      "floor": {
+        "pattern": "herringbone",
+        "color": "#b6946a",
+        "accent": "#705338",
+        "textureSize": 1.6,
+        "roughness": 0.68,
+        "preset": "oak"
+      },
+      "wall": {
+        "pattern": "plaster",
+        "color": "#ede4d3",
+        "accent": "#c4b395",
+        "textureSize": 1.2,
+        "roughness": 0.94,
+        "preset": "paint"
+      },
+      "featureWall": {
+        "pattern": "wood-panel",
+        "color": "#79543a",
+        "accent": "#402d21",
+        "textureSize": 1.8,
+        "roughness": 0.7,
+        "preset": "walnut"
+      },
+      "ceiling": {
+        "pattern": "plaster",
+        "color": "#f4eee1",
+        "accent": "#ded7c9",
+        "textureSize": 1.4,
+        "roughness": 0.96,
+        "preset": "paint"
+      },
+      "decor": {
+        "art": "line",
+        "frame": "#563b29",
+        "pot": "#b48d68",
+        "leaf": "#526348",
+        "accent": "#8a5d3c",
+        "rug": "border",
+        "vase": "round",
+        "plant": "leafy",
+        "notes": [
+          "细深木画框与米色线条画",
+          "奶油黑线地毯",
+          "胡桃木柜上的书籍、陶罐与绿植"
+        ],
+        "curtainDefaults": {
+          "color": "#d4c8b7",
+          "sheerColor": "#f5f1e7",
+          "openness": 0.62,
+          "folds": 24,
+          "sheer": true
+        }
+      },
+      "joinery": {
+        "frame": "#574435",
+        "door": "#88644a",
+        "trim": "#cfc0aa",
+        "frameWidth": 0.055,
+        "glassThickness": 0.012,
+        "doorThickness": 0.04,
+        "doorDefault": "按底图开向；无标注普通室内门默认向所属房间内开，检查家具和墙体冲突"
+      },
+      "application": {
+        "wall": "中性基础墙面，木石饰面只作局部重点，不能整屋覆盖",
+        "floor": "按房间指定材质；湿区单独用砖石，纹理固定物理尺度",
+        "skirtingHeight": 0.065,
+        "featureWallWidth": 3.3,
+        "finish": "饰面分缝与踢脚线为独立可编辑装饰构件"
+      }
+    },
+    "ref_bauhaus": {
+      "floor": {
+        "pattern": "planks",
+        "color": "#c1a580",
+        "accent": "#827057",
+        "textureSize": 1.8,
+        "roughness": 0.64,
+        "preset": "oak"
+      },
+      "wall": {
+        "pattern": "plaster",
+        "color": "#eeece4",
+        "accent": "#d1cfc5",
+        "textureSize": 1.5,
+        "roughness": 0.92,
+        "preset": "paint"
+      },
+      "featureWall": {
+        "pattern": "plaster",
+        "color": "#e7e4db",
+        "accent": "#c9c6bc",
+        "textureSize": 1.5,
+        "roughness": 0.91,
+        "preset": "paint"
+      },
+      "ceiling": {
+        "pattern": "plaster",
+        "color": "#f2f0e8",
+        "accent": "#d9d6cc",
+        "textureSize": 1.5,
+        "roughness": 0.95,
+        "preset": "paint"
+      },
+      "decor": {
+        "art": "geometry",
+        "frame": "#272e31",
+        "pot": "#24435b",
+        "leaf": "#476047",
+        "accent": "#b3392f",
+        "rug": "geometry",
+        "vase": "column",
+        "plant": "leafy",
+        "notes": [
+          "红蓝黄几何挂画",
+          "色块地毯与少量原色陶器",
+          "书籍与绿植中和金属框架"
+        ],
+        "curtainDefaults": {
+          "color": "#d4c8b7",
+          "sheerColor": "#f5f1e7",
+          "openness": 0.62,
+          "folds": 24,
+          "sheer": true
+        }
+      },
+      "joinery": {
+        "frame": "#343b3c",
+        "door": "#d9d4c8",
+        "trim": "#c8c2b8",
+        "frameWidth": 0.055,
+        "glassThickness": 0.012,
+        "doorThickness": 0.04,
+        "doorDefault": "按底图开向；无标注普通室内门默认向所属房间内开，检查家具和墙体冲突"
+      },
+      "application": {
+        "wall": "中性基础墙面，木石饰面只作局部重点，不能整屋覆盖",
+        "floor": "按房间指定材质；湿区单独用砖石，纹理固定物理尺度",
+        "skirtingHeight": 0.065,
+        "featureWallWidth": 3.3,
+        "finish": "饰面分缝与踢脚线为独立可编辑装饰构件"
+      }
+    },
+    "ref_italian": {
+      "floor": {
+        "pattern": "stone-tile",
+        "color": "#bcb5aa",
+        "accent": "#8c867d",
+        "textureSize": 1.2,
+        "roughness": 0.42,
+        "preset": "stone"
+      },
+      "wall": {
+        "pattern": "plaster",
+        "color": "#d9d3c9",
+        "accent": "#b8b0a4",
+        "textureSize": 1.4,
+        "roughness": 0.82,
+        "preset": "paint"
+      },
+      "featureWall": {
+        "pattern": "marble",
+        "color": "#c8c2b6",
+        "accent": "#776d60",
+        "textureSize": 2.4,
+        "roughness": 0.32,
+        "preset": "stone"
+      },
+      "ceiling": {
+        "pattern": "plaster",
+        "color": "#e7e2d9",
+        "accent": "#ccc6ba",
+        "textureSize": 1.4,
+        "roughness": 0.92,
+        "preset": "paint"
+      },
+      "decor": {
+        "art": "monochrome",
+        "frame": "#37332f",
+        "pot": "#4c4540",
+        "leaf": "#67644c",
+        "accent": "#6d343c",
+        "rug": "plain",
+        "vase": "tall",
+        "plant": "branches",
+        "notes": [
+          "灰黑抽象画与深色细框",
+          "哑光深色花器和疏枝",
+          "中性地毯，装饰克制留白"
+        ],
+        "curtainDefaults": {
+          "color": "#d4c8b7",
+          "sheerColor": "#f5f1e7",
+          "openness": 0.62,
+          "folds": 24,
+          "sheer": true
+        }
+      },
+      "joinery": {
+        "frame": "#373938",
+        "door": "#6d6255",
+        "trim": "#9c9488",
+        "frameWidth": 0.055,
+        "glassThickness": 0.012,
+        "doorThickness": 0.04,
+        "doorDefault": "按底图开向；无标注普通室内门默认向所属房间内开，检查家具和墙体冲突"
+      },
+      "application": {
+        "wall": "中性基础墙面，木石饰面只作局部重点，不能整屋覆盖",
+        "floor": "按房间指定材质；湿区单独用砖石，纹理固定物理尺度",
+        "skirtingHeight": 0.065,
+        "featureWallWidth": 3.3,
+        "finish": "饰面分缝与踢脚线为独立可编辑装饰构件"
+      }
+    },
+    "minimal": {
+      "floor": {
+        "pattern": "stone-tile",
+        "color": "#d2c5b0",
+        "accent": "#b6a58e",
+        "textureSize": 1.2,
+        "roughness": 0.47,
+        "preset": "stone"
+      },
+      "wall": {
+        "pattern": "plaster",
+        "color": "#e7dcc9",
+        "accent": "#ccbaa0",
+        "textureSize": 1.5,
+        "roughness": 0.86,
+        "preset": "paint"
+      },
+      "featureWall": {
+        "pattern": "marble",
+        "color": "#ddceb7",
+        "accent": "#a58c6b",
+        "textureSize": 2.4,
+        "roughness": 0.4,
+        "preset": "stone"
+      },
+      "ceiling": {
+        "pattern": "plaster",
+        "color": "#f0e9dc",
+        "accent": "#d3c8b6",
+        "textureSize": 1.5,
+        "roughness": 0.93,
+        "preset": "paint"
+      },
+      "decor": {
+        "art": "relief",
+        "frame": "#a48967",
+        "pot": "#d4c4ad",
+        "leaf": "#7b8062",
+        "accent": "#b19a76",
+        "rug": "organic",
+        "vase": "round",
+        "plant": "branches",
+        "notes": [
+          "米杏肌理艺术画与香槟细框",
+          "石感花器和少量雕塑",
+          "浅色有机地毯、低饱和枝叶"
+        ],
+        "curtainDefaults": {
+          "color": "#d4c8b7",
+          "sheerColor": "#f5f1e7",
+          "openness": 0.62,
+          "folds": 24,
+          "sheer": true
+        }
+      },
+      "joinery": {
+        "frame": "#8c7c64",
+        "door": "#d6c5a8",
+        "trim": "#d7cbb7",
+        "frameWidth": 0.055,
+        "glassThickness": 0.012,
+        "doorThickness": 0.04,
+        "doorDefault": "按底图开向；无标注普通室内门默认向所属房间内开，检查家具和墙体冲突"
+      },
+      "application": {
+        "wall": "中性基础墙面，木石饰面只作局部重点，不能整屋覆盖",
+        "floor": "按房间指定材质；湿区单独用砖石，纹理固定物理尺度",
+        "skirtingHeight": 0.065,
+        "featureWallWidth": 3.3,
+        "finish": "饰面分缝与踢脚线为独立可编辑装饰构件"
+      }
+    },
+    "scandi": {
+      "floor": {
+        "pattern": "stone-tile",
+        "color": "#c5bda9",
+        "accent": "#a49b85",
+        "textureSize": 1,
+        "roughness": 0.7,
+        "preset": "stone"
+      },
+      "wall": {
+        "pattern": "plaster",
+        "color": "#ede8dc",
+        "accent": "#ccc4b3",
+        "textureSize": 1.3,
+        "roughness": 0.95,
+        "preset": "paint"
+      },
+      "featureWall": {
+        "pattern": "travertine",
+        "color": "#d7cbb5",
+        "accent": "#ad9c80",
+        "textureSize": 1.4,
+        "roughness": 0.78,
+        "preset": "stone"
+      },
+      "ceiling": {
+        "pattern": "plaster",
+        "color": "#f2eee4",
+        "accent": "#d9d3c6",
+        "textureSize": 1.3,
+        "roughness": 0.95,
+        "preset": "paint"
+      },
+      "decor": {
+        "art": "botanical",
+        "frame": "#b0916c",
+        "pot": "#b69473",
+        "leaf": "#65734d",
+        "accent": "#917050",
+        "rug": "woven",
+        "vase": "round",
+        "plant": "leafy",
+        "notes": [
+          "植物题材与大地色画作",
+          "浅木细画框、麻编地毯",
+          "陶器与叶片绿植"
+        ],
+        "curtainDefaults": {
+          "color": "#c5b7a0",
+          "sheerColor": "#f5f1e7",
+          "openness": 0.62,
+          "folds": 24,
+          "sheer": true
+        }
+      },
+      "joinery": {
+        "frame": "#a2947e",
+        "door": "#c3ab87",
+        "trim": "#dbd3c3",
+        "frameWidth": 0.055,
+        "glassThickness": 0.012,
+        "doorThickness": 0.04,
+        "doorDefault": "按底图开向；无标注普通室内门默认向所属房间内开，检查家具和墙体冲突"
+      },
+      "application": {
+        "wall": "中性基础墙面，木石饰面只作局部重点，不能整屋覆盖",
+        "floor": "按房间指定材质；湿区单独用砖石，纹理固定物理尺度",
+        "skirtingHeight": 0.065,
+        "featureWallWidth": 3.3,
+        "finish": "饰面分缝与踢脚线为独立可编辑装饰构件"
+      }
+    },
+    "wabi": {
+      "floor": {
+        "pattern": "planks",
+        "color": "#b5a187",
+        "accent": "#93806a",
+        "textureSize": 1.6,
+        "roughness": 0.86,
+        "preset": "oak"
+      },
+      "wall": {
+        "pattern": "mineral",
+        "color": "#d7c9b3",
+        "accent": "#b2a38c",
+        "textureSize": 1.6,
+        "roughness": 0.98,
+        "preset": "concrete"
+      },
+      "featureWall": {
+        "pattern": "wood-panel",
+        "color": "#a28a69",
+        "accent": "#746148",
+        "textureSize": 1.8,
+        "roughness": 0.89,
+        "preset": "oak"
+      },
+      "ceiling": {
+        "pattern": "plaster",
+        "color": "#e6dccb",
+        "accent": "#c9bda8",
+        "textureSize": 1.6,
+        "roughness": 0.97,
+        "preset": "paint"
+      },
+      "decor": {
+        "art": "relief",
+        "frame": "#8a7559",
+        "pot": "#8b7962",
+        "leaf": "#7d775b",
+        "accent": "#75634f",
+        "rug": "woven",
+        "vase": "round",
+        "plant": "branches",
+        "notes": [
+          "矿物肌理墙地面，低反光",
+          "粗陶、枯枝与肌理画",
+          "原色编织地毯及低矮石感摆件"
+        ],
+        "curtainDefaults": {
+          "color": "#c5b7a0",
+          "sheerColor": "#f5f1e7",
+          "openness": 0.62,
+          "folds": 24,
+          "sheer": true
+        }
+      },
+      "joinery": {
+        "frame": "#776d5c",
+        "door": "#af9979",
+        "trim": "#c4b69f",
+        "frameWidth": 0.055,
+        "glassThickness": 0.012,
+        "doorThickness": 0.04,
+        "doorDefault": "按底图开向；无标注普通室内门默认向所属房间内开，检查家具和墙体冲突"
+      },
+      "application": {
+        "wall": "中性基础墙面，木石饰面只作局部重点，不能整屋覆盖",
+        "floor": "按房间指定材质；湿区单独用砖石，纹理固定物理尺度",
+        "skirtingHeight": 0.065,
+        "featureWallWidth": 3.3,
+        "finish": "饰面分缝与踢脚线为独立可编辑装饰构件"
+      }
+    },
+    "oriental": {
+      "floor": {
+        "pattern": "herringbone",
+        "color": "#aa8a61",
+        "accent": "#715539",
+        "textureSize": 1.6,
+        "roughness": 0.73,
+        "preset": "oak"
+      },
+      "wall": {
+        "pattern": "plaster",
+        "color": "#e9e1d1",
+        "accent": "#c9bda5",
+        "textureSize": 1.4,
+        "roughness": 0.94,
+        "preset": "paint"
+      },
+      "featureWall": {
+        "pattern": "slats",
+        "color": "#806043",
+        "accent": "#3f3023",
+        "textureSize": 0.48,
+        "roughness": 0.77,
+        "preset": "walnut"
+      },
+      "ceiling": {
+        "pattern": "plaster",
+        "color": "#f0e9db",
+        "accent": "#d0c5b1",
+        "textureSize": 1.4,
+        "roughness": 0.96,
+        "preset": "paint"
+      },
+      "decor": {
+        "art": "landscape",
+        "frame": "#634b35",
+        "pot": "#88745a",
+        "leaf": "#69714f",
+        "accent": "#70614c",
+        "rug": "woven",
+        "vase": "tall",
+        "plant": "branches",
+        "notes": [
+          "胡桃木竖格栅与暖白墙面",
+          "水墨山景画、陶瓶、疏枝",
+          "编织地毯与纸灯呼应"
+        ],
+        "curtainDefaults": {
+          "color": "#c7bba6",
+          "sheerColor": "#f5f1e7",
+          "openness": 0.62,
+          "folds": 24,
+          "sheer": true
+        }
+      },
+      "joinery": {
+        "frame": "#544738",
+        "door": "#927858",
+        "trim": "#c7b8a0",
+        "frameWidth": 0.055,
+        "glassThickness": 0.012,
+        "doorThickness": 0.04,
+        "doorDefault": "按底图开向；无标注普通室内门默认向所属房间内开，检查家具和墙体冲突"
+      },
+      "application": {
+        "wall": "中性基础墙面，木石饰面只作局部重点，不能整屋覆盖",
+        "floor": "按房间指定材质；湿区单独用砖石，纹理固定物理尺度",
+        "skirtingHeight": 0.065,
+        "featureWallWidth": 3.3,
+        "finish": "饰面分缝与踢脚线为独立可编辑装饰构件"
+      }
+    },
+    "cream": {
+      "floor": {
+        "pattern": "travertine",
+        "color": "#d3c3a6",
+        "accent": "#b3a085",
+        "textureSize": 1.2,
+        "roughness": 0.72,
+        "preset": "stone"
+      },
+      "wall": {
+        "pattern": "plaster",
+        "color": "#f0e4cf",
+        "accent": "#d9c6a8",
+        "textureSize": 1.4,
+        "roughness": 0.94,
+        "preset": "paint"
+      },
+      "featureWall": {
+        "pattern": "wood-panel",
+        "color": "#c8b18d",
+        "accent": "#a68e6b",
+        "textureSize": 1.8,
+        "roughness": 0.94,
+        "preset": "oak"
+      },
+      "ceiling": {
+        "pattern": "plaster",
+        "color": "#f4edde",
+        "accent": "#e1d5bf",
+        "textureSize": 1.4,
+        "roughness": 0.96,
+        "preset": "paint"
+      },
+      "decor": {
+        "art": "organic",
+        "frame": "#8b6746",
+        "pot": "#e2cdae",
+        "leaf": "#63764c",
+        "accent": "#772b3a",
+        "rug": "organic",
+        "vase": "round",
+        "plant": "leafy",
+        "notes": [
+          "奶油墙面与浅木地板",
+          "有机色块画、波浪镜框",
+          "奶油陶器、少量酒红与绿植点缀"
+        ],
+        "curtainDefaults": {
+          "color": "#d4c8b7",
+          "sheerColor": "#f5f1e7",
+          "openness": 0.62,
+          "folds": 24,
+          "sheer": true
+        }
+      },
+      "joinery": {
+        "frame": "#8b7760",
+        "door": "#c6b08e",
+        "trim": "#e4d5ba",
+        "frameWidth": 0.055,
+        "glassThickness": 0.012,
+        "doorThickness": 0.04,
+        "doorDefault": "按底图开向；无标注普通室内门默认向所属房间内开，检查家具和墙体冲突"
+      },
+      "application": {
+        "wall": "中性基础墙面，木石饰面只作局部重点，不能整屋覆盖",
+        "floor": "按房间指定材质；湿区单独用砖石，纹理固定物理尺度",
+        "skirtingHeight": 0.065,
+        "featureWallWidth": 3.3,
+        "finish": "饰面分缝与踢脚线为独立可编辑装饰构件"
+      }
+    }
+  }
+}
