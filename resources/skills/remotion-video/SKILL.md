@@ -39,7 +39,7 @@ metadata:
 <PYTHON> scripts/bootstrap.py render-check --node <NODE> --project <项目目录> --composition Starter --browser <本机浏览器路径>
 ```
 
-prepare 首次安装基础依赖并生成 package-lock.json，后续同一模板项目按锁文件 npm ci。依赖完整且未变时直接使用，无须重复 prepare。scaffold 动作仅生成模板；已有项目不使用 prepare，按其锁文件安装。首次解析传递依赖由 registry 决定，锁文件生成后保留。
+prepare 首次安装基础依赖并生成 package-lock.json，后续同一模板项目按锁文件 npm ci。依赖完整且未变时直接使用，无须重复 prepare。scaffold 动作仅生成模板；已有项目不使用 prepare，按其锁文件安装。首次解析传递依赖由 registry 决定，锁文件生成后保留。首次安装异常（esbuild 退出码 3221225477、EPERM 清理失败等）见[初始化异常处理](INSTALL-TROUBLESHOOTING.md)。
 
 ## 浏览器与长任务
 

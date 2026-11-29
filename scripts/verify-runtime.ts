@@ -1,8 +1,8 @@
 import { fork } from 'node:child_process'
 import { createServer } from 'node:http'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import JSZip from 'jszip'
 import * as mammoth from 'mammoth'
 import ExcelJS from 'exceljs'
@@ -2920,7 +2920,19 @@ async function verifySkillAuthoring(tempRoot: string): Promise<void> {
   }
   if (!rejected) throw new Error('path-traversal skill name was accepted')
 
-  // 覆盖随包技能要给出警告
+  // 未显式 overwrite 时禁止静默覆盖随包内置技能
+  const shadowBlocked = JSON.parse(
+    (await tool.invoke({
+      name: 'cad',
+      description: '尝试未确认覆盖内置 cad 技能应当被拦截',
+      body
+    })) as string
+  ) as { ok: boolean; reason?: string }
+  if (shadowBlocked.ok || shadowBlocked.reason !== 'shadows-bundled') {
+    throw new Error(`bundled skill shadow was not blocked: ${JSON.stringify(shadowBlocked)}`)
+  }
+
+  // 显式 overwrite=true 覆盖随包技能要给出警告
   const shadow = JSON.parse(
     (await tool.invoke({
       name: 'cad',
@@ -2932,6 +2944,102 @@ async function verifySkillAuthoring(tempRoot: string): Promise<void> {
   if (!shadow.ok || !shadow.warning) throw new Error(`shadowing warning missing: ${JSON.stringify(shadow)}`)
 
   console.log('✅ [Skill Authoring] save + duplicate guard + overwrite + frontmatter strip + traversal guard passed')
+}
+
+async function verifyFeatureSkills(): Promise<void> {
+  const skillsRoot = join(process.cwd(), 'resources', 'skills')
+  const catalogPath = join(process.cwd(), 'src', 'renderer', 'src', 'config', 'featureCatalog.json')
+  const catalog = JSON.parse(readFileSync(catalogPath, 'utf8')) as Array<{
+    featureCode: string
+    skills?: string[]
+    skillsIfConnected?: string[]
+    templates?: string[]
+  }>
+
+  if (catalog.length !== 43) throw new Error(`目录应为 43 条，实际 ${catalog.length}`)
+
+  const noSkills: string[] = []
+  const badSkill: string[] = []
+  const badTemplate: string[] = []
+  const templateOutsideSkills: string[] = []
+
+  for (const item of catalog) {
+    const skills = item.skills ?? []
+    if (skills.length === 0) noSkills.push(item.featureCode)
+    for (const skill of [...skills, ...(item.skillsIfConnected ?? [])]) {
+      if (!existsSync(join(skillsRoot, skill, 'SKILL.md'))) badSkill.push(`${item.featureCode}→${skill}`)
+    }
+    for (const template of item.templates ?? []) {
+      if (!existsSync(join(skillsRoot, template))) badTemplate.push(`${item.featureCode}→${template}`)
+      const owner = template.split('/')[0]
+      if (!skills.includes(owner)) templateOutsideSkills.push(`${item.featureCode}→${template}`)
+    }
+  }
+
+  if (noSkills.length > 0) throw new Error(`这些功能没有绑定技能：${noSkills.join('、')}`)
+  if (badSkill.length > 0) throw new Error(`技能目录不存在：${badSkill.join('、')}`)
+  if (badTemplate.length > 0) throw new Error(`子模板文件不存在：${badTemplate.join('、')}`)
+  if (templateOutsideSkills.length > 0) {
+    throw new Error(`子模板不在已绑定的技能下：${templateOutsideSkills.join('、')}`)
+  }
+
+  const withTemplates = catalog.filter((c) => (c.templates?.length ?? 0) > 0).length
+
+  // 子模板孤儿检查：image-prompt-rewrite 下每个 .md 都必须被「目录绑定」或「SKILL.md 路由表」引用。
+  // 只查这一个技能——其他技能的 references 由各自的执行流程动态加载，全局套用会误报上百条。
+  const iprDir = join(skillsRoot, 'image-prompt-rewrite')
+  const iprSkill = readFileSync(join(iprDir, 'SKILL.md'), 'utf8')
+  const routed = new Set<string>()
+  for (const line of iprSkill.split(/\r?\n/)) {
+    const hit = /^\|\s*[^|]+\|\s*[^|]+\|\s*`([^`]+\.md)`/.exec(line)
+    if (hit) routed.add(hit[1])
+  }
+  if (routed.size < 10) {
+    throw new Error(`没能从 image-prompt-rewrite/SKILL.md 解析出路由表（只解析到 ${routed.size} 条）`)
+  }
+  const fromCatalog = new Set<string>()
+  for (const item of catalog) {
+    for (const template of item.templates ?? []) {
+      if (template.startsWith('image-prompt-rewrite/')) {
+        fromCatalog.add(template.slice('image-prompt-rewrite/'.length))
+      }
+    }
+  }
+  const orphans = readdirSync(iprDir)
+    .filter((name) => name.endsWith('.md') && name !== 'SKILL.md')
+    .filter((name) => !routed.has(name) && !fromCatalog.has(name))
+  if (orphans.length > 0) {
+    throw new Error(`这些子模板既没进 SKILL.md 路由表、也没被目录引用：${orphans.join('、')}`)
+  }
+
+  console.log(
+    `✅ [FeatureSkills] 43 项全部绑定技能，${withTemplates} 项带子模板；image-prompt-rewrite 路由 ${routed.size} 条，无孤儿模板`
+  )
+
+  // 全局子文档孤儿检查：技能目录里每个 .md 都必须被技能内某个文件提到。
+  // 比较大小写不敏感（pdf 的 SKILL.md 写 REFERENCE.md，磁盘是 reference.md），
+  // 并接受 `<目录>/*.md` 通配（ppt-master 的 image-palettes 由清单按通配加载）。
+  const orphanDocs: string[] = []
+  for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const skillDir = join(skillsRoot, entry.name)
+    const rels = readdirSync(skillDir, { recursive: true }) as string[]
+    const textFiles = rels.filter((rel) => /\.(md|py|json|rb|js|cjs|mjs)$/i.test(rel))
+    const blob = textFiles
+      .map((rel) => readFileSync(join(skillDir, rel), 'utf8').toLowerCase())
+      .join('\n')
+    for (const rel of rels) {
+      if (!rel.toLowerCase().endsWith('.md') || basename(rel) === 'SKILL.md') continue
+      const name = basename(rel).toLowerCase()
+      if (blob.includes(name)) continue
+      if (blob.includes(`${basename(dirname(join(skillDir, rel)))}/*.md`)) continue
+      orphanDocs.push(`${entry.name}/${rel.split(/[\\/]/).join('/')}`)
+    }
+  }
+  if (orphanDocs.length > 0) {
+    throw new Error(`这些技能子文档既没被技能内任何文件提到、也没被通配加载：${orphanDocs.join('、')}`)
+  }
+  console.log('✅ [SkillDocs] 全部技能子文档都能从技能内部被找到，无孤儿文档')
 }
 
 const run = process.argv.includes('--workspace-boundary-only')
@@ -2980,6 +3088,8 @@ const run = process.argv.includes('--workspace-boundary-only')
         rmSync(tempRoot, { recursive: true, force: true })
       }
     })()
+  : process.argv.includes('--feature-skills-only')
+  ? verifyFeatureSkills()
   : main()
 
 run.catch((err) => {

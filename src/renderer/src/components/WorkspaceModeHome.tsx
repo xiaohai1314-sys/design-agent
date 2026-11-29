@@ -13,7 +13,6 @@ import {
   RefreshCw,
   Search,
   Sparkles,
-  Star,
   Upload,
   Wand2,
   X
@@ -26,7 +25,6 @@ import {
   FEATURE_CATEGORIES,
   FEATURE_FORMS,
   filterFeatures,
-  getTodayWeekdayLabel,
   type FeatureCatalogItem
 } from '../features/taskForm/compose'
 import type { ComposerMode } from '../store/useWorkspaceStore'
@@ -443,7 +441,6 @@ export const ModeEcosystemPanel: React.FC<{
   const [reportTab, setReportTab] = useState('全部')
   const [regSeed, setRegSeed] = useState(0)
 
-  const todayLabel = useMemo(() => getTodayWeekdayLabel(), [])
   const imageModeFeatures = useMemo(
     () => filterFeatures(FEATURE_CATALOG, imgCat, imgSearch),
     [imgCat, imgSearch]
@@ -539,7 +536,6 @@ export const ModeEcosystemPanel: React.FC<{
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {imageModeFeatures.map((item: FeatureCatalogItem) => {
-            const isToday = item.todayRecommend === todayLabel
             const reqCount = FEATURE_FORMS[item.featureCode]?.fields?.filter((f) => f.required).length ?? 0
             return (
               <button
@@ -552,14 +548,7 @@ export const ModeEcosystemPanel: React.FC<{
                   <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-medium">
                     {item.category} · {item.featureCode}
                   </span>
-                  {isToday ? (
-                    <span className="inline-flex items-center gap-0.5 text-amber-600 font-medium">
-                      <Star className="w-2.5 h-2.5 fill-amber-500" />
-                      今日推荐
-                    </span>
-                  ) : (
-                    <span className="text-zinc-400">{reqCount} 项必填</span>
-                  )}
+                  <span className="text-zinc-400">{reqCount} 项必填</span>
                 </div>
                 <div className="text-[13px] font-semibold text-zinc-900 group-hover:text-blue-600">
                   {item.title}

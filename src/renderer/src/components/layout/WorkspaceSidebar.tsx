@@ -2,27 +2,20 @@ import { useState } from 'react'
 import {
   BookOpenCheck,
   Box,
-  ChevronRight,
   Compass,
-  Download,
   FolderPlus,
   Image as ImageIcon,
   KeyRound,
-  LayoutGrid,
   Library,
   MessageSquarePlus,
   Pencil,
   Presentation,
   Search,
-  ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Trash2
 } from 'lucide-react'
 import clsx from 'clsx'
-import type { PermissionMode } from '@shared/protocol'
 import type { ProjectSummary, TaskSummary } from '@shared/ipc'
-import { DownloadCenter } from '../DownloadCenter'
 
 export type LeftNavMode = 'image' | 'modeling' | 'report' | 'regulation'
 
@@ -33,8 +26,6 @@ export interface WorkspaceSidebarProps {
   onSwitchMode: (mode: LeftNavMode) => void
   onOpenCalibration: () => void
   onOpenLibrary: () => void
-  onOpenWorkbench: () => void
-  onOpenToolbox: () => void
 
   projects: ProjectSummary[]
   activeProjectId: string | null
@@ -53,8 +44,6 @@ export interface WorkspaceSidebarProps {
   onDeleteTask: (id: string) => void
   onRenameTask: (id: string, title: string) => void
 
-  permissionMode: PermissionMode
-  onTogglePermission: () => void
   hasApiKey: boolean
   activeProfileLabel?: string
   onOpenSettings: () => void
@@ -75,8 +64,6 @@ export function WorkspaceSidebar({
   onSwitchMode,
   onOpenCalibration,
   onOpenLibrary,
-  onOpenWorkbench,
-  onOpenToolbox,
   projects,
   activeProjectId,
   taskCount,
@@ -92,19 +79,15 @@ export function WorkspaceSidebar({
   onSelectTask,
   onDeleteTask,
   onRenameTask,
-  permissionMode,
-  onTogglePermission,
   hasApiKey,
   activeProfileLabel,
   onOpenSettings
 }: WorkspaceSidebarProps): React.JSX.Element {
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const [editingProjId, setEditingProjId] = useState<string | null>(null)
   const [editingProjName, setEditingProjName] = useState('')
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
   const [taskSearch, setTaskSearch] = useState('')
-  const [downloadsOpen, setDownloadsOpen] = useState(false)
 
   const filteredTasks = tasks
     .filter((t) => (activeProjectId ? t.projectId === activeProjectId : true))
@@ -127,10 +110,7 @@ export function WorkspaceSidebar({
 
         <button
           type="button"
-          onClick={() => {
-            setMoreMenuOpen(false)
-            onOpenCalibration()
-          }}
+          onClick={onOpenCalibration}
           className={clsx(
             'w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-all cursor-pointer',
             activeView === 'calibration'
@@ -159,10 +139,7 @@ export function WorkspaceSidebar({
             <button
               key={nav.mode}
               type="button"
-              onClick={() => {
-                setMoreMenuOpen(false)
-                onSwitchMode(nav.mode)
-              }}
+              onClick={() => onSwitchMode(nav.mode)}
               className={clsx(
                 'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs transition-all cursor-pointer',
                 isNavActive
@@ -185,10 +162,7 @@ export function WorkspaceSidebar({
 
         <button
           type="button"
-          onClick={() => {
-            setMoreMenuOpen(false)
-            onOpenLibrary()
-          }}
+          onClick={onOpenLibrary}
           className={clsx(
             'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs transition-all cursor-pointer',
             activeView === 'library'
@@ -202,53 +176,6 @@ export function WorkspaceSidebar({
           </span>
           <span className="text-[10px] text-zinc-400">本地成果</span>
         </button>
-
-        <button
-          type="button"
-          onClick={() => setMoreMenuOpen((v) => !v)}
-          className={clsx(
-            'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs transition-all cursor-pointer',
-            activeView === 'toolbox' || moreMenuOpen
-              ? 'bg-zinc-200/80 text-zinc-900 font-semibold'
-              : 'text-zinc-700 hover:bg-white/80'
-          )}
-        >
-          <span className="flex items-center gap-2">
-            <LayoutGrid className="w-4 h-4 text-zinc-600 shrink-0" />
-            <span>更多</span>
-          </span>
-          <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
-        </button>
-
-        {moreMenuOpen && (
-          <>
-            <div className="fixed inset-0 z-30" onClick={() => setMoreMenuOpen(false)} />
-            <div className="absolute left-[216px] top-44 z-40 w-44 rounded-2xl border border-zinc-200 bg-white shadow-xl p-1.5 space-y-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreMenuOpen(false)
-                  onOpenWorkbench()
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-zinc-800 hover:bg-zinc-100 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                <span>AI 工作台画布</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreMenuOpen(false)
-                  onOpenToolbox()
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-zinc-800 hover:bg-zinc-100 cursor-pointer"
-              >
-                <LayoutGrid className="w-3.5 h-3.5 text-zinc-600" />
-                <span>43 项工具箱</span>
-              </button>
-            </div>
-          </>
-        )}
       </div>
 
       <div className="px-2.5 pt-2.5 pb-1.5">
@@ -450,44 +377,6 @@ export function WorkspaceSidebar({
       <div className="p-2.5 border-t border-zinc-200/80 space-y-1.5 bg-zinc-100/60">
         <button
           type="button"
-          onClick={onTogglePermission}
-          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] text-zinc-700 hover:bg-white transition-colors cursor-pointer"
-        >
-          <span className="flex items-center gap-1.5">
-            <ShieldCheck
-              className={clsx(
-                'w-3.5 h-3.5',
-                permissionMode === 'auto' ? 'text-amber-600' : 'text-zinc-500'
-              )}
-            />
-            <span>权限模式</span>
-          </span>
-          <span
-            className={clsx(
-              'px-1.5 py-0.5 rounded font-medium',
-              permissionMode === 'auto'
-                ? 'bg-amber-50 text-amber-700'
-                : 'bg-zinc-100 text-zinc-600'
-            )}
-          >
-            {permissionMode === 'auto' ? '完全访问' : '默认权限'}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setDownloadsOpen(true)}
-          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] text-zinc-700 hover:bg-white transition-colors cursor-pointer"
-        >
-          <span className="flex items-center gap-1.5">
-            <Download className="w-3.5 h-3.5 text-zinc-500" />
-            <span>下载中心</span>
-          </span>
-          <ChevronRight className="w-3 h-3 text-zinc-400" />
-        </button>
-
-        <button
-          type="button"
           onClick={onOpenSettings}
           className={clsx(
             'w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium border transition-all cursor-pointer',
@@ -506,7 +395,6 @@ export function WorkspaceSidebar({
         </button>
       </div>
 
-      {downloadsOpen && <DownloadCenter onClose={() => setDownloadsOpen(false)} />}
     </aside>
   )
 }

@@ -14,8 +14,6 @@ import type {
   ImageGenConfig,
   ClipModelDownloadProgress,
   ClipModelStatus,
-  DownloadStartRequest,
-  DownloadTask,
   InspirationConfig,
   InspirationRebuildProgress,
   InspirationRebuildResult,
@@ -85,6 +83,7 @@ export const IPC_CHANNELS = {
   ModelsGetSettings: 'models:get-settings',
   ModelsSaveSettings: 'models:save-settings',
   ModelsDiscoverCcSwitch: 'models:discover-cc-switch',
+  ModelsFetchModelList: 'models:fetch-model-list',
   ModelsTestConnection: 'models:test-connection',
   ModelsTestVision: 'models:test-vision',
   ModelsTestImageChannel: 'models:test-image-channel',
@@ -93,16 +92,6 @@ export const IPC_CHANNELS = {
   ModelsClipModelDownloadProgress: 'models:clip-model-download-progress',
   ModelsRebuildInspirationIndex: 'models:rebuild-inspiration-index',
   ModelsInspirationRebuildProgress: 'models:inspiration-rebuild-progress',
-
-  DownloadsList: 'downloads:list',
-  DownloadsStart: 'downloads:start',
-  DownloadsPause: 'downloads:pause',
-  DownloadsResume: 'downloads:resume',
-  DownloadsRemove: 'downloads:remove',
-  DownloadsOpenFile: 'downloads:open-file',
-  DownloadsOpenFolder: 'downloads:open-folder',
-  DownloadsPickDir: 'downloads:pick-dir',
-  DownloadsChanged: 'downloads:changed',
 
   UpdatesGetState: 'updates:get-state',
   UpdatesCheck: 'updates:check',
@@ -278,6 +267,8 @@ export interface CcSwitchCandidate {
   useResponsesApi?: boolean
   authStyle?: AnthropicAuthStyle
   contextWindowTokens?: number
+  /** 是否为同一节点下展开的附加路由/目录子模型（弹窗默认折叠） */
+  isVariant?: boolean
 }
 
 export interface ModelSettingsState {
@@ -646,6 +637,21 @@ export interface DesignAgentBridgeApi {
       channel: ImageGenChannel,
       level: ImageChannelTestLevel
     ) => Promise<ImageChannelTestResult>
+    /** 从中转站/API 渠道拉取可用模型列表（自动尝试 /v1/models 与 /models） */
+    fetchModelList: (payload: {
+      id?: string
+      ccUid?: string
+      baseUrl: string
+      apiKey: string
+      protocol?: ApiProtocol
+      authStyle?: AnthropicAuthStyle
+      source?: 'llm' | 'image'
+    }) => Promise<{
+      ok: boolean
+      models: string[]
+      latencyMs: number
+      error?: string
+    }>
     /** 查询本地向量模型（Chinese-CLIP）状态：缺失/下载中/就绪 */
     getClipModelStatus: (modelDir: string) => Promise<ClipModelStatus>
     /** 下载向量模型到指定目录（首次使用时）；进度经 onClipModelDownloadProgress 推送 */
@@ -657,17 +663,6 @@ export interface DesignAgentBridgeApi {
       clipModelDir?: string
     }) => Promise<InspirationRebuildResult>
     onInspirationRebuildProgress: (cb: (p: InspirationRebuildProgress) => void) => () => void
-  }
-  downloads: {
-    list: () => Promise<DownloadTask[]>
-    start: (req: DownloadStartRequest) => Promise<DownloadTask[]>
-    pause: (id: string) => Promise<DownloadTask[]>
-    resume: (id: string) => Promise<DownloadTask[]>
-    remove: (id: string) => Promise<DownloadTask[]>
-    openFile: (id: string) => Promise<void>
-    openFolder: (id: string) => Promise<void>
-    pickDir: () => Promise<string | null>
-    onChanged: (cb: (tasks: DownloadTask[]) => void) => () => void
   }
   updates: {
     /** 当前状态快照；界面挂载时先取一次，之后靠 onChanged 跟进 */

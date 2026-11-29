@@ -97,6 +97,11 @@ async function extractPdf(pdfPath: string, pythonExe: string, signal?: AbortSign
   // 逐页抽取并按 \f 分页，好让命中结果能标出页码
   const pyCode = `
 import sys
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 p = sys.argv[1]
 pages = []
 try:
@@ -119,6 +124,11 @@ print("\\f".join(pages))
     encoding: 'utf8',
     windowsHide: true,
     maxBuffer: 32 * 1024 * 1024,
+    env: {
+      ...process.env,
+      PYTHONUTF8: '1',
+      PYTHONIOENCODING: 'utf-8'
+    },
     signal
   })
   return stdout.split('\f')

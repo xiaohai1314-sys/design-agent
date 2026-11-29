@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Activity, LoaderCircle, Search, X } from 'lucide-react'
 import clsx from 'clsx'
 import type { CcSwitchCandidate } from '@shared/ipc'
@@ -36,7 +37,20 @@ export function CcSwitchImportDialog({
   onProbeChecked,
   onConfirm
 }: CcSwitchImportDialogProps): React.JSX.Element {
+  const [showVariants, setShowVariants] = useState(false)
   const checkedCount = Object.values(checked).filter(Boolean).length
+  const variantCount = candidates.filter((c) => c.isVariant).length
+  const q = search.trim().toLowerCase()
+  const visibleCandidates = candidates.filter((c) => {
+    if (!showVariants && !q && c.isVariant && !checked[c.uid]) return false
+    if (!q) return true
+    return (
+      c.name.toLowerCase().includes(q) ||
+      c.baseUrl.toLowerCase().includes(q) ||
+      c.model.toLowerCase().includes(q) ||
+      c.appType.toLowerCase().includes(q)
+    )
+  })
 
   return (
     <div className="absolute inset-0 z-10 bg-black/45 flex items-center justify-center p-4">
@@ -74,7 +88,7 @@ export function CcSwitchImportDialog({
             type="button"
             onClick={() => {
               const next: Record<string, boolean> = {}
-              for (const c of candidates) {
+              for (const c of visibleCandidates) {
                 if (c.isCurrent) next[c.uid] = true
               }
               setChecked(next)
@@ -83,6 +97,20 @@ export function CcSwitchImportDialog({
           >
             仅选当前激活
           </button>
+          {variantCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowVariants((v) => !v)}
+              className={clsx(
+                'px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors',
+                showVariants
+                  ? 'border-blue-300 bg-blue-50 text-blue-700'
+                  : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+              )}
+            >
+              {showVariants ? '收起子模型' : `展开子模型 (+${variantCount})`}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setChecked({})}
@@ -118,18 +146,7 @@ export function CcSwitchImportDialog({
               未在当前用户目录下检测到 CC Switch、Claude Code 或 Codex 配置。
             </div>
           ) : (
-            candidates
-              .filter((c) => {
-                const q = search.trim().toLowerCase()
-                if (!q) return true
-                return (
-                  c.name.toLowerCase().includes(q) ||
-                  c.baseUrl.toLowerCase().includes(q) ||
-                  c.model.toLowerCase().includes(q) ||
-                  c.appType.toLowerCase().includes(q)
-                )
-              })
-              .map((c) => {
+            visibleCandidates.map((c) => {
                 const isChecked = Boolean(checked[c.uid])
                 const probe = probes[c.uid]
                 const alreadyAdded = profiles.some(
@@ -219,8 +236,9 @@ export function CcSwitchImportDialog({
 
         <div className="px-4 py-3 border-t border-zinc-200 bg-zinc-50 flex items-center justify-between">
           <span className="text-zinc-500">
-            共扫描到 {candidates.length} 个配置，已勾选{' '}
-            <strong className="text-zinc-900">{checkedCount}</strong> 个
+            显示 {visibleCandidates.length} 个节点
+            {variantCount > 0 && !showVariants && !q ? `（已折叠 ${variantCount} 个同节点子模型）` : ''}
+            ，已勾选 <strong className="text-zinc-900">{checkedCount}</strong> 个
           </span>
           <div className="flex items-center gap-2">
             <button

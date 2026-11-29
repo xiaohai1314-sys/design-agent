@@ -253,6 +253,26 @@ function escapeAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+/** 建模类任务按本轮连上的软件追加技能；一个都没连就只用目录声明的基础技能 */
+const MODELING_HOST_SKILLS = new Set(['sketchup', 'blender', 'rhino', 'revit', '3dsmax'])
+
+function resolveSceneSkills(scene: SceneParam | undefined, mcp: SelectedMcpConnector[] | undefined): string[] {
+  if (!scene) return []
+  const out = [...(scene.skills ?? [])]
+  const connected = new Set(
+    (mcp ?? []).map((connector) => connector.name?.toLowerCase()).filter(Boolean) as string[]
+  )
+  if (scene.skillsByHost) {
+    for (const name of connected) {
+      if (MODELING_HOST_SKILLS.has(name) && !out.includes(name)) out.push(name)
+    }
+  }
+  for (const skill of scene.skillsIfConnected ?? []) {
+    if (connected.has(skill) && !out.includes(skill)) out.push(skill)
+  }
+  return out
+}
+
 /** 插进标签正文的用户文本：与 annotations 一致，用全角尖括号替换，避免伪造标签 */
 function escapeTagBody(value: string): string {
   return value.replace(/</g, '＜').replace(/>/g, '＞')
@@ -271,13 +291,22 @@ function formatUserMessageWithContext(params: {
 }): string {
   const blocks: string[] = [params.text.trim()]
 
-  if (params.sceneParam?.toolTitle || params.sceneParam?.paramValues) {
-    const kv = Object.entries(params.sceneParam.paramValues ?? {})
+  const scene = params.sceneParam
+  if (scene?.toolTitle || scene?.paramValues || scene?.skills?.length || scene?.templates?.length) {
+    const kv = Object.entries(scene?.paramValues ?? {})
       .filter(([, v]) => v && v.trim())
       .map(([k, v]) => `  ${escapeTagBody(k)}: ${escapeTagBody(v)}`)
       .join('\n')
-    const toolName = escapeAttr(params.sceneParam.toolTitle ?? '')
-    blocks.push(kv ? `<scene tool="${toolName}">\n${kv}\n</scene>` : `<scene tool="${toolName}" />`)
+    const skills = resolveSceneSkills(scene, params.mcp)
+    const templates = scene?.templates ?? []
+    const attrs = [
+      `tool="${escapeAttr(scene?.toolTitle ?? '')}"`,
+      skills.length > 0 ? `skills="${escapeAttr(skills.join(', '))}"` : '',
+      templates.length > 0 ? `templates="${escapeAttr(templates.join(', '))}"` : ''
+    ]
+      .filter(Boolean)
+      .join(' ')
+    blocks.push(kv ? `<scene ${attrs}>\n${kv}\n</scene>` : `<scene ${attrs} />`)
   }
 
   if (params.presetDirective) {

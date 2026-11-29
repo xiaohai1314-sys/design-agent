@@ -268,6 +268,7 @@ export function parseCcSwitchRow(row: RawDbRow): CcSwitchCandidate[] {
         isCurrent: base.isCurrent,
         isHealthy: base.isHealthy,
         lastError: base.lastError,
+        isVariant: true,
         ...(base.authStyle ? { authStyle: base.authStyle } : {}),
         ...(base.useResponsesApi !== undefined ? { useResponsesApi: base.useResponsesApi } : {}),
         ...(extra.contextWindow ? { contextWindowTokens: extra.contextWindow } : {})
@@ -485,6 +486,36 @@ print(json.dumps(out, ensure_ascii=True))
   }
 }
 
+function deduplicateCandidates(raw: CcSwitchCandidate[]): CcSwitchCandidate[] {
+  const byKey = new Map<string, CcSwitchCandidate>()
+  const order: string[] = []
+
+  for (const item of raw) {
+    const normUrl = item.baseUrl.trim().replace(/\/+$/, '').toLowerCase()
+    const normModel = item.model.trim().toLowerCase()
+    const dedupKey = `${item.protocol}|${normUrl}|${item.apiKey.trim()}|${normModel}`
+    const existing = byKey.get(dedupKey)
+    if (!existing) {
+      byKey.set(dedupKey, item)
+      order.push(dedupKey)
+      continue
+    }
+    // 优先保留带真实节点名的 ccswitch-db 条目，并合并激活态与非变体标记
+    const preferNew = existing.source !== 'ccswitch-db' && item.source === 'ccswitch-db'
+    const winner = preferNew ? { ...item } : { ...existing }
+    winner.isCurrent = existing.isCurrent || item.isCurrent
+    if (!existing.isVariant || !item.isVariant) {
+      delete winner.isVariant
+    }
+    if (!winner.contextWindowTokens) {
+      winner.contextWindowTokens = existing.contextWindowTokens ?? item.contextWindowTokens
+    }
+    byKey.set(dedupKey, winner)
+  }
+
+  return order.map((k) => byKey.get(k)!)
+}
+
 export async function discoverCcSwitchCandidates(
   pythonExe: string
 ): Promise<{ candidates: CcSwitchCandidate[]; error?: string }> {
@@ -509,7 +540,7 @@ export async function discoverCcSwitchCandidates(
     }
   }
 
-  return { candidates, ...(dbError ? { error: dbError } : {}) }
+  return { candidates: deduplicateCandidates(candidates), ...(dbError ? { error: dbError } : {}) }
 }
 
 // 32×32 纯色 PNG：红、蓝各一张。只发一张问颜色，模型随口蒙对一个词也能通过；
@@ -735,5 +766,113 @@ export async function testModelProfileConnection(
       latencyMs,
       error: firstMsg.slice(0, 220)
     }
+  }
+}
+
+/**
+ * 从中转站 / API 渠道拉取完整可用模型列表（兼容 OpenAI / Anthropic / New-API / aistudio2api / Gemini 等格式）。
+ * 会自动依次尝试 /v1/models 与 /models，并兼容 Bearer 与 x-api-key 鉴权头。
+ */
+export async function fetchChannelModels(opts: {
+  baseUrl: string
+  apiKey: string
+  protocol?: 'openai' | 'anthropic'
+  authStyle?: AnthropicAuthStyle
+}): Promise<{ ok: boolean; models: string[]; latencyMs: number; error?: string }> {
+  const started = Date.now()
+  const rawBase = (opts.baseUrl || '').trim().replace(/\/+$/, '')
+  if (!rawBase) {
+    return { ok: false, models: [], latencyMs: 0, error: '请先填写 Base URL' }
+  }
+
+  const candidateUrls: string[] = []
+  const hasV1 = /\/v\d+(?:beta\d*)?$/i.test(rawBase)
+  if (hasV1) {
+    candidateUrls.push(`${rawBase}/models`)
+    const stripped = rawBase.replace(/\/v\d+(?:beta\d*)?$/i, '')
+    if (stripped) candidateUrls.push(`${stripped}/models`)
+  } else {
+    candidateUrls.push(`${rawBase}/v1/models`)
+    candidateUrls.push(`${rawBase}/models`)
+  }
+
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  const key = (opts.apiKey || '').trim()
+  if (key) {
+    if (opts.protocol === 'anthropic') {
+      const style = opts.authStyle ?? 'auto'
+      if (style === 'bearer') {
+        headers['Authorization'] = `Bearer ${key}`
+      } else if (style === 'x-api-key') {
+        headers['x-api-key'] = key
+      } else {
+        headers['Authorization'] = `Bearer ${key}`
+        headers['x-api-key'] = key
+      }
+      headers['anthropic-version'] = '2023-06-01'
+    } else {
+      headers['Authorization'] = `Bearer ${key}`
+      headers['x-api-key'] = key
+    }
+  }
+
+  const extractIds = (json: unknown): string[] => {
+    const out: string[] = []
+    const pushItem = (item: unknown): void => {
+      if (typeof item === 'string' && item.trim()) {
+        out.push(item.trim())
+      } else if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>
+        const raw =
+          (typeof rec.id === 'string' && rec.id) ||
+          (typeof rec.name === 'string' && rec.name) ||
+          (typeof rec.model === 'string' && rec.model) ||
+          ''
+        if (raw.trim()) {
+          out.push(raw.trim().replace(/^models\//i, ''))
+        }
+      }
+    }
+    if (Array.isArray(json)) {
+      for (const it of json) pushItem(it)
+    } else if (json && typeof json === 'object') {
+      const rec = json as Record<string, unknown>
+      if (Array.isArray(rec.data)) {
+        for (const it of rec.data) pushItem(it)
+      } else if (Array.isArray(rec.models)) {
+        for (const it of rec.models) pushItem(it)
+      }
+    }
+    return [...new Set(out)].sort((a, b) => a.localeCompare(b))
+  }
+
+  let lastErr = '未获取到模型列表'
+  for (const url of candidateUrls) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 12000)
+    try {
+      const resp = await fetch(url, { method: 'GET', headers, signal: controller.signal })
+      if (!resp.ok) {
+        lastErr = `HTTP ${resp.status} (${url})`
+        continue
+      }
+      const data = await resp.json()
+      const models = extractIds(data)
+      if (models.length > 0) {
+        return { ok: true, models, latencyMs: Date.now() - started }
+      }
+      lastErr = `接口返回空模型列表 (${url})`
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : String(err)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  return {
+    ok: false,
+    models: [],
+    latencyMs: Date.now() - started,
+    error: `拉取模型列表失败：${lastErr}`
   }
 }

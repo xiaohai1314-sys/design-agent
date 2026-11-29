@@ -72,6 +72,9 @@ Step 5: 调用 生图工具 生成图片
 | `illustration_render` | 插画渲染 | 用户要求将效果图/模型/照片/线稿/手绘转为插画风、水彩拼贴、矢量插画、室内扁平插画等风格 | 无 |
 | `panorama_render` | 全景渲染 | **底图类型为`鱼眼圆柱投影图`**或者底图为360度全景图，且用户要求渲染/生成效果图 | 无 |
 | `plan2human_view` | 平面转人视 | 上传**室内平面图**（户型图/平面布置图），并要求生成**人视/人眼视角室内效果图**| 以下场景不得判为`plan2human_view`：上传平面图但要求平面布局/家具摆放而非人视效果图，应判为`plan_layout`；上传平面图要求鸟瞰图/俯视效果图，应判为`plan2aerial_view`；上传的是已建模的精模/低质量效果图而非平面图，应判为`realistic_precise_render` |
+| `render_enhance` | 效果图美化 | 上传已有效果图/渲染图，要求在不改设计构图与视角的前提下润色光影、提升材质质感、优化色彩或补充外景/配景 | 若要求改家具或重装设计应判为`real_renovation`；若输入为空白线稿/白模应判为`realistic_precise_render` |
+| `change_viewpoint` | 更换视角 | 上传已有空间效果图，要求保持设计一致并切换相机机位/角度/俯仰/景别（如换角度、转侧视、俯视、局部特写） | 不得判为锁死机位的`realistic_precise_render` |
+| `change_atmosphere` | 更换氛围 | 上传已有空间效果图，要求保留构图与陈设，仅转换时间段/天气/季节/灯光氛围（如日景转夜景、黄昏、雨雪、暖光） | 不得判为`realistic_precise_render`或`real_renovation` |
 | `other` | 其他生图需求 | 不符合以上任何场景的输入 | 无 |
 
 ### Step 2：二级路由：领域(domain)判断
@@ -103,6 +106,9 @@ Step 5: 调用 生图工具 生成图片
 | illustration_render | 全领域共用 | `illustration_render.md` |
 | panorama_render | `home`/`commercial` | `panorama_render.md` |
 | plan2human_view | `home`/`commercial` | `plan2human_view.md` |
+| render_enhance | 全领域共用 | `render_enhance.md` |
+| change_viewpoint | 全领域共用 | `change_viewpoint.md` |
+| change_atmosphere | 全领域共用 | `change_atmosphere.md` |
 
 > 场景为other或场景无对应领域适用的，直接走Fallback；
 > 场景为`plan_layout`但领域为`architecture`的，直接走Fallback；

@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity,
   Check,
@@ -13,6 +14,7 @@ import clsx from 'clsx'
 import type { ModelSettingsState } from '@shared/ipc'
 import type { ModelProviderProfile } from '@shared/protocol'
 import type { ProbeResultState } from './types'
+import { ModelComboInput } from './ModelComboInput'
 
 export interface LlmTabProps {
   draft: ModelSettingsState
@@ -49,6 +51,60 @@ export function LlmTab({
   onOpenCcSwitchPicker
 }: LlmTabProps): React.JSX.Element {
   const current = draft.profiles.find((p) => p.id === selectedId) ?? draft.profiles[0]
+  const [modelsByProfile, setModelsByProfile] = useState<Record<string, string[]>>({})
+  const [modelsLoading, setModelsLoading] = useState(false)
+  const [modelsError, setModelsError] = useState<string | null>(null)
+  // 每次拉取分配一个序号，只有最新一次的结果才允许写回，避免切换渠道后旧请求覆盖新状态
+  const modelsReqRef = useRef(0)
+
+  const currentModels = current ? (modelsByProfile[current.id] ?? []) : []
+
+  const fetchModels = useCallback(async (profile: ModelProviderProfile) => {
+    if (!profile.baseUrl.trim()) return
+    const reqId = ++modelsReqRef.current
+    setModelsLoading(true)
+    setModelsError(null)
+    try {
+      const res = await window.designAgent.models.fetchModelList({
+        id: profile.id,
+        ccUid: profile.ccUid,
+        baseUrl: profile.baseUrl,
+        apiKey: profile.apiKey,
+        protocol: profile.protocol,
+        authStyle: profile.authStyle,
+        source: 'llm'
+      })
+      if (reqId !== modelsReqRef.current) return
+      if (res.ok && res.models.length > 0) {
+        setModelsByProfile((prev) => ({ ...prev, [profile.id]: res.models }))
+      } else {
+        setModelsError(res.error || '未拉取到模型列表')
+      }
+    } catch (err) {
+      if (reqId !== modelsReqRef.current) return
+      setModelsError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (reqId === modelsReqRef.current) setModelsLoading(false)
+    }
+  }, [])
+
+  const refreshCurrentModels = useCallback(() => {
+    if (current) void fetchModels(current)
+  }, [current, fetchModels])
+
+  // 切换渠道或改动 Base URL 时，静默拉取一次可用模型列表；加防抖，避免逐字输入时连发请求
+  useEffect(() => {
+    modelsReqRef.current++
+    setModelsError(null)
+    setModelsLoading(false)
+    const profile = current
+    if (!profile || !profile.baseUrl.trim()) return
+    if (modelsByProfile[profile.id]?.length) return
+    const timer = setTimeout(() => void fetchModels(profile), 700)
+    return () => clearTimeout(timer)
+    // 只在渠道标识或地址变化时重拉，其余字段变化不触发网络请求
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id, current?.baseUrl])
 
   return (
     <div className="flex flex-1 min-h-0">
@@ -226,25 +282,37 @@ export function LlmTab({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-zinc-700 mb-1">主控模型名 (Model ID)</label>
-              <input
-                type="text"
+              <label className="block font-medium text-zinc-700 mb-1">
+                主控模型名 (Model ID)
+                {currentModels.length > 0 && (
+                  <span className="ml-1.5 text-[11px] font-normal text-emerald-600">
+                    已拉取 {currentModels.length} 个模型
+                  </span>
+                )}
+              </label>
+              <ModelComboInput
                 value={current.model}
-                onChange={(e) => onUpdateProfile({ model: e.target.value })}
+                onChange={(val) => onUpdateProfile({ model: val })}
+                models={currentModels}
+                loading={modelsLoading}
+                error={modelsError}
+                onRefresh={refreshCurrentModels}
+                showRefreshButton
                 placeholder="如 deepseek-chat / qwen-max / gpt-4o"
-                className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:border-blue-500 outline-none"
               />
             </div>
             <div>
               <label className="block font-medium text-zinc-700 mb-1">
                 子任务 / 记忆蒸馏模型 <span className="text-zinc-400 font-normal">(可选)</span>
               </label>
-              <input
-                type="text"
+              <ModelComboInput
                 value={current.subagentModel ?? ''}
-                onChange={(e) => onUpdateProfile({ subagentModel: e.target.value })}
+                onChange={(val) => onUpdateProfile({ subagentModel: val })}
+                models={currentModels}
+                loading={modelsLoading}
+                error={modelsError}
+                onRefresh={refreshCurrentModels}
                 placeholder="如 qwen-turbo / gpt-4o-mini"
-                className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:border-blue-500 outline-none"
               />
             </div>
           </div>

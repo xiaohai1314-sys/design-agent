@@ -84,6 +84,7 @@ const api: DesignAgentBridgeApi = {
     getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.ModelsGetSettings),
     saveSettings: (settings) => ipcRenderer.invoke(IPC_CHANNELS.ModelsSaveSettings, settings),
     discoverCcSwitch: () => ipcRenderer.invoke(IPC_CHANNELS.ModelsDiscoverCcSwitch),
+    fetchModelList: (payload) => ipcRenderer.invoke(IPC_CHANNELS.ModelsFetchModelList, payload),
     testConnection: (profile) => ipcRenderer.invoke(IPC_CHANNELS.ModelsTestConnection, profile),
     testVision: (profile) => ipcRenderer.invoke(IPC_CHANNELS.ModelsTestVision, profile),
     testImageChannel: (channel, level) =>
@@ -111,24 +112,6 @@ const api: DesignAgentBridgeApi = {
       ipcRenderer.on(IPC_CHANNELS.ModelsInspirationRebuildProgress, wrapped)
       return () =>
         ipcRenderer.removeListener(IPC_CHANNELS.ModelsInspirationRebuildProgress, wrapped)
-    }
-  },
-  downloads: {
-    list: () => ipcRenderer.invoke(IPC_CHANNELS.DownloadsList),
-    start: (req) => ipcRenderer.invoke(IPC_CHANNELS.DownloadsStart, req),
-    pause: (id) => ipcRenderer.invoke(IPC_CHANNELS.DownloadsPause, id),
-    resume: (id) => ipcRenderer.invoke(IPC_CHANNELS.DownloadsResume, id),
-    remove: (id) => ipcRenderer.invoke(IPC_CHANNELS.DownloadsRemove, id),
-    openFile: (id) => ipcRenderer.invoke(IPC_CHANNELS.DownloadsOpenFile, id),
-    openFolder: (id) => ipcRenderer.invoke(IPC_CHANNELS.DownloadsOpenFolder, id),
-    pickDir: () => ipcRenderer.invoke(IPC_CHANNELS.DownloadsPickDir),
-    onChanged: (listener) => {
-      const wrapped = (
-        _e: Electron.IpcRendererEvent,
-        tasks: import('@shared/protocol').DownloadTask[]
-      ): void => listener(tasks)
-      ipcRenderer.on(IPC_CHANNELS.DownloadsChanged, wrapped)
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.DownloadsChanged, wrapped)
     }
   },
   updates: {

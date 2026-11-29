@@ -27,7 +27,6 @@ import type {
   AgentAttachment,
   AgentDecision,
   AskAnswer,
-  DownloadStartRequest,
   ImageChannelTestLevel,
   ImageEditAnswer,
   PlanReviewAnswer,
@@ -40,7 +39,6 @@ import type {
   UpdateState
 } from '@shared/protocol'
 import { LocalAppStore } from './store'
-import { DownloadCenter } from './downloadCenter'
 import { AgentRuntimeHost } from './runtimeHost'
 import { CadPreviewService } from './cadService'
 import { CalibrationService } from './calibrationService'
@@ -48,7 +46,7 @@ import { ModelPreviewService } from './modelService'
 import { McpConnectorManager } from './mcpManager'
 import { UpdateService } from './updateService'
 import { applyPptProposalToFile } from './pptPatcher'
-import { discoverCcSwitchCandidates, testModelProfileConnection, testVisionProfileConnection } from './ccSwitchService'
+import { discoverCcSwitchCandidates, fetchChannelModels, testModelProfileConnection, testVisionProfileConnection } from './ccSwitchService'
 import { testImageChannelConnection } from './imageChannelTestService'
 import {
   downloadClipModel,
@@ -330,10 +328,27 @@ function sanitizePlanReviewAnswer(raw: PlanReviewAnswer): PlanReviewAnswer {
   return { action: 'cancel' }
 }
 
+/** 随包技能与用户覆盖层：只读预览用，属于应用自身资源，不经过用户授权流程 */
+function skillsRoots(): string[] {
+  return [join(resolveResourcesDir(), 'skills'), join(app.getPath('userData'), 'skills-overlay')]
+}
+
 function assertAuthorizedReadPath(targetPath: string): string {
   if (!targetPath?.trim()) throw new Error('缺少文件路径')
   const candidate = resolve(targetPath)
-  const readRoots = [...workspaceRoots(), ...store.getLibraryFolders()]
+  const modelSettings = store.getModelSettings()
+  // 注意：这里只能读配置里的目录路径，不能调用 getRegulationStats()——它每次都会全盘扫描规范目录
+  const extraDirs = [
+    modelSettings.regulation?.folderPath,
+    modelSettings.documents?.folderPath,
+    modelSettings.inspiration?.folderPath
+  ].filter((d): d is string => Boolean(d && d.trim()))
+  const readRoots = [
+    ...workspaceRoots(),
+    ...store.getLibraryFolders(),
+    ...skillsRoots(),
+    ...extraDirs
+  ]
   for (const root of readRoots) {
     if (isPathWithinRoot(root, candidate)) return candidate
   }
@@ -467,6 +482,44 @@ function registerIpcHandlers(): void {
       return testImageChannelConnection(restoreSecrets(channel, savedChannel), level)
     }
   )
+  ipcMain.handle(
+    IPC_CHANNELS.ModelsFetchModelList,
+    async (
+      _e,
+      payload: {
+        id?: string
+        ccUid?: string
+        baseUrl: string
+        apiKey: string
+        protocol?: 'openai' | 'anthropic'
+        authStyle?: import('@shared/protocol').AnthropicAuthStyle
+        source?: 'llm' | 'image'
+      }
+    ) => {
+      let apiKey = payload.apiKey ?? ''
+      if (payload.ccUid && (!apiKey || isMaskedKey(apiKey))) {
+        const key = await resolveCcSwitchKey(payload.ccUid)
+        if (key) apiKey = key
+      }
+      if (!apiKey || isMaskedKey(apiKey)) {
+        const savedSettings = store.getModelSettings()
+        if (payload.source === 'image') {
+          const img = savedSettings.imageGen as { channels?: ImageGenChannel[]; apiKey?: string } | undefined
+          const ch = payload.id ? img?.channels?.find((c) => c.id === payload.id) : undefined
+          apiKey = ch?.apiKey || img?.apiKey || apiKey
+        } else if (payload.id) {
+          const prof = savedSettings.profiles.find((p) => p.id === payload.id)
+          if (prof?.apiKey) apiKey = prof.apiKey
+        }
+      }
+      return fetchChannelModels({
+        baseUrl: payload.baseUrl,
+        apiKey,
+        protocol: payload.protocol,
+        authStyle: payload.authStyle
+      })
+    }
+  )
   ipcMain.handle(IPC_CHANNELS.ModelsGetClipModelStatus, (_e, modelDir: string) =>
     getClipModelStatus(
       assertAuthorizedModelFolder(modelDir, store.getModelSettings().inspiration?.clipModelDir)
@@ -503,37 +556,6 @@ function registerIpcHandlers(): void {
         }
       })
   )
-
-  // 下载中心
-  const downloadCenter = new DownloadCenter(join(app.getPath('userData'), 'downloads.json'))
-  downloadCenter.onChange((tasks) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.DownloadsChanged, tasks)
-    }
-  })
-  ipcMain.handle(IPC_CHANNELS.DownloadsList, () => downloadCenter.list())
-  ipcMain.handle(IPC_CHANNELS.DownloadsStart, (_e, req: DownloadStartRequest) => downloadCenter.start(req))
-  ipcMain.handle(IPC_CHANNELS.DownloadsPause, (_e, id: string) => downloadCenter.pause(id))
-  ipcMain.handle(IPC_CHANNELS.DownloadsResume, (_e, id: string) => downloadCenter.resume(id))
-  ipcMain.handle(IPC_CHANNELS.DownloadsRemove, (_e, id: string) => downloadCenter.remove(id))
-  ipcMain.handle(IPC_CHANNELS.DownloadsOpenFile, async (_e, id: string) => {
-    const task = downloadCenter.get(id)
-    if (!task || task.status !== 'success') return
-    // 与 ShellOpenPath 一致：可执行文件和脚本不直接运行
-    if (BLOCKED_OPEN_EXTS.has(extname(task.destPath).toLowerCase())) {
-      shell.showItemInFolder(task.destPath)
-      return
-    }
-    await shell.openPath(task.destPath)
-  })
-  ipcMain.handle(IPC_CHANNELS.DownloadsOpenFolder, (_e, id: string) => {
-    const task = downloadCenter.get(id)
-    if (task) shell.showItemInFolder(task.destPath)
-  })
-  ipcMain.handle(IPC_CHANNELS.DownloadsPickDir, async () => {
-    const result = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })
-    return result.canceled ? null : (result.filePaths[0] ?? null)
-  })
 
   // updateService 在 whenReady 里先于本函数创建，这里只是防御
   const updateFallback = (): UpdateState => ({ status: 'disabled', currentVersion: app.getVersion() })
@@ -1146,8 +1168,13 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.FilesListSnapshots,
     (_e, payload: { filePath: string; rootDir?: string }) => {
-      const filePath = assertWorkspacePath(payload.filePath, payload.rootDir)
-      return listFileSnapshots({ filePath, rootDir: payload.rootDir })
+      try {
+        const filePath = assertWorkspacePath(payload.filePath, payload.rootDir)
+        return listFileSnapshots({ filePath, rootDir: payload.rootDir })
+      } catch {
+        // 只读预览（技能 / 规范库 / 文档库）不在工作区内，没有版本历史
+        return []
+      }
     }
   )
 

@@ -44,6 +44,14 @@ export interface SceneParam {
   /** 任务目录 featureCode（如 B4.4）；目录提交时由 compose 写入，供生图渠道按任务路由使用 */
   featureCode?: string
   paramValues?: Record<string, string>
+  /** 目录声明的推荐技能，运行时拼进 <scene> 让模型优先加载，不必从全部技能里盲选 */
+  skills?: string[]
+  /** 推荐先读的子模板（相对技能根），命中时省掉一次技能内部再路由 */
+  templates?: string[]
+  /** 按本轮已连接的建模 MCP 追加对应技能：B3.5–B3.12 这类"看用户装了什么"的任务用 */
+  skillsByHost?: boolean
+  /** 只有对应 MCP 连接器真的连上时才追加的技能（如 photoshop），没连就不提，免得模型白读一遍 */
+  skillsIfConnected?: string[]
 }
 
 export interface ModelAnnotationRef {
@@ -298,33 +306,6 @@ export interface ClipModelDownloadProgress {
   totalBytes: number
   /** 全部文件合计进度 0~1 */
   overallRatio: number
-}
-
-/** 下载中心任务状态 */
-export type DownloadStatus = 'queued' | 'downloading' | 'paused' | 'success' | 'error'
-
-/** 下载中心的一条任务 */
-export interface DownloadTask {
-  id: string
-  name: string
-  url: string
-  destPath: string
-  totalBytes: number
-  receivedBytes: number
-  /** 字节/秒，暂停与非下载态为 0 */
-  speedBps: number
-  status: DownloadStatus
-  error?: string
-  createdAt: number
-  finishedAt?: number
-}
-
-/** 发起一次下载 */
-export interface DownloadStartRequest {
-  url: string
-  destDir: string
-  /** 不填则从 URL 或 Content-Disposition 推导 */
-  fileName?: string
 }
 
 /**

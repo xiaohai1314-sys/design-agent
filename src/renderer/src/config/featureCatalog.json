@@ -19,7 +19,13 @@
       "读任务书"
     ],
     "todayRecommend": "周二",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "design-domain",
+      "document-kb",
+      "pdf",
+      "docx"
+    ]
   },
   {
     "featureCode": "B1.2",
@@ -41,7 +47,13 @@
       "现状调查"
     ],
     "todayRecommend": "周五",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "design-domain",
+      "document-kb",
+      "pdf",
+      "docx"
+    ]
   },
   {
     "featureCode": "B1.3",
@@ -63,7 +75,15 @@
       "专题调研"
     ],
     "todayRecommend": "周日",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "design-domain",
+      "document-kb",
+      "pdf",
+      "docx",
+      "inspiration-search",
+      "arch-image-downloader"
+    ]
   },
   {
     "featureCode": "B1.4",
@@ -85,7 +105,14 @@
       "项目策划书"
     ],
     "todayRecommend": "周三",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "design-domain",
+      "document-kb",
+      "pdf",
+      "docx",
+      "ai-scheme"
+    ]
   },
   {
     "featureCode": "B2.1",
@@ -108,7 +135,11 @@
       "策略推演"
     ],
     "todayRecommend": "周六",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "ai-scheme",
+      "design-domain"
+    ]
   },
   {
     "featureCode": "B2.2",
@@ -131,7 +162,18 @@
       "场地布局"
     ],
     "todayRecommend": "周四",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "residential-2d-planlayout",
+      "residential-cad-planlayout",
+      "image-prompt-rewrite",
+      "cad"
+    ],
+    "templates": [
+      "image-prompt-rewrite/plan_layout_home.md",
+      "image-prompt-rewrite/plan_layout_commercial.md",
+      "image-prompt-rewrite/plan_layout_landscape.md"
+    ]
   },
   {
     "featureCode": "B2.3",
@@ -153,7 +195,12 @@
       "空间形态"
     ],
     "todayRecommend": "周三",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "ai-scheme",
+      "site-planning-3d-web"
+    ],
+    "skillsByHost": true
   },
   {
     "featureCode": "B2.4",
@@ -174,7 +221,14 @@
       "图纸转透视图"
     ],
     "todayRecommend": "周二",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "image-prompt-rewrite"
+    ],
+    "templates": [
+      "image-prompt-rewrite/plan2human_view.md",
+      "image-prompt-rewrite/plan2aerial_view.md"
+    ]
   },
   {
     "featureCode": "B2.5",
@@ -196,7 +250,13 @@
       "创意出图"
     ],
     "todayRecommend": "周日",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "image-prompt-rewrite"
+    ],
+    "templates": [
+      "image-prompt-rewrite/illustration_render.md"
+    ]
   },
   {
     "featureCode": "B2.6",
@@ -218,7 +278,13 @@
       "现场照片出改造图"
     ],
     "todayRecommend": "周四",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "image-prompt-rewrite"
+    ],
+    "templates": [
+      "image-prompt-rewrite/real_renovation.md"
+    ]
   },
   {
     "featureCode": "B2.7",
@@ -239,7 +305,13 @@
       "毛坯变精装"
     ],
     "todayRecommend": "周五",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "image-prompt-rewrite"
+    ],
+    "templates": [
+      "image-prompt-rewrite/empty_room_design.md"
+    ]
   },
   {
     "featureCode": "B2.8",
@@ -261,7 +333,14 @@
       "虚拟布置"
     ],
     "todayRecommend": "周日",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "image-prompt-rewrite",
+      "interior-3d-web"
+    ],
+    "templates": [
+      "image-prompt-rewrite/empty_room_design.md"
+    ]
   },
   {
     "featureCode": "B3.1",
@@ -283,7 +362,14 @@
       "图纸转绘"
     ],
     "todayRecommend": "周五",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "cad"
+    ],
+    "templates": [
+      "cad/references/multicad-drafting.md",
+      "cad/references/professional-drawing-rules.md"
+    ]
   },
   {
     "featureCode": "B3.2",
@@ -305,7 +391,14 @@
       "补齐平立剖"
     ],
     "todayRecommend": "周一",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "cad"
+    ],
+    "templates": [
+      "cad/references/multicad-drafting.md",
+      "cad/references/professional-drawing-rules.md"
+    ]
   },
   {
     "featureCode": "B3.3",
@@ -327,7 +420,14 @@
       "图纸统计"
     ],
     "todayRecommend": "周六",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "cad"
+    ],
+    "templates": [
+      "cad/references/multicad-drafting.md",
+      "cad/references/professional-drawing-rules.md"
+    ]
   },
   {
     "featureCode": "B3.4",
@@ -348,7 +448,14 @@
       "CAD构件修改"
     ],
     "todayRecommend": "周三",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "cad"
+    ],
+    "templates": [
+      "cad/references/multicad-drafting.md",
+      "cad/references/professional-drawing-rules.md"
+    ]
   },
   {
     "featureCode": "B3.5",
@@ -370,7 +477,11 @@
       "看图建SU模型"
     ],
     "todayRecommend": "周日",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "sketchup"
+    ],
+    "skillsByHost": true
   },
   {
     "featureCode": "B3.6",
@@ -392,7 +503,11 @@
       "模型组件入库"
     ],
     "todayRecommend": "周六",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "sketchup"
+    ],
+    "skillsByHost": true
   },
   {
     "featureCode": "B3.7",
@@ -414,7 +529,11 @@
       "DWG转三维"
     ],
     "todayRecommend": "周二",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "cad"
+    ],
+    "skillsByHost": true
   },
   {
     "featureCode": "B3.8",
@@ -436,7 +555,11 @@
       "细化SU模型"
     ],
     "todayRecommend": "周二",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "cad"
+    ],
+    "skillsByHost": true
   },
   {
     "featureCode": "B3.9",
@@ -458,7 +581,11 @@
       "导出模型视图"
     ],
     "todayRecommend": "周一",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "cad"
+    ],
+    "skillsByHost": true
   },
   {
     "featureCode": "B3.10",
@@ -480,7 +607,12 @@
       "多机位渲染"
     ],
     "todayRecommend": "周二",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "blender",
+      "3dsmax"
+    ],
+    "skillsByHost": true
   },
   {
     "featureCode": "B3.11",
@@ -502,7 +634,11 @@
       "可调参数模型"
     ],
     "todayRecommend": "周六",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "rhino"
+    ],
+    "skillsByHost": true
   },
   {
     "featureCode": "B3.12",
@@ -524,7 +660,12 @@
       "着色器设置"
     ],
     "todayRecommend": "周日",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "blender",
+      "3dsmax"
+    ],
+    "skillsByHost": true
   },
   {
     "featureCode": "B4.1",
@@ -546,7 +687,13 @@
       "概念配图"
     ],
     "todayRecommend": "周三",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "image-prompt-rewrite"
+    ],
+    "templates": [
+      "image-prompt-rewrite/moodboard.md"
+    ]
   },
   {
     "featureCode": "B4.2",
@@ -569,7 +716,11 @@
       "轴测分析图"
     ],
     "todayRecommend": "周三",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "image-prompt-rewrite",
+      "frontend-design"
+    ]
   },
   {
     "featureCode": "B4.3",
@@ -591,7 +742,13 @@
       "保持构图渲染"
     ],
     "todayRecommend": "周五",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "image-prompt-rewrite"
+    ],
+    "templates": [
+      "image-prompt-rewrite/realistic_precise_render.md"
+    ]
   },
   {
     "featureCode": "B4.4",
@@ -613,7 +770,16 @@
       "提升效果图质感"
     ],
     "todayRecommend": "周一",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "image-prompt-rewrite"
+    ],
+    "templates": [
+      "image-prompt-rewrite/render_enhance.md"
+    ],
+    "skillsIfConnected": [
+      "photoshop"
+    ]
   },
   {
     "featureCode": "B4.5",
@@ -637,7 +803,13 @@
       "超分"
     ],
     "todayRecommend": "周二",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "image-prompt-rewrite"
+    ],
+    "skillsIfConnected": [
+      "photoshop"
+    ]
   },
   {
     "featureCode": "B4.6",
@@ -659,7 +831,13 @@
       "效果图换视角"
     ],
     "todayRecommend": "周四",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "image-prompt-rewrite"
+    ],
+    "templates": [
+      "image-prompt-rewrite/change_viewpoint.md"
+    ]
   },
   {
     "featureCode": "B4.7",
@@ -681,7 +859,13 @@
       "灯光氛围调整"
     ],
     "todayRecommend": "周五",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "image-prompt-rewrite"
+    ],
+    "templates": [
+      "image-prompt-rewrite/change_atmosphere.md"
+    ]
   },
   {
     "featureCode": "B4.8",
@@ -703,7 +887,13 @@
       "剖面填彩"
     ],
     "todayRecommend": "周五",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "image-prompt-rewrite"
+    ],
+    "templates": [
+      "image-prompt-rewrite/colorplan.md"
+    ]
   },
   {
     "featureCode": "B5.1",
@@ -726,7 +916,13 @@
       "汇报框架"
     ],
     "todayRecommend": "周六",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "report-pack",
+      "ppt-master",
+      "pptx",
+      "docx"
+    ]
   },
   {
     "featureCode": "B5.2",
@@ -749,7 +945,13 @@
       "展板标题"
     ],
     "todayRecommend": "周六",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "report-pack",
+      "ppt-master",
+      "pptx",
+      "docx"
+    ]
   },
   {
     "featureCode": "B5.3",
@@ -772,7 +974,10 @@
       "表格清洗"
     ],
     "todayRecommend": "周四",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "xlsx"
+    ]
   },
   {
     "featureCode": "B5.4",
@@ -794,7 +999,11 @@
       "甲方汇报发言稿"
     ],
     "todayRecommend": "周四",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "docx",
+      "report-pack"
+    ]
   },
   {
     "featureCode": "B5.5",
@@ -816,7 +1025,13 @@
       "演示稿格式转换"
     ],
     "todayRecommend": "周一",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "pdf",
+      "docx",
+      "xlsx",
+      "pptx"
+    ]
   },
   {
     "featureCode": "B6.1",
@@ -838,7 +1053,12 @@
       "施工预算"
     ],
     "todayRecommend": "周日",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "cad",
+      "xlsx",
+      "revit"
+    ]
   },
   {
     "featureCode": "B6.3",
@@ -860,7 +1080,12 @@
       "运维移交"
     ],
     "todayRecommend": "不参与推荐",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "cad",
+      "document-kb",
+      "docx"
+    ]
   },
   {
     "featureCode": "G1.1",
@@ -882,7 +1107,12 @@
       "设计改进建议"
     ],
     "todayRecommend": "周一",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "regulation-consultation",
+      "cad",
+      "document-kb"
+    ]
   },
   {
     "featureCode": "G1.2",
@@ -904,7 +1134,12 @@
       "技术可行性评估"
     ],
     "todayRecommend": "周一",
-    "recommendTab": false
+    "recommendTab": false,
+    "skills": [
+      "regulation-consultation",
+      "cad",
+      "document-kb"
+    ]
   },
   {
     "featureCode": "C1.1",
@@ -927,7 +1162,12 @@
       "找模型素材"
     ],
     "todayRecommend": "周三",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "inspiration-search",
+      "arch-image-downloader",
+      "document-kb"
+    ]
   },
   {
     "featureCode": "C1.2",
@@ -949,6 +1189,10 @@
       "规范条文核对"
     ],
     "todayRecommend": "周四",
-    "recommendTab": true
+    "recommendTab": true,
+    "skills": [
+      "regulation-consultation",
+      "document-kb"
+    ]
   }
 ]

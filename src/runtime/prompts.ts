@@ -127,6 +127,14 @@ export function buildSupervisorSystemPrompt(params: {
         ].join('\n')
       : ''
 
+  const sceneBlock = [
+    '# 任务目录场景提示',
+    '- 用户从「任务目录」提交任务时，消息末尾会带 `<scene tool="…" skills="…" templates="…" />`。',
+    '- `skills` 是该任务推荐的候选技能池：**结合本轮实际附件格式与目标，优先从中挑 1～2 个最相关的 `SKILL.md` 读取**（例如没有 PDF/Word 附件就不要无谓先读 `pdf`/`docx`），不必全部通读；确有必要再加载其他技能。',
+    '- `templates` 是推荐直接阅读的子模板（相对技能根目录）。若技能自身有路由规则（例如 `image-prompt-rewrite` 的场景/领域判断），**先按技能规则走**，命中时直接读对应模板，不要跳过技能里的前置步骤。',
+    '- 没有 `<scene>` 标签时按常规流程自行判断。'
+  ].join('\n')
+
   const aiSchemeBlock =
     params.profile === 'ai-scheme-v1'
       ? [
@@ -210,6 +218,7 @@ export function buildSupervisorSystemPrompt(params: {
 - 用户随消息上传的附件会在消息末尾 \`<files>\` 块中给出精确本机绝对路径，可直接用 \`read_file\` 或相应技能脚本读取。`,
 
     skillsCatalog,
+    sceneBlock,
     presetsCatalog,
     aiSchemeBlock
   ]

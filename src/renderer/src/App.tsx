@@ -31,7 +31,7 @@ import { InterruptCard } from './components/InterruptCard'
 import { ClarifyCard } from './components/ClarifyCard'
 import { AssistantTurnView } from './components/AssistantTurnView'
 import { RightWorkbench } from './components/RightWorkbench'
-import { ModelSettingsModal } from './components/ModelSettingsModal'
+import { ModelSettingsModal, type SettingsTabId } from './components/ModelSettingsModal'
 import { ImageEditModal } from './components/ImageEditModal'
 import { PlanReviewModal } from './components/PlanReviewModal'
 import { CalibrationWorkbench } from './components/CalibrationWorkbench'
@@ -157,6 +157,11 @@ export const App: React.FC = () => {
   } = useWorkspaceStore()
 
   const [inputText, setInputText] = useState('')
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('llm')
+  const openSettingsAt = (tab: SettingsTabId = 'llm'): void => {
+    setSettingsInitialTab(tab)
+    setSettingsModalOpen(true)
+  }
   const [attachments, setAttachments] = useState<AgentAttachment[]>([])
   const [todoOpen, setTodoOpen] = useState(false)
   const [plusMenuOpen, setPlusMenuOpen] = useState(false)
@@ -501,8 +506,6 @@ export const App: React.FC = () => {
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#f8f9fb] text-zinc-900">
       <WindowTitleBar
-        toolboxActive={activeView === 'toolbox'}
-        onToggleToolbox={() => setActiveView(activeView === 'toolbox' ? 'chat' : 'toolbox')}
         calibrationActive={activeView === 'calibration'}
         onToggleCalibration={() => setActiveView(activeView === 'calibration' ? 'chat' : 'calibration')}
         tabs={openTabIds.flatMap((tid) => {
@@ -522,7 +525,7 @@ export const App: React.FC = () => {
         onCloseTab={closeTab}
         onCreateTask={() => void createNewTask()}
         onFocusSearch={() => taskSearchInputRef.current?.focus()}
-        onOpenSettings={() => setSettingsModalOpen(true)}
+        onOpenSettings={() => openSettingsAt('llm')}
         isMaximized={isMaximized}
       />
 
@@ -555,15 +558,6 @@ export const App: React.FC = () => {
           void refreshRecentFiles()
           setActiveView('library')
         }}
-        onOpenWorkbench={() => {
-          setActiveView('chat')
-          setWorkbenchOpen(true)
-          setWorkbenchTab('preview')
-        }}
-        onOpenToolbox={() => {
-          setInitialToolboxCode(null)
-          setActiveView('toolbox')
-        }}
         projects={projects}
         activeProjectId={activeProjectId}
         taskCount={tasks.length}
@@ -579,13 +573,9 @@ export const App: React.FC = () => {
         onSelectTask={(id) => void selectTask(id)}
         onDeleteTask={(id) => void deleteTask(id)}
         onRenameTask={(id, title) => void renameTask(id, title)}
-        permissionMode={permissionMode}
-        onTogglePermission={() =>
-          void setPermissionMode(permissionMode === 'auto' ? 'default' : 'auto')
-        }
         hasApiKey={hasApiKey}
         activeProfileLabel={activeProfile?.label}
-        onOpenSettings={() => setSettingsModalOpen(true)}
+        onOpenSettings={() => openSettingsAt('llm')}
       />
 
       {/* 中间对话主面板 */}
@@ -594,6 +584,7 @@ export const App: React.FC = () => {
           <ToolboxPanel
             initialFeatureCode={initialToolboxCode}
             onClearInitialFeature={() => setInitialToolboxCode(null)}
+            onBack={() => setActiveView('chat')}
             onSubmitFeature={handleSubmitFeature}
             onFillComposer={handleFillFeature}
           />
@@ -869,7 +860,7 @@ export const App: React.FC = () => {
                           }
                         ])
                       }
-                      onOpenRegulationSettings={() => setSettingsModalOpen(true)}
+                      onOpenRegulationSettings={() => openSettingsAt('regulation')}
                       onRefreshRegulationStats={() => void refreshRegulationStats()}
                     />
                   </div>
@@ -1119,6 +1110,7 @@ export const App: React.FC = () => {
 
       <ModelSettingsModal
         open={settingsModalOpen}
+        initialTab={settingsInitialTab}
         settings={modelSettings}
         generalSettings={generalSettings}
         onClose={() => setSettingsModalOpen(false)}

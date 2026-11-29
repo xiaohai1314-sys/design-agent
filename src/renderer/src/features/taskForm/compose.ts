@@ -19,6 +19,14 @@ export interface FeatureCatalogItem {
   searchAlias: string[]
   todayRecommend?: string
   recommendTab?: boolean
+  /** 该功能建议加载的技能目录名 */
+  skills?: string[]
+  /** 建议直接阅读的子模板，相对技能根，如 image-prompt-rewrite/moodboard.md */
+  templates?: string[]
+  /** 建模类任务按本轮连接的软件再追加技能 */
+  skillsByHost?: boolean
+  /** 连接器真的连上时才追加的技能（如 photoshop） */
+  skillsIfConnected?: string[]
 }
 
 export interface FeatureFieldDef {
@@ -157,6 +165,15 @@ export function composeFeatureSubmission(
     title,
     text: sections.join('\n\n'),
     attachments: numberedAttachments.map(({ number: _n, ...att }) => att),
-    sceneParam: { toolTitle: feature.title, featureCode: feature.featureCode }
+    sceneParam: {
+      toolTitle: feature.title,
+      featureCode: feature.featureCode,
+      ...(feature.skills && feature.skills.length > 0 ? { skills: feature.skills } : {}),
+      ...(feature.templates && feature.templates.length > 0 ? { templates: feature.templates } : {}),
+      ...(feature.skillsByHost ? { skillsByHost: true } : {}),
+      ...(feature.skillsIfConnected && feature.skillsIfConnected.length > 0
+        ? { skillsIfConnected: feature.skillsIfConnected }
+        : {})
+    }
   }
 }

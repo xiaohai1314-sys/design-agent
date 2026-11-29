@@ -45,8 +45,11 @@ import {
   useWorkspaceStore
 } from '../store/useWorkspaceStore'
 
+export type SettingsTabId = 'llm' | 'image' | 'vision' | 'regulation' | 'web' | 'desktop'
+
 interface ModelSettingsModalProps {
   open: boolean
+  initialTab?: SettingsTabId
   settings: ModelSettingsState | null
   generalSettings?: AppGeneralSettings | null
   onClose: () => void
@@ -56,6 +59,7 @@ interface ModelSettingsModalProps {
 
 export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   open,
+  initialTab,
   settings,
   generalSettings,
   onClose,
@@ -64,7 +68,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
 }) => {
   const recognizedCandidates = useWorkspaceStore((s) => s.ccSwitchCandidates)
   const refreshRecognizedCandidates = useWorkspaceStore((s) => s.refreshCcSwitchCandidates)
-  const [tab, setTab] = useState<'llm' | 'image' | 'vision' | 'regulation' | 'web' | 'desktop'>('llm')
+  const [tab, setTab] = useState<SettingsTabId>(initialTab ?? 'llm')
   const [draft, setDraft] = useState<ModelSettingsState | null>(null)
   const [genDraft, setGenDraft] = useState<AppGeneralSettings>({
     closeToTray: false,
@@ -96,6 +100,9 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   const [ccProbes, setCcProbes] = useState<Record<string, ProbeResultState>>({})
 
   useEffect(() => {
+    if (open) {
+      setTab(initialTab ?? 'llm')
+    }
     if (open && settings) {
       setDraft(structuredClone(settings))
       setSelectedId(settings.activeProfileId || settings.profiles[0]?.id || '')
@@ -108,7 +115,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     if (open && generalSettings) {
       setGenDraft({ ...generalSettings })
     }
-  }, [open, settings, generalSettings])
+  }, [open, initialTab, settings, generalSettings])
 
   useEffect(() => {
     setProfileProbe(null)
@@ -148,14 +155,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
       const res = await window.designAgent.models.discoverCcSwitch()
       setCcCandidates(res.candidates)
       if (res.error) setCcError(res.error)
-      // 默认只预勾选「当前正在使用且无已知故障」的配置，避免把失效中转全倒进来
-      const initialChecked: Record<string, boolean> = {}
-      for (const c of res.candidates) {
-        if (c.isCurrent && c.isHealthy !== false && c.hasKey) {
-          initialChecked[c.uid] = true
-        }
-      }
-      setCcChecked(initialChecked)
+      // 打开 CC 配置时不自动预选任何节点，全部留给用户自己勾选
+      setCcChecked({})
     } catch (err) {
       setCcError(err instanceof Error ? err.message : String(err))
     } finally {

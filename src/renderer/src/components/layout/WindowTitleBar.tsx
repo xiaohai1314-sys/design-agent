@@ -1,4 +1,4 @@
-import { Compass, LayoutGrid, Maximize2, Minimize2, Plus, Search, Settings, X } from 'lucide-react'
+import { Compass, Maximize2, Minimize2, Plus, Search, Settings, X } from 'lucide-react'
 import clsx from 'clsx'
 
 export interface WindowTitleBarTab {
@@ -9,8 +9,6 @@ export interface WindowTitleBarTab {
 }
 
 export interface WindowTitleBarProps {
-  toolboxActive: boolean
-  onToggleToolbox: () => void
   calibrationActive: boolean
   onToggleCalibration: () => void
   tabs: WindowTitleBarTab[]
@@ -24,8 +22,6 @@ export interface WindowTitleBarProps {
 
 /** 顶部无边框自定义窗口栏 + 多标签页条（保留 flex-1 空白拖拽热区，Windows 无边框才拖得动） */
 export function WindowTitleBar({
-  toolboxActive,
-  onToggleToolbox,
   calibrationActive,
   onToggleCalibration,
   tabs,
@@ -42,18 +38,6 @@ export function WindowTitleBar({
         <div className="w-6 h-6 rounded-md bg-zinc-900 text-white flex items-center justify-center text-[11px] font-bold shrink-0 mr-1">
           Z
         </div>
-
-        <button
-          type="button"
-          onClick={onToggleToolbox}
-          className={clsx(
-            'app-no-drag inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium shrink-0 cursor-pointer transition-colors',
-            toolboxActive ? 'bg-white text-blue-700 shadow-2xs' : 'text-zinc-600 hover:bg-zinc-200/70'
-          )}
-        >
-          <LayoutGrid className="w-3 h-3" />
-          <span>工具箱</span>
-        </button>
 
         <button
           type="button"

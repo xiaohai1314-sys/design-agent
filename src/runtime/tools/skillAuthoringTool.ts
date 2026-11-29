@@ -70,6 +70,19 @@ export function createSkillAuthoringTool(params: {
         : ''
       const shadowsBundled = Boolean(shadowed && existsSync(shadowed))
 
+      if (shadowsBundled && !overwrite) {
+        return JSON.stringify(
+          {
+            ok: false,
+            reason: 'shadows-bundled',
+            path: skillFile,
+            instruction: `「${name}」是随包内置的核心技能，直接同名保存会覆盖内置技能。请换一个更具体的名字（例如 custom-${name}）；若用户确实要求覆盖内置技能，先向用户确认后果后再传 overwrite: true。`
+          },
+          null,
+          2
+        )
+      }
+
       if (existsSync(skillFile) && !overwrite) {
         return JSON.stringify(
           {

@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
 import type { CcSwitchCandidate, ModelSettingsState } from '@shared/ipc'
@@ -9,6 +10,7 @@ import type {
 } from '@shared/protocol'
 import { imageChannelsOf } from '@shared/imageChannels'
 import { filterActiveRecognizedCandidates } from '../../store/useWorkspaceStore'
+import { ModelComboInput } from './ModelComboInput'
 
 export interface ImageGenTabProps {
   draft: ModelSettingsState
@@ -27,6 +29,14 @@ export interface ImageGenTabProps {
   renderProbeResult: (channel: ImageGenChannel) => React.ReactNode
 }
 
+interface ChannelModelState {
+  models: string[]
+  loading: boolean
+  error: string | null
+}
+
+const EMPTY_MODEL_STATE: ChannelModelState = { models: [], loading: false, error: null }
+
 /** 设置 → 生图 / 图生图渠道（主渠道 + 备用降级链） */
 export function ImageGenTab({
   draft,
@@ -44,6 +54,86 @@ export function ImageGenTab({
   renderTestButtons,
   renderProbeResult
 }: ImageGenTabProps): React.JSX.Element {
+  // 按渠道 id 分别缓存模型列表，主渠道与备用渠道互不干扰
+  const [modelStates, setModelStates] = useState<Record<string, ChannelModelState>>({})
+  // 每次拉取分配序号，只有最新一次的结果才写回，避免旧请求覆盖新渠道状态
+  const reqSeqRef = useRef<Record<string, number>>({})
+
+  const fetchModelsFor = useCallback(
+    async (channelId: string, conn: { ccUid?: string; baseUrl: string; apiKey: string }) => {
+      if (!conn.baseUrl.trim()) return
+      const seq = (reqSeqRef.current[channelId] ?? 0) + 1
+      reqSeqRef.current[channelId] = seq
+      setModelStates((prev) => ({
+        ...prev,
+        [channelId]: { ...(prev[channelId] ?? EMPTY_MODEL_STATE), loading: true, error: null }
+      }))
+      try {
+        const res = await window.designAgent.models.fetchModelList({
+          id: channelId,
+          ccUid: conn.ccUid,
+          baseUrl: conn.baseUrl,
+          apiKey: conn.apiKey,
+          protocol: 'openai',
+          source: 'image'
+        })
+        if (reqSeqRef.current[channelId] !== seq) return
+        setModelStates((prev) => {
+          const base = prev[channelId] ?? EMPTY_MODEL_STATE
+          return res.ok && res.models.length > 0
+            ? { ...prev, [channelId]: { models: res.models, loading: false, error: null } }
+            : {
+                ...prev,
+                [channelId]: {
+                  ...base,
+                  loading: false,
+                  error: res.error || '未拉取到模型列表'
+                }
+              }
+        })
+      } catch (err) {
+        if (reqSeqRef.current[channelId] !== seq) return
+        setModelStates((prev) => ({
+          ...prev,
+          [channelId]: {
+            ...(prev[channelId] ?? EMPTY_MODEL_STATE),
+            loading: false,
+            error: err instanceof Error ? err.message : String(err)
+          }
+        }))
+      }
+    },
+    []
+  )
+
+  const primaryChannel = imageChannelsOf(draft.imageGen)[0]
+  const primaryId = primaryChannel?.id ?? 'primary'
+  const primaryState = modelStates[primaryId] ?? EMPTY_MODEL_STATE
+  const channelModelState = (id: string): ChannelModelState => modelStates[id] ?? EMPTY_MODEL_STATE
+
+  const refreshPrimaryModels = useCallback(() => {
+    void fetchModelsFor(primaryId, {
+      ccUid: draft.imageGen.ccUid,
+      baseUrl: draft.imageGen.baseUrl,
+      apiKey: draft.imageGen.apiKey
+    })
+  }, [fetchModelsFor, primaryId, draft.imageGen.ccUid, draft.imageGen.baseUrl, draft.imageGen.apiKey])
+
+  // 主渠道地址 / Key 变化后静默拉取一次；加防抖，避免逐字输入时连发请求
+  useEffect(() => {
+    reqSeqRef.current[primaryId] = (reqSeqRef.current[primaryId] ?? 0) + 1
+    setModelStates((prev) => ({ ...prev, [primaryId]: EMPTY_MODEL_STATE }))
+    if (!draft.imageGen.baseUrl.trim() || !draft.imageGen.apiKey.trim()) return
+    const conn = {
+      ccUid: draft.imageGen.ccUid,
+      baseUrl: draft.imageGen.baseUrl,
+      apiKey: draft.imageGen.apiKey
+    }
+    const timer = setTimeout(() => void fetchModelsFor(primaryId, conn), 700)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [primaryId, draft.imageGen.ccUid, draft.imageGen.baseUrl, draft.imageGen.apiKey])
+
   return (
     <div className="flex-1 p-6 space-y-4 overflow-y-auto text-xs">
       <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200/80 text-amber-950 leading-relaxed">
@@ -230,24 +320,34 @@ export function ImageGenTab({
         <div>
           <label className="block font-medium text-zinc-700 mb-1">
             文生图模型 (generate_image)
+            {primaryState.models.length > 0 && (
+              <span className="ml-1.5 text-[11px] font-normal text-emerald-600">
+                已拉取 {primaryState.models.length} 个模型
+              </span>
+            )}
           </label>
-          <input
-            type="text"
+          <ModelComboInput
             value={draft.imageGen.model}
-            onChange={(e) => onUpdateImageGen({ model: e.target.value })}
+            onChange={(val) => onUpdateImageGen({ model: val })}
+            models={primaryState.models}
+            loading={primaryState.loading}
+            error={primaryState.error}
+            onRefresh={refreshPrimaryModels}
+            showRefreshButton
             placeholder="Kwai-Kolors/Kolors / gpt-image-1 / gemini-2.5-flash-image"
-            className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono outline-none focus:border-blue-500"
           />
         </div>
 
         <div>
           <label className="block font-medium text-zinc-700 mb-1">图生图 / 改图模型 (可选)</label>
-          <input
-            type="text"
+          <ModelComboInput
             value={draft.imageGen.editModel ?? ''}
-            onChange={(e) => onUpdateImageGen({ editModel: e.target.value })}
+            onChange={(val) => onUpdateImageGen({ editModel: val })}
+            models={primaryState.models}
+            loading={primaryState.loading}
+            error={primaryState.error}
+            onRefresh={refreshPrimaryModels}
             placeholder="留空则沿用文生图模型"
-            className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono outline-none focus:border-blue-500"
           />
         </div>
 
@@ -413,19 +513,37 @@ export function ImageGenTab({
                     className="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 bg-white font-mono outline-none focus:border-blue-500"
                   />
                 </div>
-                <input
-                  type="text"
+                <ModelComboInput
+                  compact
                   value={channel.model}
-                  onChange={(e) => onUpdateChannel(channel.id, { model: e.target.value })}
+                  onChange={(val) => onUpdateChannel(channel.id, { model: val })}
+                  models={channelModelState(channel.id).models}
+                  loading={channelModelState(channel.id).loading}
+                  error={channelModelState(channel.id).error}
+                  onRefresh={() =>
+                    void fetchModelsFor(channel.id, {
+                      ccUid: channel.ccUid,
+                      baseUrl: channel.baseUrl,
+                      apiKey: channel.apiKey
+                    })
+                  }
                   placeholder="文生图模型"
-                  className="px-2.5 py-1.5 rounded-md border border-zinc-200 bg-white font-mono outline-none focus:border-blue-500"
                 />
-                <input
-                  type="text"
+                <ModelComboInput
+                  compact
                   value={channel.editModel ?? ''}
-                  onChange={(e) => onUpdateChannel(channel.id, { editModel: e.target.value })}
+                  onChange={(val) => onUpdateChannel(channel.id, { editModel: val })}
+                  models={channelModelState(channel.id).models}
+                  loading={channelModelState(channel.id).loading}
+                  error={channelModelState(channel.id).error}
+                  onRefresh={() =>
+                    void fetchModelsFor(channel.id, {
+                      ccUid: channel.ccUid,
+                      baseUrl: channel.baseUrl,
+                      apiKey: channel.apiKey
+                    })
+                  }
                   placeholder="图生图模型（留空同文生图）"
-                  className="px-2.5 py-1.5 rounded-md border border-zinc-200 bg-white font-mono outline-none focus:border-blue-500"
                 />
                 <select
                   value={channel.protocol}

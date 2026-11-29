@@ -10,7 +10,6 @@ import {
   Search,
   Send,
   Sparkles,
-  Star,
   Upload,
   Wand2,
   X
@@ -23,7 +22,6 @@ import {
   FEATURE_FORMS,
   composeFeatureSubmission,
   filterFeatures,
-  getTodayWeekdayLabel,
   validateFeatureDraft,
   type FeatureCatalogItem,
   type FeatureFormDraft,
@@ -210,6 +208,7 @@ export const FunctionToolChips: React.FC<{
 interface ToolboxPanelProps {
   initialFeatureCode?: string | null
   onClearInitialFeature?: () => void
+  onBack?: () => void
   onSubmitFeature: (submission: FeatureSubmission) => Promise<void>
   onFillComposer: (submission: FeatureSubmission) => Promise<void>
 }
@@ -217,23 +216,24 @@ interface ToolboxPanelProps {
 export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
   initialFeatureCode,
   onClearInitialFeature,
+  onBack,
   onSubmitFeature,
   onFillComposer
 }) => {
   const [category, setCategory] = useState<string>('全部')
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedFeature, setSelectedFeature] = useState<FeatureCatalogItem | null>(null)
+  const [openedDirectly, setOpenedDirectly] = useState(false)
   const [draft, setDraft] = useState<FeatureFormDraft>({ fields: {} })
   const [missingCodes, setMissingCodes] = useState<string[]>([])
   const [submitting, setSubmitting] = useState(false)
-
-  const todayLabel = useMemo(() => getTodayWeekdayLabel(), [])
 
   useEffect(() => {
     if (!initialFeatureCode) return
     const found = FEATURE_CATALOG.find((f) => f.featureCode === initialFeatureCode)
     if (found) {
       setSelectedFeature(found)
+      setOpenedDirectly(true)
       setDraft({ fields: {} })
       setMissingCodes([])
     }
@@ -242,6 +242,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
 
   const openFeatureForm = (feature: FeatureCatalogItem): void => {
     setSelectedFeature(feature)
+    setOpenedDirectly(false)
     setDraft({ fields: {} })
     setMissingCodes([])
   }
@@ -340,11 +341,19 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
         <div className="max-w-3xl mx-auto space-y-5">
           <button
             type="button"
-            onClick={() => setSelectedFeature(null)}
+            onClick={() => {
+              if (openedDirectly && onBack) {
+                setSelectedFeature(null)
+                setOpenedDirectly(false)
+                onBack()
+              } else {
+                setSelectedFeature(null)
+              }
+            }}
             className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>返回 43 项任务目录</span>
+            <span>{openedDirectly && onBack ? '返回' : '返回 43 项任务目录'}</span>
           </button>
 
           <div className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 flex items-start justify-between gap-4">
@@ -356,12 +365,6 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                 <span className="text-[11px] font-mono text-zinc-400">
                   {selectedFeature.featureCode}
                 </span>
-                {selectedFeature.todayRecommend === todayLabel && (
-                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-[10px] font-medium text-amber-800">
-                    <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
-                    今日推荐
-                  </span>
-                )}
               </div>
               <h2 className="text-base font-semibold text-zinc-900">{selectedFeature.title}</h2>
               <p className="text-xs text-zinc-600 leading-relaxed">{selectedFeature.description}</p>
@@ -560,7 +563,6 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
               const fieldCount = FEATURE_FORMS[item.featureCode]?.fields?.length ?? 0
               const reqCount =
                 FEATURE_FORMS[item.featureCode]?.fields?.filter((f) => f.required).length ?? 0
-              const isToday = item.todayRecommend === todayLabel
               return (
                 <button
                   key={item.featureCode}
@@ -583,12 +585,6 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center gap-1">
-                      {isToday && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 text-[10px] font-medium text-amber-700 border border-amber-200/60">
-                          <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
-                          今日
-                        </span>
-                      )}
                       <Icon className="w-4 h-4 text-zinc-400 group-hover:text-blue-600 transition-colors" />
                     </div>
                   </div>
