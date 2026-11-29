@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import type { AgentAttachment, SceneParam } from '@shared/protocol'
-import type { CalibrationLayerTemplate, ProjectMeta, ProjectSummary } from '@shared/ipc'
+import type { CalibrationLayerTemplate, ProjectSummary } from '@shared/ipc'
 import type { FeatureSubmission } from './features/taskForm/compose'
 import {
   filterActiveRecognizedCandidates,
@@ -174,7 +174,6 @@ export const App: React.FC = () => {
   const [regScope, setRegScope] = useState<'comprehensive' | 'retrieve' | 'qa'>('comprehensive')
   const [atBottom, setAtBottom] = useState(true)
   const [projectMetaTarget, setProjectMetaTarget] = useState<ProjectSummary | null>(null)
-  const [projectMetaDraft, setProjectMetaDraft] = useState<ProjectMeta>({})
   const [dragOver, setDragOver] = useState(false)
   const [charterOpen, setCharterOpen] = useState(false)
   const [charterDraft, setCharterDraft] = useState('')
@@ -304,8 +303,6 @@ export const App: React.FC = () => {
   }
 
   const handleOpenProjectMeta = async (proj: ProjectSummary): Promise<void> => {
-    const meta = await window.designAgent.projects.readMeta(proj.id)
-    setProjectMetaDraft(meta)
     setProjectMetaTarget(proj)
   }
 
@@ -1105,13 +1102,7 @@ export const App: React.FC = () => {
       {projectMetaTarget && (
         <ProjectMetaModal
           target={projectMetaTarget}
-          draft={projectMetaDraft}
-          onChange={setProjectMetaDraft}
           onClose={() => setProjectMetaTarget(null)}
-          onSave={async (id, draft) => {
-            await window.designAgent.projects.updateMeta(id, draft)
-            setProjectMetaTarget(null)
-          }}
         />
       )}
 

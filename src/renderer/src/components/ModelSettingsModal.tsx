@@ -5,11 +5,13 @@ import { CcSwitchImportDialog } from './settings/CcSwitchImportDialog'
 import { RegulationTab } from './settings/RegulationTab'
 import { WebSearchTab } from './settings/WebSearchTab'
 import { VisionTab } from './settings/VisionTab'
+import { MemoryTab } from './settings/MemoryTab'
 import { DesktopTab } from './settings/DesktopTab'
 import type { ImageProbeState, ProbeResultState } from './settings/types'
 import {
   Activity,
   BookMarked,
+  BrainCircuit,
   Check,
   Eye,
   EyeOff,
@@ -45,7 +47,7 @@ import {
   useWorkspaceStore
 } from '../store/useWorkspaceStore'
 
-export type SettingsTabId = 'llm' | 'image' | 'vision' | 'regulation' | 'web' | 'desktop'
+export type SettingsTabId = 'llm' | 'image' | 'vision' | 'regulation' | 'web' | 'desktop' | 'memory'
 
 interface ModelSettingsModalProps {
   open: boolean
@@ -715,6 +717,17 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
               <Settings2 className="w-3.5 h-3.5" />
               <span>桌面与通知</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setTab('memory')}
+              className={clsx(
+                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors',
+                tab === 'memory' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+              )}
+            >
+              <BrainCircuit className="w-3.5 h-3.5" />
+              <span>记忆与资料</span>
+            </button>
           </div>
           <button
             type="button"
@@ -781,8 +794,10 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
           <VisionTab draft={draft} setDraft={setDraft} />
         ) : tab === 'web' ? (
           <WebSearchTab draft={draft} setDraft={setDraft} />
-        ) : (
+        ) : tab === 'desktop' ? (
           <DesktopTab genDraft={genDraft} setGenDraft={setGenDraft} />
+        ) : (
+          <MemoryTab />
         )}
 
         <div className="flex items-center justify-end gap-2.5 px-5 py-3 border-t border-zinc-200 bg-zinc-50">

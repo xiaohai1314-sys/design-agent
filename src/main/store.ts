@@ -39,7 +39,8 @@ import {
   emptyProfile,
   loadProjectProfile,
   profileToMeta,
-  saveProjectProfile
+  saveProjectProfile as writeProjectProfile,
+  type ProjectProfile
 } from '../runtime/projectProfile'
 
 function isSafeStorageId(value: unknown): value is string {
@@ -497,11 +498,11 @@ export class LocalAppStore {
       if (!hasLegacy) return meta
       // 旧档案里 project.json 还没有的字段补进来（project.json 已有的以它为准）
       const merged: ProjectMeta = { ...legacy, ...meta }
-      saveProjectProfile(profilePath, applyMetaToProfile(profile, merged))
+      writeProjectProfile(profilePath, applyMetaToProfile(profile, merged))
       return merged
     }
     if (hasLegacy) {
-      saveProjectProfile(profilePath, applyMetaToProfile(emptyProfile(), legacy))
+      writeProjectProfile(profilePath, applyMetaToProfile(emptyProfile(), legacy))
       return legacy
     }
     return {}
@@ -512,8 +513,29 @@ export class LocalAppStore {
     const profilePath = join(this.workspacesDir, id, 'project.json')
     const current = loadProjectProfile(profilePath) ?? emptyProfile()
     const next = applyMetaToProfile(current, meta)
-    saveProjectProfile(profilePath, next)
+    writeProjectProfile(profilePath, next)
     return profileToMeta(next)
+  }
+
+  readProjectProfile(projectId: string): ProjectProfile {
+    const id = assertSafeStorageId(projectId, '项目标识')
+    const profilePath = join(this.workspacesDir, id, 'project.json')
+    const profile = loadProjectProfile(profilePath)
+    if (profile) {
+      // 旧版 project-meta.json 尚未迁移时，readProjectMeta 会把它补进 project.json
+      this.readProjectMeta(projectId)
+      return loadProjectProfile(profilePath) ?? profile
+    }
+    // 还没有 project.json：用基本档案（含旧档案迁移）建一份
+    const meta = this.readProjectMeta(projectId)
+    return Object.keys(meta).length > 0 ? applyMetaToProfile(emptyProfile(), meta) : emptyProfile()
+  }
+
+  saveProjectProfile(projectId: string, profile: ProjectProfile): ProjectProfile {
+    const id = assertSafeStorageId(projectId, '项目标识')
+    const profilePath = join(this.workspacesDir, id, 'project.json')
+    writeProjectProfile(profilePath, profile)
+    return loadProjectProfile(profilePath) ?? profile
   }
 
   private recentFilesPath(): string {

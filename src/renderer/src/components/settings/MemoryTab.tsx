@@ -1,0 +1,168 @@
+import { useEffect, useState } from 'react'
+import { FolderOpen, RefreshCw, Save, Upload } from 'lucide-react'
+import type { PriceLibraryStats } from '@shared/ipc'
+
+/** 设置 → 全局偏好（跨项目）与全局造价单价库 */
+export function MemoryTab(): React.JSX.Element {
+  const [prefs, setPrefs] = useState('')
+  const [prefsPath, setPrefsPath] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [savedAt, setSavedAt] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const [library, setLibrary] = useState<PriceLibraryStats | null>(null)
+  const [importing, setImporting] = useState(false)
+  const [importMsg, setImportMsg] = useState<string | null>(null)
+
+  const loadPrefs = async (): Promise<void> => {
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await window.designAgent.memory.getGlobalPreferences()
+      setPrefs(res.content)
+      setPrefsPath(res.path)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const loadLibrary = async (): Promise<void> => {
+    try {
+      setLibrary(await window.designAgent.pricing.getLibrary())
+    } catch {
+      // 单价库状态读取失败不影响偏好编辑
+    }
+  }
+
+  useEffect(() => {
+    void loadPrefs()
+    void loadLibrary()
+  }, [])
+
+  const savePrefs = async (): Promise<void> => {
+    setSaving(true)
+    setError(null)
+    try {
+      await window.designAgent.memory.saveGlobalPreferences(prefs)
+      setSavedAt(new Date().toLocaleTimeString())
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const importLibrary = async (): Promise<void> => {
+    setImporting(true)
+    setImportMsg(null)
+    try {
+      const res = await window.designAgent.pricing.importLibrary()
+      if (res.canceled) return
+      if (!res.ok) {
+        setImportMsg(`导入失败：${res.error ?? '未知错误'}`)
+        return
+      }
+      if (res.stats) setLibrary(res.stats)
+      setImportMsg(`已导入 ${res.stats?.itemCount ?? 0} 条单价`)
+    } catch (err) {
+      setImportMsg(`导入失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  return (
+    <div className="flex-1 p-6 space-y-4 overflow-y-auto text-xs">
+      <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-100 text-indigo-900 leading-relaxed">
+        全局偏好对所有项目生效，适合记录你长期的习惯（惯用材料搭配、出图比例、常用风格）；
+        项目档案里的内容与它冲突时，以项目和本轮要求为准。智能体也可以在对话中用{' '}
+        <code className="font-mono">remember(scope=&quot;global&quot;)</code> 追加条目。
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <label className="block font-medium text-zinc-700">全局偏好（跨项目）</label>
+          <div className="flex items-center gap-2">
+            {savedAt && <span className="text-[10px] text-emerald-600">已保存 {savedAt}</span>}
+            <button
+              type="button"
+              onClick={() => void loadPrefs()}
+              title="重新读取文件"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 bg-white text-[11px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>重读</span>
+            </button>
+            <button
+              type="button"
+              disabled={saving || loading}
+              onClick={() => void savePrefs()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-900 text-white text-[11px] disabled:opacity-50 cursor-pointer"
+            >
+              <Save className="w-3 h-3" />
+              <span>{saving ? '保存中…' : '保存'}</span>
+            </button>
+          </div>
+        </div>
+        <textarea
+          value={prefs}
+          onChange={(e) => setPrefs(e.target.value)}
+          rows={10}
+          spellCheck={false}
+          placeholder={'- 出图默认 16:9 横幅\n- 木作偏好浅色橡木，不用深色胡桃木\n- 汇报默认 12-16 页、素雅留白版式'}
+          className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono leading-relaxed focus:border-blue-500 outline-none resize-y"
+        />
+        <div className="mt-1 text-[10px] text-zinc-400 font-mono truncate">{prefsPath}</div>
+        {error && <div className="mt-1 text-[11px] text-rose-600">读取/保存失败：{error}</div>}
+      </div>
+
+      <div className="rounded-xl border border-zinc-200 p-3.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="font-semibold text-zinc-900">全局造价单价库</div>
+            <div className="text-[11px] text-zinc-500 mt-0.5">
+              工程量报价时，如果本轮没有指定项目单价表，会自动套用这里的单价。
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => void importLibrary()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-[11px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+            >
+              <Upload className="w-3 h-3" />
+              <span>{importing ? '导入中…' : '导入单价表'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void window.designAgent.pricing.openFolder()}
+              title="打开单价库所在文件夹"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-[11px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            >
+              <FolderOpen className="w-3 h-3" />
+              <span>打开位置</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="text-[11px] text-zinc-600 leading-relaxed">
+          {library?.exists ? (
+            <>
+              已载入 <strong className="text-zinc-900">{library.itemCount}</strong> 条单价
+              {library.currency ? ` · 币种 ${library.currency}` : ''}
+              {library.updatedAt ? ` · 更新于 ${new Date(library.updatedAt).toLocaleString()}` : ''}
+              {library.note ? <div className="text-zinc-500 mt-0.5">备注：{library.note}</div> : null}
+            </>
+          ) : (
+            <>尚未导入单价表。可以导入 JSON 格式的单价表（格式同 presets/price-table.sample.json）。</>
+          )}
+        </div>
+        {importMsg && <div className="text-[11px] text-blue-700">{importMsg}</div>}
+      </div>
+    </div>
+  )
+}

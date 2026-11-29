@@ -102,6 +102,8 @@ export function buildSupervisorSystemPrompt(params: {
   projectCharter?: string
   /** project.json 的摘要（summarizeProfile 的产出） */
   projectProfile?: string
+  /** 全局偏好（跨项目）文件内容 */
+  globalPreferences?: string
   imageGenCapability?: {
     enabled: boolean
     modelName: string
@@ -162,6 +164,14 @@ export function buildSupervisorSystemPrompt(params: {
     .filter(Boolean)
     .join('\n\n')
 
+  const globalPrefsBlock = params.globalPreferences
+    ? [
+        '# 全局偏好（跨项目，用户长期习惯）',
+        '以下是用户在本机设置里维护的长期偏好，默认适用于所有项目。用户本轮的明确要求、或项目档案 project.json 中的内容与之冲突时，以项目和本轮要求为准，并在必要时向用户确认。',
+        `<global-preferences source="global-preferences.md">\n${capHead(params.globalPreferences, 4000)}\n</global-preferences>`
+      ].join('\n')
+    : ''
+
   const imageCapBlock =
     params.imageGenCapability && !params.imageGenCapability.enabled
       ? `# 图像生成能力状态（重要：极速拒绝兜圈！）
@@ -195,6 +205,7 @@ export function buildSupervisorSystemPrompt(params: {
    - 中间临时脚本与缓存文件（如 \`.design-agent/\` 下的过程文件）不要 \`deliver\`；纯文字回答或只读分析也不要。
 4. **项目档案与平面数据是唯一的尺寸来源**：
    - \`project_profile\` 维护的 project.json 记录面积、层高、房间、风格、主材、预算、硬约束与否决项；建模参数、出图提示词、规范核查、汇报文档里的数字和措辞都以它为准。用户明确给出或确认了新的事实（如“主卧改成 16 平”“不要大理石”），用 \`project_profile(action="update")\` 写回。
+   - 用户明确说“以后都这样”“每个项目都按这个来”这类跨项目习惯（惯用材料搭配、出图比例、常用风格）时，用 \`remember(note, scope="global")\` 写入全局偏好；只属于本项目的约束用默认 scope 写项目记忆。
    - 用户要按自己的平面图建模时：先用 cad 技能的 \`plan_extract.py\` 生成 plan.json，把识别结果（墙、门窗、房间面积）和需要确认的默认值告诉用户；确认后用 \`project_profile(action="import_plan")\` 同步房间，再按 sketchup 技能用 \`plan_builder.rb\` 建模；建完必须用 \`plan_verify.py\` 核对，有不一致先修正再交付。
    - 同一份 plan.json 还可以直接做规范初查（\`plan_codecheck.py\`）、算工程量与报价（\`plan_quantity.py\`），用户要“方案汇报包”时按 \`report-pack\` 技能串起来。
 5. **效果图生成 vs 三维建模边界**：
@@ -226,6 +237,6 @@ export function buildSupervisorSystemPrompt(params: {
     .join('\n\n')
 
   // P5：固定部分在前、每轮可能变化的部分（生图能力状态、项目资料）在后，中间放缓存分界标记
-  const dynamicPart = [imageCapBlock, memoryBlock].filter(Boolean).join('\n\n')
+  const dynamicPart = [globalPrefsBlock, imageCapBlock, memoryBlock].filter(Boolean).join('\n\n')
   return `${staticPart}\n\n${SYSTEM_PROMPT_CACHE_BREAK}${dynamicPart ? `\n\n${dynamicPart}` : ''}`
 }

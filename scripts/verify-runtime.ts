@@ -80,6 +80,7 @@ import {
   setMcpPoolIdleTtlMs
 } from '../src/runtime/tools/mcpBridge'
 import { createWorkspaceTools } from '../src/runtime/tools/workspaceTools'
+import { buildSupervisorSystemPrompt } from '../src/runtime/prompts'
 
 function sseChunk(obj: unknown): string {
   return `data: ${JSON.stringify(obj)}\n\n`
@@ -3363,7 +3364,43 @@ async function verifyProjectProfileMerge(): Promise<void> {
     throw new Error(`项目档案摘要缺少领域/简介：${summary}`)
   }
 
-  console.log('✅ [ProjectProfile] 基本档案与 project.json 双向映射 + 数字解析 + 清空字段 + 摘要注入通过')
+  // 全局偏好：remember(scope="global") 写入指定文件，提示词能注入
+  const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-prefs-verify-'))
+  const prefsFile = join(tempRoot, 'global-preferences.md')
+  const prevPrefs = process.env.DESIGN_AGENT_GLOBAL_PREFS
+  process.env.DESIGN_AGENT_GLOBAL_PREFS = prefsFile
+  try {
+    const tools = createWorkspaceTools({
+      rootDir: tempRoot,
+      signal: new AbortController().signal,
+      requireApproval: async () => {},
+      recordToolData: () => {},
+      onTodosChange: () => {}
+    })
+    const remember = tools.find((tool) => tool.name === TOOL_NAMES.REMEMBER)
+    if (!remember) throw new Error('remember 工具未注册')
+    await remember.invoke({ note: '出图默认 16:9', scope: 'global' })
+    const written = readFileSync(prefsFile, 'utf8')
+    if (!written.includes('出图默认 16:9')) throw new Error('全局偏好未写入文件')
+
+    const prompt = buildSupervisorSystemPrompt({
+      rootDir: tempRoot,
+      skillsRoot: join(process.cwd(), 'resources', 'skills'),
+      skills: [],
+      globalPreferences: written
+    })
+    if (!prompt.includes('全局偏好') || !prompt.includes('出图默认 16:9')) {
+      throw new Error('系统提示词未注入全局偏好')
+    }
+  } finally {
+    if (prevPrefs === undefined) delete process.env.DESIGN_AGENT_GLOBAL_PREFS
+    else process.env.DESIGN_AGENT_GLOBAL_PREFS = prevPrefs
+    rmSync(tempRoot, { recursive: true, force: true })
+  }
+
+  console.log(
+    '✅ [ProjectProfile] 基本档案与 project.json 双向映射 + 数字解析 + 清空字段 + 摘要注入 + 全局偏好写入与注入通过'
+  )
 }
 
 const run = process.argv.includes('--workspace-boundary-only')

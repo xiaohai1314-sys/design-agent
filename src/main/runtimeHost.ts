@@ -21,6 +21,7 @@ export class AgentRuntimeHost extends EventEmitter {
       presetsRoot: string
       workspacesDir: string
       runtimeDir: string
+      userDataDir?: string
     }
   ) {
     super()
@@ -46,7 +47,13 @@ export class AgentRuntimeHost extends EventEmitter {
         DESIGN_AGENT_SKILLS_OVERLAY_ROOT: this.options.skillsOverlayRoot ?? '',
         DESIGN_AGENT_PRESETS_ROOT: this.options.presetsRoot,
         DESIGN_AGENT_WORKSPACES_DIR: this.options.workspacesDir,
-        DESIGN_AGENT_RT_DIR: this.options.runtimeDir
+        DESIGN_AGENT_RT_DIR: this.options.runtimeDir,
+        DESIGN_AGENT_GLOBAL_PREFS: this.options.userDataDir
+          ? join(this.options.userDataDir, 'global-preferences.md')
+          : '',
+        DESIGN_AGENT_PRICE_LIBRARY: this.options.userDataDir
+          ? join(this.options.userDataDir, 'price-library.json')
+          : ''
       }
     })
 

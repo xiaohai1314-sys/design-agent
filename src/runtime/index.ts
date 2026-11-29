@@ -757,6 +757,9 @@ function buildProjectContext(
     }
   }
   const projectProfile = effectiveProfile ? summarizeProfile(effectiveProfile) : undefined
+  const globalPrefsFile = process.env.DESIGN_AGENT_GLOBAL_PREFS || ''
+  const globalPreferences =
+    globalPrefsFile && existsSync(globalPrefsFile) ? readFileSync(globalPrefsFile, 'utf8') : undefined
 
   return {
     projectMemoryFile,
@@ -770,6 +773,7 @@ function buildProjectContext(
       projectMemory,
       projectCharter,
       projectProfile,
+      globalPreferences,
       imageGenCapability,
       visionReview
     })

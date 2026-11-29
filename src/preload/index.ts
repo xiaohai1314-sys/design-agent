@@ -78,7 +78,10 @@ const api: DesignAgentBridgeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.ProjectsSaveCharter, { rootDir, content }),
     readMeta: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.ProjectsReadMeta, projectId),
     updateMeta: (projectId, meta) =>
-      ipcRenderer.invoke(IPC_CHANNELS.ProjectsUpdateMeta, { projectId, meta })
+      ipcRenderer.invoke(IPC_CHANNELS.ProjectsUpdateMeta, { projectId, meta }),
+    readProfile: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.ProjectsReadProfile, projectId),
+    saveProfile: (projectId, profile) =>
+      ipcRenderer.invoke(IPC_CHANNELS.ProjectsSaveProfile, { projectId, profile })
   },
   models: {
     getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.ModelsGetSettings),
@@ -186,6 +189,16 @@ const api: DesignAgentBridgeApi = {
   },
   regulations: {
     stats: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationStats)
+  },
+  memory: {
+    getGlobalPreferences: () => ipcRenderer.invoke(IPC_CHANNELS.MemoryGetGlobalPreferences),
+    saveGlobalPreferences: (content) =>
+      ipcRenderer.invoke(IPC_CHANNELS.MemorySaveGlobalPreferences, content)
+  },
+  pricing: {
+    getLibrary: () => ipcRenderer.invoke(IPC_CHANNELS.PricingGetLibrary),
+    importLibrary: () => ipcRenderer.invoke(IPC_CHANNELS.PricingImportLibrary),
+    openFolder: () => ipcRenderer.invoke(IPC_CHANNELS.PricingOpenFolder)
   },
   shell: {
     openPath: (targetPath) => ipcRenderer.invoke(IPC_CHANNELS.ShellOpenPath, targetPath),

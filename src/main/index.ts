@@ -20,11 +20,14 @@ import {
   type CcSwitchCandidate,
   type DiagnosticEntry,
   type ModelSettingsState,
+  type PriceLibraryImportResult,
+  type PriceLibraryStats,
   type ProjectMeta,
   type SendMessagePayload,
   type SkillSyncStateInfo,
   type WorkspaceEntry
 } from '@shared/ipc'
+import type { ProjectProfile } from '@shared/projectProfile'
 import type {
   AgentAttachment,
   AgentDecision,
@@ -337,8 +340,39 @@ function skillsRoots(): string[] {
   return [join(resolveResourcesDir(), 'skills'), join(app.getPath('userData'), 'skills-overlay')]
 }
 
-/** 读取工作区里运行时落盘的结构化错误诊断（最多 20 条，新的在前） */
-function readRecentDiagnostics(rootDir: string): DiagnosticEntry[] {
+/** 全局偏好（跨项目）与全局造价单价库：都放在 userData 下，由设置页维护 */
+function globalPreferencesPath(): string {
+  return join(app.getPath('userData'), 'global-preferences.md')
+}
+
+function priceLibraryPath(): string {
+  return join(app.getPath('userData'), 'price-library.json')
+}
+
+function readPriceLibraryStats(): PriceLibraryStats {
+  const path = priceLibraryPath()
+  if (!existsSync(path)) return { path, exists: false, itemCount: 0 }
+  try {
+    const st = statSync(path)
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as {
+      currency?: unknown
+      note?: unknown
+      items?: unknown
+    }
+    return {
+      path,
+      exists: true,
+      itemCount: Array.isArray(parsed.items) ? parsed.items.length : 0,
+      ...(typeof parsed.currency === 'string' ? { currency: parsed.currency } : {}),
+      ...(typeof parsed.note === 'string' ? { note: parsed.note } : {}),
+      updatedAt: new Date(st.mtimeMs).toISOString()
+    }
+  } catch {
+    return { path, exists: true, itemCount: 0 }
+  }
+}
+
+/** 读取工作区里运行时落盘的结构化错误诊断（最多 20 条，新的在前） */function readRecentDiagnostics(rootDir: string): DiagnosticEntry[] {
   const historyPath = join(rootDir, '.design-agent', 'diagnostics', 'errors.jsonl')
   try {
     if (!existsSync(historyPath) || statSync(historyPath).size > 2 * 1024 * 1024) return []
@@ -632,6 +666,21 @@ function registerIpcHandlers(): void {
     (_e, payload: { projectId: string; meta: ProjectMeta }) =>
       store.updateProjectMeta(requireKnownProjectId(payload.projectId), payload.meta)
   )
+  ipcMain.handle(IPC_CHANNELS.ProjectsReadProfile, (_e, projectId: string) =>
+    store.readProjectProfile(requireKnownProjectId(projectId))
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.ProjectsSaveProfile,
+    (_e, payload: { projectId: string; profile: ProjectProfile }) => {
+      const id = requireKnownProjectId(payload.projectId)
+      const profile = payload.profile
+      if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+        throw new Error('项目档案格式不合法')
+      }
+      if (JSON.stringify(profile).length > 2 * 1024 * 1024) throw new Error('项目档案超过 2MB')
+      return store.saveProjectProfile(id, profile)
+    }
+  )
   ipcMain.handle(IPC_CHANNELS.SettingsGetGeneral, () => store.getGeneralSettings())
   ipcMain.handle(IPC_CHANNELS.SettingsSaveGeneral, (_e, next: AppGeneralSettings) =>
     store.saveGeneralSettings(next)
@@ -691,6 +740,61 @@ function registerIpcHandlers(): void {
     return { rootDir: root, entries: readRecentDiagnostics(root) }
   })
   ipcMain.handle(IPC_CHANNELS.RegulationStats, () => store.getRegulationStats())
+
+  ipcMain.handle(IPC_CHANNELS.MemoryGetGlobalPreferences, () => {
+    const path = globalPreferencesPath()
+    return { path, content: existsSync(path) ? readFileSync(path, 'utf8') : '' }
+  })
+  ipcMain.handle(IPC_CHANNELS.MemorySaveGlobalPreferences, (_e, content: string) => {
+    if (typeof content !== 'string') throw new Error('全局偏好内容不合法')
+    if (content.length > 200_000) throw new Error('全局偏好内容过长（上限 200KB）')
+    const path = globalPreferencesPath()
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, content, 'utf8')
+    return { ok: true }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PricingGetLibrary, () => readPriceLibraryStats())
+  ipcMain.handle(
+    IPC_CHANNELS.PricingImportLibrary,
+    async (): Promise<PriceLibraryImportResult> => {
+      const picked = await dialog.showOpenDialog({
+        title: '选择造价单价表（JSON）',
+        filters: [{ name: '单价表 JSON', extensions: ['json'] }],
+        properties: ['openFile']
+      })
+      const file = picked.filePaths[0]
+      if (picked.canceled || !file) return { ok: false, canceled: true }
+      if (!existsSync(file)) return { ok: false, error: '文件不存在' }
+      if (statSync(file).size > 2 * 1024 * 1024) return { ok: false, error: '单价表文件过大（上限 2MB）' }
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(readFileSync(file, 'utf8'))
+      } catch {
+        return { ok: false, error: '不是合法的 JSON 文件' }
+      }
+      const items = (parsed as { items?: unknown } | null)?.items
+      if (!Array.isArray(items)) return { ok: false, error: '单价表缺少 items 数组' }
+      const invalid = items.find(
+        (item) =>
+          !item ||
+          typeof item !== 'object' ||
+          typeof (item as { name?: unknown }).name !== 'string' ||
+          typeof (item as { price?: unknown }).price !== 'number'
+      )
+      if (invalid) return { ok: false, error: '每个条目都需要 name（字符串）与 price（数值）' }
+      writeFileSync(priceLibraryPath(), JSON.stringify(parsed, null, 2), 'utf8')
+      return { ok: true, stats: readPriceLibraryStats() }
+    }
+  )
+  ipcMain.handle(IPC_CHANNELS.PricingOpenFolder, async () => {
+    const file = priceLibraryPath()
+    if (existsSync(file)) {
+      shell.showItemInFolder(file)
+      return
+    }
+    await shell.openPath(app.getPath('userData'))
+  })
 
   ipcMain.handle(IPC_CHANNELS.McpListConnectors, () => mcpManager.listConnectors())
   ipcMain.handle(
@@ -1597,7 +1701,8 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
     skillsOverlayRoot,
     presetsRoot,
     workspacesDir: store.getWorkspacesDir(),
-    runtimeDir
+    runtimeDir,
+    userDataDir: userData
   })
 
   runtimeHost.on('outbound', (event: RuntimeOutbound) => {

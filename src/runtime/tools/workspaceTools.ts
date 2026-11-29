@@ -502,19 +502,32 @@ export function createWorkspaceTools(params: {
 
   const rememberTool = new DynamicStructuredTool({
     name: TOOL_NAMES.REMEMBER,
-    description: '将用户明确确认的项目长期约束、面积指标口径、风格偏好或关键设计决策追加记录到项目记忆（memory.md）。',
+    description:
+      '将用户明确确认的长期约束、面积指标口径、风格偏好或关键设计决策追加记录到记忆。默认写入项目记忆（memory.md）；scope=global 写入跨项目全局偏好（用户长期习惯，所有项目生效）。',
     schema: z.object({
-      note: z.string().min(1).describe('要持久记住的精炼条目（一行或一小段事实/决策）')
+      note: z.string().min(1).describe('要持久记住的精炼条目（一行或一小段事实/决策）'),
+      scope: z
+        .enum(['project', 'global'])
+        .optional()
+        .describe('project（默认）写本项目记忆；global 写跨项目全局偏好（如惯用材料搭配、出图比例）')
     }),
-    func: async ({ note }, runManager, config) => {
+    func: async ({ note, scope }, runManager, config) => {
       // 是否需要审批由 runtime 的 gatedToolNames 决定（自用版本默认不审批）
       await requireApproval(TOOL_NAMES.REMEMBER, { note }, resolveToolCallId(runManager, config))
+      const stamp = new Date().toISOString().slice(0, 10)
+      const line = `- [${stamp}] ${note.trim()}\n`
+      if (scope === 'global') {
+        const globalFile = process.env.DESIGN_AGENT_GLOBAL_PREFS || ''
+        if (!globalFile) throw new Error('未配置全局偏好文件路径，无法写入跨项目记忆')
+        mkdirSync(dirname(globalFile), { recursive: true })
+        await appendFile(globalFile, line, 'utf8')
+        return `已写入全局偏好（跨项目）：${note.trim()}`
+      }
       const memFile = params.projectMemoryPath
         ? resolvePathWithinRoot(dirname(params.projectMemoryPath), params.projectMemoryPath)
         : resolvePathWithinRoot(rootDir, join(rootDir, '.design-agent', 'memory.md'))
       mkdirSync(dirname(memFile), { recursive: true })
-      const stamp = new Date().toISOString().slice(0, 10)
-      await appendFile(memFile, `- [${stamp}] ${note.trim()}\n`, 'utf8')
+      await appendFile(memFile, line, 'utf8')
       return `已写入项目记忆：${note.trim()}`
     }
   })

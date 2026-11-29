@@ -276,10 +276,10 @@ export function createPlanTools(params: {
     description:
       '按 plan.json 计算装修工程量（地面、墙面、顶棚、踢脚线、防水、门窗表、墙体体积），可套单价表出报价。' +
       '默认写 .xlsx（报价单 / 房间明细 / 工程量汇总三张表，金额是公式）；out 用 .quote.json 结尾时返回结构化工程量。' +
-      '单价表里的数值只是示例，不是市场价，没有用户提供的单价表时要在回复里说明。',
+      '不传 prices 时会自动套用用户在设置里维护的全局单价库；全局库也没有时只算工程量，并在回复里说明没有可用单价表。',
     schema: z.object({
       plan: z.string().describe('plan.json 路径（工作区内）'),
-      prices: z.string().optional().describe('单价表 JSON 路径，不给则只算工程量'),
+      prices: z.string().optional().describe('单价表 JSON 路径（工作区内）；不传则用全局造价单价库'),
       ceiling_height: z.number().optional().describe('吊顶后净高 mm，默认按层高计'),
       out: z
         .string()
@@ -295,11 +295,23 @@ export function createPlanTools(params: {
         ? outPathOf(out, ['.xlsx', '.quote.json'])
         : defaultOut(target.replace(/\.plan\.json$/, ''), '.quote.xlsx')
       const args = ['--plan', target, '--out', outPath]
-      if (prices) args.push('--prices', inside(prices, 'prices'))
+      let priceSource: string | undefined
+      if (prices) {
+        priceSource = inside(prices, 'prices')
+      } else {
+        // 用户没有指定项目单价表时，回退到设置页维护的全局造价单价库
+        const globalLibrary = process.env.DESIGN_AGENT_PRICE_LIBRARY || ''
+        if (globalLibrary && existsSync(globalLibrary)) priceSource = globalLibrary
+      }
+      if (priceSource) args.push('--prices', priceSource)
       if (ceiling_height) args.push('--ceiling-height', String(ceiling_height))
       const result = await run('plan_quantity.py', args)
       const data = outPath.toLowerCase().endsWith('.json') ? loadJson(outPath) : null
-      return render(result, outPath, data)
+      const priceNote =
+        !prices && priceSource
+          ? `已套用全局造价单价库：${priceSource.replace(/\\/g, '/')}（可在「设置 → 记忆与资料」更新）`
+          : ''
+      return [priceNote, render(result, outPath, data)].filter(Boolean).join('\n\n')
     }
   })
 

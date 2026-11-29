@@ -32,6 +32,7 @@ import type {
   WebSearchConfig
 } from './protocol'
 import type { SelectedMcpConnector } from './mcp'
+import type { ProjectProfile } from './projectProfile'
 export type { FileSnapshotEntry } from './fileSnapshots'
 import type { FileSnapshotEntry } from './fileSnapshots'
 
@@ -73,6 +74,8 @@ export const IPC_CHANNELS = {
   ProjectsSaveCharter: 'projects:save-charter',
   ProjectsReadMeta: 'projects:read-meta',
   ProjectsUpdateMeta: 'projects:update-meta',
+  ProjectsReadProfile: 'projects:read-profile',
+  ProjectsSaveProfile: 'projects:save-profile',
 
   SettingsGetGeneral: 'settings:get-general',
   SettingsSaveGeneral: 'settings:save-general',
@@ -139,7 +142,12 @@ export const IPC_CHANNELS = {
   SkillsSyncState: 'skills:sync-state',
   SkillsSyncNow: 'skills:sync-now',
   DiagnosticsRecent: 'diagnostics:recent',
-  RegulationStats: 'regulations:stats'
+  RegulationStats: 'regulations:stats',
+  MemoryGetGlobalPreferences: 'memory:get-global-preferences',
+  MemorySaveGlobalPreferences: 'memory:save-global-preferences',
+  PricingGetLibrary: 'pricing:get-library',
+  PricingImportLibrary: 'pricing:import-library',
+  PricingOpenFolder: 'pricing:open-folder'
 } as const
 
 export interface ProjectSummary {
@@ -194,6 +202,23 @@ export interface RegulationStatsResult {
   sampleFiles: string[]
   /** 规范库里最新的文件修改时间（ISO），用于提示用户资料是否可能过期 */
   updatedAt?: string
+}
+
+/** 全局造价单价库（userData/price-library.json）的状态 */
+export interface PriceLibraryStats {
+  path: string
+  exists: boolean
+  itemCount: number
+  currency?: string
+  note?: string
+  updatedAt?: string
+}
+
+export interface PriceLibraryImportResult {
+  ok: boolean
+  canceled?: boolean
+  error?: string
+  stats?: PriceLibraryStats
 }
 
 export interface TaskSummary {
@@ -635,6 +660,9 @@ export interface DesignAgentBridgeApi {
     saveCharter: (rootDir: string, content: string) => Promise<void>
     readMeta: (projectId: string) => Promise<ProjectMeta>
     updateMeta: (projectId: string, meta: ProjectMeta) => Promise<ProjectMeta>
+    /** 读取完整项目档案 project.json（不存在时返回空档案） */
+    readProfile: (projectId: string) => Promise<ProjectProfile>
+    saveProfile: (projectId: string, profile: ProjectProfile) => Promise<ProjectProfile>
   }
   models: {
     getSettings: () => Promise<ModelSettingsState>
@@ -785,6 +813,17 @@ export interface DesignAgentBridgeApi {
   }
   regulations: {
     stats: () => Promise<RegulationStatsResult>
+  }
+  memory: {
+    /** 全局偏好（跨项目）文件内容；文件不存在时返回空字符串 */
+    getGlobalPreferences: () => Promise<{ path: string; content: string }>
+    saveGlobalPreferences: (content: string) => Promise<{ ok: boolean }>
+  }
+  pricing: {
+    getLibrary: () => Promise<PriceLibraryStats>
+    /** 选择一个 JSON 单价表导入为全局单价库 */
+    importLibrary: () => Promise<PriceLibraryImportResult>
+    openFolder: () => Promise<void>
   }
   shell: {
     openPath: (targetPath: string) => Promise<string>
