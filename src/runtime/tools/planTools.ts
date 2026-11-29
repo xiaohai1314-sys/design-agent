@@ -307,10 +307,12 @@ export function createPlanTools(params: {
       if (ceiling_height) args.push('--ceiling-height', String(ceiling_height))
       const result = await run('plan_quantity.py', args)
       const data = outPath.toLowerCase().endsWith('.json') ? loadJson(outPath) : null
-      const priceNote =
-        !prices && priceSource
-          ? `已套用全局造价单价库：${priceSource.replace(/\\/g, '/')}（可在「设置 → 记忆与资料」更新）`
-          : ''
+      let priceNote = ''
+      if (!prices && priceSource) {
+        const meta = loadJson(priceSource) as { region?: string; effectiveDate?: string } | null
+        const tag = [meta?.region, meta?.effectiveDate].filter(Boolean).join(' ')
+        priceNote = `已套用全局造价单价库${tag ? `（${tag}）` : ''}：${priceSource.replace(/\\/g, '/')}（可在「设置 → 记忆与资料」更新）`
+      }
       return [priceNote, render(result, outPath, data)].filter(Boolean).join('\n\n')
     }
   })

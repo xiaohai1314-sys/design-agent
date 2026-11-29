@@ -56,6 +56,12 @@ export interface ProjectScheme {
   name: string
   note?: string
   created_at?: string
+  /** 绑定到本方案的效果图路径列表（用于弹窗多方案并排对比） */
+  render_images?: string[]
+  /** 绑定到本方案的造价单路径（.xlsx / .quote.json） */
+  quote_file?: string
+  /** 本方案造价合计（元） */
+  quote_total?: number
   profile: ProjectSchemeSnapshot
 }
 
@@ -89,6 +95,16 @@ export interface ProjectProfile {
 
 export function emptyProfile(): ProjectProfile {
   return { schema: PROJECT_SCHEMA }
+}
+
+/** 生成不冲突的递增方案 ID（取现有 S<n> 最大值 + 1，删除旧方案后新建不会重号） */
+export function nextSchemeId(schemes: ProjectScheme[]): string {
+  let maxNum = 0
+  for (const scheme of schemes) {
+    const match = /^S(\d+)$/i.exec(scheme.id.trim())
+    if (match) maxNum = Math.max(maxNum, Number(match[1]))
+  }
+  return `S${maxNum + 1}`
 }
 
 /** 方案快照涉及的字段（项目级决策、方案列表本身不参与） */

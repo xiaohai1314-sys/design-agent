@@ -46,7 +46,13 @@ from plan_wall import (
     wall_net_volume_mm3,
 )
 from plan_opening import opening_candidates, parse_opening_code
-from plan_curve import arc_from_record, pair_curved_walls
+from plan_curve import (
+    arc_from_record,
+    attach_openings_to_curved_walls,
+    curved_wall_topo_segments,
+    pair_curved_walls,
+    sample_arc_points,
+)
 from plan_site import extract_site, partition_stair_records
 from plan_vertical import balcony_railings, building_outline, find_stairs, railings_from_layer, roof_from_outline, stair_cuts_for_room
 from plan_room import (
@@ -117,12 +123,14 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
     window_groups = group_records(records_by_role.get("window", []), pad)
     openings = opening_candidates(door_groups, "door", pieces, cfg) + opening_candidates(window_groups, "window", pieces, cfg)
     unplaced = [o for o in openings if o.get("unplaced")]
+    if unplaced and curved_pieces:
+        unplaced = attach_openings_to_curved_walls(unplaced, curved_pieces, cfg)
     for o in unplaced:
         warnings.append("有一组%s图元没有落在任何墙厚范围内，已忽略（包围盒 %s）" % ("门" if o["kind"] == "door" else "窗", [r(v) for v in o["bbox"]]))
 
     walls = extend_wall_ends(merge_collinear(pieces, openings, cfg), cfg)
     for o in openings:
-        if o.get("unplaced") and o not in unplaced:
+        if o.get("unplaced") and o not in unplaced and not curved_pieces:
             warnings.append("有一个%s与所在墙段不相接，已忽略（包围盒 %s）" % ("门" if o["kind"] == "door" else "窗", [r(v) for v in o["bbox"]]))
 
     # 坐标平移：以墙体外包框左下角为原点，原图坐标偏移记在 source.origin_offset
@@ -134,7 +142,7 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
             all_pts += [add(c, half), sub(c, half)]
     for cp in curved_pieces:
         half = cp["thickness"] / 2
-        for p in (cp["start"], cp["end"]):
+        for p in sample_arc_points(cp, step_deg=10.0):
             all_pts += [(p[0] + half, p[1] + half), (p[0] - half, p[1] - half)]
     ox, oy = min(p[0] for p in all_pts), min(p[1] for p in all_pts)
 
@@ -237,16 +245,19 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
         assumptions.append("%d 段墙整段落在柱子里，没有单独出墙（由柱子占位）。" % dropped_column_walls)
 
     # 弧形墙：中心线用 curve（圆心 / 半径 / 起止角 / 方向）记录，start / end 是弧的起止点，
-    # length 是弧长。下游建模和渲染按弧线采样，面积与房间推断仍按弦长近似。
+    # length 是弧长；弧形墙上的门窗按弧长 offset/width 挂接，下游按弧线采样建墙并同步开洞。
+    curved_opening_count = 0
     for cp in curved_pieces:
         wall_index += 1
+        wid = "W%d" % wall_index
+        length = float(cp["length"])
         item_wall = {
-            "id": "W%d" % wall_index,
+            "id": wid,
             "start": rp(tr(cp["start"])),
             "end": rp(tr(cp["end"])),
             "thickness": r(cp["thickness"]),
             "height": r(storey),
-            "length": r(cp["length"]),
+            "length": r(length),
             "curve": {
                 "center": rp(tr(cp["center"])),
                 "radius": r(cp["radius"]),
@@ -256,12 +267,46 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
             },
         }
         out_walls.append(item_wall)
+        for o in sorted(cp.get("openings") or [], key=lambda x: x["offset"]):
+            kind = o["kind"]
+            counters[kind] += 1
+            prefix = {"door": "D", "window": "C", "passage": "P"}[kind]
+            oid = "%s%d" % (prefix, counters[kind])
+            off0 = max(0.0, float(o["offset"]))
+            width = min(length - off0, float(o["width"]))
+            code = match_code(kind, o["center"], width) if kind in ("door", "window") else None
+            if code:
+                nominal = float(code["width"])
+                if abs(nominal - width) <= max(50.0, nominal * CODE_SNAP_TOL) and nominal <= length + 1:
+                    off0 = min(max(0.0, off0 - (nominal - width) / 2), max(0.0, length - nominal))
+                    width = nominal
+                    snapped += 1
+                elif abs(nominal - width) > max(50.0, nominal * CODE_SNAP_TOL):
+                    mismatched.append((oid, width, code["code"], nominal))
+            item = {"id": oid, "type": kind, "wall": wid, "offset": r(off0), "width": r(width)}
+            if kind == "window":
+                height = float(code["height"]) if code else cfg["window_head"] - cfg["window_sill"]
+                sill = float(code["sill"]) if (code and "sill" in code) else cfg["window_sill"]
+                if sill + height > storey:
+                    sill = max(0.0, storey - height - 300)
+                    if sill + height > storey:
+                        height = max(200.0, storey - sill)
+                item.update({"sill": r(sill), "height": r(height)})
+            elif kind == "door":
+                height = float(code["height"]) if code else cfg["door_height"]
+                dstyle = (code and code.get("door_style")) or ("swing" if o.get("has_arc") else "sliding")
+                item.update({"sill": 0, "height": r(min(height, storey)), "style": dstyle})
+                if dstyle == "swing" and width >= 1400:
+                    item["leaves"] = 2
+            if code:
+                item["code"] = code["code"]
+            out_openings.append(item)
+            curved_opening_count += 1
     if curved_pieces:
-        assumptions.append(
-            "识别到 %d 段弧形墙：plan.json 用 curve（圆心 / 半径 / 起止角）记录中心线，建模与渲染按弧线采样；"
-            "房间面积与按房间名推断房间仍按弦长近似，需要精确面积请提供房间轮廓线。" % len(curved_pieces)
-        )
-        warnings.append("建筑外轮廓按直线墙计算，弧形墙段未计入轮廓；有坡屋顶或屋面时请人工核对轮廓。")
+        note = "识别到 %d 段弧形墙：plan.json 用 curve（圆心 / 半径 / 起止角）记录中心线，房间轮廓、外轮廓与三维建模均按弧线采样" % len(curved_pieces)
+        if curved_opening_count:
+            note += "，并已识别弧形墙上 %d 处门窗洞口" % curved_opening_count
+        assumptions.append(note + "。")
     if unpaired_arcs:
         warnings.append(
             "墙层上有 %d 条弧线没有配到另一侧的墙线（半径差超出墙厚范围，或只有单线），这些弧墙段没有写进 plan.json，请人工补墙。" % len(unpaired_arcs)
@@ -287,9 +332,10 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
             }
         )
 
-    # 房间
+    # 房间（把弧形墙采样为拓扑折线段一起参与泛洪与外轮廓计算，面积与轮廓更贴近真实圆弧）
+    topo_walls = walls + (curved_wall_topo_segments(curved_pieces, step_deg=8.0) if curved_pieces else [])
     polys = [rec for rec in records_by_role.get("room", []) if rec.get("closed") and len(rec["points"]) >= 3 and polygon_area(rec["points"]) > 1e5]
-    rooms = rooms_from_polygons(polys, texts) if polys else rooms_from_labels(texts, walls, cfg)
+    rooms = rooms_from_polygons(polys, texts) if polys else rooms_from_labels(texts, topo_walls, cfg)
     if not polys and rooms:
         assumptions.append("图上没有房间轮廓线，房间是从房间名出发、取被墙围住的那一片泛洪出来的；泛洪没围住的（敞开的大厅、隔断没画）退回「向四周找最近墙内皮」的矩形，并标为低置信度，请核对。")
     if not rooms:
@@ -336,8 +382,8 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
     warnings.extend(site_warnings)
     # 栏杆两个来源：栏杆 / 阳台图层上画的线；阳台类房间轮廓上没有墙的边（房间有闭合轮廓线时才有用）
     railings = railings_from_layer(records_by_role.get("railing", []), walls, cfg) + balcony_railings(rooms, walls, cfg)
-    outline = building_outline(walls)
-    roof = roof_from_outline(outline, walls, cfg) if outline else None
+    outline = building_outline(topo_walls)
+    roof = roof_from_outline(outline, topo_walls, cfg) if outline else None
 
     def tr3(p):
         q = tr((p[0], p[1]))

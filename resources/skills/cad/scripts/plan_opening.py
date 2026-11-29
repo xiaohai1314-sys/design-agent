@@ -99,7 +99,7 @@ def opening_candidates(groups, kind, pieces, cfg):
             if best is None or score > best[0]:
                 best = (score, idx, span)
         if best is None:
-            out.append({"kind": group_kind, "unplaced": True, "bbox": g["bbox"], "has_arc": bool(arcs)})
+            out.append({"kind": group_kind, "unplaced": True, "bbox": g["bbox"], "has_arc": bool(arcs), "points": points})
             continue
         _, idx, span = best
         cand = {"kind": group_kind, "piece": idx, "t0": span[0], "t1": span[1], "has_arc": False, "bbox": g["bbox"]}

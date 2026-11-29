@@ -434,41 +434,64 @@ def railings_from_layer(records, walls=None, cfg=None, min_length=300.0, max_gap
 
 
 def building_outline(walls, cell=None, max_cells=600000):
-    """墙体外皮围成的外轮廓：把墙栅格化，从图外泛洪，碰不到的格子就是建筑；描边后贴到墙外皮。"""
+    """墙体外皮围成的外轮廓：把墙栅格化，从图外泛洪，碰不到的格子就是建筑；描边后贴到墙外皮。
+
+    墙段按「到中心线的距离 ≤ 半墙厚」栅格化，弧形墙采样出的弦段和斜墙同样计入；
+    只认正交墙的话，弧形外墙会在轮廓上留一道口子，泛洪直接漏出去，屋面板跟着出错。
+    """
     if not walls:
         return None
-    boxes = []
+    segs, boxes = [], []
     for wall in walls:
-        line = _wall_line(wall)
-        if not line:
+        a = piece_point(wall["base"], wall["t0"])
+        b = piece_point(wall["base"], wall["t1"])
+        half = wall["thickness"] / 2.0
+        if math.dist(a, b) < 1e-6:
             continue
-        o, pos, lo, hi, half = line
-        # 沿墙方向不外扩：extend_wall_ends 已经把 L / T 交接的墙端补到了对方外皮，再扩会在外角鼓出一块
-        boxes.append((lo, pos - half, hi, pos + half) if o == "h" else (pos - half, lo, pos + half, hi))
-    if not boxes:
+        segs.append((a[0], a[1], b[0], b[1], half))
+        line = _wall_line(wall)
+        if line:
+            o, pos, lo, hi, _half = line
+            # 沿墙方向不外扩：extend_wall_ends 已经把 L / T 交接的墙端补到了对方外皮，再扩会在外角鼓出一块
+            boxes.append((lo, pos - half, hi, pos + half) if o == "h" else (pos - half, lo, pos + half, hi))
+    if not segs:
         return None
-    x0 = min(b[0] for b in boxes)
-    y0 = min(b[1] for b in boxes)
-    x1 = max(b[2] for b in boxes)
-    y1 = max(b[3] for b in boxes)
+    x0 = min(min(s[0], s[2]) - s[4] for s in segs)
+    y0 = min(min(s[1], s[3]) - s[4] for s in segs)
+    x1 = max(max(s[0], s[2]) + s[4] for s in segs)
+    y1 = max(max(s[1], s[3]) + s[4] for s in segs)
     cell = cell or max(50.0, math.sqrt((x1 - x0) * (y1 - y0) / max_cells))
     pad = 2
     cols = int((x1 - x0) / cell) + 2 * pad + 2
     rows = int((y1 - y0) / cell) + 2 * pad + 2
     ox, oy = x0 - pad * cell, y0 - pad * cell
     blocked = bytearray(cols * rows)
-    for bx0, by0, bx1, by1 in boxes:
-        i0, i1 = max(0, int((bx0 - ox) / cell)), min(cols - 1, int((bx1 - ox) / cell))
-        j0, j1 = max(0, int((by0 - oy) / cell)), min(rows - 1, int((by1 - oy) / cell))
+    for ax, ay, bx, by, half in segs:
+        # 比一个格子还薄的墙至少占满一行，否则泛洪会从墙里穿过去
+        reach = max(half, cell * 0.5)
+        dx, dy = bx - ax, by - ay
+        l2 = dx * dx + dy * dy
+        i0 = max(0, int((min(ax, bx) - reach - ox) / cell))
+        i1 = min(cols - 1, int((max(ax, bx) + reach - ox) / cell))
+        j0 = max(0, int((min(ay, by) - reach - oy) / cell))
+        j1 = min(rows - 1, int((max(ay, by) + reach - oy) / cell))
+        reach2 = reach * reach
         for j in range(j0, j1 + 1):
-            cy = oy + (j + 0.5) * cell
-            if not (by0 <= cy <= by1 or j0 == j1):
-                continue
+            py = oy + (j + 0.5) * cell
             row = j * cols
             for i in range(i0, i1 + 1):
-                cx = ox + (i + 0.5) * cell
-                if bx0 <= cx <= bx1 or i0 == i1:
-                    blocked[row + i] = 1
+                index = row + i
+                if blocked[index]:
+                    continue
+                px = ox + (i + 0.5) * cell
+                t = ((px - ax) * dx + (py - ay) * dy) / l2
+                # 两端截平（不外扩）：extend_wall_ends 已经把 L / T 交接补到对方外皮，再扩会在外角鼓出一块
+                if t < 0.0 or t > 1.0:
+                    continue
+                ex = ax + t * dx - px
+                ey = ay + t * dy - py
+                if ex * ex + ey * ey <= reach2:
+                    blocked[index] = 1
     outside = bytearray(cols * rows)
     stack = [0]
     outside[0] = 1
@@ -575,16 +598,14 @@ def roof_from_outline(outline, walls, cfg=None):
 def _wall_thickness_near(point, walls, tol=600.0):
     best = None
     for wall in walls:
-        line = _wall_line(wall)
-        if not line:
+        base = wall["base"]
+        along = point[0] * base["d"][0] + point[1] * base["d"][1]
+        if not (wall["t0"] - tol <= along <= wall["t1"] + tol):
             continue
-        o, pos, lo, hi, half = line
-        across = point[1] if o == "h" else point[0]
-        along = point[0] if o == "h" else point[1]
-        if lo - tol <= along <= hi + tol:
-            gap = abs(across - pos) - half
-            if gap <= tol and (best is None or gap < best[0]):
-                best = (gap, wall["thickness"])
+        across = point[0] * base["n"][0] + point[1] * base["n"][1] - base["offset"]
+        gap = abs(across) - wall["thickness"] / 2.0
+        if gap <= tol and (best is None or gap < best[0]):
+            best = (gap, wall["thickness"])
     return best[1] if best else None
 
 

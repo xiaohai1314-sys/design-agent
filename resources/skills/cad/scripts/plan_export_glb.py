@@ -366,47 +366,15 @@ class GlbMeshBuilder:
         }
 
 
-def _expand_curved_walls(walls, step_deg=5.0):
-    """把带 curve 的弧形墙按弧线采样成若干段直墙，供既有挤出逻辑直接使用。"""
-    out = []
-    for w in walls:
-        curve = w.get("curve")
-        if not isinstance(curve, dict):
-            out.append(w)
-            continue
-        try:
-            cx, cy = float(curve["center"][0]), float(curve["center"][1])
-            radius = float(curve["radius"])
-            a0 = math.radians(float(curve["start_angle"]))
-            a1 = math.radians(float(curve["end_angle"]))
-        except (KeyError, TypeError, ValueError, IndexError):
-            out.append(w)
-            continue
-        direction = -1 if int(curve.get("direction", 1) or 1) < 0 else 1
-        sweep = abs(a1 - a0)
-        if sweep < 1e-6:
-            sweep = 2 * math.pi
-        steps = max(2, int(math.ceil(math.degrees(sweep) / max(1.0, step_deg))))
-        points = []
-        for i in range(steps + 1):
-            angle = a0 + direction * sweep * i / steps
-            points.append((cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
-        for i in range(steps):
-            out.append(
-                {
-                    "id": "%s-%d" % (w.get("id", "W"), i + 1),
-                    "start": [points[i][0], points[i][1]],
-                    "end": [points[i + 1][0], points[i + 1][1]],
-                    "thickness": w.get("thickness", 200),
-                    "height": w.get("height"),
-                }
-            )
-    return out
+def _expand_curved_walls(walls, openings=None, step_deg=5.0):
+    """把带 curve 的弧形墙按弧线采样成若干段直墙（展开规则与 plan_verify 共用 plan_curve.expand_curved_walls）。"""
+    from plan_curve import expand_curved_walls
+
+    return expand_curved_walls(walls, openings, step_deg)
 
 
 def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
-    walls = _expand_curved_walls(plan.get("walls") or [])
-    openings = plan.get("openings") or []
+    walls, openings = _expand_curved_walls(plan.get("walls") or [], plan.get("openings") or [])
     rooms = plan.get("rooms") or []
     columns = plan.get("columns") or []
     stairs = plan.get("stairs") or []

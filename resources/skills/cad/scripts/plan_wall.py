@@ -208,8 +208,14 @@ def wall_column_spans(wall, columns, cfg):
 
 
 def wall_net_volume_mm3(wall, openings):
-    """墙体净体积（mm³）：长 × 厚 × 高，扣门窗洞口和柱子占的区段。plan_quantity / plan_verify 共用。"""
-    length = math.dist(wall["start"], wall["end"])
+    """墙体净体积（mm³）：长 × 厚 × 高，扣门窗洞口和柱子占的区段。plan_quantity / plan_verify 共用。
+
+    弧形墙的 length 是弧长，start / end 只是弦（半圆弧时弦长比弧长少 36%），有 curve 时按弧长算。
+    """
+    if isinstance(wall.get("curve"), dict) and wall.get("length") is not None:
+        length = float(wall["length"])
+    else:
+        length = math.dist(wall["start"], wall["end"])
     thickness, height = float(wall["thickness"]), float(wall["height"])
     solid = length - sum(float(b) - float(a) for a, b in wall.get("column_spans", []))
     volume = solid * thickness * height

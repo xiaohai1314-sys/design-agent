@@ -21,6 +21,7 @@ import {
   type DiagnosticEntry,
   type ModelSettingsState,
   type PriceLibraryImportResult,
+  type PriceLibraryMetaInput,
   type PriceLibraryStats,
   type ProjectMeta,
   type SendMessagePayload,
@@ -61,6 +62,7 @@ import {
 } from './inspirationModelService'
 import { discoverSkills } from '../runtime/prompts'
 import { SkillSyncService } from './skillSyncService'
+import { importPriceLibraryFile, readPriceLibraryStatsFromPath } from './priceLibrary'
 import {
   capturePreEditSnapshot,
   listFileSnapshots,
@@ -350,26 +352,7 @@ function priceLibraryPath(): string {
 }
 
 function readPriceLibraryStats(): PriceLibraryStats {
-  const path = priceLibraryPath()
-  if (!existsSync(path)) return { path, exists: false, itemCount: 0 }
-  try {
-    const st = statSync(path)
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as {
-      currency?: unknown
-      note?: unknown
-      items?: unknown
-    }
-    return {
-      path,
-      exists: true,
-      itemCount: Array.isArray(parsed.items) ? parsed.items.length : 0,
-      ...(typeof parsed.currency === 'string' ? { currency: parsed.currency } : {}),
-      ...(typeof parsed.note === 'string' ? { note: parsed.note } : {}),
-      updatedAt: new Date(st.mtimeMs).toISOString()
-    }
-  } catch {
-    return { path, exists: true, itemCount: 0 }
-  }
+  return readPriceLibraryStatsFromPath(priceLibraryPath())
 }
 
 /** 读取工作区里运行时落盘的结构化错误诊断（最多 20 条，新的在前） */function readRecentDiagnostics(rootDir: string): DiagnosticEntry[] {
@@ -757,34 +740,15 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.PricingGetLibrary, () => readPriceLibraryStats())
   ipcMain.handle(
     IPC_CHANNELS.PricingImportLibrary,
-    async (): Promise<PriceLibraryImportResult> => {
+    async (_e, meta?: PriceLibraryMetaInput): Promise<PriceLibraryImportResult> => {
       const picked = await dialog.showOpenDialog({
-        title: '选择造价单价表（JSON）',
-        filters: [{ name: '单价表 JSON', extensions: ['json'] }],
+        title: '选择造价单价表（Excel 或 JSON）',
+        filters: [{ name: '单价表（Excel / JSON）', extensions: ['xlsx', 'json'] }],
         properties: ['openFile']
       })
       const file = picked.filePaths[0]
       if (picked.canceled || !file) return { ok: false, canceled: true }
-      if (!existsSync(file)) return { ok: false, error: '文件不存在' }
-      if (statSync(file).size > 2 * 1024 * 1024) return { ok: false, error: '单价表文件过大（上限 2MB）' }
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(readFileSync(file, 'utf8'))
-      } catch {
-        return { ok: false, error: '不是合法的 JSON 文件' }
-      }
-      const items = (parsed as { items?: unknown } | null)?.items
-      if (!Array.isArray(items)) return { ok: false, error: '单价表缺少 items 数组' }
-      const invalid = items.find(
-        (item) =>
-          !item ||
-          typeof item !== 'object' ||
-          typeof (item as { name?: unknown }).name !== 'string' ||
-          typeof (item as { price?: unknown }).price !== 'number'
-      )
-      if (invalid) return { ok: false, error: '每个条目都需要 name（字符串）与 price（数值）' }
-      writeFileSync(priceLibraryPath(), JSON.stringify(parsed, null, 2), 'utf8')
-      return { ok: true, stats: readPriceLibraryStats() }
+      return importPriceLibraryFile(file, priceLibraryPath(), meta)
     }
   )
   ipcMain.handle(IPC_CHANNELS.PricingOpenFolder, async () => {

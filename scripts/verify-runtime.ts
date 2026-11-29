@@ -16,6 +16,7 @@ import { McpConnectorManager } from '../src/main/mcpManager'
 import { ModelPreviewService } from '../src/main/modelService'
 import { parseCcSwitchRow, parseCodexTomlConfig, testModelProfileConnection, visionProbeAnswerOk } from '../src/main/ccSwitchService'
 import { LocalAppStore } from '../src/main/store'
+import { importPriceLibraryFile } from '../src/main/priceLibrary'
 import {
   FEATURE_CATALOG,
   FEATURE_FORMS,
@@ -3417,14 +3418,14 @@ async function verifyProjectProfileMerge(): Promise<void> {
     const changed = loadProjectProfile(profilePath) ?? emptyProfile()
     changed.total_area_m2 = 120
     saveProjectProfile(profilePath, changed)
-    await schemeTool.invoke({ action: 'create', name: '方案B' })
+    await schemeTool.invoke({ action: 'create', name: '方案B', render_images: ['renders/b1.png'], quote_total: 188000 })
 
     const listed = String(await schemeTool.invoke({ action: 'list' }))
-    if (!listed.includes('方案A') || !listed.includes('方案B')) {
+    if (!listed.includes('方案A') || !listed.includes('方案B') || !listed.includes('188000')) {
       throw new Error(`方案列表不完整：${listed}`)
     }
     const compared = String(await schemeTool.invoke({ action: 'compare' }))
-    if (!compared.includes('方案A') || !compared.includes('方案B') || !compared.includes('120')) {
+    if (!compared.includes('方案A') || !compared.includes('方案B') || !compared.includes('120') || !compared.includes('188000') || !compared.includes('1 张')) {
       throw new Error(`方案对比表异常：${compared}`)
     }
 
@@ -3438,12 +3439,88 @@ async function verifyProjectProfileMerge(): Promise<void> {
     ) {
       throw new Error(`方案切换失败：${JSON.stringify(switched)}`)
     }
+    // 回归测试（Bug 3）：project_scheme 写入前自动拍快照，可回滚
+    const schemeSnaps = listFileSnapshots({ filePath: profilePath, rootDir: schemeRoot })
+    if (schemeSnaps.length === 0) {
+      throw new Error('project_scheme 写入未生成版本快照')
+    }
+    // 回归测试（Bug 2）：删掉 S1 再建新方案，ID 应递增为 S3 而非重复 S2
+    await schemeTool.invoke({ action: 'delete', id: 'S1' })
+    await schemeTool.invoke({ action: 'create', name: '方案C' })
+    const afterDeleteCreate = loadProjectProfile(profilePath)
+    const ids = (afterDeleteCreate?.schemes ?? []).map((s) => s.id)
+    if (new Set(ids).size !== ids.length || !ids.includes('S3')) {
+      throw new Error(`删除旧方案后再新建出现 ID 冲突：${JSON.stringify(ids)}`)
+    }
   } finally {
     rmSync(schemeRoot, { recursive: true, force: true })
   }
 
+  // 回归测试（Bug 4）+ UI 快照：旧 project-meta.json 迁移后退役，清空字段不会复活
+  const storeRoot = mkdtempSync(join(tmpdir(), 'design-agent-legacy-meta-'))
+  try {
+    const store = new LocalAppStore(storeRoot, storeRoot, join(process.cwd(), 'resources'))
+    const proj = store.createProject('测试旧项目', join(storeRoot, 'proj-folder'))
+    const projDir = join(storeRoot, 'workspaces', proj.id)
+    mkdirSync(projDir, { recursive: true })
+    writeFileSync(
+      join(projDir, 'project-meta.json'),
+      JSON.stringify({ region: '上海', budget: '30万' }, null, 2),
+      'utf8'
+    )
+    const migrated = store.readProjectProfile(proj.id)
+    if (migrated.location !== '上海' || migrated.budget?.total !== 300000) {
+      throw new Error(`旧 project-meta.json 未正确迁移：${JSON.stringify(migrated)}`)
+    }
+    // 清空预算并保存，再次读取不应被旧文件复活
+    const clearedProfile = applyMetaToProfile(migrated, { ...profileToMeta(migrated), budget: '' })
+    store.saveProjectProfile(proj.id, clearedProfile)
+    const reread = store.readProjectProfile(proj.id)
+    if (reread.budget?.total !== undefined || reread.budget?.note !== undefined) {
+      throw new Error(`清空后的字段被旧 project-meta.json 复活：${JSON.stringify(reread.budget)}`)
+    }
+    if (listFileSnapshots({ filePath: join(projDir, 'project.json'), rootDir: projDir }).length === 0) {
+      throw new Error('store.saveProjectProfile 未生成快照')
+    }
+  } finally {
+    rmSync(storeRoot, { recursive: true, force: true })
+  }
+
+  // 全局单价库支持 Excel (.xlsx) 导入 + 地区/生效日期元数据 + 自动推断 basis
+  const priceRoot = mkdtempSync(join(tmpdir(), 'design-agent-price-xlsx-'))
+  try {
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet('单价表')
+    ws.addRow(['分类', '名称', '规格', '单价', '损耗率', '单位'])
+    ws.addRow(['地面', '实木复合地板', '15mm', 280, '5%', '㎡'])
+    ws.addRow(['墙面', '环保乳胶漆', '两底两面', 52, 0, '㎡'])
+    ws.addRow(['门窗', '木质平开门', '含五金', 2400, 0, '樘'])
+    const xlsxPath = join(priceRoot, 'beijing-prices.xlsx')
+    await wb.xlsx.writeFile(xlsxPath)
+    const targetJson = join(priceRoot, 'price-library.json')
+    const imported = await importPriceLibraryFile(xlsxPath, targetJson, {
+      region: '北京',
+      effectiveDate: '2026-11'
+    })
+    if (!imported.ok || imported.stats.itemCount !== 3 || imported.stats.region !== '北京' || imported.stats.effectiveDate !== '2026-11') {
+      throw new Error(`Excel 单价表导入失败：${JSON.stringify(imported)}`)
+    }
+    const savedLib = JSON.parse(readFileSync(targetJson, 'utf8')) as {
+      items: Array<{ name: string; basis?: string; waste?: number; price: number }>
+    }
+    if (
+      savedLib.items[0]?.basis !== 'floor_area_dry' ||
+      savedLib.items[0]?.waste !== 0.05 ||
+      savedLib.items[2]?.basis !== 'door_swing_count'
+    ) {
+      throw new Error(`Excel 单价表 basis/损耗率推断异常：${JSON.stringify(savedLib.items)}`)
+    }
+  } finally {
+    rmSync(priceRoot, { recursive: true, force: true })
+  }
+
   console.log(
-    '✅ [ProjectProfile] 基本档案与 project.json 双向映射 + 数字解析 + 清空字段 + 摘要注入 + 全局偏好写入与注入 + 方案分支通过'
+    '✅ [ProjectProfile] 档案双向映射 + 旧档案防复活 + 全路径快照 + 方案分支防重号/附图/报价 + Excel单价库全部通过'
   )
 }
 const run = process.argv.includes('--workspace-boundary-only')

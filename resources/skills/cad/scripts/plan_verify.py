@@ -20,11 +20,27 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import plan_core  # noqa: E402
+from plan_curve import expand_curved_walls  # noqa: E402
 from plan_geom import point_in_polygon  # noqa: E402
 
 
 def load(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _plan_for_model(plan, model):
+    """建模端把弧形墙展开成弦段时（id 形如 W3-1），plan 也用同一套规则展开后再比对。
+
+    模型里还保留着原弧墙 id 的（建模软件原生支持弧墙），说明它按弧长建，plan 保持原样。
+    """
+    curved = [w for w in plan.get("walls") or [] if isinstance(w.get("curve"), dict)]
+    if not curved:
+        return plan
+    model_ids = {w.get("id") for w in model.get("walls") or []}
+    if any(w.get("id") in model_ids for w in curved):
+        return plan
+    walls, openings = expand_curved_walls(plan.get("walls") or [], plan.get("openings") or [])
+    return {**plan, "walls": walls, "openings": openings}
 
 
 def _centroid(poly):
@@ -44,6 +60,7 @@ def stairs_up(plan, above_plan):
 
 def compare_plan(plan, model, tol_mm=5.0, tol_area=0.02, upper=False, below_holes=None):
     issues, passed = [], 0
+    plan = _plan_for_model(plan, model)
 
     def check(ok, text):
         nonlocal passed
@@ -69,12 +86,17 @@ def compare_plan(plan, model, tol_mm=5.0, tol_area=0.02, upper=False, below_hole
     if extra:
         issues.append("模型里多出的墙：" + "、".join(sorted(extra)))
 
-    openings = {o["id"]: o for o in model.get("openings", [])}
+    # 弧形墙上的一个洞口会被拆到多段弦上，模型里同一个 id 会出现多次：按 id + 所在墙配对
+    model_openings = {}
+    for o in model.get("openings", []):
+        model_openings.setdefault(o["id"], []).append(o)
     for o in plan.get("openings", []):
-        m = openings.get(o["id"])
+        candidates = model_openings.get(o["id"]) or []
+        m = next((item for item in candidates if item.get("wall") == o["wall"]), candidates[0] if candidates else None)
         if not m:
             issues.append(f"洞口 {o['id']}：模型里没有")
             continue
+        candidates.remove(m)
         check(m.get("wall") == o["wall"], f"洞口 {o['id']} 所在墙：plan {o['wall']} / 模型 {m.get('wall')}")
         for key, label in (("width", "宽"), ("sill", "窗台"), ("height", "高")):
             check(abs(float(m.get(key, 0)) - float(o.get(key, 0))) <= tol_mm, f"洞口 {o['id']} {label}：plan {o.get(key)} / 模型 {m.get(key)}")

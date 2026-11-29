@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
-import { LoaderCircle, Plus, Trash2, X } from 'lucide-react'
+import { Columns2, FileCode2, ImagePlus, LoaderCircle, Plus, Trash2, X } from 'lucide-react'
 import type { ProjectMeta } from '@shared/ipc'
 import {
   applyMetaToProfile,
   applySchemeSnapshot,
+  nextSchemeId,
   profileToMeta,
   snapshotProfileForScheme,
+  type ProjectDecision,
   type ProjectMaterial,
   type ProjectProfile,
   type ProjectRoom,
@@ -42,6 +44,9 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
   const [activeScheme, setActiveScheme] = useState<string | undefined>(undefined)
   const [schemeName, setSchemeName] = useState('')
   const [schemeMsg, setSchemeMsg] = useState<string | null>(null)
+  const [showCompare, setShowCompare] = useState(true)
+  const [schemeThumbs, setSchemeThumbs] = useState<Record<string, string>>({})
+  const [decisions, setDecisions] = useState<ProjectDecision[]>([])
 
   const hydrate = (loaded: ProjectProfile): void => {
     setProfile(loaded)
@@ -55,7 +60,31 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
     setRejectedText((loaded.rejected ?? []).join('\n'))
     setSchemes(loaded.schemes ?? [])
     setActiveScheme(loaded.active_scheme)
+    setDecisions(loaded.decisions ?? [])
   }
+
+  // 加载各方案挂载的效果图缩略图（缺失或不可读时静默跳过）
+  useEffect(() => {
+    const imgPaths = Array.from(
+      new Set(schemes.flatMap((s) => s.render_images ?? []).filter(Boolean))
+    )
+    if (imgPaths.length === 0) return
+    let cancelled = false
+    for (const imgPath of imgPaths) {
+      if (schemeThumbs[imgPath]) continue
+      void window.designAgent.files
+        .readPreview(imgPath)
+        .then((res) => {
+          if (!cancelled && res.kind === 'image' && res.content) {
+            setSchemeThumbs((prev) => ({ ...prev, [imgPath]: res.content! }))
+          }
+        })
+        .catch(() => {})
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [schemes])
 
   useEffect(() => {
     let cancelled = false
@@ -112,6 +141,8 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
     next.schemes = schemes
     if (activeScheme) next.active_scheme = activeScheme
     else delete next.active_scheme
+    if (decisions.length > 0) next.decisions = decisions
+    else delete next.decisions
     return next
   }
 
@@ -145,11 +176,15 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
     setSchemeMsg(null)
     try {
       const existing = schemes.find((scheme) => scheme.name === name)
-      const id = existing ? existing.id : `S${schemes.length + 1}`
+      const id = existing ? existing.id : nextSchemeId(schemes)
       const scheme: ProjectScheme = {
         id,
         name,
         created_at: new Date().toISOString(),
+        ...(existing?.note ? { note: existing.note } : {}),
+        ...(existing?.render_images?.length ? { render_images: existing.render_images } : {}),
+        ...(existing?.quote_file ? { quote_file: existing.quote_file } : {}),
+        ...(existing?.quote_total !== undefined ? { quote_total: existing.quote_total } : {}),
         profile: snapshotProfileForScheme(next)
       }
       const nextSchemes = existing ? schemes.map((item) => (item.id === id ? scheme : item)) : [...schemes, scheme]
@@ -159,6 +194,36 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
     } catch (err) {
       setSchemeMsg(err instanceof Error ? err.message : String(err))
     }
+  }
+
+  const pickSchemeRenders = async (scheme: ProjectScheme): Promise<void> => {
+    const next = buildEditedProfile()
+    if (!next) return
+    try {
+      const picked = await window.designAgent.agent.pickFiles()
+      const images = picked
+        .filter((f) => /\.(png|jpe?g|webp)$/i.test(f.path))
+        .map((f) => f.path)
+      if (images.length === 0) return
+      const merged = Array.from(new Set([...(scheme.render_images ?? []), ...images])).slice(0, 6)
+      const nextSchemes = schemes.map((s) => (s.id === scheme.id ? { ...s, render_images: merged } : s))
+      await persist({ ...next, schemes: nextSchemes })
+      setSchemeMsg(`已为方案「${scheme.name}」绑定 ${images.length} 张效果图`)
+    } catch (err) {
+      setSchemeMsg(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const removeSchemeRender = async (scheme: ProjectScheme, imgPath: string): Promise<void> => {
+    const next = buildEditedProfile()
+    if (!next) return
+    const remaining = (scheme.render_images ?? []).filter((p) => p !== imgPath)
+    const nextSchemes = schemes.map((s) =>
+      s.id === scheme.id
+        ? { ...s, ...(remaining.length > 0 ? { render_images: remaining } : { render_images: undefined }) }
+        : s
+    )
+    await persist({ ...next, schemes: nextSchemes })
   }
 
   const switchScheme = async (scheme: ProjectScheme): Promise<void> => {
@@ -211,9 +276,21 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
 
           {!loading && (
             <section className="space-y-2 rounded-xl border border-zinc-200 p-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div className="font-semibold text-zinc-900">方案分支</div>
-                <span className="text-[10px] text-zinc-400">同一项目下的多个候选方案，共享项目决策</span>
+                <div className="flex items-center gap-2">
+                  {schemes.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCompare((v) => !v)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-200 bg-white text-[10.5px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                    >
+                      <Columns2 className="w-3 h-3" />
+                      <span>{showCompare ? '收起对比表' : '并排对比'}</span>
+                    </button>
+                  )}
+                  <span className="text-[10px] text-zinc-400">同一项目下的多个候选方案，共享项目决策</span>
+                </div>
               </div>
               {schemes.length === 0 && (
                 <div className="text-[11px] text-zinc-400">
@@ -224,41 +301,169 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                 {schemes.map((scheme) => (
                   <div
                     key={scheme.id}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 px-2.5 py-1.5"
+                    className="rounded-lg border border-zinc-200 px-2.5 py-1.5 space-y-1.5"
                   >
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-medium text-zinc-900 truncate">
-                        {activeScheme === scheme.id && <span className="text-emerald-600 mr-1">●</span>}
-                        {scheme.id} {scheme.name}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-zinc-900 truncate">
+                          {activeScheme === scheme.id && <span className="text-emerald-600 mr-1">●</span>}
+                          {scheme.id} {scheme.name}
+                        </div>
+                        <div className="text-[10px] text-zinc-400 truncate">
+                          {scheme.profile.total_area_m2 !== undefined
+                            ? `${scheme.profile.total_area_m2}㎡`
+                            : scheme.profile.area_text || ''}
+                          {scheme.profile.rooms?.length ? ` · ${scheme.profile.rooms.length} 个房间` : ''}
+                          {scheme.quote_total !== undefined ? ` · 报价 ${scheme.quote_total}元` : ''}
+                          {scheme.note ? ` · ${scheme.note}` : ''}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-zinc-400 truncate">
-                        {scheme.profile.total_area_m2 !== undefined
-                          ? `${scheme.profile.total_area_m2}㎡`
-                          : scheme.profile.area_text || ''}
-                        {scheme.profile.rooms?.length ? ` · ${scheme.profile.rooms.length} 个房间` : ''}
-                        {scheme.note ? ` · ${scheme.note}` : ''}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void pickSchemeRenders(scheme)}
+                          title="为此方案绑定效果图用于并排对比"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 bg-white text-[10.5px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                        >
+                          <ImagePlus className="w-3 h-3" />
+                          <span>附图</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={activeScheme === scheme.id}
+                          onClick={() => void switchScheme(scheme)}
+                          className="px-2 py-1 rounded-md border border-zinc-200 bg-white text-[10.5px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 cursor-pointer"
+                        >
+                          切换
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deleteScheme(scheme)}
+                          className="px-2 py-1 rounded-md border border-rose-200 bg-white text-[10.5px] text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        >
+                          删除
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={activeScheme === scheme.id}
-                        onClick={() => void switchScheme(scheme)}
-                        className="px-2 py-1 rounded-md border border-zinc-200 bg-white text-[10.5px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 cursor-pointer"
-                      >
-                        切换
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void deleteScheme(scheme)}
-                        className="px-2 py-1 rounded-md border border-rose-200 bg-white text-[10.5px] text-rose-600 hover:bg-rose-50 cursor-pointer"
-                      >
-                        删除
-                      </button>
-                    </div>
+                    {scheme.render_images && scheme.render_images.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {scheme.render_images.map((imgPath) => (
+                          <div
+                            key={imgPath}
+                            className="relative group w-16 h-11 rounded overflow-hidden border border-zinc-200 bg-zinc-100"
+                            title={imgPath}
+                          >
+                            {schemeThumbs[imgPath] ? (
+                              <img src={schemeThumbs[imgPath]} alt="" className="w-full h-full object-cover" />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-[9px] text-zinc-400 px-1 truncate">
+                                图
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void removeSchemeRender(scheme, imgPath)}
+                              title="移除此图"
+                              className="absolute top-0.5 right-0.5 hidden group-hover:flex w-4 h-4 items-center justify-center rounded-full bg-black/60 text-white cursor-pointer"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
+              {schemes.length >= 2 && showCompare && (
+                <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-50/50">
+                  <table className="w-full text-[11px] border-collapse">
+                    <thead>
+                      <tr className="border-b border-zinc-200 bg-zinc-100/70 text-zinc-600">
+                        <th className="text-left px-2.5 py-1.5 font-medium w-20">对比项</th>
+                        {schemes.map((s) => (
+                          <th key={s.id} className="text-left px-2.5 py-1.5 font-semibold text-zinc-900">
+                            {activeScheme === s.id && <span className="text-emerald-600 mr-1">●</span>}
+                            {s.id} {s.name}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200/70">
+                      {schemes.some((s) => (s.render_images?.length ?? 0) > 0) && (
+                        <tr>
+                          <td className="px-2.5 py-1.5 text-zinc-500 align-top">效果图</td>
+                          {schemes.map((s) => (
+                            <td key={s.id} className="px-2.5 py-1.5 align-top">
+                              {s.render_images && s.render_images.length > 0 ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {s.render_images.slice(0, 3).map((p) =>
+                                    schemeThumbs[p] ? (
+                                      <img
+                                        key={p}
+                                        src={schemeThumbs[p]}
+                                        alt=""
+                                        className="w-24 h-16 object-cover rounded border border-zinc-200"
+                                      />
+                                    ) : (
+                                      <span key={p} className="text-[10px] text-zinc-400">
+                                        {p.split(/[\\/]/).pop()}
+                                      </span>
+                                    )
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-zinc-400">-</span>
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      )}
+                      <tr>
+                        <td className="px-2.5 py-1.5 text-zinc-500">面积/房间</td>
+                        {schemes.map((s) => (
+                          <td key={s.id} className="px-2.5 py-1.5 text-zinc-800">
+                            {s.profile.total_area_m2 !== undefined
+                              ? `${s.profile.total_area_m2}㎡`
+                              : s.profile.area_text || '-'}
+                            {s.profile.rooms?.length ? ` · ${s.profile.rooms.length} 间` : ''}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="px-2.5 py-1.5 text-zinc-500">预算/报价</td>
+                        {schemes.map((s) => (
+                          <td key={s.id} className="px-2.5 py-1.5 text-zinc-800">
+                            {s.quote_total !== undefined
+                              ? `报价 ${s.quote_total.toLocaleString()} 元`
+                              : s.profile.budget?.total !== undefined
+                                ? `预算 ${s.profile.budget.total.toLocaleString()}`
+                                : s.profile.budget?.note || '-'}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="px-2.5 py-1.5 text-zinc-500">风格</td>
+                        {schemes.map((s) => (
+                          <td key={s.id} className="px-2.5 py-1.5 text-zinc-800">
+                            {s.profile.style?.direction || '-'}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="px-2.5 py-1.5 text-zinc-500">主材</td>
+                        {schemes.map((s) => (
+                          <td key={s.id} className="px-2.5 py-1.5 text-zinc-800">
+                            {s.profile.materials?.length
+                              ? s.profile.materials.map((m) => `${m.item}=${m.spec}`).join('、')
+                              : '-'}
+                          </td>
+                        ))}
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 <input
                   type="text"
@@ -528,6 +733,52 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                   />
                 </label>
               </section>
+
+              {(profile?.plan_file || decisions.length > 0) && (
+                <section className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/60 p-3">
+                  <div className="flex items-center justify-between">
+                    <div className="font-semibold text-zinc-900">AI 维护记录（只读查看，可删除过时决策）</div>
+                    <span className="text-[10px] text-zinc-400">由对话过程自动同步</span>
+                  </div>
+                  {profile?.plan_file && (
+                    <div className="flex items-center gap-1.5 text-[11px] text-zinc-700 bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5">
+                      <FileCode2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                      <span className="text-zinc-500 shrink-0">关联平面数据：</span>
+                      <span className="font-mono truncate" title={profile.plan_file}>
+                        {profile.plan_file}
+                      </span>
+                    </div>
+                  )}
+                  {decisions.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-medium text-zinc-600">已确认决策（{decisions.length} 条）</div>
+                      {decisions.map((d, idx) => (
+                        <div
+                          key={`${idx}-${d.text.slice(0, 20)}`}
+                          className="flex items-start justify-between gap-2 bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0 text-[11px] text-zinc-800 leading-relaxed">
+                            <span>{d.text}</span>
+                            {(d.date || d.source) && (
+                              <span className="ml-1.5 text-[10px] text-zinc-400">
+                                {[d.date, d.source].filter(Boolean).join(' · ')}
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setDecisions(decisions.filter((_, i) => i !== idx))}
+                            title="删除此条过时决策（点下方「保存项目档案」生效）"
+                            className="p-1 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
             </>
           )}
 

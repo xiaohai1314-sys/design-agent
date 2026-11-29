@@ -2599,6 +2599,171 @@ def test_curved_walls():
             check("弧形墙 GLB 文件头合法", (magic, ver), (b"glTF", 2))
             check("弧形墙 GLB 有三角面", meta["triangles"] > 0, True)
 
+    # 回归测试（Bug 1）：一条逆时针弧 + 一条顺时针弧仍能正确配对，且弧形墙上的窗户可识别并导出 GLB
+    cx, cy = 4000.0, 2000.0
+    r_in, r_out = 2000.0, 2200.0
+    # 内弧逆时针 0° -> 90°，外弧顺时针 90° -> 0°
+    arc_ccw = [(cx + r_in * math.cos(math.radians(a)), cy + r_in * math.sin(math.radians(a))) for a in range(0, 91, 5)]
+    arc_cw = [(cx + r_out * math.cos(math.radians(a)), cy + r_out * math.sin(math.radians(a))) for a in range(90, -1, -5)]
+    # 弧形墙中段（35°~55°）加一樘窗
+    win_pts = [
+        (cx + (r_in + 40) * math.cos(math.radians(a)), cy + (r_in + 40) * math.sin(math.radians(a)))
+        for a in (35, 45, 55)
+    ] + [
+        (cx + (r_out - 40) * math.cos(math.radians(a)), cy + (r_out - 40) * math.sin(math.radians(a)))
+        for a in (55, 45, 35)
+    ]
+    cw_records = {
+        "wall": [
+            {"type": "ARC", "layer": "WALL", "points": arc_ccw, "closed": False, "length": 0.0},
+            {"type": "ARC", "layer": "WALL", "points": arc_cw, "closed": False, "length": 0.0},
+        ],
+        "window": [
+            {"type": "LWPOLYLINE", "layer": "WINDOW", "points": win_pts, "closed": True, "length": 0.0},
+        ],
+    }
+    plan_cw = plan_core.build_plan(cw_records, [])
+    cw_walls = [w for w in plan_cw["walls"] if w.get("curve")]
+    check("顺逆时针同心弧配对成功", len(cw_walls), 1)
+    if cw_walls:
+        check("顺逆时针配对后统一逆时针 direction=1", cw_walls[0]["curve"]["direction"], 1)
+        check("顺逆时针配对扫角约 90°", abs(cw_walls[0]["curve"]["end_angle"] - cw_walls[0]["curve"]["start_angle"]), 90.0, tol=1.5)
+    cw_wins = [o for o in plan_cw["openings"] if o["type"] == "window" and cw_walls and o["wall"] == cw_walls[0]["id"]]
+    check("弧形墙窗户洞口识别成功", len(cw_wins), 1)
+    if cw_wins:
+        expected_w = math.radians(20.0) * 2100.0
+        check("弧形墙窗宽按弧长计算", cw_wins[0]["width"], expected_w, tol=60.0)
+
+    # 带门窗洞口的弧形墙导出 GLB，应包含玻璃材质网格
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        p_path = td_p / "curve_win.plan.json"
+        g_path = td_p / "curve_win.glb"
+        p_path.write_text(json.dumps(plan_cw, ensure_ascii=False), encoding="utf-8")
+        res_win = subprocess.run(
+            [sys.executable, str(glb_script), "--input", str(p_path), "--out", str(g_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        check("带窗弧形墙 GLB 导出退出码 0", res_win.returncode, 0)
+        if res_win.returncode == 0:
+            meta_w = json.loads(res_win.stdout)
+            check("带窗弧形墙 GLB 三角面 > 40", meta_w["triangles"] > 40, True)
+
+    # 弧形墙 + 直线墙围合房间：泛洪面积应贴近真实四分之一圆面积（而非弦长或失败）
+    # 中心 (0, 0)，内半径 3000，外半径 3200，0°~90° 弧墙 + x=0 与 y=0 两条直墙围合扇形房间
+    r1, r2 = 3000.0, 3200.0
+    a_in = [(r1 * math.cos(math.radians(a)), r1 * math.sin(math.radians(a))) for a in range(0, 91, 5)]
+    a_out = [(r2 * math.cos(math.radians(a)), r2 * math.sin(math.radians(a))) for a in range(0, 91, 5)]
+    sector_records = {
+        "wall": [
+            # 底边直墙 y in [-200, 0], x in [-200, 3200]
+            {"type": "LINE", "layer": "WALL", "points": [(-200.0, 0.0), (3200.0, 0.0)], "closed": False, "length": 3400.0},
+            {"type": "LINE", "layer": "WALL", "points": [(-200.0, -200.0), (3200.0, -200.0)], "closed": False, "length": 3400.0},
+            # 左边直墙 x in [-200, 0], y in [-200, 3200]
+            {"type": "LINE", "layer": "WALL", "points": [(0.0, -200.0), (0.0, 3200.0)], "closed": False, "length": 3400.0},
+            {"type": "LINE", "layer": "WALL", "points": [(-200.0, -200.0), (-200.0, 3200.0)], "closed": False, "length": 3400.0},
+            # 右上弧形墙
+            {"type": "ARC", "layer": "WALL", "points": a_in, "closed": False, "length": 0.0},
+            {"type": "ARC", "layer": "WALL", "points": a_out, "closed": False, "length": 0.0},
+        ]
+    }
+    plan_sector = plan_core.build_plan(sector_records, [{"text": "阳光房", "point": (1200.0, 1200.0)}])
+    check("弧形墙围合房间识别成功", len(plan_sector["rooms"]), 1)
+    if plan_sector["rooms"]:
+        quarter_area = math.pi * (3.0 ** 2) / 4.0  # ~7.07 m²（弦长三角形仅 4.5 m²）
+        check("弧形房间面积按弧采样接近 7.07㎡", plan_sector["rooms"][0]["area_m2"], round(quarter_area, 2), tol=0.6)
+
+
+def test_curved_wall_downstream():
+    section("弧形墙下游：建模核对 / 墙体体积 / 建筑外轮廓")
+    import plan_core
+    import plan_verify
+    from plan_curve import expand_curved_walls
+
+    def model_from_plan(plan):
+        """按建模器的展开规则造一份 measure.json（SketchUp 建弧墙就是展开成弦段）。"""
+        walls, openings = expand_curved_walls(plan.get("walls") or [], plan.get("openings") or [])
+        return {
+            "walls": [
+                {
+                    "id": w["id"],
+                    "length": math.dist(w["start"], w["end"]),
+                    "thickness": w["thickness"],
+                    "height": w["height"],
+                }
+                for w in walls
+            ],
+            "openings": [
+                {"id": o["id"], "wall": o["wall"], "width": o["width"], "sill": o["sill"], "height": o["height"]}
+                for o in openings
+            ],
+            "columns": [],
+            "rooms": [{"id": r["id"], "area_m2": r["area_m2"]} for r in plan.get("rooms", [])],
+            "bounds_mm": {"width": plan["bounds"]["width"], "depth": plan["bounds"]["depth"]},
+        }
+
+    def double_line(a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy)
+        nx, ny = -dy / length * 100.0, dx / length * 100.0
+        return [
+            {"type": "LINE", "layer": "WALL", "points": [(a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny)], "closed": False, "length": 0.0},
+            {"type": "LINE", "layer": "WALL", "points": [(a[0] - nx, a[1] - ny), (b[0] - nx, b[1] - ny)], "closed": False, "length": 0.0},
+        ]
+
+    # D 形：底边直墙 + 半圆弧形外墙，屋面板外轮廓必须跟着弧走（以前弧墙被整段跳过，屋面只剩底边一条）
+    r_in, r_out = 2900.0, 3100.0
+    arc_in = [(3000.0 + r_in * math.cos(math.radians(a)), r_in * math.sin(math.radians(a))) for a in range(0, 181, 5)]
+    arc_out = [(3000.0 + r_out * math.cos(math.radians(a)), r_out * math.sin(math.radians(a))) for a in range(0, 181, 5)]
+    plan_d = plan_core.build_plan(
+        {
+            "wall": double_line((0.0, 0.0), (6000.0, 0.0))
+            + [
+                {"type": "ARC", "layer": "WALL", "points": arc_in, "closed": False, "length": 0.0},
+                {"type": "ARC", "layer": "WALL", "points": arc_out, "closed": False, "length": 0.0},
+            ]
+        },
+        [{"text": "大厅", "point": (3000.0, 1000.0)}],
+    )
+    outline = (plan_d.get("roof") or {}).get("outline")
+    check("弧形外墙进入建筑外轮廓", bool(outline), True)
+    if outline:
+        area = abs(plan_core.polygon_area(outline)) / 1e6
+        check("弧形外墙外轮廓面积接近半圆", round(area, 2), round(math.pi * 3.1 ** 2 / 2.0, 2), tol=1.2)
+    _, d_issues = plan_verify.compare_plan(plan_d, model_from_plan(plan_d))
+    check("弧形墙 plan / 模型核对无不一致", d_issues, [])
+
+    # 弧形墙上的窗：一个洞口会被拆到多段弦上，核对仍应通过；墙体体积要按弧长而不是弦长算
+    cx, cy = 4000.0, 2000.0
+    win_in = [(cx + 2000.0 * math.cos(math.radians(a)), cy + 2000.0 * math.sin(math.radians(a))) for a in range(0, 91, 5)]
+    win_out = [(cx + 2200.0 * math.cos(math.radians(a)), cy + 2200.0 * math.sin(math.radians(a))) for a in range(90, -1, -5)]
+    win_pts = [
+        (cx + 2040.0 * math.cos(math.radians(a)), cy + 2040.0 * math.sin(math.radians(a))) for a in (35, 45, 55)
+    ] + [(cx + 2160.0 * math.cos(math.radians(a)), cy + 2160.0 * math.sin(math.radians(a))) for a in (55, 45, 35)]
+    plan_w = plan_core.build_plan(
+        {
+            "wall": [
+                {"type": "ARC", "layer": "WALL", "points": win_in, "closed": False, "length": 0.0},
+                {"type": "ARC", "layer": "WALL", "points": win_out, "closed": False, "length": 0.0},
+            ],
+            "window": [{"type": "LWPOLYLINE", "layer": "WINDOW", "points": win_pts, "closed": True, "length": 0.0}],
+        },
+        [],
+    )
+    _, w_issues = plan_verify.compare_plan(plan_w, model_from_plan(plan_w))
+    check("弧形墙开窗 plan / 模型核对无不一致", w_issues, [])
+    curved = [w for w in plan_w["walls"] if w.get("curve")]
+    if curved:
+        wall = curved[0]
+        openings_area = sum(
+            o["width"] * wall["thickness"] * o["height"] for o in plan_w["openings"] if o["wall"] == wall["id"]
+        )
+        expected = (wall["length"] * wall["thickness"] * wall["height"] - openings_area) / 1e9
+        got = plan_core.wall_net_volume_mm3(wall, plan_w["openings"]) / 1e9
+        check("弧形墙体积按弧长计算", round(got, 4), round(expected, 4), tol=1e-4)
+
 
 def main():
     test_quantity_bedroom()
@@ -2651,6 +2816,7 @@ def main():
     test_glb_and_web_report()
     test_layer_coverage_gate()
     test_curved_walls()
+    test_curved_wall_downstream()
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")
     if FAIL:

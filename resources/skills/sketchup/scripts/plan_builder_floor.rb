@@ -186,16 +186,34 @@ module DesignAgentPlanBuilder
   end
 
   # 弧形墙：plan.json 用 curve（圆心 / 半径 / 起止角）记录中心线，建模前按弧线采样成若干段直墙，
-  # 复用直线墙的挤出逻辑；每段继承原墙的厚度与高度，id 加后缀避免和洞口对不上
-  def self.expand_curved_walls(walls, step_deg = 5.0)
-    walls.flat_map do |wall|
-      curve = wall['curve']
-      next [wall] unless curve.is_a?(Hash)
+  # 并把弧形墙上的门窗洞口按弧长区间映射到对应弦段，实现平滑弧面开洞。
+  # 步长与 id 规则必须和 cad 技能 plan_curve.expand_curved_walls 一致：plan_verify 用 python 侧展开后的
+  # plan 核对本函数建出来的模型，两边一漂移，核对就会整片报「墙 W1：模型里没有」。
+  def self.expand_curved_walls(walls, openings = [], step_deg = 5.0)
+    by_wall = openings.group_by { |o| o['wall'] }
+    curved_ids = {}
+    out_walls = []
+    out_openings = []
 
-      cx, cy = curve['center']
-      radius = curve['radius'].to_f
-      a0 = curve['start_angle'].to_f * Math::PI / 180.0
-      a1 = curve['end_angle'].to_f * Math::PI / 180.0
+    walls.each do |wall|
+      curve = wall['curve']
+      unless curve.is_a?(Hash)
+        out_walls << wall
+        next
+      end
+
+      wid = wall['id']
+      begin
+        cx, cy = curve['center'].map { |v| Float(v) }
+        radius = Float(curve['radius'])
+        a0 = Float(curve['start_angle']) * Math::PI / 180.0
+        a1 = Float(curve['end_angle']) * Math::PI / 180.0
+      rescue TypeError, NoMethodError, ArgumentError
+        # curve 字段残缺（手改过的 plan.json）：按普通墙建，不能把整面墙丢掉
+        out_walls << wall
+        next
+      end
+      curved_ids[wid] = true
       dir = curve['direction'].to_i.negative? ? -1 : 1
       sweep = (a1 - a0).abs
       sweep = 2 * Math::PI if sweep < 1e-6
@@ -205,10 +223,33 @@ module DesignAgentPlanBuilder
         [cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)]
       end
       base = wall.reject { |key, _| key == 'curve' }
-      (0...(points.length - 1)).map do |i|
-        base.merge('id' => "#{wall['id']}-#{i + 1}", 'start' => points[i], 'end' => points[i + 1])
+      seg_arc = radius * sweep / steps
+      wall_ops = by_wall[wid] || []
+
+      (0...(points.length - 1)).each do |i|
+        seg_id = "#{wid}-#{i + 1}"
+        p0 = points[i]
+        p1 = points[i + 1]
+        chord_len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+        out_walls << base.merge('id' => seg_id, 'start' => p0, 'end' => p1)
+
+        seg_s0 = i * seg_arc
+        seg_s1 = (i + 1) * seg_arc
+        scale = seg_arc > 1e-6 ? (chord_len / seg_arc) : 1.0
+        wall_ops.each do |o|
+          os0 = o['offset'].to_f
+          os1 = os0 + o['width'].to_f
+          ov0 = [seg_s0, os0].max
+          ov1 = [seg_s1, os1].min
+          if ov1 - ov0 > 5.0
+            out_openings << o.merge('wall' => seg_id, 'offset' => (ov0 - seg_s0) * scale, 'width' => (ov1 - ov0) * scale)
+          end
+        end
       end
     end
+
+    openings.each { |o| out_openings << o unless curved_ids[o['wall']] }
+    [out_walls, out_openings]
   end
 
   # 墙体实心段：[u0, u1] 扣掉柱子占的区段（column_spans）后逐段建。柱位不出墙体，由柱子自己占位，
@@ -217,8 +258,8 @@ module DesignAgentPlanBuilder
     z = floor[:z].to_f
     plan = floor[:plan]
     storey_h = (plan.dig('storey', 'height') || 2800).to_f
-    walls = expand_curved_walls(plan['walls'] || [])
-    openings = (plan['openings'] || []).group_by { |o| o['wall'] }
+    walls, expanded_openings = expand_curved_walls(plan['walls'] || [], plan['openings'] || [])
+    openings = expanded_openings.group_by { |o| o['wall'] }
     key = floor[:level].nil? ? nil : floor[:level].to_s
     suffix = floor[:name] ? " #{floor[:name]}" : ''
 

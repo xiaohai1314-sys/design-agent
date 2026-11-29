@@ -205,11 +205,19 @@ export interface RegulationStatsResult {
 }
 
 /** 全局造价单价库（userData/price-library.json）的状态 */
+export interface PriceLibraryMetaInput {
+  region?: string
+  effectiveDate?: string
+  note?: string
+}
+
 export interface PriceLibraryStats {
   path: string
   exists: boolean
   itemCount: number
   currency?: string
+  region?: string
+  effectiveDate?: string
   note?: string
   updatedAt?: string
 }
@@ -821,8 +829,8 @@ export interface DesignAgentBridgeApi {
   }
   pricing: {
     getLibrary: () => Promise<PriceLibraryStats>
-    /** 选择一个 JSON 单价表导入为全局单价库 */
-    importLibrary: () => Promise<PriceLibraryImportResult>
+    /** 选择一个 JSON / Excel (.xlsx) 单价表导入为全局单价库（可附带地区与生效日期） */
+    importLibrary: (meta?: PriceLibraryMetaInput) => Promise<PriceLibraryImportResult>
     openFolder: () => Promise<void>
   }
   shell: {

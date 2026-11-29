@@ -33,6 +33,7 @@ import type {
 import type { SelectedMcpConnector } from '@shared/mcp'
 import { inheritInterruptedTodos, settleCompletedTodos } from '@shared/todoUtils'
 import { normalizeImageGenConfig } from '@shared/imageChannels'
+import { capturePreEditSnapshot } from '@shared/fileSnapshots'
 import { isPathWithinRoot } from '@shared/workspacePaths'
 import {
   applyMetaToProfile,
@@ -484,25 +485,52 @@ export class LocalAppStore {
 
   /**
    * 项目基本档案读写统一落在 project.json 上（与运行时 project_profile 工具同一份文件）。
-   * 旧版 project-meta.json 在首次读取时迁移进 project.json，之后不再使用。
+   * 旧版 project-meta.json 仅在首次迁移时读入并改名为 .migrated，避免后续清空字段后又被旧文件复活。
    */
+  private retireLegacyProjectMeta(legacyPath: string): void {
+    try {
+      if (existsSync(legacyPath)) {
+        renameSync(legacyPath, `${legacyPath}.migrated`)
+      }
+    } catch {
+      // 无法重命名时忽略（不阻断主流程）
+    }
+  }
+
+  private snapshotProfileBeforeWrite(profilePath: string, reason: string): void {
+    if (!existsSync(profilePath)) return
+    try {
+      capturePreEditSnapshot({
+        targetPath: profilePath,
+        rootDir: dirname(profilePath),
+        sourceTool: reason,
+        summary: '界面编辑项目档案'
+      })
+    } catch {
+      // 快照失败不阻断保存
+    }
+  }
+
   readProjectMeta(projectId: string): ProjectMeta {
     const id = assertSafeStorageId(projectId, '项目标识')
     const profilePath = join(this.workspacesDir, id, 'project.json')
-    const legacy = readJsonSafe<ProjectMeta>(join(this.workspacesDir, id, 'project-meta.json'), {})
+    const legacyPath = join(this.workspacesDir, id, 'project-meta.json')
+    const legacy = readJsonSafe<ProjectMeta>(legacyPath, {})
     const hasLegacy = Object.values(legacy).some((value) => typeof value === 'string' && value.trim())
 
     const profile = loadProjectProfile(profilePath)
     if (profile) {
       const meta = profileToMeta(profile)
       if (!hasLegacy) return meta
-      // 旧档案里 project.json 还没有的字段补进来（project.json 已有的以它为准）
+      // 旧档案里 project.json 还没有的字段补进来，迁移完成后立即退役旧文件，避免清空字段后复活
       const merged: ProjectMeta = { ...legacy, ...meta }
       writeProjectProfile(profilePath, applyMetaToProfile(profile, merged))
+      this.retireLegacyProjectMeta(legacyPath)
       return merged
     }
     if (hasLegacy) {
       writeProjectProfile(profilePath, applyMetaToProfile(emptyProfile(), legacy))
+      this.retireLegacyProjectMeta(legacyPath)
       return legacy
     }
     return {}
@@ -513,7 +541,9 @@ export class LocalAppStore {
     const profilePath = join(this.workspacesDir, id, 'project.json')
     const current = loadProjectProfile(profilePath) ?? emptyProfile()
     const next = applyMetaToProfile(current, meta)
+    this.snapshotProfileBeforeWrite(profilePath, 'project_meta_ui')
     writeProjectProfile(profilePath, next)
+    this.retireLegacyProjectMeta(join(this.workspacesDir, id, 'project-meta.json'))
     return profileToMeta(next)
   }
 
@@ -522,7 +552,7 @@ export class LocalAppStore {
     const profilePath = join(this.workspacesDir, id, 'project.json')
     const profile = loadProjectProfile(profilePath)
     if (profile) {
-      // 旧版 project-meta.json 尚未迁移时，readProjectMeta 会把它补进 project.json
+      // 旧版 project-meta.json 尚未迁移时，readProjectMeta 会把它补进 project.json 并退役旧文件
       this.readProjectMeta(projectId)
       return loadProjectProfile(profilePath) ?? profile
     }
@@ -534,7 +564,9 @@ export class LocalAppStore {
   saveProjectProfile(projectId: string, profile: ProjectProfile): ProjectProfile {
     const id = assertSafeStorageId(projectId, '项目标识')
     const profilePath = join(this.workspacesDir, id, 'project.json')
+    this.snapshotProfileBeforeWrite(profilePath, 'project_profile_ui')
     writeProjectProfile(profilePath, profile)
+    this.retireLegacyProjectMeta(join(this.workspacesDir, id, 'project-meta.json'))
     return loadProjectProfile(profilePath) ?? profile
   }
 

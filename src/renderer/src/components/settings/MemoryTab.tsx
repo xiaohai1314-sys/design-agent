@@ -12,6 +12,8 @@ export function MemoryTab(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
 
   const [library, setLibrary] = useState<PriceLibraryStats | null>(null)
+  const [regionInput, setRegionInput] = useState('')
+  const [dateInput, setDateInput] = useState('')
   const [importing, setImporting] = useState(false)
   const [importMsg, setImportMsg] = useState<string | null>(null)
 
@@ -31,7 +33,10 @@ export function MemoryTab(): React.JSX.Element {
 
   const loadLibrary = async (): Promise<void> => {
     try {
-      setLibrary(await window.designAgent.pricing.getLibrary())
+      const stats = await window.designAgent.pricing.getLibrary()
+      setLibrary(stats)
+      if (stats.region) setRegionInput(stats.region)
+      if (stats.effectiveDate) setDateInput(stats.effectiveDate)
     } catch {
       // 单价库状态读取失败不影响偏好编辑
     }
@@ -59,7 +64,10 @@ export function MemoryTab(): React.JSX.Element {
     setImporting(true)
     setImportMsg(null)
     try {
-      const res = await window.designAgent.pricing.importLibrary()
+      const res = await window.designAgent.pricing.importLibrary({
+        ...(regionInput.trim() ? { region: regionInput.trim() } : {}),
+        ...(dateInput.trim() ? { effectiveDate: dateInput.trim() } : {})
+      })
       if (res.canceled) return
       if (!res.ok) {
         setImportMsg(`导入失败：${res.error ?? '未知错误'}`)
@@ -149,16 +157,35 @@ export function MemoryTab(): React.JSX.Element {
           </div>
         </div>
 
+        <div className="grid grid-cols-2 gap-2">
+          <input
+            type="text"
+            value={regionInput}
+            onChange={(e) => setRegionInput(e.target.value)}
+            placeholder="适用地区（可选，如 北京 / 华东）"
+            className="px-2.5 py-1.5 rounded-lg border border-zinc-200 text-[11px] outline-none focus:border-blue-500"
+          />
+          <input
+            type="text"
+            value={dateInput}
+            onChange={(e) => setDateInput(e.target.value)}
+            placeholder="生效日期（可选，如 2026-11）"
+            className="px-2.5 py-1.5 rounded-lg border border-zinc-200 text-[11px] outline-none focus:border-blue-500"
+          />
+        </div>
+
         <div className="text-[11px] text-zinc-600 leading-relaxed">
           {library?.exists ? (
             <>
               已载入 <strong className="text-zinc-900">{library.itemCount}</strong> 条单价
+              {library.region ? ` · 地区 ${library.region}` : ''}
+              {library.effectiveDate ? ` · 生效 ${library.effectiveDate}` : ''}
               {library.currency ? ` · 币种 ${library.currency}` : ''}
               {library.updatedAt ? ` · 更新于 ${new Date(library.updatedAt).toLocaleString()}` : ''}
               {library.note ? <div className="text-zinc-500 mt-0.5">备注：{library.note}</div> : null}
             </>
           ) : (
-            <>尚未导入单价表。可以导入 JSON 格式的单价表（格式同 presets/price-table.sample.json）。</>
+            <>尚未导入单价表。支持直接导入 Excel（.xlsx，含「名称 + 单价」列）或 JSON 单价表。</>
           )}
         </div>
         {importMsg && <div className="text-[11px] text-blue-700">{importMsg}</div>}
