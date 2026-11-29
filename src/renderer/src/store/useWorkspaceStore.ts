@@ -204,7 +204,7 @@ interface WorkspaceState {
   activeProjectId: string | null
   activeTaskId: string | null
   openTabIds: string[]
-  activeView: 'chat' | 'toolbox' | 'library' | 'calibration'
+  activeView: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas'
   composerMode: ComposerMode
   recentFiles: RecentFileEntry[]
   regulationStats: RegulationStatsResult | null
@@ -235,7 +235,7 @@ interface WorkspaceState {
   deleteProject: (projectId: string) => Promise<void>
   setActiveProjectId: (projectId: string | null) => void
   closeTab: (taskId: string) => void
-  setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'calibration') => void
+  setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas') => void
   setComposerMode: (mode: ComposerMode) => void
   refreshRecentFiles: () => Promise<void>
   refreshRegulationStats: () => Promise<void>

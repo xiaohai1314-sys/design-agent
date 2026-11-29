@@ -39,6 +39,7 @@ import { ImageEditModal } from './components/ImageEditModal'
 import { PlanReviewModal } from './components/PlanReviewModal'
 import { DiagnosticsModal } from './components/DiagnosticsModal'
 import { CalibrationWorkbench } from './components/CalibrationWorkbench'
+import { CanvasBoard } from './components/canvas/CanvasBoard'
 import { DeliveryPopover } from './components/DeliveryPopover'
 import { McpConnectorHeaderMenu, McpToastPortal } from './components/McpConnectorMenu'
 import {
@@ -625,6 +626,11 @@ export const App: React.FC = () => {
           void refreshRecentFiles()
           setActiveView('library')
         }}
+        onOpenCanvas={() => setActiveView('canvas')}
+        onOpenToolbox={() => {
+          setInitialToolboxCode(null)
+          setActiveView('toolbox')
+        }}
         projects={projects}
         activeProjectId={activeProjectId}
         taskCount={tasks.length}
@@ -666,6 +672,20 @@ export const App: React.FC = () => {
               if (att.kind === 'image') setComposerMode('image')
               appendAttachedFiles([att])
             }}
+          />
+        ) : activeView === 'canvas' ? (
+          <CanvasBoard
+            activeTaskId={activeTaskId}
+            activeTaskTitle={activeTask?.title}
+            workspaceRoot={activeTask?.rootDir}
+            deliverables={deliverables}
+            onBack={() => setActiveView('chat')}
+            onOpenPreview={(path, title) => openFilePreview(path, title)}
+            onSendToComposer={(items) => {
+              appendAttachedFiles(items)
+              setActiveView('chat')
+            }}
+            onSelectTask={(id) => void selectTask(id)}
           />
         ) : (
         <>

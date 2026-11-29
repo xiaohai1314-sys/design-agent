@@ -1191,5 +1191,280 @@
       "regulation-consultation",
       "document-kb"
     ]
+  },
+  {
+    "featureCode": "B2.10",
+    "title": "户型诊断",
+    "category": "概念方案",
+    "description": "读取户型图或 CAD，核对面积、门窗、采光与通行关系，输出问题清单与修改建议。",
+    "cover": {
+      "kind": "single",
+      "single": "B2.10_户型诊断.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 45,
+    "searchAlias": [
+      "户型分析",
+      "户型问题",
+      "户型缺陷",
+      "户型检查",
+      "户型评估"
+    ],
+    "recommendTab": false,
+    "skills": [
+      "cad",
+      "design-domain"
+    ]
+  },
+  {
+    "featureCode": "B2.11",
+    "title": "配色方案",
+    "category": "概念方案",
+    "description": "依据空间用途与风格偏好，给出墙面、地面、软装的配色方案与材质建议。",
+    "cover": {
+      "kind": "single",
+      "single": "B2.11_配色方案.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 46,
+    "searchAlias": [
+      "配色",
+      "色彩方案",
+      "色彩搭配",
+      "空间配色",
+      "色板"
+    ],
+    "recommendTab": false,
+    "skills": [
+      "design-domain",
+      "image-prompt-rewrite"
+    ]
+  },
+  {
+    "featureCode": "B2.12",
+    "title": "软装搭配",
+    "category": "概念方案",
+    "description": "按空间风格与预算，给出家具、灯具、布艺与饰品的软装搭配清单。",
+    "cover": {
+      "kind": "single",
+      "single": "B2.12_软装搭配.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 47,
+    "searchAlias": [
+      "软装",
+      "软装方案",
+      "家具搭配",
+      "软装清单",
+      "陈设搭配"
+    ],
+    "recommendTab": false,
+    "skills": [
+      "design-domain",
+      "image-prompt-rewrite"
+    ]
+  },
+  {
+    "featureCode": "B2.13",
+    "title": "植物配置",
+    "category": "概念方案",
+    "description": "依据场地条件与设计风格，配置乔木、灌木、地被与组团关系，输出植物清单。",
+    "cover": {
+      "kind": "single",
+      "single": "B2.13_植物配置.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 48,
+    "searchAlias": [
+      "植物",
+      "绿化配置",
+      "种植设计",
+      "植物清单",
+      "景观植物"
+    ],
+    "recommendTab": false,
+    "skills": [
+      "site-planning-3d-web",
+      "design-domain"
+    ]
+  },
+  {
+    "featureCode": "B5.6",
+    "title": "营销文案",
+    "category": "汇报",
+    "description": "依据项目卖点与投放渠道，撰写海报、公众号、短视频口播等营销文案。",
+    "cover": {
+      "kind": "single",
+      "single": "B5.6_营销文案.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 49,
+    "searchAlias": [
+      "文案",
+      "推广文案",
+      "项目文案",
+      "宣传文案",
+      "广告文案"
+    ],
+    "recommendTab": false,
+    "skills": [
+      "docx",
+      "report-pack"
+    ]
+  },
+  {
+    "featureCode": "B5.7",
+    "title": "作品集排版",
+    "category": "汇报",
+    "description": "将多个项目作品整理为统一版式的作品集，输出可编辑的演示文件。",
+    "cover": {
+      "kind": "single",
+      "single": "B5.7_作品集排版.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 50,
+    "searchAlias": [
+      "作品集",
+      "作品集排版",
+      "方案册",
+      "作品册",
+      "portfolio"
+    ],
+    "recommendTab": false,
+    "skills": [
+      "ppt-master",
+      "pptx"
+    ]
+  },
+  {
+    "featureCode": "B5.8",
+    "title": "客户提案",
+    "category": "汇报",
+    "description": "面向客户整理项目背景、方案亮点、实施计划与报价框架，形成提案文件。",
+    "cover": {
+      "kind": "single",
+      "single": "B5.8_客户提案.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 51,
+    "searchAlias": [
+      "提案",
+      "客户提案",
+      "项目提案",
+      "提案文件",
+      "方案汇报"
+    ],
+    "recommendTab": false,
+    "skills": [
+      "report-pack",
+      "ppt-master"
+    ]
+  },
+  {
+    "featureCode": "B6.4",
+    "title": "材料清单",
+    "category": "施工",
+    "description": "依据图纸或 plan.json 统计材料与构件用量，输出可核对的材料清单。",
+    "cover": {
+      "kind": "single",
+      "single": "B6.4_材料清单.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 52,
+    "searchAlias": [
+      "材料表",
+      "材料统计",
+      "材料清单",
+      "工程量清单",
+      "构件清单"
+    ],
+    "recommendTab": false,
+    "skills": [
+      "cad",
+      "xlsx"
+    ]
+  },
+  {
+    "featureCode": "B6.5",
+    "title": "造价估算",
+    "category": "施工",
+    "description": "依据工程量与单价库，估算分部分项造价并输出可调整的报价表。",
+    "cover": {
+      "kind": "single",
+      "single": "B6.5_造价估算.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 53,
+    "searchAlias": [
+      "造价",
+      "估算",
+      "成本估算",
+      "预算",
+      "造价表"
+    ],
+    "recommendTab": false,
+    "skills": [
+      "cad",
+      "xlsx"
+    ]
+  },
+  {
+    "featureCode": "B6.6",
+    "title": "报价对比",
+    "category": "施工",
+    "description": "对比多份报价的项、量、价差异，标出异常项并输出对比表。",
+    "cover": {
+      "kind": "single",
+      "single": "B6.6_报价对比.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 54,
+    "searchAlias": [
+      "比价",
+      "报价对比",
+      "报价分析",
+      "多家报价",
+      "清单对比"
+    ],
+    "recommendTab": false,
+    "skills": [
+      "xlsx"
+    ]
+  },
+  {
+    "featureCode": "C1.3",
+    "title": "跨专业咨询",
+    "category": "检索",
+    "description": "针对建筑、结构、机电、消防等跨专业问题，检索依据并给出协调建议。",
+    "cover": {
+      "kind": "single",
+      "single": "C1.3_跨专业咨询.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 55,
+    "searchAlias": [
+      "跨专业",
+      "专业协调",
+      "机电咨询",
+      "结构咨询",
+      "消防咨询"
+    ],
+    "recommendTab": false,
+    "skills": [
+      "design-domain",
+      "document-kb",
+      "regulation-consultation"
+    ]
   }
 ]

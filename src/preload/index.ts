@@ -210,6 +210,9 @@ const api: DesignAgentBridgeApi = {
     capture: () => ipcRenderer.invoke(IPC_CHANNELS.EyedropperCapture),
     pick: (hex) => ipcRenderer.invoke(IPC_CHANNELS.EyedropperPick, hex),
     cancel: () => ipcRenderer.invoke(IPC_CHANNELS.EyedropperCancel)
+  },
+  canvas: {
+    exportPng: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasExportPng, payload)
   }
 }
 

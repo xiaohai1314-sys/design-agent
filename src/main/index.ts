@@ -1354,6 +1354,36 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle(
+    IPC_CHANNELS.CanvasExportPng,
+    async (
+      _e,
+      payload: { rect: { x: number; y: number; width: number; height: number }; suggestedName?: string }
+    ) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: '窗口不可用' }
+      const rect = payload?.rect
+      if (
+        !rect ||
+        ![rect.x, rect.y, rect.width, rect.height].every((value) => Number.isFinite(value))
+      ) {
+        return { ok: false, error: '导出区域不合法' }
+      }
+      const [contentWidth, contentHeight] = mainWindow.getContentSize()
+      const x = Math.max(0, Math.min(Math.round(rect.x), contentWidth - 1))
+      const y = Math.max(0, Math.min(Math.round(rect.y), contentHeight - 1))
+      const width = Math.max(1, Math.min(Math.round(rect.width), contentWidth - x))
+      const height = Math.max(1, Math.min(Math.round(rect.height), contentHeight - y))
+      const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+        defaultPath: payload.suggestedName || 'AI画布.png',
+        filters: [{ name: 'PNG 图片', extensions: ['png'] }]
+      })
+      if (canceled || !filePath) return { ok: false, canceled: true }
+      const image = await mainWindow.webContents.capturePage({ x, y, width, height })
+      writeFileSync(filePath, image.toPNG())
+      return { ok: true, savedPath: filePath }
+    }
+  )
+
+  ipcMain.handle(
     IPC_CHANNELS.AgentWriteTempImage,
     (_e, payload: { base64: string; name?: string; rootDir?: string }): AgentAttachment => {
       const root = assertWorkspaceRoot(payload.rootDir || store.getDefaultWorkspaceRoot())

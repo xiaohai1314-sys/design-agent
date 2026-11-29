@@ -1910,5 +1910,489 @@
         "order": 5
       }
     ]
+  },
+  "B2.10": {
+    "fields": [
+      {
+        "code": "B2.10.r0",
+        "label": "户型资料",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "上传户型图或 CAD，说明所在楼层与结构形式",
+        "order": 1
+      },
+      {
+        "code": "B2.10.r1",
+        "label": "诊断目标",
+        "widget": "text",
+        "required": true,
+        "placeholder": "说明要重点检查的问题，如面积利用、采光、动线",
+        "order": 2
+      },
+      {
+        "code": "B2.10.o0",
+        "label": "家庭与使用需求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "居住人数、房间需求与生活习惯",
+        "order": 3
+      },
+      {
+        "code": "B2.10.o1",
+        "label": "限制条件",
+        "widget": "text",
+        "required": false,
+        "placeholder": "承重墙、管井、不可拆改部位",
+        "order": 4
+      },
+      {
+        "code": "B2.10.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充保留条件或交付格式",
+        "order": 5
+      }
+    ]
+  },
+  "B2.11": {
+    "fields": [
+      {
+        "code": "B2.11.r0",
+        "label": "空间与风格",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "上传空间照片或平面，说明功能与风格倾向",
+        "order": 1
+      },
+      {
+        "code": "B2.11.r1",
+        "label": "配色目标",
+        "widget": "text",
+        "required": true,
+        "placeholder": "说明希望的氛围、明暗与主色倾向",
+        "order": 2
+      },
+      {
+        "code": "B2.11.o0",
+        "label": "材质与家具",
+        "widget": "text",
+        "required": false,
+        "placeholder": "已有材质、家具颜色或品牌参考",
+        "order": 3
+      },
+      {
+        "code": "B2.11.o1",
+        "label": "限制条件",
+        "widget": "text",
+        "required": false,
+        "placeholder": "采光方向、层高、不可改动的硬装",
+        "order": 4
+      },
+      {
+        "code": "B2.11.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充保留条件或输出格式",
+        "order": 5
+      }
+    ]
+  },
+  "B2.12": {
+    "fields": [
+      {
+        "code": "B2.12.r0",
+        "label": "空间资料",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "上传空间照片或平面，说明房间用途",
+        "order": 1
+      },
+      {
+        "code": "B2.12.r1",
+        "label": "风格与预算",
+        "widget": "text",
+        "required": true,
+        "placeholder": "填写风格方向与预算档位",
+        "order": 2
+      },
+      {
+        "code": "B2.12.o0",
+        "label": "已有家具",
+        "widget": "text",
+        "required": false,
+        "placeholder": "需要保留或搭配的家具与颜色",
+        "order": 3
+      },
+      {
+        "code": "B2.12.o1",
+        "label": "使用需求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "家庭成员、收纳与特殊使用要求",
+        "order": 4
+      },
+      {
+        "code": "B2.12.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充交付格式或采购偏好",
+        "order": 5
+      }
+    ]
+  },
+  "B2.13": {
+    "fields": [
+      {
+        "code": "B2.13.r0",
+        "label": "场地资料",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "上传总平面或场地照片，说明区域范围",
+        "order": 1
+      },
+      {
+        "code": "B2.13.r1",
+        "label": "配置目标",
+        "widget": "text",
+        "required": true,
+        "placeholder": "说明风格、季相与主要观赏点",
+        "order": 2
+      },
+      {
+        "code": "B2.13.o0",
+        "label": "气候与养护",
+        "widget": "text",
+        "required": false,
+        "placeholder": "所在城市、光照、灌溉与养护条件",
+        "order": 3
+      },
+      {
+        "code": "B2.13.o1",
+        "label": "限制条件",
+        "widget": "text",
+        "required": false,
+        "placeholder": "管线、荷载、视线遮挡等限制",
+        "order": 4
+      },
+      {
+        "code": "B2.13.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充植物规格或交付格式",
+        "order": 5
+      }
+    ]
+  },
+  "B5.6": {
+    "fields": [
+      {
+        "code": "B5.6.r0",
+        "label": "项目资料",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "上传项目介绍、卖点或已有宣传材料",
+        "order": 1
+      },
+      {
+        "code": "B5.6.r1",
+        "label": "文案目标",
+        "widget": "text",
+        "required": true,
+        "placeholder": "说明投放渠道、受众与希望传达的核心卖点",
+        "order": 2
+      },
+      {
+        "code": "B5.6.o0",
+        "label": "调性与篇幅",
+        "widget": "text",
+        "required": false,
+        "placeholder": "风格、字数、是否需要标题或话题标签",
+        "order": 3
+      },
+      {
+        "code": "B5.6.o1",
+        "label": "品牌规范",
+        "widget": "text",
+        "required": false,
+        "placeholder": "禁用词、品牌语气或既有案例",
+        "order": 4
+      },
+      {
+        "code": "B5.6.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充发布节点或格式要求",
+        "order": 5
+      }
+    ]
+  },
+  "B5.7": {
+    "fields": [
+      {
+        "code": "B5.7.r0",
+        "label": "作品资料",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "上传作品图片、项目说明或已有文件",
+        "order": 1
+      },
+      {
+        "code": "B5.7.r1",
+        "label": "排版目标",
+        "widget": "text",
+        "required": true,
+        "placeholder": "说明页数、阅读场景与风格方向",
+        "order": 2
+      },
+      {
+        "code": "B5.7.o0",
+        "label": "版式偏好",
+        "widget": "text",
+        "required": false,
+        "placeholder": "网格、留白、字体与配色偏好",
+        "order": 3
+      },
+      {
+        "code": "B5.7.o1",
+        "label": "必须保留",
+        "widget": "text",
+        "required": false,
+        "placeholder": "指定必须出现的项目与顺序",
+        "order": 4
+      },
+      {
+        "code": "B5.7.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充尺寸、比例或交付格式",
+        "order": 5
+      }
+    ]
+  },
+  "B5.8": {
+    "fields": [
+      {
+        "code": "B5.8.r0",
+        "label": "项目与客户",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "上传项目资料，说明客户背景与关注点",
+        "order": 1
+      },
+      {
+        "code": "B5.8.r1",
+        "label": "提案目标",
+        "widget": "text",
+        "required": true,
+        "placeholder": "说明本次提案要解决的问题与决策事项",
+        "order": 2
+      },
+      {
+        "code": "B5.8.o0",
+        "label": "方案与报价",
+        "widget": "text",
+        "required": false,
+        "placeholder": "已有方案要点、预算范围或报价文件",
+        "order": 3
+      },
+      {
+        "code": "B5.8.o1",
+        "label": "汇报形式",
+        "widget": "text",
+        "required": false,
+        "placeholder": "页数、时长、线上或线下",
+        "order": 4
+      },
+      {
+        "code": "B5.8.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充客户偏好或交付格式",
+        "order": 5
+      }
+    ]
+  },
+  "B6.4": {
+    "fields": [
+      {
+        "code": "B6.4.r0",
+        "label": "图纸资料",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "上传施工图或 plan.json",
+        "order": 1
+      },
+      {
+        "code": "B6.4.r1",
+        "label": "统计范围",
+        "widget": "text",
+        "required": true,
+        "placeholder": "说明要统计的材料类别与范围",
+        "order": 2
+      },
+      {
+        "code": "B6.4.o0",
+        "label": "规格与品牌",
+        "widget": "text",
+        "required": false,
+        "placeholder": "指定材料规格、品牌或替代要求",
+        "order": 3
+      },
+      {
+        "code": "B6.4.o1",
+        "label": "输出格式",
+        "widget": "text",
+        "required": false,
+        "placeholder": "Excel 列、单位与汇总方式",
+        "order": 4
+      },
+      {
+        "code": "B6.4.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充计量口径或交付格式",
+        "order": 5
+      }
+    ]
+  },
+  "B6.5": {
+    "fields": [
+      {
+        "code": "B6.5.r0",
+        "label": "图纸或工程量",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "上传施工图、plan.json 或工程量表",
+        "order": 1
+      },
+      {
+        "code": "B6.5.r1",
+        "label": "估算范围",
+        "widget": "text",
+        "required": true,
+        "placeholder": "说明包含的专业与分部分项",
+        "order": 2
+      },
+      {
+        "code": "B6.5.o0",
+        "label": "单价依据",
+        "widget": "text",
+        "required": false,
+        "placeholder": "指定单价库、地区或历史项目",
+        "order": 3
+      },
+      {
+        "code": "B6.5.o1",
+        "label": "取费与税率",
+        "widget": "text",
+        "required": false,
+        "placeholder": "管理费、利润、税率与让利",
+        "order": 4
+      },
+      {
+        "code": "B6.5.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充价格基准或交付格式",
+        "order": 5
+      }
+    ]
+  },
+  "B6.6": {
+    "fields": [
+      {
+        "code": "B6.6.r0",
+        "label": "报价文件",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "上传两份及以上报价单或清单",
+        "order": 1
+      },
+      {
+        "code": "B6.6.r1",
+        "label": "对比目标",
+        "widget": "text",
+        "required": true,
+        "placeholder": "说明要重点对比的项与判断口径",
+        "order": 2
+      },
+      {
+        "code": "B6.6.o0",
+        "label": "统一口径",
+        "widget": "text",
+        "required": false,
+        "placeholder": "单位、税率、包含范围的对齐方式",
+        "order": 3
+      },
+      {
+        "code": "B6.6.o1",
+        "label": "异常阈值",
+        "widget": "text",
+        "required": false,
+        "placeholder": "差异百分比或金额阈值",
+        "order": 4
+      },
+      {
+        "code": "B6.6.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充输出列或交付格式",
+        "order": 5
+      }
+    ]
+  },
+  "C1.3": {
+    "fields": [
+      {
+        "code": "C1.3.r0",
+        "label": "问题与背景",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "描述问题，上传图纸或资料",
+        "order": 1
+      },
+      {
+        "code": "C1.3.r1",
+        "label": "咨询目标",
+        "widget": "text",
+        "required": true,
+        "placeholder": "说明涉及的专业与需要确认的结论",
+        "order": 2
+      },
+      {
+        "code": "C1.3.o0",
+        "label": "已有意见",
+        "widget": "text",
+        "required": false,
+        "placeholder": "各专业已有意见或限制",
+        "order": 3
+      },
+      {
+        "code": "C1.3.o1",
+        "label": "依据要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "需要引用的规范、图集或地方要求",
+        "order": 4
+      },
+      {
+        "code": "C1.3.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充结论形式或交付格式",
+        "order": 5
+      }
+    ]
   }
 }

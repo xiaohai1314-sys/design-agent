@@ -6,6 +6,7 @@ import {
   FolderPlus,
   Image as ImageIcon,
   KeyRound,
+  LayoutGrid,
   Library,
   MessageSquarePlus,
   Pencil,
@@ -13,11 +14,13 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Wrench,
   ChevronsLeft,
   ChevronsRight
 } from 'lucide-react'
 import clsx from 'clsx'
 import type { ProjectSummary, TaskSummary } from '@shared/ipc'
+import { FEATURE_CATALOG } from '../../features/taskForm/compose'
 import { Badge } from '../ui/Badge'
 
 export type LeftNavMode = 'image' | 'modeling' | 'report' | 'regulation'
@@ -31,6 +34,8 @@ export interface WorkspaceSidebarProps {
   onSwitchMode: (mode: LeftNavMode) => void
   onOpenCalibration: () => void
   onOpenLibrary: () => void
+  onOpenCanvas: () => void
+  onOpenToolbox: () => void
 
   projects: ProjectSummary[]
   activeProjectId: string | null
@@ -71,6 +76,8 @@ export function WorkspaceSidebar({
   onSwitchMode,
   onOpenCalibration,
   onOpenLibrary,
+  onOpenCanvas,
+  onOpenToolbox,
   projects,
   activeProjectId,
   taskCount,
@@ -156,6 +163,32 @@ export function WorkspaceSidebar({
           )}
         >
           <Library className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={onOpenToolbox}
+          title="工具箱"
+          className={clsx(
+            'w-8 h-8 rounded-control flex items-center justify-center cursor-pointer transition-colors',
+            activeView === 'toolbox'
+              ? 'bg-surface text-brand shadow-2xs border border-brand-border/80'
+              : 'text-muted-ink hover:bg-surface/70 hover:text-ink'
+          )}
+        >
+          <Wrench className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={onOpenCanvas}
+          title="AI 画布"
+          className={clsx(
+            'w-8 h-8 rounded-control flex items-center justify-center cursor-pointer transition-colors',
+            activeView === 'canvas'
+              ? 'bg-surface text-brand shadow-2xs border border-brand-border/80'
+              : 'text-muted-ink hover:bg-surface/70 hover:text-ink'
+          )}
+        >
+          <LayoutGrid className="w-4 h-4" />
         </button>
         <div className="flex-1" />
         <button
@@ -265,6 +298,46 @@ export function WorkspaceSidebar({
           </span>
           <span className="text-xs text-subtle-ink">本地成果</span>
         </button>
+
+        <div className="pt-2 mt-1 border-t border-line/70">
+          <div className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-subtle-ink">更多</div>
+          <button
+            type="button"
+            onClick={onOpenToolbox}
+            className={clsx(
+              'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-control text-[14px] transition-all cursor-pointer',
+              activeView === 'toolbox'
+                ? 'bg-surface text-brand font-semibold shadow-2xs border border-brand-border/80'
+                : 'text-secondary-ink hover:bg-surface/75 hover:text-ink border border-transparent'
+            )}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <Wrench
+                className={clsx('w-4 h-4 shrink-0', activeView === 'toolbox' ? 'text-brand' : 'text-muted-ink')}
+              />
+              <span>工具箱</span>
+            </span>
+            <span className="text-xs text-subtle-ink">{FEATURE_CATALOG.length} 项</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenCanvas}
+            className={clsx(
+              'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-control text-[14px] transition-all cursor-pointer',
+              activeView === 'canvas'
+                ? 'bg-surface text-brand font-semibold shadow-2xs border border-brand-border/80'
+                : 'text-secondary-ink hover:bg-surface/75 hover:text-ink border border-transparent'
+            )}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <LayoutGrid
+                className={clsx('w-4 h-4 shrink-0', activeView === 'canvas' ? 'text-brand' : 'text-muted-ink')}
+              />
+              <span>AI 画布</span>
+            </span>
+            <span className="text-xs text-subtle-ink">整理产物</span>
+          </button>
+        </div>
       </div>
 
       <div className="px-2.5 pt-3 pb-1.5">

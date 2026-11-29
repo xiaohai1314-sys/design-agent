@@ -152,7 +152,8 @@ export const IPC_CHANNELS = {
   EyedropperCapture: 'eyedropper:capture',
   EyedropperOpen: 'eyedropper:open',
   EyedropperPick: 'eyedropper:pick',
-  EyedropperCancel: 'eyedropper:cancel'
+  EyedropperCancel: 'eyedropper:cancel',
+  CanvasExportPng: 'canvas:export-png'
 } as const
 
 export interface ProjectSummary {
@@ -894,5 +895,11 @@ export interface DesignAgentBridgeApi {
     capture: () => Promise<EyedropperCapturePayload | null>
     pick: (hex: string) => Promise<{ ok: boolean }>
     cancel: () => Promise<void>
+  }
+  canvas: {
+    exportPng: (payload: {
+      rect: { x: number; y: number; width: number; height: number }
+      suggestedName?: string
+    }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>
   }
 }
