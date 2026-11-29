@@ -40,7 +40,7 @@ import { PlanReviewModal } from './components/PlanReviewModal'
 import { DiagnosticsModal } from './components/DiagnosticsModal'
 import { CalibrationWorkbench } from './components/CalibrationWorkbench'
 import { DeliveryPopover } from './components/DeliveryPopover'
-import { McpConnectorHeaderMenu } from './components/McpConnectorMenu'
+import { McpConnectorHeaderMenu, McpToastPortal } from './components/McpConnectorMenu'
 import {
   ToolboxPanel,
   type SceneToolboxPreset
@@ -690,7 +690,7 @@ export const App: React.FC = () => {
             <McpConnectorHeaderMenu
               connectors={mcpConnectors}
               onToggle={toggleMcpConnector}
-              onRefresh={() => refreshMcpConnectors(true)}
+              onRefresh={(force) => refreshMcpConnectors(force)}
             />
             <DeliveryPopover
               turns={turns}
@@ -1254,6 +1254,8 @@ export const App: React.FC = () => {
           }
         />
       )}
+
+      <McpToastPortal />
 
       <ModelSettingsModal
         open={settingsModalOpen}

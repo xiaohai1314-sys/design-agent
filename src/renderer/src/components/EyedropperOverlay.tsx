@@ -111,9 +111,10 @@ export const EyedropperOverlay: React.FC = () => {
   const valueTop = magTop + MAG_SIZE + 8 > height - 32 ? magTop - 36 : magTop + MAG_SIZE + 8
 
   const pick = (): void => {
-    if (picked) return
+    if (picked || !ready) return
+    const lockedHex = hex
     setPicked(true)
-    window.setTimeout(() => void window.designAgent.eyedropper.pick(hex), 260)
+    window.setTimeout(() => void window.designAgent.eyedropper.pick(lockedHex), 260)
   }
 
   return (
@@ -125,7 +126,9 @@ export const EyedropperOverlay: React.FC = () => {
         backgroundSize: '100% 100%',
         backgroundRepeat: 'no-repeat'
       }}
-      onMouseMove={(e) => sampleAt(e.clientX, e.clientY)}
+      onMouseMove={(e) => {
+        if (!picked) sampleAt(e.clientX, e.clientY)
+      }}
       onMouseDown={(e) => {
         if (e.button === 0) {
           e.preventDefault()
@@ -177,7 +180,7 @@ export const EyedropperOverlay: React.FC = () => {
 
       {/* 顶部提示 */}
       <div className="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-full bg-black/70 px-4 py-2 text-xs text-white shadow-lg">
-        F2 取色 · 点击复制颜色 · Esc 取消
+        Alt+F2 取色 · 点击复制颜色 · Esc 取消
       </div>
 
       {picked && (

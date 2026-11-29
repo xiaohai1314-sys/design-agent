@@ -243,7 +243,8 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
     }
   }
 
-  const handleCheckUpdates = async (): Promise<void> => {    setCheckingUpdates(true)
+  const handleCheckUpdates = async (): Promise<void> => {
+    setCheckingUpdates(true)
     try {
       const res = await window.designAgent.mcp.checkUpdates()
       if (!res.configured) {
@@ -355,6 +356,25 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
+                  {c.canInstallPlugin && c.pluginInstalled && (
+                    <button
+                      type="button"
+                      disabled={installingName === c.name}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void handleInstallPlugin(c.name)
+                      }}
+                      title="重装或更新宿主插件"
+                      className="p-1 rounded-control text-subtle-ink opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-ink hover:bg-surface-hover cursor-pointer transition-all disabled:opacity-60"
+                    >
+                      {installingName === c.name ? (
+                        <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     disabled={testingName === c.name}
@@ -487,7 +507,11 @@ export const McpConnectorHeaderMenu: React.FC<McpConnectorHeaderMenuProps> = ({
     <div ref={rootRef} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          const next = !open
+          setOpen(next)
+          if (next) void onRefresh?.()
+        }}
         title="连接器：连接本机设计软件"
         aria-label="连接器"
         aria-expanded={open}

@@ -477,8 +477,8 @@ function createMainWindow(): void {
   }
 }
 
-// —— 全局取色器（F2）：截取光标所在显示器，开一个全屏覆盖窗让用户取色 ——
-const EYEDROPPER_ACCELERATOR = 'F2'
+// —— 全局取色器（Alt+F2）：截取光标所在显示器，开一个全屏覆盖窗让用户取色 ——
+const EYEDROPPER_ACCELERATOR = 'Alt+F2'
 let eyedropperWindow: BrowserWindow | null = null
 let eyedropperCapture: EyedropperCapturePayload | null = null
 
@@ -540,20 +540,23 @@ async function openEyedropper(): Promise<void> {
     })
     eyedropperWindow = win
     win.setAlwaysOnTop(true, 'screen-saver')
+    win.setBounds(display.bounds)
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('will-navigate', (event) => event.preventDefault())
     win.on('closed', () => {
       eyedropperWindow = null
       eyedropperCapture = null
     })
-    win.once('ready-to-show', () => win.show())
+    win.once('ready-to-show', () => {
+      win.show()
+      win.focus()
+    })
     if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
       const base = process.env.ELECTRON_RENDERER_URL.replace(/\/+$/, '')
       void win.loadURL(`${base}/?eyedropper=1`)
     } else {
       void win.loadFile(join(__dirname, '../renderer/index.html'), { query: { eyedropper: '1' } })
     }
-    win.focus()
   } catch (err) {
     console.warn('[eyedropper] 打开失败', err)
     eyedropperCapture = null

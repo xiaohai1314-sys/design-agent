@@ -32,7 +32,7 @@ import {
   RegulationScopeStrip,
   ReportTemplateSlot
 } from '../WorkspaceModeHome'
-import { McpConnectorTogglePanel, McpToastPortal } from '../McpConnectorMenu'
+import { McpConnectorTogglePanel } from '../McpConnectorMenu'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 
 export type RegulationScope = 'comprehensive' | 'retrieve' | 'qa'
@@ -170,7 +170,6 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDropFiles}
     >
-      <McpToastPortal />
       <div
         className={clsx(
           'border bg-surface transition-all px-4 pt-3.5 pb-2.5',

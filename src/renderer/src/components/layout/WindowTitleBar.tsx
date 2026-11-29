@@ -122,7 +122,7 @@ export function WindowTitleBar({
         <button
           type="button"
           onClick={() => void window.designAgent.eyedropper.open()}
-          title="屏幕取色（F2）：取到的颜色会复制到剪贴板"
+          title="屏幕取色（Alt+F2）：取到的颜色会复制到剪贴板"
           aria-label="屏幕取色"
           className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface/75 cursor-pointer transition-colors"
         >
