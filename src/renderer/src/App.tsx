@@ -576,7 +576,18 @@ export const App: React.FC = () => {
         onSelectTask={(tid) => void selectTask(tid)}
         onCloseTab={closeTab}
         onCreateTask={() => void createNewTask()}
-        onFocusSearch={() => taskSearchInputRef.current?.focus()}
+        onFocusSearch={() => {
+          if (activeView === 'calibration') setActiveView('chat')
+          if (sidebarCollapsed) {
+            setSidebarCollapsed(false)
+            try {
+              window.localStorage.setItem('design-agent:sidebar-collapsed', '0')
+            } catch {
+              // ignore storage errors
+            }
+          }
+          requestAnimationFrame(() => taskSearchInputRef.current?.focus())
+        }}
         themeMode={generalSettings?.themeMode ?? 'light'}
         onCycleTheme={() => void setThemeMode(nextThemeMode(generalSettings?.themeMode ?? 'light'))}
         onOpenSettings={() => openSettingsAt('llm')}

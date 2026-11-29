@@ -357,7 +357,19 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
                     {c.pluginTargetDir && (
                       <button
                         type="button"
-                        onClick={() => void window.designAgent.shell.openPath(c.pluginTargetDir!)}
+                        onClick={() => {
+                          void window.designAgent.shell
+                            .openPath(c.pluginTargetDir!)
+                            .then((errMsg) => {
+                              if (errMsg) showMcpToast('error', `无法打开插件目录：${errMsg}`)
+                            })
+                            .catch((err: unknown) => {
+                              showMcpToast(
+                                'error',
+                                `打开插件目录失败：${err instanceof Error ? err.message : String(err)}`
+                              )
+                            })
+                        }}
                         title={c.pluginTargetDir}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-control border border-line bg-surface text-secondary-ink hover:bg-surface-hover text-xs font-medium cursor-pointer"
                       >

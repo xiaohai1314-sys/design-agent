@@ -1212,6 +1212,10 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle(IPC_CHANNELS.ShellOpenPath, (_e, targetPath: string) => {
+    const pluginDir = mcpManager.resolveAllowedPluginDirForOpen(targetPath)
+    if (pluginDir) {
+      return shell.openPath(pluginDir)
+    }
     const authorized = assertAuthorizedReadPath(targetPath)
     // S2：可执行文件与脚本不直接运行（否则会绕过 execute 的审批），改为在资源管理器中定位
     if (BLOCKED_OPEN_EXTS.has(extname(authorized).toLowerCase())) {

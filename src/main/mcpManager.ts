@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { MCP_CONNECTOR_LABELS, MCP_CONNECTOR_REQUIREMENTS } from '@shared/mcp'
 import type { McpConnectorInfo, McpUpdateCheckResult, McpUpdateEntry } from '@shared/ipc'
 import type { RuntimeMcpServerSpec } from '@shared/protocol'
@@ -269,6 +269,7 @@ export class McpConnectorManager {
         .filter((d) => d.isDirectory())
         .map((d) => ({ name: d.name, ver: parseFloat(d.name) }))
         .filter((x) => Number.isFinite(x.ver) && x.ver >= 3.0)
+        .sort((a, b) => b.ver - a.ver)
         .map((x) => join(base, x.name, 'scripts', 'addons'))
     } catch {
       return []
@@ -289,15 +290,17 @@ export class McpConnectorManager {
     return candidates.find((p) => existsSync(p)) ?? null
   }
 
-  /** SketchUp 各年份版本的插件目录（%APPDATA%\SketchUp\SketchUp 20xx\SketchUp\Plugins） */
+  /** SketchUp 各年份版本的插件目录（%APPDATA%\SketchUp\SketchUp 20xx\SketchUp\Plugins），按版本号降序 */
   private getSketchUpPluginDirs(): string[] {
     const appData = process.env.APPDATA ?? ''
     const base = join(appData, 'SketchUp')
     const dirs: string[] = []
     if (!existsSync(base)) return dirs
     try {
-      for (const d of readdirSync(base)) {
-        if (!/^SketchUp \d{4}$/i.test(d)) continue
+      const entries = readdirSync(base)
+        .filter((d) => /^SketchUp \d{4}$/i.test(d))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      for (const d of entries) {
         const plugins = join(base, d, 'SketchUp', 'Plugins')
         if (existsSync(plugins)) dirs.push(plugins)
       }
@@ -305,6 +308,26 @@ export class McpConnectorManager {
       // ignore
     }
     return dirs
+  }
+
+  /**
+   * 仅放行本管理器明确识别出的宿主软件插件目录供 ShellOpenPath 在资源管理器中打开；
+   * 若目标子目录尚未创建（如 3dsmax-mcp 尚未安装前），自动回退到已存在的父级插件目录。
+   */
+  resolveAllowedPluginDirForOpen(targetPath: string): string | null {
+    if (!targetPath?.trim()) return null
+    const candidate = resolve(targetPath).toLowerCase()
+    const allowed = [
+      ...this.getSketchUpPluginDirs(),
+      ...this.getBlenderAddonDirs(),
+      this.get3dsMaxPluginTarget()
+    ].filter((d): d is string => Boolean(d))
+
+    const matched = allowed.find((dir) => resolve(dir).toLowerCase() === candidate)
+    if (!matched) return null
+    if (existsSync(matched)) return matched
+    const parent = dirname(matched)
+    return existsSync(parent) ? parent : null
   }
 
   /** 读取内置连接器包版本（pack-resources 写入的 .design-agent-mcp.json） */
