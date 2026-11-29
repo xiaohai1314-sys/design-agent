@@ -1,6 +1,6 @@
 # multicad 工具契约
 
-本文件是 `multicad` MCP 的工具速查。写简写或 `manage_*` 参数前先读对应小节；不确定 schema 时用 `tool_search("select:multicad__<工具名>")` 拉取精确定义，不要凭记忆编参数。
+本文件是 `multicad` MCP 的工具速查。写简写或 `manage_*` 参数前先读对应小节；启用延迟加载或不确定 schema 时先用 `mcp_tools` 检索，再用 `tool_search({ names: ["multicad__<工具名>"] })` 激活并拉取精确定义，不要凭记忆编参数。
 
 ## 通用约定
 

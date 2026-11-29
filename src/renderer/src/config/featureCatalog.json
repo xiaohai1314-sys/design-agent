@@ -358,6 +358,9 @@
       "image-prompt-rewrite",
       "design-domain",
       "cad"
+    ],
+    "skillsIfConnected": [
+      "multicad"
     ]
   },
   {
@@ -382,9 +385,6 @@
     "recommendTab": true,
     "skills": [
       "cad",
-      "multicad"
-    ],
-    "skillsIfConnected": [
       "multicad"
     ],
     "templates": [
@@ -416,9 +416,6 @@
       "cad",
       "multicad"
     ],
-    "skillsIfConnected": [
-      "multicad"
-    ],
     "templates": [
       "multicad/references/tool-contract.md",
       "multicad/references/professional-drawing-rules.md"
@@ -448,9 +445,6 @@
       "cad",
       "multicad"
     ],
-    "skillsIfConnected": [
-      "multicad"
-    ],
     "templates": [
       "multicad/references/tool-contract.md",
       "multicad/references/professional-drawing-rules.md"
@@ -477,9 +471,6 @@
     "recommendTab": false,
     "skills": [
       "cad",
-      "multicad"
-    ],
-    "skillsIfConnected": [
       "multicad"
     ],
     "templates": [
@@ -1066,6 +1057,9 @@
       "cad",
       "xlsx",
       "revit"
+    ],
+    "skillsIfConnected": [
+      "multicad"
     ]
   },
   {

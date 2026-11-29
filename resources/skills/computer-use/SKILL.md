@@ -37,7 +37,7 @@ description: 通过内置 computer-use 驱动操作用户本机桌面：枚举�
 | `launch_app` | 打开应用；要开网页传 `urls`。`browser_*` 那套在中文界面 Chrome 上会被 refused，不要反复试 |
 | `read_file` | 读 `screenshot_file_path` 等落盘文件 |
 
-控制体积：读树时优先传 `query` 过滤（同一棵树过滤后约 2KB，不过滤约 1 万字符），或用 `max_depth` 收深度；过滤越狠，留给截图的预算越多、图越清晰。需要精确 schema 时用 `tool_search` 拉取，不凭记忆编参数。
+控制体积：读树时优先传 `query` 过滤（同一棵树过滤后约 2KB，不过滤约 1 万字符），或用 `max_depth` 收深度；过滤越狠，留给截图的预算越多、图越清晰。启用延迟加载或需要精确 schema 时先用 `mcp_tools` 检索，再用 `tool_search({ names: ["computer-use__<工具名>"] })` 激活，不凭记忆编参数。
 
 ## 快捷键与菜单
 

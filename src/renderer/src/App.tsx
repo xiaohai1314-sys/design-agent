@@ -40,7 +40,7 @@ import { PlanReviewModal } from './components/PlanReviewModal'
 import { DiagnosticsModal } from './components/DiagnosticsModal'
 import { CalibrationWorkbench } from './components/CalibrationWorkbench'
 import { DeliveryPopover } from './components/DeliveryPopover'
-import { McpConnectorPopover } from './components/McpConnectorPopover'
+import { McpConnectorHeaderMenu } from './components/McpConnectorMenu'
 import {
   ToolboxPanel,
   type SceneToolboxPreset
@@ -687,11 +687,10 @@ export const App: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <McpConnectorPopover
+            <McpConnectorHeaderMenu
               connectors={mcpConnectors}
               onToggle={toggleMcpConnector}
               onRefresh={() => refreshMcpConnectors(true)}
-              placement="down"
             />
             <DeliveryPopover
               turns={turns}

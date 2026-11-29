@@ -1,5 +1,5 @@
 import React from 'react'
-import { Compass, Maximize2, Minimize2, Monitor, Moon, Plus, Search, Settings, Sun, X } from 'lucide-react'
+import { Compass, Maximize2, Minimize2, Monitor, Moon, Pipette, Plus, Search, Settings, Sun, X } from 'lucide-react'
 import clsx from 'clsx'
 import type { AppThemeMode } from '@shared/ipc'
 import { themeModeLabel } from '../../lib/theme'
@@ -118,6 +118,15 @@ export function WindowTitleBar({
           className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface/75 cursor-pointer transition-colors"
         >
           <Search className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => void window.designAgent.eyedropper.open()}
+          title="屏幕取色（F2）：取到的颜色会复制到剪贴板"
+          aria-label="屏幕取色"
+          className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface/75 cursor-pointer transition-colors"
+        >
+          <Pipette className="w-3.5 h-3.5" />
         </button>
         <button
           type="button"

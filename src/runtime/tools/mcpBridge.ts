@@ -45,6 +45,68 @@ let mcpPoolIdleTtlMs = DEFAULT_MCP_POOL_IDLE_TTL_MS
 const mcpPool = new Map<string, PooledMcpEntry>()
 const inflightConnects = new Map<string, Promise<PooledMcpEntry>>()
 
+// 连续连接失败熔断：同一连接器连续 N 次握手失败后暂停重连，避免每轮重复等超时
+const MCP_FAILURE_THRESHOLD = 3
+const MCP_QUARANTINE_MS = 10 * 60 * 1000
+
+const mcpFailureStreak = new Map<string, number>()
+const mcpQuarantinedUntil = new Map<string, number>()
+
+export class McpQuarantinedError extends Error {
+  readonly until: number
+  constructor(name: string, until: number) {
+    const minutes = Math.ceil(MCP_QUARANTINE_MS / 60000)
+    const remaining = Math.max(1, Math.ceil((until - Date.now()) / 1000))
+    super(`连接器 ${name} 连续 ${MCP_FAILURE_THRESHOLD} 次连接失败，已暂停 ${minutes} 分钟（剩余约 ${remaining} 秒）`)
+    this.name = 'McpQuarantinedError'
+    this.until = until
+  }
+}
+
+/** 熔断生效时返回剩余毫秒数，否则返回 0 */
+function quarantineRemainingMs(name: string): number {
+  const until = mcpQuarantinedUntil.get(name)
+  if (!until) return 0
+  const remaining = until - Date.now()
+  if (remaining <= 0) {
+    mcpQuarantinedUntil.delete(name)
+    mcpFailureStreak.delete(name)
+    return 0
+  }
+  return remaining
+}
+
+/** 记录一次连接失败；返回是否已触发熔断 */
+function recordMcpConnectFailure(name: string): boolean {
+  const streak = (mcpFailureStreak.get(name) ?? 0) + 1
+  mcpFailureStreak.set(name, streak)
+  if (streak < MCP_FAILURE_THRESHOLD) return false
+  mcpQuarantinedUntil.set(name, Date.now() + MCP_QUARANTINE_MS)
+  mcpFailureStreak.set(name, 0)
+  return true
+}
+
+function clearMcpConnectFailure(name: string): void {
+  mcpFailureStreak.delete(name)
+  mcpQuarantinedUntil.delete(name)
+}
+
+/** 供诊断与测试查看当前熔断状态 */
+export function getMcpQuarantineSnapshot(): Array<{ name: string; until: number; remainingMs: number }> {
+  const out: Array<{ name: string; until: number; remainingMs: number }> = []
+  for (const [name, until] of [...mcpQuarantinedUntil.entries()]) {
+    const remaining = quarantineRemainingMs(name)
+    if (remaining > 0) out.push({ name, until, remainingMs: remaining })
+  }
+  return out
+}
+
+/** 清空熔断与失败计数（测试或用户手动恢复时使用） */
+export function resetMcpQuarantine(): void {
+  mcpFailureStreak.clear()
+  mcpQuarantinedUntil.clear()
+}
+
 /** 供测试调整空闲回收时间（生产默认 5 分钟） */
 export function setMcpPoolIdleTtlMs(ms: number): void {
   mcpPoolIdleTtlMs = Math.max(10, Math.floor(ms))
@@ -266,9 +328,14 @@ async function spawnAndHandshake(
 
 async function acquirePooledConnection(
   spec: RuntimeMcpServerSpec,
-  timeoutMs = 12000
+  timeoutMs = 12000,
+  opts: { ignoreQuarantine?: boolean } = {}
 ): Promise<{ entry: PooledMcpEntry; reused: boolean }> {
   const key = computeMcpSpecKey(spec)
+  const remaining = opts.ignoreQuarantine ? 0 : quarantineRemainingMs(spec.name)
+  if (remaining > 0) {
+    throw new McpQuarantinedError(spec.name, Date.now() + remaining)
+  }
 
   const existing = mcpPool.get(key)
   if (existing) {
@@ -276,6 +343,7 @@ async function acquirePooledConnection(
       clearIdleTimer(existing)
       existing.refCount += 1
       existing.lastUsedAt = Date.now()
+      clearMcpConnectFailure(spec.name)
       return { entry: existing, reused: true }
     }
     mcpPool.delete(key)
@@ -288,6 +356,7 @@ async function acquirePooledConnection(
       clearIdleTimer(entry)
       entry.refCount += 1
       entry.lastUsedAt = Date.now()
+      clearMcpConnectFailure(spec.name)
       return { entry, reused: true }
     }
   }
@@ -299,6 +368,7 @@ async function acquirePooledConnection(
     clearIdleTimer(entry)
     entry.refCount += 1
     entry.lastUsedAt = Date.now()
+    clearMcpConnectFailure(spec.name)
     return { entry, reused: false }
   } finally {
     if (inflightConnects.get(key) === connectPromise) {
@@ -312,7 +382,8 @@ export async function checkSingleMcpServer(
 ): Promise<{ ok: boolean; toolCount?: number; reason?: string }> {
   let acquired: { entry: PooledMcpEntry; reused: boolean } | null = null
   try {
-    acquired = await acquirePooledConnection(spec, 10000)
+    // 显式健康检查不受熔断限制，用户主动探测时可以恢复
+    acquired = await acquirePooledConnection(spec, 10000, { ignoreQuarantine: true })
     // 复用池化连接时，真实调用一次 listTools 确认子进程和宿主通道仍然存活；若已失活则淘汰并重连一次
     if (acquired.reused) {
       let timer: NodeJS.Timeout | undefined
@@ -328,7 +399,7 @@ export async function checkSingleMcpServer(
       } catch {
         clearTimeout(timer)
         await destroyPooledEntry(acquired.entry)
-        acquired = await acquirePooledConnection(spec, 10000)
+        acquired = await acquirePooledConnection(spec, 10000, { ignoreQuarantine: true })
       }
     }
     const toolCount = acquired.entry.listedTools.length
@@ -365,13 +436,22 @@ type McpConnectResult =
       tools: DynamicStructuredTool[]
       prompt: string
     }
-  | { ok: false; spec: RuntimeMcpServerSpec; reason: string }
+  | { ok: false; spec: RuntimeMcpServerSpec; reason: string; quarantined?: boolean }
 
 export async function connectMcpServers(
   specs: RuntimeMcpServerSpec[],
   requireApproval: ApprovalGate,
   options: { imageDir?: string } = {}
 ): Promise<ConnectedMcpBundle> {
+  // 用户关掉某个连接器后，它的失败计数与熔断一并清空；重新打开即从零开始
+  const activeNames = new Set(specs.map((spec) => spec.name))
+  for (const name of [...mcpFailureStreak.keys()]) {
+    if (!activeNames.has(name)) mcpFailureStreak.delete(name)
+  }
+  for (const name of [...mcpQuarantinedUntil.keys()]) {
+    if (!activeNames.has(name)) mcpQuarantinedUntil.delete(name)
+  }
+
   const leasedEntries: PooledMcpEntry[] = []
   const tools: DynamicStructuredTool[] = []
   const serverPrompts: string[] = []
@@ -439,7 +519,10 @@ export async function connectMcpServers(
         prompt: `- **${spec.name}** (${spec.label})：${spec.description}（已就绪，共 ${entry.listedTools.length} 个工具）`
       }
     } catch (err) {
-      return { ok: false, spec, reason: err instanceof Error ? err.message : String(err) }
+      const reason = err instanceof Error ? err.message : String(err)
+      const quarantined =
+        err instanceof McpQuarantinedError ? true : recordMcpConnectFailure(spec.name)
+      return { ok: false, spec, reason, quarantined }
     }
   }
 
@@ -452,7 +535,7 @@ export async function connectMcpServers(
       serverPrompts.push(res.prompt)
       continue
     }
-    const { spec, reason } = res
+    const { spec, reason, quarantined } = res
     const prevHost = spec.hostState
     const state =
       prevHost?.state === 'plugin-missing' || prevHost?.state === 'host-not-running'
@@ -467,7 +550,11 @@ export async function connectMcpServers(
             ? `${spec.label} 进程运行中，但 MCP 端口握手失败/超时`
             : `${spec.label} MCP 握手失败（${reason}）`
 
-    failedLines.push(`- ${spec.name} (${spec.label})：连接失败 [hostState=${state}] — ${attribution}（详情：${reason}）`)
+    failedLines.push(
+      `- ${spec.name} (${spec.label})：连接失败 [hostState=${state}] — ${attribution}（详情：${reason}）${
+        quarantined ? '（连续失败已达上限，已暂停自动重连 10 分钟；请用户检查宿主后手动重新启用）' : ''
+      }`
+    )
     failedServers.push({
       ...spec,
       hostState: {

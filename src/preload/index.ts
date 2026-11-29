@@ -204,6 +204,12 @@ const api: DesignAgentBridgeApi = {
   shell: {
     openPath: (targetPath) => ipcRenderer.invoke(IPC_CHANNELS.ShellOpenPath, targetPath),
     showItemInFolder: (targetPath) => ipcRenderer.invoke(IPC_CHANNELS.ShellShowItemInFolder, targetPath)
+  },
+  eyedropper: {
+    open: () => ipcRenderer.invoke(IPC_CHANNELS.EyedropperOpen),
+    capture: () => ipcRenderer.invoke(IPC_CHANNELS.EyedropperCapture),
+    pick: (hex) => ipcRenderer.invoke(IPC_CHANNELS.EyedropperPick, hex),
+    cancel: () => ipcRenderer.invoke(IPC_CHANNELS.EyedropperCancel)
   }
 }
 

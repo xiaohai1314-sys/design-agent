@@ -3,12 +3,15 @@ import {
   BrowserWindow,
   clipboard,
   ClipboardItem,
+  desktopCapturer,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
   nativeTheme,
   Notification,
+  screen,
   shell,
   Tray
 } from 'electron'
@@ -20,6 +23,7 @@ import {
   type AppGeneralSettings,
   type CcSwitchCandidate,
   type DiagnosticEntry,
+  type EyedropperCapturePayload,
   type ModelSettingsState,
   type PriceLibraryImportResult,
   type PriceLibraryMetaInput,
@@ -470,6 +474,110 @@ function createMainWindow(): void {
     void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
   } else {
     void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+// —— 全局取色器（F2）：截取光标所在显示器，开一个全屏覆盖窗让用户取色 ——
+const EYEDROPPER_ACCELERATOR = 'F2'
+let eyedropperWindow: BrowserWindow | null = null
+let eyedropperCapture: EyedropperCapturePayload | null = null
+
+async function openEyedropper(): Promise<void> {
+  if (eyedropperWindow && !eyedropperWindow.isDestroyed()) {
+    eyedropperWindow.focus()
+    return
+  }
+  try {
+    const cursor = screen.getCursorScreenPoint()
+    const display = screen.getDisplayNearestPoint(cursor)
+    const scaleFactor = display.scaleFactor || 1
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: {
+        width: Math.round(display.size.width * scaleFactor),
+        height: Math.round(display.size.height * scaleFactor)
+      },
+      fetchWindowIcons: false
+    })
+    const source = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
+    if (!source || source.thumbnail.isEmpty()) {
+      console.warn('[eyedropper] 没有可用的屏幕截图')
+      return
+    }
+    eyedropperCapture = {
+      dataUrl: source.thumbnail.toDataURL(),
+      display: {
+        id: display.id,
+        width: display.size.width,
+        height: display.size.height,
+        scaleFactor,
+        bounds: display.bounds
+      },
+      cursor: { x: cursor.x - display.bounds.x, y: cursor.y - display.bounds.y }
+    }
+
+    const win = new BrowserWindow({
+      x: display.bounds.x,
+      y: display.bounds.y,
+      width: display.size.width,
+      height: display.size.height,
+      frame: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      show: false,
+      backgroundColor: '#000000',
+      webPreferences: {
+        preload: join(__dirname, '../preload/index.js'),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false
+      }
+    })
+    eyedropperWindow = win
+    win.setAlwaysOnTop(true, 'screen-saver')
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    win.webContents.on('will-navigate', (event) => event.preventDefault())
+    win.on('closed', () => {
+      eyedropperWindow = null
+      eyedropperCapture = null
+    })
+    win.once('ready-to-show', () => win.show())
+    if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
+      const base = process.env.ELECTRON_RENDERER_URL.replace(/\/+$/, '')
+      void win.loadURL(`${base}/?eyedropper=1`)
+    } else {
+      void win.loadFile(join(__dirname, '../renderer/index.html'), { query: { eyedropper: '1' } })
+    }
+    win.focus()
+  } catch (err) {
+    console.warn('[eyedropper] 打开失败', err)
+    eyedropperCapture = null
+  }
+}
+
+function closeEyedropper(): void {
+  if (eyedropperWindow && !eyedropperWindow.isDestroyed()) {
+    eyedropperWindow.close()
+  }
+  eyedropperWindow = null
+  eyedropperCapture = null
+}
+
+function registerEyedropperShortcut(): void {
+  try {
+    const ok = globalShortcut.register(EYEDROPPER_ACCELERATOR, () => {
+      void openEyedropper()
+    })
+    if (!ok) {
+      console.warn(`[eyedropper] 全局快捷键 ${EYEDROPPER_ACCELERATOR} 注册失败（可能被其他应用占用）`)
+    }
+  } catch (err) {
+    console.warn('[eyedropper] 注册全局快捷键失败', err)
   }
 }
 
@@ -1228,6 +1336,20 @@ function registerIpcHandlers(): void {
     shell.showItemInFolder(assertAuthorizedReadPath(targetPath))
   })
 
+  ipcMain.handle(IPC_CHANNELS.EyedropperOpen, () => openEyedropper())
+  ipcMain.handle(IPC_CHANNELS.EyedropperCapture, () => eyedropperCapture)
+  ipcMain.handle(IPC_CHANNELS.EyedropperPick, (_e, hex: string) => {
+    const ok = typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex)
+    if (ok) clipboard.writeText(hex.toUpperCase())
+    closeEyedropper()
+    mainWindow?.focus()
+    return { ok }
+  })
+  ipcMain.handle(IPC_CHANNELS.EyedropperCancel, () => {
+    closeEyedropper()
+    mainWindow?.focus()
+  })
+
   ipcMain.handle(
     IPC_CHANNELS.AgentWriteTempImage,
     (_e, payload: { base64: string; name?: string; rootDir?: string }): AgentAttachment => {
@@ -1778,6 +1900,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   runtimeHost.ensureStarted()
   registerIpcHandlers()
   createMainWindow()
+  registerEyedropperShortcut()
   updateService?.startAutoCheck()
 
   tray = new Tray(buildAppIcon())
@@ -1824,4 +1947,8 @@ app.on('before-quit', (event) => {
     return
   }
   void runtimeHost?.dispose()
+})
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
 })

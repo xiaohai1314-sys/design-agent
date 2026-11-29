@@ -80,7 +80,9 @@ import {
   connectMcpServers,
   createDeferredMcpTools,
   getMcpPoolStats,
+  getMcpQuarantineSnapshot,
   resetMcpPoolIdleTtlMs,
+  resetMcpQuarantine,
   setMcpPoolIdleTtlMs
 } from '../src/runtime/tools/mcpBridge'
 import { createWorkspaceTools } from '../src/runtime/tools/workspaceTools'
@@ -3355,9 +3357,38 @@ async function verifyMcpConnectionPool(tempRoot: string): Promise<void> {
     if (getMcpPoolStats().length !== 0) {
       throw new Error(`空闲 TTL 到期后未回收连接：${JSON.stringify(getMcpPoolStats())}`)
     }
+
+    // 6. 连续 3 次握手失败触发熔断，第 4 次直接跳过不再等超时
+    const failingSpec = {
+      name: 'mockfail',
+      label: 'MockFail',
+      description: '连续失败测试连接器',
+      command: process.execPath,
+      args: ['-e', 'process.exit(1)']
+    }
+    for (let i = 0; i < 3; i++) {
+      const bundle = await connectMcpServers([failingSpec], async () => {})
+      if (bundle.failedServers.length !== 1) {
+        throw new Error(`第 ${i + 1} 次失败未记录`)
+      }
+      await bundle.closeAll()
+    }
+    if (!getMcpQuarantineSnapshot().some((q) => q.name === 'mockfail')) {
+      throw new Error(`连续 3 次失败后未熔断：${JSON.stringify(getMcpQuarantineSnapshot())}`)
+    }
+    const startedAt = Date.now()
+    const bundle4 = await connectMcpServers([failingSpec], async () => {})
+    const elapsed = Date.now() - startedAt
+    if (bundle4.failedServers.length !== 1 || elapsed > 1000) {
+      throw new Error(`熔断后仍尝试重连：elapsed=${elapsed}ms`)
+    }
+    if (!bundle4.serverPrompts.join('\n').includes('暂停自动重连')) {
+      throw new Error('熔断提示未进入 mcp-status')
+    }
   } finally {
     await closeAllPooledMcpServers()
     resetMcpPoolIdleTtlMs()
+    resetMcpQuarantine()
   }
 
   // 6. 连接器包只读更新检查：未配置更新源 / 本地 HTTP 索引 / 版本比较

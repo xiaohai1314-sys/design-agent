@@ -1,6 +1,17 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, Check, CheckCircle2, CloudDownload, Download, FolderOpen, LoaderCircle, RefreshCw } from 'lucide-react'
+import {
+  Activity,
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  CloudDownload,
+  Download,
+  FolderOpen,
+  LoaderCircle,
+  Plug,
+  RefreshCw
+} from 'lucide-react'
 import clsx from 'clsx'
 import type { McpConnectorInfo } from '@shared/ipc'
 
@@ -185,6 +196,7 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
   const [busyName, setBusyName] = useState<string | null>(null)
   const [pluginHintName, setPluginHintName] = useState<string | null>(null)
   const [installingName, setInstallingName] = useState<string | null>(null)
+  const [testingName, setTestingName] = useState<string | null>(null)
   const [checkingUpdates, setCheckingUpdates] = useState(false)
 
   const handleRefresh = async (): Promise<void> => {
@@ -214,8 +226,24 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
     }
   }
 
-  const handleCheckUpdates = async (): Promise<void> => {
-    setCheckingUpdates(true)
+  const handleTestConnection = async (conn: McpConnectorInfo): Promise<void> => {
+    if (testingName) return
+    setTestingName(conn.name)
+    try {
+      const res = await window.designAgent.mcp.checkConnection(conn.name)
+      if (res.ok) {
+        showMcpToast('success', `${conn.label} 连接正常，共 ${res.toolCount ?? 0} 个工具`)
+      } else {
+        showMcpToast('error', `${conn.label} 连接失败：${res.reason ?? '未知原因'}`)
+      }
+    } catch (err) {
+      showMcpToast('error', `${conn.label} 连接失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setTestingName(null)
+    }
+  }
+
+  const handleCheckUpdates = async (): Promise<void> => {    setCheckingUpdates(true)
     try {
       const res = await window.designAgent.mcp.checkUpdates()
       if (!res.configured) {
@@ -300,7 +328,7 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
             c.hostInstalled && !c.pluginInstalled && (c.canInstallPlugin || Boolean(c.pluginTargetDir))
 
           return (
-            <div key={c.name} className="rounded-xl hover:bg-surface-hover/80 transition-colors">
+            <div key={c.name} className="group rounded-xl hover:bg-surface-hover/80 transition-colors">
               <div
                 onClick={() => void handleSwitch(c)}
                 title={`${c.statusText}${c.packageVersion ? ` · 连接器包 v${c.packageVersion}` : ''}`}
@@ -326,28 +354,47 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
                   </div>
                 </div>
 
-                {/* 胶囊开关 */}
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={c.enabled}
-                  disabled={isBusy}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    void handleSwitch(c)
-                  }}
-                  className={clsx(
-                    'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60',
-                    c.enabled ? 'bg-brand' : 'bg-line-strong/80'
-                  )}
-                >
-                  <span
-                    className={clsx(
-                      'inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform',
-                      c.enabled ? 'translate-x-[18px]' : 'translate-x-[2px]'
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={testingName === c.name}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void handleTestConnection(c)
+                    }}
+                    title="测试连接（真实握手一次）"
+                    className="p-1 rounded-control text-subtle-ink opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-ink hover:bg-surface-hover cursor-pointer transition-all disabled:opacity-60"
+                  >
+                    {testingName === c.name ? (
+                      <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Activity className="w-3.5 h-3.5" />
                     )}
-                  />
-                </button>
+                  </button>
+
+                  {/* 胶囊开关 */}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={c.enabled}
+                    disabled={isBusy}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void handleSwitch(c)
+                    }}
+                    className={clsx(
+                      'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60',
+                      c.enabled ? 'bg-brand' : 'bg-line-strong/80'
+                    )}
+                  >
+                    <span
+                      className={clsx(
+                        'inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform',
+                        c.enabled ? 'translate-x-[18px]' : 'translate-x-[2px]'
+                      )}
+                    />
+                  </button>
+                </div>
               </div>
 
               {showPluginAction && (
@@ -399,6 +446,68 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
           )
         })}
       </div>
+    </div>
+  )
+}
+
+export interface McpConnectorHeaderMenuProps {
+  connectors: McpConnectorInfo[]
+  onToggle: (name: string, enabled: boolean) => void | Promise<void>
+  onRefresh?: (force?: boolean) => Promise<void>
+}
+
+/** 页头入口：一个图标按钮 + 与输入框共用的连接器面板 */
+export const McpConnectorHeaderMenu: React.FC<McpConnectorHeaderMenuProps> = ({
+  connectors,
+  onToggle,
+  onRefresh
+}) => {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: MouseEvent): void => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const enabledCount = connectors.filter((c) => c.enabled).length
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        title="连接器：连接本机设计软件"
+        aria-label="连接器"
+        aria-expanded={open}
+        className={clsx(
+          'inline-flex items-center gap-1 px-2 py-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface/75 cursor-pointer transition-colors',
+          open && 'text-ink bg-surface/75'
+        )}
+      >
+        <Plug className="w-3.5 h-3.5" />
+        {enabledCount > 0 && <span className="text-xs font-medium">{enabledCount}</span>}
+      </button>
+      {open && (
+        <div className="absolute right-0 top-full mt-1 z-50">
+          <McpConnectorTogglePanel
+            connectors={connectors}
+            onToggle={onToggle}
+            onRefresh={onRefresh}
+          />
+        </div>
+      )}
     </div>
   )
 }

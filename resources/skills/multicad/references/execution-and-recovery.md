@@ -5,9 +5,9 @@
 | 批次 | 内容 | 保存节点 |
 |---|---|---|
 | 1 | 全部图层 + `A-AXIS` 轴网与轴号 | 保存一次 |
-| 2 | `A-COLS` 柱、`A-WALL` 墙体双线（洞口断开） | 保存一次 |
-| 3 | `A-DOOR` / `A-WIND` / `A-STAIR` / `A-FURN` | 保存一次 |
-| 4 | `A-DIM` / `A-TEXT` / `A-TITLE` | 最终保存 |
+| 2 | `A-COLS` 柱、`A-WALL`（或既有/新建墙层）墙体双线（洞口断开） | 保存一次 |
+| 3 | `A-DOOR` / `A-WINDOW` / `A-STAIR` / `A-FURN`（或室内细分层） | 保存一次 |
+| 4 | `A-DIMS` / `A-TEXT`（或 `A-ROOM-TEXT` / `A-NOTE`） / `A-TITLE` | 最终保存 |
 
 每批结束按需 `zoom_extents` + `screenshot` 检查；发现问题在本批内修正，不要带着已知错误进入下一批。
 

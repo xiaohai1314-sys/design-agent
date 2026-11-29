@@ -148,7 +148,11 @@ export const IPC_CHANNELS = {
   MemorySaveGlobalPreferences: 'memory:save-global-preferences',
   PricingGetLibrary: 'pricing:get-library',
   PricingImportLibrary: 'pricing:import-library',
-  PricingOpenFolder: 'pricing:open-folder'
+  PricingOpenFolder: 'pricing:open-folder',
+  EyedropperCapture: 'eyedropper:capture',
+  EyedropperOpen: 'eyedropper:open',
+  EyedropperPick: 'eyedropper:pick',
+  EyedropperCancel: 'eyedropper:cancel'
 } as const
 
 export interface ProjectSummary {
@@ -646,6 +650,20 @@ export interface SendMessagePayload {
   profile?: 'ai-scheme-v1' | 'default'
 }
 
+export interface EyedropperCapturePayload {
+  /** 屏幕截图的 data URL（物理像素） */
+  dataUrl: string
+  display: {
+    id: number
+    width: number
+    height: number
+    scaleFactor: number
+    bounds: { x: number; y: number; width: number; height: number }
+  }
+  /** 触发取色时的光标位置（相对该显示器左上角，逻辑像素） */
+  cursor: { x: number; y: number }
+}
+
 export interface DesignAgentBridgeApi {
   app?: {
     getPathForFile: (file: File) => Promise<string>
@@ -870,5 +888,11 @@ export interface DesignAgentBridgeApi {
   shell: {
     openPath: (targetPath: string) => Promise<string>
     showItemInFolder: (targetPath: string) => Promise<void>
+  }
+  eyedropper: {
+    open: () => Promise<void>
+    capture: () => Promise<EyedropperCapturePayload | null>
+    pick: (hex: string) => Promise<{ ok: boolean }>
+    cancel: () => Promise<void>
   }
 }

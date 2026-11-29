@@ -42,7 +42,7 @@ description: 通过内置 multicad MCP 操作用户本机正在运行的 AutoCAD
 | `manage_blocks` | `create` / `insert` / `list` / `info` / `get_attrs` / `set_attrs` | 块定义、插块（门/窗/家具/图签）与属性读写 |
 | `export_data` | 按图层或范围导出图元属性与明细表（支持 Excel） | 明细统计与数据导出 |
 
-写简写或 `manage_*` 参数前先读 [tool-contract.md](references/tool-contract.md) 对应小节，不凭记忆编语法；需要精确 schema 时用 `tool_search("select:multicad__draw_entities")` 按需拉取。大批量图元合并进单次 `draw_entities` 调用，减少 COM 往返。
+写简写或 `manage_*` 参数前先读 [tool-contract.md](references/tool-contract.md) 对应小节，不凭记忆编语法；启用延迟加载时先用 `mcp_tools` 检索，再用 `tool_search({ names: ["multicad__draw_entities"] })` 按需激活并获取精确 schema。大批量图元合并进单次 `draw_entities` 调用，减少 COM 往返。
 
 ## 落图前闸门（第一笔图元之前必须完成）
 
@@ -56,18 +56,18 @@ description: 通过内置 multicad MCP 操作用户本机正在运行的 AutoCAD
 
 ## 图层与制图规范
 
-新建图纸默认使用 `A-AXIS` / `A-WALL` / `A-COLS` / `A-DOOR` / `A-WIND` / `A-STAIR` / `A-FURN` / `A-DIM` / `A-TEXT` / `A-TITLE`，颜色与线型一律 `ByLayer`，禁止把图元堆在 `0` 层。
+新建通用建筑/平面图纸默认使用基础图层集：`A-AXIS` / `A-COLS` / `A-WALL` / `A-DOOR` / `A-WINDOW` / `A-STAIR` / `A-FURN` / `A-DIMS` / `A-TEXT` / `A-TITLE`，颜色与线型一律 `ByLayer`，禁止把图元堆在 `0` 层。室内或拆改深化需要区分既有/新建墙、门开启弧、固定/活动家具、洁具设备时，改用 [professional-drawing-rules.md](references/professional-drawing-rules.md) 第 2 节细分体系；**同一张图只采用一套体系，不混建重名层**。
 
-完整的既有/新建墙分层、门窗与推拉门画法、缺省尺寸、摆放净空与交付自查清单见 [professional-drawing-rules.md](references/professional-drawing-rules.md)。
+完整的室内细分层、门窗与推拉门画法、缺省尺寸、摆放净空与交付自查清单见 [professional-drawing-rules.md](references/professional-drawing-rules.md)。
 
 ## 分批落图
 
 复杂图纸不要一次塞进几百个未校验实体，按四批推进，每批结束可按需 `zoom_extents` + `screenshot` 检查：
 
 1. **定位层**：建立全部图层 → `A-AXIS` 轴网与轴号；
-2. **结构围护层**：`A-COLS` 柱、`A-WALL` 墙体双线（门窗洞口断开，不让墙线穿过门洞）；
-3. **洞口与交通层**：`A-DOOR` 门扇与开启弧、`A-WIND` 窗线、`A-STAIR` 楼梯、`A-FURN` 家具；
-4. **标注与出图层**：`A-DIM` 尺寸、`A-TEXT` 房间名/面积/引线、`A-TITLE` 图框 → `manage_files(action="save")`。
+2. **结构围护层**：`A-COLS` 柱、`A-WALL`（或 `A-WALL-EXIST` / `A-WALL-NEW`）墙体双线（门窗洞口断开，不让墙线穿过门洞）；
+3. **洞口与交通层**：`A-DOOR` 门扇与开启弧、`A-WINDOW` 窗线、`A-STAIR` 楼梯、`A-FURN`（或固定/活动家具与洁具层）；
+4. **标注与出图层**：`A-DIMS` 尺寸、`A-TEXT`（或 `A-ROOM-TEXT` / `A-NOTE`）房间名/面积/引线、`A-TITLE` 图框 → `manage_files(action="save")`。
 
 一批失败就停下报告，不跳过继续。批次边界、阶段保存与失败恢复见 [execution-and-recovery.md](references/execution-and-recovery.md)。
 
