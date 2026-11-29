@@ -185,13 +185,39 @@ module DesignAgentPlanBuilder
     end
   end
 
+  # 弧形墙：plan.json 用 curve（圆心 / 半径 / 起止角）记录中心线，建模前按弧线采样成若干段直墙，
+  # 复用直线墙的挤出逻辑；每段继承原墙的厚度与高度，id 加后缀避免和洞口对不上
+  def self.expand_curved_walls(walls, step_deg = 5.0)
+    walls.flat_map do |wall|
+      curve = wall['curve']
+      next [wall] unless curve.is_a?(Hash)
+
+      cx, cy = curve['center']
+      radius = curve['radius'].to_f
+      a0 = curve['start_angle'].to_f * Math::PI / 180.0
+      a1 = curve['end_angle'].to_f * Math::PI / 180.0
+      dir = curve['direction'].to_i.negative? ? -1 : 1
+      sweep = (a1 - a0).abs
+      sweep = 2 * Math::PI if sweep < 1e-6
+      steps = [((sweep * 180.0 / Math::PI) / step_deg).ceil, 2].max
+      points = (0..steps).map do |i|
+        angle = a0 + dir * sweep * i / steps
+        [cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)]
+      end
+      base = wall.reject { |key, _| key == 'curve' }
+      (0...(points.length - 1)).map do |i|
+        base.merge('id' => "#{wall['id']}-#{i + 1}", 'start' => points[i], 'end' => points[i + 1])
+      end
+    end
+  end
+
   # 墙体实心段：[u0, u1] 扣掉柱子占的区段（column_spans）后逐段建。柱位不出墙体，由柱子自己占位，
   # 否则墙和柱是两个重叠的实体，体积和布尔运算都会出问题
   def self.build_floor(root, floor, opts, mats, tags, warnings, counters)
     z = floor[:z].to_f
     plan = floor[:plan]
     storey_h = (plan.dig('storey', 'height') || 2800).to_f
-    walls = plan['walls'] || []
+    walls = expand_curved_walls(plan['walls'] || [])
     openings = (plan['openings'] || []).group_by { |o| o['wall'] }
     key = floor[:level].nil? ? nil : floor[:level].to_s
     suffix = floor[:name] ? " #{floor[:name]}" : ''

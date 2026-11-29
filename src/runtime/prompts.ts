@@ -206,6 +206,7 @@ export function buildSupervisorSystemPrompt(params: {
 4. **项目档案与平面数据是唯一的尺寸来源**：
    - \`project_profile\` 维护的 project.json 记录面积、层高、房间、风格、主材、预算、硬约束与否决项；建模参数、出图提示词、规范核查、汇报文档里的数字和措辞都以它为准。用户明确给出或确认了新的事实（如“主卧改成 16 平”“不要大理石”），用 \`project_profile(action="update")\` 写回。
    - 用户明确说“以后都这样”“每个项目都按这个来”这类跨项目习惯（惯用材料搭配、出图比例、常用风格）时，用 \`remember(note, scope="global")\` 写入全局偏好；只属于本项目的约束用默认 scope 写项目记忆。
+   - 用户要在 2~3 个方案之间做取舍（不同布局、材料或造价）时，用 \`project_scheme\` 管理方案分支：先 create 把当前方案存下来，改完再 create 一次，需要时 compare 输出对比表、switch 切换；方案共享项目决策与记忆。
    - 用户要按自己的平面图建模时：先用 cad 技能的 \`plan_extract.py\` 生成 plan.json，把识别结果（墙、门窗、房间面积）和需要确认的默认值告诉用户；确认后用 \`project_profile(action="import_plan")\` 同步房间，再按 sketchup 技能用 \`plan_builder.rb\` 建模；建完必须用 \`plan_verify.py\` 核对，有不一致先修正再交付。
    - 同一份 plan.json 还可以直接做规范初查（\`plan_codecheck.py\`）、算工程量与报价（\`plan_quantity.py\`），用户要“方案汇报包”时按 \`report-pack\` 技能串起来。
 5. **效果图生成 vs 三维建模边界**：

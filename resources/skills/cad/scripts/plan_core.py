@@ -46,6 +46,7 @@ from plan_wall import (
     wall_net_volume_mm3,
 )
 from plan_opening import opening_candidates, parse_opening_code
+from plan_curve import arc_from_record, pair_curved_walls
 from plan_site import extract_site, partition_stair_records
 from plan_vertical import balcony_railings, building_outline, find_stairs, railings_from_layer, roof_from_outline, stair_cuts_for_room
 from plan_room import (
@@ -90,11 +91,17 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
     warnings = []
     assumptions = []
 
-    lines = [Line(a, b) for rec in records_by_role.get("wall", []) for a, b in segments_of(rec)]
-    if not lines:
+    # 弧形墙单独配对：同心弧线的离散短段既不平行也不等距，直线配对会把整段弧墙丢掉
+    straight_records, arc_records = [], []
+    for rec in records_by_role.get("wall", []):
+        (arc_records if arc_from_record(rec, cfg) else straight_records).append(rec)
+    curved_pieces, unpaired_arcs = pair_curved_walls(arc_records, cfg)
+
+    lines = [Line(a, b) for rec in straight_records for a, b in segments_of(rec)]
+    if not lines and not curved_pieces:
         raise ValueError("墙体图层上没有可用的线段")
-    pieces = dedupe_pieces(pair_wall_lines(lines, cfg), cfg)
-    if not pieces:
+    pieces = dedupe_pieces(pair_wall_lines(lines, cfg), cfg) if lines else []
+    if not pieces and not curved_pieces:
         raise ValueError(
             "没有找到成对的平行墙线（墙厚范围 %s–%s mm）。这张图可能不是平面图（总平面、详图、立面），"
             "也可能墙体画在别的图层或用了别的画法，可以用 --wall-layer 指定图层再试。" % (r(cfg["min_wall_thickness"]), r(cfg["max_wall_thickness"]))
@@ -125,6 +132,10 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
         for t in (w["t0"], w["t1"]):
             c = piece_point(w["base"], t)
             all_pts += [add(c, half), sub(c, half)]
+    for cp in curved_pieces:
+        half = cp["thickness"] / 2
+        for p in (cp["start"], cp["end"]):
+            all_pts += [(p[0] + half, p[1] + half), (p[0] - half, p[1] - half)]
     ox, oy = min(p[0] for p in all_pts), min(p[1] for p in all_pts)
 
     def tr(p):
@@ -224,6 +235,37 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
 
     if dropped_column_walls:
         assumptions.append("%d 段墙整段落在柱子里，没有单独出墙（由柱子占位）。" % dropped_column_walls)
+
+    # 弧形墙：中心线用 curve（圆心 / 半径 / 起止角 / 方向）记录，start / end 是弧的起止点，
+    # length 是弧长。下游建模和渲染按弧线采样，面积与房间推断仍按弦长近似。
+    for cp in curved_pieces:
+        wall_index += 1
+        item_wall = {
+            "id": "W%d" % wall_index,
+            "start": rp(tr(cp["start"])),
+            "end": rp(tr(cp["end"])),
+            "thickness": r(cp["thickness"]),
+            "height": r(storey),
+            "length": r(cp["length"]),
+            "curve": {
+                "center": rp(tr(cp["center"])),
+                "radius": r(cp["radius"]),
+                "start_angle": round(math.degrees(cp["a0"]), 3),
+                "end_angle": round(math.degrees(cp["a1"]), 3),
+                "direction": cp["direction"],
+            },
+        }
+        out_walls.append(item_wall)
+    if curved_pieces:
+        assumptions.append(
+            "识别到 %d 段弧形墙：plan.json 用 curve（圆心 / 半径 / 起止角）记录中心线，建模与渲染按弧线采样；"
+            "房间面积与按房间名推断房间仍按弦长近似，需要精确面积请提供房间轮廓线。" % len(curved_pieces)
+        )
+        warnings.append("建筑外轮廓按直线墙计算，弧形墙段未计入轮廓；有坡屋顶或屋面时请人工核对轮廓。")
+    if unpaired_arcs:
+        warnings.append(
+            "墙层上有 %d 条弧线没有配到另一侧的墙线（半径差超出墙厚范围，或只有单线），这些弧墙段没有写进 plan.json，请人工补墙。" % len(unpaired_arcs)
+        )
 
     # 轴网：多层合并时按同名轴线的交点对齐各层（外包框会因阳台、雨篷、退台而变）
     axes, ambiguous_axes = find_axes(records_by_role.get("axis", []), texts, cfg)

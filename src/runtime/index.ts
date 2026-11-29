@@ -74,6 +74,7 @@ import { distillProjectMemory, generateNextSuggestions } from './distiller'
 import { DiagnosticRecorder, clearLastError, formatDiagnosticHint } from './diagnostics'
 import { resolveToolCallId } from './tools/callId'
 import { createProjectProfileTool } from './tools/projectProfileTool'
+import { createProjectSchemeTool } from './tools/projectSchemeTool'
 import { createImageReviewTool } from './tools/imageReviewTool'
 import { createImageDescriber } from './tools/imageDescribe'
 import { applyMetaToProfile, emptyProfile, loadProjectProfile, projectProfilePath, summarizeProfile } from './projectProfile'
@@ -1571,6 +1572,7 @@ async function executeTurn(
     })
 
     const projectProfileTool = createProjectProfileTool({ profilePath: projectProfileFile, rootDir })
+    const projectSchemeTool = createProjectSchemeTool({ profilePath: projectProfileFile, rootDir })
     const planTools = createPlanTools({
       rootDir,
       pythonExe,
@@ -1739,6 +1741,7 @@ async function executeTurn(
       ...(pptWorkbenchTool ? [pptWorkbenchTool] : []),
       deliverTool,
       projectProfileTool,
+      projectSchemeTool,
       ...planTools,
       ...(imageReviewTool ? [imageReviewTool] : []),
       taskSubagentTool,

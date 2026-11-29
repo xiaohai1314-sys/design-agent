@@ -2499,6 +2499,107 @@ def test_layer_coverage_gate():
     check("显式声明排除后严格模式通过", len(after_excl), 0)
 
 
+def test_curved_walls():
+    section("弧形墙识别")
+    import plan_core
+
+    def arc_points(cx, cy, radius, a0, a1, step=2.0):
+        pts = []
+        angle = a0
+        while angle < a1:
+            pts.append((cx + radius * math.cos(math.radians(angle)), cy + radius * math.sin(math.radians(angle))))
+            angle += step
+        pts.append((cx + radius * math.cos(math.radians(a1)), cy + radius * math.sin(math.radians(a1))))
+        return pts
+
+    # 同心双弧（内 R2000 / 外 R2200，半圆），配上一段直墙
+    inner = arc_points(6000, 2000, 2000, -90, 90)
+    outer = arc_points(6000, 2000, 2200, -90, 90)
+    records = {
+        "wall": [
+            {"type": "ARC", "points": inner, "closed": False, "layer": "WALL"},
+            {"type": "ARC", "points": outer, "closed": False, "layer": "WALL"},
+            {"type": "LINE", "points": [(0, 0), (6000, 0)], "closed": False, "layer": "WALL"},
+            {"type": "LINE", "points": [(0, 200), (6000, 200)], "closed": False, "layer": "WALL"},
+        ],
+        "door": [],
+        "window": [],
+        "room": [],
+    }
+    plan = plan_core.build_plan(records, [])
+    curved = [w for w in plan["walls"] if w.get("curve")]
+    check("弧形墙识别为 1 段", len(curved), 1)
+    if curved:
+        wall = curved[0]
+        check("弧形墙厚度", wall["thickness"], 200)
+        check("弧形墙弧长", wall["length"], round(math.pi * 2100, 1), 1.0)
+        check("弧形墙半径", wall["curve"]["radius"], 2100)
+        check("弧形墙扫角", round(wall["curve"]["end_angle"] - wall["curve"]["start_angle"]), 180, 1)
+    check("弧形墙写入 assumptions", any("弧形墙" in item for item in plan.get("assumptions", [])), True)
+
+    # 只有单条弧线（缺另一侧墙线）：不进 plan.json，但必须明确警告，不能静默丢墙
+    solo = {
+        "wall": [
+            {"type": "ARC", "points": inner, "closed": False, "layer": "WALL"},
+            {"type": "LINE", "points": [(0, 0), (6000, 0)], "closed": False, "layer": "WALL"},
+            {"type": "LINE", "points": [(0, 200), (6000, 200)], "closed": False, "layer": "WALL"},
+        ],
+        "door": [],
+        "window": [],
+        "room": [],
+    }
+    plan_solo = plan_core.build_plan(solo, [])
+    check("未配对弧线有警告", any("弧线没有配到" in item for item in plan_solo.get("warnings", [])), True)
+    check("未配对弧线不出墙", len([w for w in plan_solo["walls"] if w.get("curve")]), 0)
+
+    # GLB 导出：弧形墙按弧线采样挤出，不能报错或丢墙
+    import struct
+    import subprocess
+    glb_script = ROOT / "resources" / "skills" / "cad" / "scripts" / "plan_export_glb.py"
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        plan_path = td_p / "curve.plan.json"
+        glb_path = td_p / "curve.glb"
+        plan_path.write_text(
+            json.dumps(
+                {
+                    "schema": "design-agent/plan@1",
+                    "bounds": {"width": 8000, "depth": 4000},
+                    "storey": {"height": 2800},
+                    "walls": [
+                        {"id": "W1", "start": [0, 0], "end": [8000, 0], "thickness": 200, "height": 2800},
+                        {
+                            "id": "W2",
+                            "start": [3000, 2000],
+                            "end": [5000, 2000],
+                            "thickness": 200,
+                            "height": 2800,
+                            "length": round(math.pi * 1000, 1),
+                            "curve": {"center": [4000, 2000], "radius": 1000, "start_angle": 180, "end_angle": 360, "direction": 1},
+                        },
+                    ],
+                    "openings": [],
+                    "rooms": [],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            [sys.executable, str(glb_script), "--input", str(plan_path), "--out", str(glb_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        check("弧形墙 GLB 导出退出码 0", result.returncode, 0)
+        if result.returncode == 0:
+            meta = json.loads(result.stdout)
+            raw = glb_path.read_bytes()
+            magic, ver, _total = struct.unpack("<4sII", raw[:12])
+            check("弧形墙 GLB 文件头合法", (magic, ver), (b"glTF", 2))
+            check("弧形墙 GLB 有三角面", meta["triangles"] > 0, True)
+
+
 def main():
     test_quantity_bedroom()
     test_quantity_bathroom()
@@ -2549,6 +2650,7 @@ def main():
     test_calibration_dxf_export()
     test_glb_and_web_report()
     test_layer_coverage_gate()
+    test_curved_walls()
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")
     if FAIL:

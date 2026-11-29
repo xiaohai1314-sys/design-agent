@@ -3,10 +3,13 @@ import { LoaderCircle, Plus, Trash2, X } from 'lucide-react'
 import type { ProjectMeta } from '@shared/ipc'
 import {
   applyMetaToProfile,
+  applySchemeSnapshot,
   profileToMeta,
+  snapshotProfileForScheme,
   type ProjectMaterial,
   type ProjectProfile,
-  type ProjectRoom
+  type ProjectRoom,
+  type ProjectScheme
 } from '@shared/projectProfile'
 
 export interface ProjectMetaModalProps {
@@ -35,6 +38,24 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [schemes, setSchemes] = useState<ProjectScheme[]>([])
+  const [activeScheme, setActiveScheme] = useState<string | undefined>(undefined)
+  const [schemeName, setSchemeName] = useState('')
+  const [schemeMsg, setSchemeMsg] = useState<string | null>(null)
+
+  const hydrate = (loaded: ProjectProfile): void => {
+    setProfile(loaded)
+    setMeta(profileToMeta(loaded))
+    setHeightMm(loaded.storey_height_mm !== undefined ? String(loaded.storey_height_mm) : '')
+    setStyleDirection(loaded.style?.direction ?? '')
+    setStyleKeywords((loaded.style?.keywords ?? []).join('、'))
+    setRooms(loaded.rooms ?? [])
+    setMaterials(loaded.materials ?? [])
+    setConstraintsText((loaded.constraints ?? []).join('\n'))
+    setRejectedText((loaded.rejected ?? []).join('\n'))
+    setSchemes(loaded.schemes ?? [])
+    setActiveScheme(loaded.active_scheme)
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -42,16 +63,7 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
     window.designAgent.projects
       .readProfile(target.id)
       .then((loaded) => {
-        if (cancelled) return
-        setProfile(loaded)
-        setMeta(profileToMeta(loaded))
-        setHeightMm(loaded.storey_height_mm !== undefined ? String(loaded.storey_height_mm) : '')
-        setStyleDirection(loaded.style?.direction ?? '')
-        setStyleKeywords((loaded.style?.keywords ?? []).join('、'))
-        setRooms(loaded.rooms ?? [])
-        setMaterials(loaded.materials ?? [])
-        setConstraintsText((loaded.constraints ?? []).join('\n'))
-        setRejectedText((loaded.rejected ?? []).join('\n'))
+        if (!cancelled) hydrate(loaded)
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err))
@@ -64,48 +76,114 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
     }
   }, [target.id])
 
+  /** 把当前表单组装成一份完整档案（AI 维护的决策、方案列表原样保留） */
+  const buildEditedProfile = (): ProjectProfile | null => {
+    if (!profile) return null
+    const next = applyMetaToProfile(profile, meta)
+    const height = Number(heightMm)
+    if (Number.isFinite(height) && height > 0) next.storey_height_mm = height
+    else delete next.storey_height_mm
+    const direction = styleDirection.trim()
+    const keywords = styleKeywords
+      .split(/[、,，]/)
+      .map((k) => k.trim())
+      .filter(Boolean)
+    next.style = {
+      ...(profile.style ?? {}),
+      ...(direction ? { direction } : {}),
+      ...(keywords.length > 0 ? { keywords } : {})
+    }
+    if (!direction) delete next.style.direction
+    if (keywords.length === 0) delete next.style.keywords
+    next.rooms = rooms.filter((room) => room.name.trim()).map((room) => ({
+      ...room,
+      name: room.name.trim(),
+      ...(room.area_m2 !== undefined && !Number.isFinite(room.area_m2) ? { area_m2: undefined } : {})
+    }))
+    next.materials = materials
+      .filter((m) => m.item.trim())
+      .map((m) => ({ ...m, item: m.item.trim(), spec: m.spec.trim() }))
+    const constraints = splitLines(constraintsText)
+    const rejected = splitLines(rejectedText)
+    if (constraints.length > 0) next.constraints = constraints
+    else delete next.constraints
+    if (rejected.length > 0) next.rejected = rejected
+    else delete next.rejected
+    next.schemes = schemes
+    if (activeScheme) next.active_scheme = activeScheme
+    else delete next.active_scheme
+    return next
+  }
+
+  const persist = async (next: ProjectProfile): Promise<void> => {
+    const saved = await window.designAgent.projects.saveProfile(target.id, next)
+    hydrate(saved)
+  }
+
   const save = async (): Promise<void> => {
-    if (!profile) return
+    const next = buildEditedProfile()
+    if (!next) return
     setSaving(true)
     setError(null)
     try {
-      const next = applyMetaToProfile(profile, meta)
-      const height = Number(heightMm)
-      if (Number.isFinite(height) && height > 0) next.storey_height_mm = height
-      else delete next.storey_height_mm
-      const direction = styleDirection.trim()
-      const keywords = styleKeywords
-        .split(/[、,，]/)
-        .map((k) => k.trim())
-        .filter(Boolean)
-      next.style = {
-        ...(profile.style ?? {}),
-        ...(direction ? { direction } : {}),
-        ...(keywords.length > 0 ? { keywords } : {})
-      }
-      if (!direction) delete next.style.direction
-      if (keywords.length === 0) delete next.style.keywords
-      next.rooms = rooms.filter((room) => room.name.trim()).map((room) => ({
-        ...room,
-        name: room.name.trim(),
-        ...(room.area_m2 !== undefined && !Number.isFinite(room.area_m2) ? { area_m2: undefined } : {})
-      }))
-      next.materials = materials
-        .filter((m) => m.item.trim())
-        .map((m) => ({ ...m, item: m.item.trim(), spec: m.spec.trim() }))
-      const constraints = splitLines(constraintsText)
-      const rejected = splitLines(rejectedText)
-      if (constraints.length > 0) next.constraints = constraints
-      else delete next.constraints
-      if (rejected.length > 0) next.rejected = rejected
-      else delete next.rejected
-
       await window.designAgent.projects.saveProfile(target.id, next)
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setSaving(false)
+    }
+  }
+
+  const saveAsScheme = async (): Promise<void> => {
+    const next = buildEditedProfile()
+    const name = schemeName.trim()
+    if (!next || !name) {
+      setSchemeMsg('请先填写方案名')
+      return
+    }
+    setSchemeMsg(null)
+    try {
+      const existing = schemes.find((scheme) => scheme.name === name)
+      const id = existing ? existing.id : `S${schemes.length + 1}`
+      const scheme: ProjectScheme = {
+        id,
+        name,
+        created_at: new Date().toISOString(),
+        profile: snapshotProfileForScheme(next)
+      }
+      const nextSchemes = existing ? schemes.map((item) => (item.id === id ? scheme : item)) : [...schemes, scheme]
+      await persist({ ...next, schemes: nextSchemes, active_scheme: id })
+      setSchemeName('')
+      setSchemeMsg(`已保存方案「${name}」`)
+    } catch (err) {
+      setSchemeMsg(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const switchScheme = async (scheme: ProjectScheme): Promise<void> => {
+    const next = buildEditedProfile()
+    if (!next) return
+    try {
+      await persist({ ...applySchemeSnapshot(next, scheme.profile), schemes, active_scheme: scheme.id })
+      setSchemeMsg(`已切换到方案「${scheme.name}」`)
+    } catch (err) {
+      setSchemeMsg(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const deleteScheme = async (scheme: ProjectScheme): Promise<void> => {
+    const next = buildEditedProfile()
+    if (!next) return
+    try {
+      await persist({
+        ...next,
+        schemes: schemes.filter((item) => item.id !== scheme.id),
+        ...(activeScheme === scheme.id ? { active_scheme: undefined } : {})
+      })
+      setSchemeMsg(`已删除方案「${scheme.name}」`)
+    } catch (err) {
+      setSchemeMsg(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -130,6 +208,76 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
             这份档案就是 AI 维护的 <code className="font-mono">project.json</code>：这里改过的内容会同步给后续对话，
             建模、出图与规范核查都以它为准。已确认决策、平面数据文件等由 AI 维护的字段不会在这里被改动。
           </div>
+
+          {!loading && (
+            <section className="space-y-2 rounded-xl border border-zinc-200 p-3">
+              <div className="flex items-center justify-between">
+                <div className="font-semibold text-zinc-900">方案分支</div>
+                <span className="text-[10px] text-zinc-400">同一项目下的多个候选方案，共享项目决策</span>
+              </div>
+              {schemes.length === 0 && (
+                <div className="text-[11px] text-zinc-400">
+                  还没有方案。把当前档案存成一个命名方案，改完再存一个，就能在方案之间切换和对比。
+                </div>
+              )}
+              <div className="space-y-1.5">
+                {schemes.map((scheme) => (
+                  <div
+                    key={scheme.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium text-zinc-900 truncate">
+                        {activeScheme === scheme.id && <span className="text-emerald-600 mr-1">●</span>}
+                        {scheme.id} {scheme.name}
+                      </div>
+                      <div className="text-[10px] text-zinc-400 truncate">
+                        {scheme.profile.total_area_m2 !== undefined
+                          ? `${scheme.profile.total_area_m2}㎡`
+                          : scheme.profile.area_text || ''}
+                        {scheme.profile.rooms?.length ? ` · ${scheme.profile.rooms.length} 个房间` : ''}
+                        {scheme.note ? ` · ${scheme.note}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={activeScheme === scheme.id}
+                        onClick={() => void switchScheme(scheme)}
+                        className="px-2 py-1 rounded-md border border-zinc-200 bg-white text-[10.5px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 cursor-pointer"
+                      >
+                        切换
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteScheme(scheme)}
+                        className="px-2 py-1 rounded-md border border-rose-200 bg-white text-[10.5px] text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={schemeName}
+                  onChange={(e) => setSchemeName(e.target.value)}
+                  placeholder="新方案名，如「两房朝南」「造价优先」"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => void saveAsScheme()}
+                  className="px-2.5 py-1.5 rounded-lg bg-zinc-900 text-white text-[11px] hover:bg-zinc-800 cursor-pointer"
+                >
+                  保存当前为方案
+                </button>
+              </div>
+              {schemeMsg && <div className="text-[11px] text-blue-700">{schemeMsg}</div>}
+            </section>
+          )}
 
           {loading ? (
             <div className="flex items-center gap-2 text-zinc-400">

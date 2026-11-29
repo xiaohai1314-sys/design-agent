@@ -60,7 +60,8 @@ import {
   sub,
   tempId,
   translateWall,
-  wallLength
+  wallLength,
+  wallPolyline
 } from './planReviewModel'
 
 import type { CalibrationLayerTemplate } from '@shared/ipc'
@@ -1165,9 +1166,23 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                 const a = S(w.start)
                 const b = S(w.end)
                 const selected = sel?.kind === 'wall' && sel.id === w.id
+                const stroke = selected ? '#1d4ed8' : w.manual ? '#7c3aed' : '#1f2937'
                 return (
                   <g key={`wall-${w.id}`}>
-                    <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={selected ? '#1d4ed8' : w.manual ? '#7c3aed' : '#1f2937'} strokeOpacity={0.85} strokeWidth={w.thickness} strokeLinecap="square" style={{ pointerEvents: 'none' }} />
+                    {w.curve ? (
+                      <polyline
+                        points={wallPolyline(w).map((p) => S(p).join(',')).join(' ')}
+                        fill="none"
+                        stroke={stroke}
+                        strokeOpacity={0.85}
+                        strokeWidth={w.thickness}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        style={{ pointerEvents: 'none' }}
+                      />
+                    ) : (
+                      <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={stroke} strokeOpacity={0.85} strokeWidth={w.thickness} strokeLinecap="square" style={{ pointerEvents: 'none' }} />
+                    )}
                     {/* 命中带：墙很薄时也保证至少 10 像素宽好点 */}
                     <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="transparent" strokeWidth={Math.max(w.thickness, 10 * px)} onPointerDown={(e) => onWallDown(e, w.id)} />
                   </g>
@@ -1619,6 +1634,12 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                       <NumRow label="终点 x" value={selWall.end[0]} onChange={(v) => doc && commit(moveWallEnd(doc, selWall.id, 'end', [v, selWall.end[1]]))} />
                       <NumRow label="终点 y" value={selWall.end[1]} onChange={(v) => doc && commit(moveWallEnd(doc, selWall.id, 'end', [selWall.end[0], v]))} />
                       <div className="text-zinc-500">长 {Math.round(wallLength(selWall))} mm，门窗 {doc.openings.filter((o) => o.wall === selWall.id).length} 个</div>
+                      {selWall.curve && (
+                        <div className="text-[10px] text-violet-600 leading-relaxed">
+                          弧形墙：半径 {Math.round(selWall.curve.radius)} mm，圆心 ({Math.round(selWall.curve.center[0])},{' '}
+                          {Math.round(selWall.curve.center[1])})。拖动端点会转为直线墙。
+                        </div>
+                      )}
                     </PropBlock>
                   )}
                   {selOpening && (

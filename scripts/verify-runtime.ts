@@ -55,9 +55,12 @@ import { createSkillAuthoringTool } from '../src/runtime/tools/skillAuthoringToo
 import {
   applyMetaToProfile,
   emptyProfile,
+  loadProjectProfile,
   profileToMeta,
+  saveProjectProfile,
   summarizeProfile
 } from '../src/runtime/projectProfile'
+import { createProjectSchemeTool } from '../src/runtime/tools/projectSchemeTool'
 import { createPlanTools } from '../src/runtime/tools/planTools'
 import { createSearchInspirationTool } from '../src/runtime/tools/inspirationTool'
 import { createWebSearchTool } from '../src/runtime/tools/webSearchTool'
@@ -3398,11 +3401,51 @@ async function verifyProjectProfileMerge(): Promise<void> {
     rmSync(tempRoot, { recursive: true, force: true })
   }
 
+  // 方案分支：create → 改档案 → create → compare → switch
+  const schemeRoot = mkdtempSync(join(tmpdir(), 'design-agent-scheme-verify-'))
+  try {
+    const profilePath = join(schemeRoot, 'project.json')
+    saveProjectProfile(profilePath, {
+      ...emptyProfile(),
+      total_area_m2: 100,
+      rooms: [{ name: '客厅', area_m2: 20 }],
+      decisions: [{ text: '保留承重墙' }]
+    })
+    const schemeTool = createProjectSchemeTool({ profilePath, rootDir: schemeRoot })
+    await schemeTool.invoke({ action: 'create', name: '方案A' })
+
+    const changed = loadProjectProfile(profilePath) ?? emptyProfile()
+    changed.total_area_m2 = 120
+    saveProjectProfile(profilePath, changed)
+    await schemeTool.invoke({ action: 'create', name: '方案B' })
+
+    const listed = String(await schemeTool.invoke({ action: 'list' }))
+    if (!listed.includes('方案A') || !listed.includes('方案B')) {
+      throw new Error(`方案列表不完整：${listed}`)
+    }
+    const compared = String(await schemeTool.invoke({ action: 'compare' }))
+    if (!compared.includes('方案A') || !compared.includes('方案B') || !compared.includes('120')) {
+      throw new Error(`方案对比表异常：${compared}`)
+    }
+
+    await schemeTool.invoke({ action: 'switch', name: '方案A' })
+    const switched = loadProjectProfile(profilePath)
+    if (
+      !switched ||
+      switched.total_area_m2 !== 100 ||
+      switched.active_scheme !== 'S1' ||
+      (switched.decisions ?? []).length !== 1
+    ) {
+      throw new Error(`方案切换失败：${JSON.stringify(switched)}`)
+    }
+  } finally {
+    rmSync(schemeRoot, { recursive: true, force: true })
+  }
+
   console.log(
-    '✅ [ProjectProfile] 基本档案与 project.json 双向映射 + 数字解析 + 清空字段 + 摘要注入 + 全局偏好写入与注入通过'
+    '✅ [ProjectProfile] 基本档案与 project.json 双向映射 + 数字解析 + 清空字段 + 摘要注入 + 全局偏好写入与注入 + 方案分支通过'
   )
 }
-
 const run = process.argv.includes('--workspace-boundary-only')
   ? (async () => {
       const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-boundary-verify-'))

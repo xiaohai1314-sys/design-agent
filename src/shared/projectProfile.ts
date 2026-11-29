@@ -30,6 +30,35 @@ export interface ProjectDecision {
   source?: string
 }
 
+/** 方案分支里保存的设计取舍快照（不含项目级决策与方案列表本身） */
+export type ProjectSchemeSnapshot = Partial<
+  Pick<
+    ProjectProfile,
+    | 'domain'
+    | 'brief'
+    | 'building_type'
+    | 'location'
+    | 'total_area_m2'
+    | 'area_text'
+    | 'storey_height_mm'
+    | 'style'
+    | 'materials'
+    | 'budget'
+    | 'rooms'
+    | 'constraints'
+    | 'rejected'
+    | 'plan_file'
+  >
+>
+
+export interface ProjectScheme {
+  id: string
+  name: string
+  note?: string
+  created_at?: string
+  profile: ProjectSchemeSnapshot
+}
+
 export interface ProjectProfile {
   schema: typeof PROJECT_SCHEMA
   name?: string
@@ -51,11 +80,57 @@ export interface ProjectProfile {
   rejected?: string[]
   decisions?: ProjectDecision[]
   plan_file?: string
+  /** 方案分支：同一项目下的多个候选方案 */
+  schemes?: ProjectScheme[]
+  /** 当前生效的方案 id */
+  active_scheme?: string
   updated_at?: string
 }
 
 export function emptyProfile(): ProjectProfile {
   return { schema: PROJECT_SCHEMA }
+}
+
+/** 方案快照涉及的字段（项目级决策、方案列表本身不参与） */
+const SCHEME_FIELDS = [
+  'domain',
+  'brief',
+  'building_type',
+  'location',
+  'total_area_m2',
+  'area_text',
+  'storey_height_mm',
+  'style',
+  'materials',
+  'budget',
+  'rooms',
+  'constraints',
+  'rejected',
+  'plan_file'
+] as const
+
+/** 把当前档案里与设计取舍相关的字段拷成方案快照 */
+export function snapshotProfileForScheme(profile: ProjectProfile): ProjectSchemeSnapshot {
+  const snapshot: Record<string, unknown> = {}
+  for (const key of SCHEME_FIELDS) {
+    const value = profile[key]
+    if (value !== undefined) snapshot[key] = JSON.parse(JSON.stringify(value))
+  }
+  return snapshot as ProjectSchemeSnapshot
+}
+
+/** 把方案快照套回档案：快照里没有的字段会被清掉，决策、方案列表与当前方案保持不变 */
+export function applySchemeSnapshot(
+  profile: ProjectProfile,
+  snapshot: ProjectSchemeSnapshot
+): ProjectProfile {
+  const next: Record<string, unknown> = { ...profile }
+  for (const key of SCHEME_FIELDS) {
+    const value = (snapshot as Record<string, unknown>)[key]
+    if (value === undefined) delete next[key]
+    else next[key] = JSON.parse(JSON.stringify(value))
+  }
+  return next as unknown as ProjectProfile
 }
 
 function cleanText(value?: string): string | undefined {

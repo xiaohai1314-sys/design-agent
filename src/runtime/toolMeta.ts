@@ -27,6 +27,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   [TOOL_NAMES.ASK_USER]: '需求澄清',
   [TOOL_NAMES.REMEMBER]: '标记项目记忆',
   [TOOL_NAMES.PROJECT_PROFILE]: '项目档案',
+  [TOOL_NAMES.PROJECT_SCHEME]: '方案分支',
   [TOOL_NAMES.REVIEW_IMAGE]: '审查效果图',
   [TOOL_NAMES.TASK]: '子任务',
   [TOOL_NAMES.START_ASYNC_TASK]: '启动后台子任务',

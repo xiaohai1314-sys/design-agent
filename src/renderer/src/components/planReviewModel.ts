@@ -3,6 +3,15 @@
 
 export type Pt = [number, number]
 
+export interface PWallCurve {
+  center: Pt
+  radius: number
+  /** 起止角（度），与 plan.json 一致；direction 为 -1 表示顺时针 */
+  start_angle: number
+  end_angle: number
+  direction?: number
+}
+
 export interface PWall {
   id: string
   start: Pt
@@ -11,8 +20,27 @@ export interface PWall {
   height?: number
   length?: number
   column_spans?: Array<[number, number]>
+  /** 弧形墙中心线；直线墙没有该字段 */
+  curve?: PWallCurve
   manual?: boolean
   [key: string]: unknown
+}
+
+/** 弧形墙按弧线采样成折线（直线墙返回两端点）；渲染、测量与命中都走这里 */
+export function wallPolyline(w: PWall, stepDeg = 6): Pt[] {
+  const c = w.curve
+  if (!c) return [w.start, w.end]
+  const a0 = (c.start_angle * Math.PI) / 180
+  const a1 = (c.end_angle * Math.PI) / 180
+  const dir = (c.direction ?? 1) < 0 ? -1 : 1
+  const sweep = Math.abs(a1 - a0) || Math.PI * 2
+  const steps = Math.max(2, Math.ceil((sweep * 180) / Math.PI / stepDeg))
+  const points: Pt[] = []
+  for (let i = 0; i <= steps; i++) {
+    const angle = a0 + dir * sweep * (i / steps)
+    points.push([c.center[0] + c.radius * Math.cos(angle), c.center[1] + c.radius * Math.sin(angle)])
+  }
+  return points
 }
 
 export type OpeningType = 'door' | 'window' | 'passage'
@@ -251,6 +279,10 @@ export const round10 = (v: number): number => Math.round(v / 10) * 10
 export const roundPt = (p: Pt): Pt => [Math.round(p[0]), Math.round(p[1])]
 
 export function wallLength(w: PWall): number {
+  if (w.curve) {
+    const sweep = Math.abs(((w.curve.end_angle - w.curve.start_angle) * Math.PI) / 180) || Math.PI * 2
+    return w.curve.radius * sweep
+  }
   return dist(w.start, w.end)
 }
 
@@ -375,6 +407,8 @@ export function moveWallEnd(doc: PlanDoc, wallId: string, end: 'start' | 'end', 
   } else {
     w.end = roundPt(to)
   }
+  // 拖端点后弧线的圆心/半径已不成立，退回直线墙，避免渲染出一段对不上的弧
+  if (w.curve) delete w.curve
   w.manual = true
   return next
 }
@@ -391,6 +425,9 @@ export function translateWall(doc: PlanDoc, wallId: string, delta: Pt): PlanDoc 
   }
   w.start = roundPt(add(w.start, dv))
   w.end = roundPt(add(w.end, dv))
+  if (w.curve) {
+    w.curve = { ...w.curve, center: roundPt(add(w.curve.center, dv)) }
+  }
   w.manual = true
   return next
 }

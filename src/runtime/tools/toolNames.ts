@@ -51,6 +51,7 @@ export const TOOL_NAMES = {
   REVIEW_IMAGE: 'review_image',
   PPT_WORKBENCH: 'ppt_workbench',
   PROJECT_PROFILE: 'project_profile',
+  PROJECT_SCHEME: 'project_scheme',
   SAVE_SKILL: 'save_skill'
 } as const
 
