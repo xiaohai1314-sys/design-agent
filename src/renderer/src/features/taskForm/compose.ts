@@ -9,15 +9,8 @@ export interface FeatureCatalogItem {
   title: string
   category: string
   description: string
-  cover?: {
-    kind: string
-    single?: string | null
-    input?: string | null
-    generated?: string | null
-  }
   order: number
   searchAlias: string[]
-  todayRecommend?: string
   recommendTab?: boolean
   /** 该功能建议加载的技能目录名 */
   skills?: string[]
@@ -75,12 +68,6 @@ export const FEATURE_CATEGORIES = [
   '评审',
   '检索'
 ] as const
-
-const WEEKDAYS_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
-
-export function getTodayWeekdayLabel(now: Date = new Date()): string {
-  return WEEKDAYS_ZH[now.getDay()] ?? '周一'
-}
 
 export function filterFeatures(
   catalog: FeatureCatalogItem[],

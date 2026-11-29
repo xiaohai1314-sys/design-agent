@@ -277,6 +277,8 @@ interface WorkspaceState {
 
   setWorkbenchOpen: (open: boolean) => void
   setWorkbenchTab: (tab: 'files' | 'preview' | 'skills' | 'memory') => void
+  /** 重新扫描技能目录（模型自建技能、远端热更新后无需重启即可看到） */
+  refreshSkills: () => Promise<void>
   openFilePreview: (
     path: string,
     title: string,
@@ -749,9 +751,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   resolveInterrupt: async (threadId, decision) => {
-    if (decision.type === 'approve' && decision.scope === 'all') {
-      set({ permissionMode: 'auto' })
-    }
+    // 「全部允许」只对当前这一轮生效（运行时按轮处理），不改写全局权限设置，
+    // 否则徽章会显示「完全访问」而下一轮仍然逐条拦截
     set((state) => {
       const slice = state.slices[threadId]
       if (!slice) return state
@@ -884,6 +885,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   setWorkbenchOpen: (open) => set({ workbenchOpen: open }),
   setWorkbenchTab: (tab) => set({ workbenchTab: tab }),
+  refreshSkills: async () => {
+    const skills = await window.designAgent.skills.list()
+    set({ skills })
+  },
   openFilePreview: (path, title, options) => {
     set({
       workbenchOpen: true,

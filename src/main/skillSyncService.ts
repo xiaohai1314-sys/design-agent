@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import type { SkillSyncStateInfo } from '@shared/ipc'
 
 export interface RemoteSkillFileEntry {
   size: number
@@ -14,16 +15,7 @@ export interface RemoteSkillsManifest {
   files: Record<string, RemoteSkillFileEntry>
 }
 
-export interface SkillSyncState {
-  status: 'idle' | 'disabled' | 'syncing' | 'updated' | 'up-to-date' | 'error'
-  manifestUrl?: string
-  version?: string
-  lastCheckedAt?: string
-  updatedFiles: string[]
-  updatedSkills: string[]
-  skippedFiles: number
-  error?: string
-}
+export type SkillSyncState = SkillSyncStateInfo
 
 interface SkillSyncConfig {
   manifestUrl?: string

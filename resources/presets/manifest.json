@@ -7,12 +7,12 @@
       "entryScript": "scripts/run.rb",
       "invokeMethod": "LivingRoomPreset.build",
       "sceneTools": [
-        "照图建模",
+        "三维素材建模",
         "参考还原三维建模",
         "图纸转三维模型",
         "三维参数化建模",
         "三维模型深化",
-        "SketchUp / Blender 建模联动"
+        "三维材质贴图处理"
       ],
       "keywords": [
         "客厅",

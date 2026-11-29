@@ -77,6 +77,8 @@ export interface ComposerCardProps {
   handlePaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void
   handlePickFiles: (role?: 'project_material' | 'ppt_template') => Promise<void>
   handleSend: () => void | Promise<void>
+  /** 打开设置弹窗（固定落在模型渠道页签） */
+  onOpenSettings: () => void
 }
 
 /** 对话输入卡：附件 chips、模式菜单、权限/模型菜单、发送按钮 */
@@ -106,7 +108,6 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     setAiSchemeMode,
     setPermissionMode,
     setPptSelection,
-    setSettingsModalOpen,
     setThinkingEnabled,
     stopTask,
     thinkingEnabled,
@@ -153,7 +154,8 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     handleDropFiles,
     handlePaste,
     handlePickFiles,
-    handleSend
+    handleSend,
+    onOpenSettings
   } = props
 
   return (
@@ -779,7 +781,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                               type="button"
                               onClick={() => {
                                 setModelMenuOpen(false)
-                                setSettingsModalOpen(true)
+                                onOpenSettings()
                               }}
                               className="w-full text-left px-2.5 py-1.5 rounded-xl text-blue-600 hover:bg-blue-50 cursor-pointer"
                             >

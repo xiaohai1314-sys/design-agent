@@ -287,7 +287,8 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
         })
         const imgRes = await window.designAgent.files.readPreview(res.image)
         if (imgRes.kind === 'image' && imgRes.content && imgRes.mime) {
-          setPreviewBackdrop(`data:${imgRes.mime};base64,${imgRes.content}`)
+          // readPreview 返回的 content 已经是完整 data URL，这里不能再包一层
+          setPreviewBackdrop(imgRes.content)
         } else {
           setPreviewBackdrop(null)
         }

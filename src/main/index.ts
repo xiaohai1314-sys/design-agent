@@ -18,9 +18,11 @@ import {
   IPC_CHANNELS,
   type AppGeneralSettings,
   type CcSwitchCandidate,
+  type DiagnosticEntry,
   type ModelSettingsState,
   type ProjectMeta,
   type SendMessagePayload,
+  type SkillSyncStateInfo,
   type WorkspaceEntry
 } from '@shared/ipc'
 import type {
@@ -35,6 +37,7 @@ import type {
   PermissionMode,
   PptProposal,
   RuntimeInbound,
+  RuntimeMcpServerSpec,
   RuntimeOutbound,
   UpdateState
 } from '@shared/protocol'
@@ -181,6 +184,7 @@ let calibrationService: CalibrationService
 let modelService: ModelPreviewService
 let mcpManager: McpConnectorManager
 let updateService: UpdateService | null = null
+let skillSyncService: SkillSyncService | null = null
 const pickedFiles = new Set<string>()
 const pickedFolders = new Set<string>()
 const pickedModelFolders = new Set<string>()
@@ -331,6 +335,27 @@ function sanitizePlanReviewAnswer(raw: PlanReviewAnswer): PlanReviewAnswer {
 /** 随包技能与用户覆盖层：只读预览用，属于应用自身资源，不经过用户授权流程 */
 function skillsRoots(): string[] {
   return [join(resolveResourcesDir(), 'skills'), join(app.getPath('userData'), 'skills-overlay')]
+}
+
+/** 读取工作区里运行时落盘的结构化错误诊断（最多 20 条，新的在前） */
+function readRecentDiagnostics(rootDir: string): DiagnosticEntry[] {
+  const historyPath = join(rootDir, '.design-agent', 'diagnostics', 'errors.jsonl')
+  try {
+    if (!existsSync(historyPath) || statSync(historyPath).size > 2 * 1024 * 1024) return []
+    const entries: DiagnosticEntry[] = []
+    for (const line of readFileSync(historyPath, 'utf8').split('\n')) {
+      const text = line.trim()
+      if (!text) continue
+      try {
+        entries.push(JSON.parse(text) as DiagnosticEntry)
+      } catch {
+        // 跳过损坏行
+      }
+    }
+    return entries.slice(-20).reverse()
+  } catch {
+    return []
+  }
 }
 
 function assertAuthorizedReadPath(targetPath: string): string {
@@ -637,7 +662,10 @@ function registerIpcHandlers(): void {
     }
   )
   ipcMain.handle(IPC_CHANNELS.TasksDelete, (_e, threadId: string) => {
-    store.deleteTask(requireKnownTask(threadId).id)
+    const id = requireKnownTask(threadId).id
+    store.deleteTask(id)
+    // 通知运行时释放该会话的上下文缓存（运行中则不打扰，退出后自然回收）
+    if (runtimeHost.running) runtimeHost.send({ type: 'forget_thread', threadId: id })
   })
   ipcMain.handle(IPC_CHANNELS.TasksReadTranscript, (_e, threadId: string) => {
     const task = requireKnownTask(threadId)
@@ -647,6 +675,21 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.SkillsList, () =>
     discoverSkills(join(resolveResourcesDir(), 'skills'), join(app.getPath('userData'), 'skills-overlay'))
   )
+  ipcMain.handle(
+    IPC_CHANNELS.SkillsSyncState,
+    (): SkillSyncStateInfo =>
+      skillSyncService?.getState() ?? { status: 'disabled', updatedFiles: [], updatedSkills: [], skippedFiles: 0 }
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.SkillsSyncNow,
+    (): Promise<SkillSyncStateInfo> =>
+      skillSyncService?.syncNow() ??
+      Promise.resolve({ status: 'disabled', updatedFiles: [], updatedSkills: [], skippedFiles: 0 })
+  )
+  ipcMain.handle(IPC_CHANNELS.DiagnosticsRecent, (_e, rootDir?: string) => {
+    const root = rootDir?.trim() ? assertWorkspaceRoot(rootDir) : store.getDefaultWorkspaceRoot()
+    return { rootDir: root, entries: readRecentDiagnostics(root) }
+  })
   ipcMain.handle(IPC_CHANNELS.RegulationStats, () => store.getRegulationStats())
 
   ipcMain.handle(IPC_CHANNELS.McpListConnectors, () => mcpManager.listConnectors())
@@ -1208,13 +1251,17 @@ function registerIpcHandlers(): void {
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(payload.threadId)) {
         return { ok: false, error: '任务标识不合法，无法创建本地对话文件' }
       }
-      const rootDir = payload.rootDir ? assertWorkspaceRoot(payload.rootDir) : undefined
-      task = store.createTask({
-        id: payload.threadId,
-        title: payload.text.slice(0, 28),
-        projectId: assertKnownProjectId(payload.projectId) ?? null,
-        rootDir
-      })
+      try {
+        const rootDir = payload.rootDir ? assertWorkspaceRoot(payload.rootDir) : undefined
+        task = store.createTask({
+          id: payload.threadId,
+          title: payload.text.slice(0, 28),
+          projectId: assertKnownProjectId(payload.projectId) ?? null,
+          rootDir
+        })
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : '任务创建失败' }
+      }
     }
     assertWorkspaceRoot(task.rootDir)
 
@@ -1251,7 +1298,12 @@ function registerIpcHandlers(): void {
       }
     }
 
-    const enabledMcpSpecs = await mcpManager.getEnabledSpecsWithHostState()
+    let enabledMcpSpecs: RuntimeMcpServerSpec[] = []
+    try {
+      enabledMcpSpecs = await mcpManager.getEnabledSpecsWithHostState()
+    } catch {
+      // 连接器配置读取失败不应阻断发送，按「本轮无连接器」继续
+    }
     if (attachments && attachments.length > 0) {
       store.addRecentFiles(
         attachments.map((a) => ({
@@ -1350,7 +1402,12 @@ function registerIpcHandlers(): void {
       return
     }
 
-    const enabledMcpSpecs = await mcpManager.getEnabledSpecsWithHostState()
+    let enabledMcpSpecs: RuntimeMcpServerSpec[] = []
+    try {
+      enabledMcpSpecs = await mcpManager.getEnabledSpecsWithHostState()
+    } catch {
+      // 连接器配置读取失败不应阻断发送，按「本轮无连接器」继续
+    }
     store.clearPendingInteraction(threadId)
     liveRuntimeThreads.add(threadId)
     liveRequestIds.set(threadId, requestId)
@@ -1509,7 +1566,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   const presetsRoot = join(resourcesDir, 'presets')
   const runtimeDir = join(resourcesDir, 'runtime')
 
-  const skillSyncService = new SkillSyncService({
+  skillSyncService = new SkillSyncService({
     bundledSkillsRoot: skillsRoot,
     overlaySkillsRoot: skillsOverlayRoot,
     userDataDir: userData

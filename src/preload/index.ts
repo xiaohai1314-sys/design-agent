@@ -177,7 +177,12 @@ const api: DesignAgentBridgeApi = {
     applyProposal: (proposal) => ipcRenderer.invoke(IPC_CHANNELS.PptWorkbenchApplyProposal, proposal)
   },
   skills: {
-    list: () => ipcRenderer.invoke(IPC_CHANNELS.SkillsList)
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.SkillsList),
+    syncState: () => ipcRenderer.invoke(IPC_CHANNELS.SkillsSyncState),
+    syncNow: () => ipcRenderer.invoke(IPC_CHANNELS.SkillsSyncNow)
+  },
+  diagnostics: {
+    recent: (rootDir) => ipcRenderer.invoke(IPC_CHANNELS.DiagnosticsRecent, rootDir)
   },
   regulations: {
     stats: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationStats)

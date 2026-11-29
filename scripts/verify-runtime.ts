@@ -49,7 +49,7 @@ import {
   recordImageLineageSnapshot,
   restoreFileSnapshot
 } from '../src/shared/fileSnapshots'
-import { createLocalRegulationTool } from '../src/runtime/tools/regulationTool'
+import { createLocalRegulationTools } from '../src/runtime/tools/regulationTool'
 import { createDocumentTools } from '../src/runtime/tools/documentTool'
 import { createSkillAuthoringTool } from '../src/runtime/tools/skillAuthoringTool'
 import { scoreText, tokenizeQuery } from '../src/runtime/tools/textSearch'
@@ -1404,13 +1404,15 @@ experimental_bearer_token = "sk-test-token"
     'utf8'
   )
   let capturedRegData: { retrievedChunks: Array<{ standardNo: string; pageNo?: number; supersededBy?: string; clauseId: string }> } | null = null
-  const regTool = createLocalRegulationTool({
+  const regTools = createLocalRegulationTools({
     regulationFolder: regSandbox,
     pythonExe: resolve('resources/runtime/python/python.exe'),
     recordToolData: (_id, d) => {
       capturedRegData = d
     }
   })
+  const regTool = regTools.find((tool) => tool.name === 'retrieve_regulation_chunks')
+  if (!regTool) throw new Error('retrieve_regulation_chunks 工具未注册')
   // 测试工程单位等价：查 200平方米 应命中文本中的 200m² 与 200㎡，且 GB 55037 通用规范排位高于已替代强条 GB 50016，且带 pageNo & supersededBy
   const unitOut = String(await regTool.invoke({ query: '200平方米 疏散门' }))
   const unitJson = JSON.parse(unitOut) as {

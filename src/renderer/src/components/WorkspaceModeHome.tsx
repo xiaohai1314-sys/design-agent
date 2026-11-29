@@ -404,8 +404,6 @@ const LIVING_ROOM_PRESET_PACKS: Array<{
   }
 ]
 
-const REPORT_STYLE_TABS = ['全部', '素雅留白', '深色高级感', '东方园林', '商业全案']
-
 export const ModeEcosystemPanel: React.FC<{
   mode: ComposerMode
   quickScenes: Array<{ title: string; desc: string; prompt: string; featureCode?: string }>
@@ -438,7 +436,6 @@ export const ModeEcosystemPanel: React.FC<{
 }) => {
   const [imgCat, setImgCat] = useState<string>('生图')
   const [imgSearch, setImgSearch] = useState('')
-  const [reportTab, setReportTab] = useState('全部')
   const [regSeed, setRegSeed] = useState(0)
 
   const imageModeFeatures = useMemo(
@@ -651,24 +648,7 @@ export const ModeEcosystemPanel: React.FC<{
   if (mode === 'report') {
     return (
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {REPORT_STYLE_TABS.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setReportTab(t)}
-                className={clsx(
-                  'px-2.5 py-1 rounded-full text-xs cursor-pointer transition-colors',
-                  reportTab === t
-                    ? 'bg-zinc-900 text-white font-medium'
-                    : 'text-zinc-600 hover:bg-zinc-100'
-                )}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
+        <div className="flex items-center justify-end gap-2 flex-wrap">
           <button
             type="button"
             onClick={onPickTemplate}

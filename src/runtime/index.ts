@@ -174,6 +174,25 @@ const conversationHistories = new Map<string, BaseMessage[]>()
 const turnCounters = new Map<string, number>()
 const activeTurns = new Map<string, ActiveTurnState>()
 
+/** 最多缓存多少个会话的上下文；超出后淘汰最久未使用的 threadId */
+const MAX_CACHED_THREADS = 20
+
+function rememberThread<T>(map: Map<string, T>, threadId: string, value: T): void {
+  map.delete(threadId)
+  map.set(threadId, value)
+  while (map.size > MAX_CACHED_THREADS) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined || oldest === threadId) break
+    map.delete(oldest)
+  }
+}
+
+/** 任务被删除时由主进程通知，释放该会话的上下文与轮次计数 */
+function forgetThread(threadId: string): void {
+  conversationHistories.delete(threadId)
+  turnCounters.delete(threadId)
+}
+
 class PermissionRejectedError extends Error {
   constructor(message: string) {
     super(message)
@@ -1093,8 +1112,8 @@ async function executeTurn(
       const initialHistory = isResumeTurn
         ? restored.history
         : sanitizeHistoryForResume(restored.history)
-      conversationHistories.set(threadId, initialHistory)
-      turnCounters.set(threadId, restored.turnCount)
+      rememberThread(conversationHistories, threadId, initialHistory)
+      rememberThread(turnCounters, threadId, restored.turnCount)
     }
   }
 
@@ -1102,13 +1121,13 @@ async function executeTurn(
   const turnNum = isResumeTurn
     ? (pendingSuspension?.turnNum ?? Math.max(1, prevTurns))
     : prevTurns + 1
-  turnCounters.set(threadId, turnNum)
+  rememberThread(turnCounters, threadId, turnNum)
   const turnId = `${threadId}:turn:${turnNum}`
 
   const isFirstTurn = !conversationHistories.has(threadId)
   const history = conversationHistories.get(threadId) ?? []
   if (isFirstTurn) {
-    conversationHistories.set(threadId, history)
+    rememberThread(conversationHistories, threadId, history)
     if (!isResumeTurn) {
       const rawTitle = msg.text.replace(/\s+/g, ' ').trim().slice(0, 28) || '新建设计任务'
       post({ type: 'newchat', requestId, threadId, title: rawTitle })
@@ -1425,7 +1444,6 @@ async function executeTurn(
         history.splice(0, history.length, ...cleanBeforePush)
       }
       history.push(new HumanMessage(formattedUserText))
-      post({ type: 'user-persisted', requestId, threadId })
     }
 
     const imageCapable = hasImageGenCapability({ modelProfile, imageGenConfig })
@@ -1969,6 +1987,9 @@ onInbound((msg) => {
       globalPermissionMode = msg.permissionMode
       for (const turn of activeTurns.values()) turn.permissionMode = msg.permissionMode
       break
+    case 'forget_thread':
+      forgetThread(msg.threadId)
+      break
     case 'abort': {
       const turn = activeTurns.get(msg.threadId)
       if (turn) {
@@ -1980,9 +2001,6 @@ onInbound((msg) => {
       }
       break
     }
-    case 'flush_pending':
-      post({ type: 'flush_pending_done', requestId: msg.requestId })
-      break
     case 'mcp_check':
       void checkSingleMcpServer(msg.server)
         .then((res) => post({ type: 'mcp_check_done', requestId: msg.requestId, ...res }))

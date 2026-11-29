@@ -34,8 +34,10 @@ import { RightWorkbench } from './components/RightWorkbench'
 import { ModelSettingsModal, type SettingsTabId } from './components/ModelSettingsModal'
 import { ImageEditModal } from './components/ImageEditModal'
 import { PlanReviewModal } from './components/PlanReviewModal'
+import { DiagnosticsModal } from './components/DiagnosticsModal'
 import { CalibrationWorkbench } from './components/CalibrationWorkbench'
 import { DeliveryPopover } from './components/DeliveryPopover'
+import { McpConnectorPopover } from './components/McpConnectorPopover'
 import {
   ToolboxPanel,
   type SceneToolboxPreset
@@ -153,6 +155,7 @@ export const App: React.FC = () => {
     importAndActivateCandidate,
     setWorkbenchOpen,
     setWorkbenchTab,
+    refreshSkills,
     openFilePreview
   } = useWorkspaceStore()
 
@@ -180,6 +183,7 @@ export const App: React.FC = () => {
   const [sceneParamValues, setSceneParamValues] = useState<Record<string, string>>({})
   const [initialToolboxCode, setInitialToolboxCode] = useState<string | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [layerTemplates, setLayerTemplates] = useState<CalibrationLayerTemplate[]>([])
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const scrollBottomRef = useRef<HTMLDivElement | null>(null)
@@ -246,7 +250,7 @@ export const App: React.FC = () => {
 
   const handleSubmitFeature = async (sub: FeatureSubmission): Promise<void> => {
     if (!hasApiKey) {
-      setSettingsModalOpen(true)
+      openSettingsAt('llm')
       return
     }
     setSendError(null)
@@ -279,7 +283,8 @@ export const App: React.FC = () => {
       title: sub.sceneParam.toolTitle || sub.title,
       desc: '',
       prompt: sub.text,
-      params: []
+      params: [],
+      sceneParam: sub.sceneParam
     })
     setSceneParamValues({})
   }
@@ -390,7 +395,11 @@ export const App: React.FC = () => {
     )
       return null
     const sceneParam: SceneParam | undefined = activeScenePreset
-      ? { toolTitle: activeScenePreset.title, paramValues: sceneParamValues }
+      ? {
+          ...(activeScenePreset.sceneParam ?? {}),
+          toolTitle: activeScenePreset.sceneParam?.toolTitle ?? activeScenePreset.title,
+          paramValues: sceneParamValues
+        }
       : composerMode === 'regulation'
         ? {
             toolTitle:
@@ -432,7 +441,13 @@ export const App: React.FC = () => {
   ): Promise<void> => {
     setSendError(null)
     const { restore, ...message } = payload
-    const res = await sendMessage(message)
+    let res: { ok: boolean; error?: string }
+    try {
+      res = await sendMessage(message)
+    } catch (err) {
+      // 主进程异常会让 invoke 直接 reject，这里兜底成可展示的错误，避免消息无声丢失
+      res = { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
     if (!res.ok && res.error) {
       if (fromQueue) {
         queuedSendRef.current.unshift(fromQueue)
@@ -595,7 +610,8 @@ export const App: React.FC = () => {
             onPreview={(p, t) => openFilePreview(p, t)}
             onAttachToNewTask={(att) => {
               setActiveView('chat')
-              setComposerMode('image')
+              // 只有图片才切到生图模式；PDF/CAD 等资料保持当前对话模式
+              if (att.kind === 'image') setComposerMode('image')
               appendAttachedFiles([att])
             }}
           />
@@ -619,6 +635,12 @@ export const App: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <McpConnectorPopover
+              connectors={mcpConnectors}
+              onToggle={toggleMcpConnector}
+              onRefresh={refreshMcpConnectors}
+              placement="down"
+            />
             <DeliveryPopover
               turns={turns}
               onPreviewDeliverable={(path, title) => openFilePreview(path, title)}
@@ -712,6 +734,7 @@ export const App: React.FC = () => {
               handlePaste={handlePaste}
               handlePickFiles={handlePickFiles}
               handleSend={handleSend}
+              onOpenSettings={() => openSettingsAt('llm')}
             />
           ) : null
 
@@ -766,7 +789,7 @@ export const App: React.FC = () => {
                       </span>
                       <button
                         type="button"
-                        onClick={() => setSettingsModalOpen(true)}
+                        onClick={() => openSettingsAt('llm')}
                         className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white font-medium shrink-0 cursor-pointer"
                       >
                         立即配置
@@ -775,15 +798,24 @@ export const App: React.FC = () => {
                   )}
 
                   {sendError && (
-                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-700 flex items-center justify-between">
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-700 flex items-center justify-between gap-2">
                       <span>{sendError}</span>
-                      <button
-                        type="button"
-                        onClick={() => setSendError(null)}
-                        className="text-rose-500 hover:text-rose-800 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setDiagnosticsOpen(true)}
+                          className="text-rose-600 hover:text-rose-800 underline underline-offset-2 cursor-pointer"
+                        >
+                          查看诊断
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSendError(null)}
+                          className="text-rose-500 hover:text-rose-800 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -945,16 +977,20 @@ export const App: React.FC = () => {
                             const prevUser = [...turns.slice(0, idx)]
                               .reverse()
                               .find((t) => t.role === 'user')
-                            if (prevUser && prevUser.role === 'user') {
-                              void sendMessage({
-                                text: prevUser.text,
-                                attachments: prevUser.attachments,
-                                annotations: prevUser.annotations,
-                                conversationRefs: prevUser.conversationRefs,
-                                sceneParam: prevUser.sceneParam
-                              })
+                            if (!prevUser || prevUser.role !== 'user') {
+                              setSendError('没有找到可重试的用户消息')
+                              return
                             }
+                            void dispatchSend({
+                              text: prevUser.text,
+                              attachments: prevUser.attachments,
+                              annotations: prevUser.annotations,
+                              conversationRefs: prevUser.conversationRefs,
+                              sceneParam: prevUser.sceneParam,
+                              restore: () => setInputText(prevUser.text)
+                            })
                           }}
+                          onShowDiagnostics={() => setDiagnosticsOpen(true)}
                         />
                       )
                     )}
@@ -977,15 +1013,24 @@ export const App: React.FC = () => {
               <div className="max-w-[780px] w-full mx-auto">
                 {sendError && (
                   <div className="px-4 pb-2">
-                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-700 flex items-center justify-between">
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-700 flex items-center justify-between gap-2">
                       <span>{sendError}</span>
-                      <button
-                        type="button"
-                        onClick={() => setSendError(null)}
-                        className="text-rose-500 hover:text-rose-800 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setDiagnosticsOpen(true)}
+                          className="text-rose-600 hover:text-rose-800 underline underline-offset-2 cursor-pointer"
+                        >
+                          查看诊断
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSendError(null)}
+                          className="text-rose-500 hover:text-rose-800 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1036,6 +1081,7 @@ export const App: React.FC = () => {
           pptSelection={pptSelection}
           pendingPptProposals={pendingPptProposals}
           onTabChange={setWorkbenchTab}
+          onRefreshSkills={refreshSkills}
           onSelectPreview={openFilePreview}
           onAttachAnnotations={attachAnnotationRef}
           onAttachFileToChat={(att) => appendAttachedFiles([att])}
@@ -1045,6 +1091,13 @@ export const App: React.FC = () => {
         />
       )}
       </>
+      )}
+
+      {diagnosticsOpen && (
+        <DiagnosticsModal
+          rootDir={activeTask?.rootDir}
+          onClose={() => setDiagnosticsOpen(false)}
+        />
       )}
 
       </div>

@@ -81,10 +81,12 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
   const [renderTick, setRenderTick] = useState(0)
 
   const triggerRedraw = useCallback(() => setRenderTick((t) => t + 1), [])
+  const dataBboxRef = useRef<CadPreviewResult['bbox']>(undefined)
+  dataBboxRef.current = data?.bbox
 
   const fitView = useCallback(
     (bbox?: { minX: number; minY: number; maxX: number; maxY: number }) => {
-      const box = bbox ?? data?.bbox
+      const box = bbox ?? dataBboxRef.current
       const el = containerRef.current
       if (!box || !el) return
       const w = Math.max(1, el.clientWidth)
@@ -99,11 +101,12 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
       }
       triggerRedraw()
     },
-    [data?.bbox, triggerRedraw]
+    [triggerRedraw]
   )
 
   useEffect(() => {
     let cancelled = false
+    let fitTimer: ReturnType<typeof setTimeout> | null = null
     setLoading(true)
     setAnnotations([])
     setMeasurePts([])
@@ -113,12 +116,15 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
       .prepare(filePath)
       .then((res) => {
         if (cancelled) return
+        dataBboxRef.current = res.bbox
         setData(res)
         const vis: Record<string, boolean> = {}
         for (const l of res.layers ?? []) vis[l.name] = l.visible
         setLayerVis(vis)
         setLoading(false)
-        setTimeout(() => fitView(res.bbox), 30)
+        fitTimer = setTimeout(() => {
+          if (!cancelled) fitView(res.bbox)
+        }, 30)
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -129,6 +135,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
 
     return () => {
       cancelled = true
+      if (fitTimer !== null) clearTimeout(fitTimer)
     }
   }, [filePath, fitView])
 

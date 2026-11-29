@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Sparkles,
   SplitSquareHorizontal,
+  Stethoscope,
   ThumbsDown,
   ThumbsUp,
   Wrench,
@@ -544,6 +545,32 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) =>
   )
 }
 
+const FEEDBACK_STORAGE_KEY = 'design-agent:turn-feedback'
+
+/** 点赞/点踩记录在本地（按轮次 id），重渲染、切换会话后仍保留 */
+function readTurnFeedback(turnId: string): 'up' | 'down' | null {
+  try {
+    const raw = localStorage.getItem(FEEDBACK_STORAGE_KEY)
+    if (!raw) return null
+    const map = JSON.parse(raw) as Record<string, 'up' | 'down'>
+    return map[turnId] ?? null
+  } catch {
+    return null
+  }
+}
+
+function writeTurnFeedback(turnId: string, value: 'up' | 'down' | null): void {
+  try {
+    const raw = localStorage.getItem(FEEDBACK_STORAGE_KEY)
+    const map = raw ? (JSON.parse(raw) as Record<string, 'up' | 'down'>) : {}
+    if (value) map[turnId] = value
+    else delete map[turnId]
+    localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(map))
+  } catch {
+    // 本地存储不可用时忽略
+  }
+}
+
 interface AssistantTurnViewProps {
   turn: Extract<PersistedTurnItem, { role: 'assistant' }>
   isLastTurn: boolean
@@ -551,6 +578,8 @@ interface AssistantTurnViewProps {
   onPickSuggestion: (text: string) => void
   onContinueInterrupted?: () => void
   onRetry?: () => void
+  /** 打开错误诊断面板（读取工作区里落盘的结构化诊断） */
+  onShowDiagnostics?: () => void
 }
 
 export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
@@ -559,13 +588,20 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
   onPreviewDeliverable,
   onPickSuggestion,
   onContinueInterrupted,
-  onRetry
+  onRetry,
+  onShowDiagnostics
 }) => {
   const [traceOpen, setTraceOpen] = useState(false)
   const [reasoningOpen, setReasoningOpen] = useState(false)
   const [copiedAnswer, setCopiedAnswer] = useState(false)
-  const [feedback, setFeedback] = useState<'up' | 'down' | null>(null)
+  const [feedback, setFeedback] = useState<'up' | 'down' | null>(() => readTurnFeedback(turn.id))
   const [nowTs, setNowTs] = useState(() => Date.now())
+
+  const toggleFeedback = (next: 'up' | 'down'): void => {
+    const value = feedback === next ? null : next
+    setFeedback(value)
+    writeTurnFeedback(turn.id, value)
+  }
 
   const isStreaming = turn.status === 'streaming'
   const hasReasoning = turn.reasoning.trim().length > 0
@@ -729,17 +765,31 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
               {turn.errorMessage || '任务执行意外中断，请重试。'}
             </span>
           </div>
-          {isLastTurn && onRetry && (
+          {((isLastTurn && onRetry) || onShowDiagnostics) && (
             <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={onRetry}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1 text-xs text-zinc-800 hover:bg-zinc-50 cursor-pointer transition-colors"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-zinc-500" />
-                <span>重试</span>
-              </button>
-              <span className="text-xs text-zinc-400">将沿用本轮输入重新发送一条消息</span>
+              {isLastTurn && onRetry && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1 text-xs text-zinc-800 hover:bg-zinc-50 cursor-pointer transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>重试</span>
+                  </button>
+                  <span className="text-xs text-zinc-400">将沿用本轮输入重新发送一条消息</span>
+                </>
+              )}
+              {onShowDiagnostics && (
+                <button
+                  type="button"
+                  onClick={onShowDiagnostics}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1 text-xs text-zinc-700 hover:bg-zinc-50 cursor-pointer transition-colors"
+                >
+                  <Stethoscope className="w-3.5 h-3.5 text-rose-500" />
+                  <span>查看诊断</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -779,7 +829,7 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setFeedback((f) => (f === 'up' ? null : 'up'))}
+            onClick={() => toggleFeedback('up')}
             title="有帮助"
             aria-label="点赞"
             className={clsx(
@@ -791,7 +841,7 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setFeedback((f) => (f === 'down' ? null : 'down'))}
+            onClick={() => toggleFeedback('down')}
             title="需改进"
             aria-label="点踩"
             className={clsx(

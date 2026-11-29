@@ -26,6 +26,10 @@ export class AgentRuntimeHost extends EventEmitter {
     super()
   }
 
+  get running(): boolean {
+    return Boolean(this.child) && !this.disposing
+  }
+
   ensureStarted(): void {
     if (this.child || this.disposing) return
     const runtimeEntry = join(__dirname, 'runtime.js')

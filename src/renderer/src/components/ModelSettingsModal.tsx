@@ -78,6 +78,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   const [showKey, setShowKey] = useState(false)
   const [showImgKey, setShowImgKey] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [profileProbe, setProfileProbe] = useState<ProbeResultState | null>(null)
   const [visionProbe, setVisionProbe] = useState<ProbeResultState | null>(null)
   const [imageProbes, setImageProbes] = useState<Record<string, ImageProbeState>>({})
@@ -624,6 +625,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   const handleSave = async (): Promise<void> => {
     setSaving(true)
     setSaveProbeWarnings([])
+    setSaveError(null)
     try {
       await onSave(draft)
       if (onSaveGeneral) await onSaveGeneral(genDraft)
@@ -635,6 +637,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
         return
       }
       onClose()
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err))
     } finally {
       setSaving(false)
     }
@@ -782,6 +786,11 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
         )}
 
         <div className="flex items-center justify-end gap-2.5 px-5 py-3 border-t border-zinc-200 bg-zinc-50">
+          {saveError && (
+            <div className="mr-auto text-[11px] text-rose-600 leading-snug max-w-[60%] truncate" title={saveError}>
+              保存失败：{saveError}
+            </div>
+          )}
           <button
             type="button"
             onClick={onClose}

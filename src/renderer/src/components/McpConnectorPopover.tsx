@@ -15,12 +15,15 @@ interface McpConnectorPopoverProps {
   connectors: McpConnectorInfo[]
   onToggle: (name: string, enabled: boolean) => Promise<void>
   onRefresh: () => Promise<void>
+  /** 面板展开方向：向上（底部工具栏）或向下（顶部标题栏） */
+  placement?: 'up' | 'down'
 }
 
 export const McpConnectorPopover: React.FC<McpConnectorPopoverProps> = ({
   connectors,
   onToggle,
-  onRefresh
+  onRefresh,
+  placement = 'up'
 }) => {
   const [open, setOpen] = useState(false)
   const [checkingName, setCheckingName] = useState<string | null>(null)
@@ -81,7 +84,12 @@ export const McpConnectorPopover: React.FC<McpConnectorPopoverProps> = ({
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 bottom-9 z-40 w-[420px] rounded-2xl border border-zinc-200 bg-white shadow-xl p-3 space-y-2">
+          <div
+            className={clsx(
+              'absolute z-40 w-[420px] rounded-2xl border border-zinc-200 bg-white shadow-xl p-3 space-y-2',
+              placement === 'down' ? 'right-0 top-9' : 'left-0 bottom-9'
+            )}
+          >
             <div className="flex items-center justify-between pb-2 border-b border-zinc-100">
               <div>
                 <div className="text-xs font-semibold text-zinc-900">本机设计软件 MCP 连接器</div>

@@ -59,7 +59,6 @@ export const IPC_CHANNELS = {
 
   TasksList: 'tasks:list',
   TasksCreate: 'tasks:create',
-  TasksGet: 'tasks:get',
   TasksRename: 'tasks:rename',
   TasksDelete: 'tasks:delete',
   TasksReadTranscript: 'tasks:read-transcript',
@@ -137,6 +136,9 @@ export const IPC_CHANNELS = {
   ShellOpenPath: 'shell:open-path',
   ShellShowItemInFolder: 'shell:show-item-in-folder',
   SkillsList: 'skills:list',
+  SkillsSyncState: 'skills:sync-state',
+  SkillsSyncNow: 'skills:sync-now',
+  DiagnosticsRecent: 'diagnostics:recent',
   RegulationStats: 'regulations:stats'
 } as const
 
@@ -439,6 +441,31 @@ export interface SkillInfo {
   name: string
   description: string
   path: string
+}
+
+/** 远端技能热更新的状态快照（主进程唯一持有，界面只读） */
+export interface SkillSyncStateInfo {
+  status: 'idle' | 'disabled' | 'syncing' | 'updated' | 'up-to-date' | 'error'
+  manifestUrl?: string
+  version?: string
+  lastCheckedAt?: string
+  updatedFiles: string[]
+  updatedSkills: string[]
+  skippedFiles: number
+  error?: string
+}
+
+/** 运行时落盘的结构化错误诊断（.design-agent/diagnostics） */
+export interface DiagnosticEntry {
+  schema?: string
+  at: string
+  kind: string
+  code: string
+  title: string
+  hint: string
+  tool?: string
+  args?: Record<string, unknown>
+  message: string
 }
 
 export interface WorkspaceEntry {
@@ -745,6 +772,14 @@ export interface DesignAgentBridgeApi {
   }
   skills: {
     list: () => Promise<SkillInfo[]>
+    /** 远端技能热更新状态（未配置同步源时为 disabled） */
+    syncState: () => Promise<SkillSyncStateInfo>
+    /** 立即检查并拉取技能更新 */
+    syncNow: () => Promise<SkillSyncStateInfo>
+  }
+  diagnostics: {
+    /** 读取某工作区最近的结构化错误诊断（不传 rootDir 时用默认工作区） */
+    recent: (rootDir?: string) => Promise<{ rootDir: string; entries: DiagnosticEntry[] }>
   }
   regulations: {
     stats: () => Promise<RegulationStatsResult>

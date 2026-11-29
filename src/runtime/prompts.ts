@@ -112,11 +112,11 @@ export function buildSupervisorSystemPrompt(params: {
   const normRoot = params.rootDir.replace(/\\/g, '/')
   const normSkills = params.skillsRoot.replace(/\\/g, '/')
 
-  // AI 方案模式下由下方 aiSchemeBlock 统一说明，避免 _profiles/ai-scheme 再作为技能重复出现
-  const catalogSkills =
-    params.profile === 'ai-scheme-v1'
-      ? params.skills.filter((s) => !s.path.replace(/\\/g, '/').includes('/_profiles/'))
-      : params.skills
+  // _profiles/ 下的技能是模式变体（如 _profiles/ai-scheme），由对应模式的分段统一说明，
+  // 任何模式下都不作为独立技能重复列出
+  const catalogSkills = params.skills.filter(
+    (s) => !s.path.replace(/\\/g, '/').includes('/_profiles/')
+  )
   const skillsCatalog =
     catalogSkills.length > 0
       ? [

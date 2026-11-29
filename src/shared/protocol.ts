@@ -610,6 +610,7 @@ export type RuntimeInbound =
     }
   | { type: 'resume'; requestId: string; threadId: string; decision: AgentDecision }
   | { type: 'set_permission_mode'; permissionMode: PermissionMode }
+  | { type: 'forget_thread'; threadId: string }
   | { type: 'user_answer'; requestId: string; threadId: string; answers: AskAnswer[] }
   | {
       type: 'image_edit_answer'
@@ -626,7 +627,6 @@ export type RuntimeInbound =
       answer: PlanReviewAnswer
     }
   | { type: 'abort'; requestId: string; threadId: string }
-  | { type: 'flush_pending'; requestId: string }
   | { type: 'mcp_check'; requestId: string; server: RuntimeMcpServerSpec }
   | {
       type: 'distill_project'
@@ -639,11 +639,9 @@ export type RuntimeInbound =
 
 export type RuntimeOutbound =
   | { type: 'ready' }
-  | { type: 'flush_pending_done'; requestId: string }
   | { type: 'mcp_check_done'; requestId: string; ok: boolean; toolCount?: number; reason?: string }
   | { type: 'distill_done'; requestId: string; projectId: string; ok: boolean; updated: boolean }
   | { type: 'newchat'; requestId: string; threadId: string; title: string }
-  | { type: 'user-persisted'; requestId: string; threadId: string }
   | { type: 'token'; requestId: string; threadId: string; delta: string }
   | { type: 'reasoning'; requestId: string; threadId: string; delta: string }
   | {

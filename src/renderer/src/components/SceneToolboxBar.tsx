@@ -15,7 +15,7 @@ import {
   X
 } from 'lucide-react'
 import clsx from 'clsx'
-import type { AgentAttachment } from '@shared/protocol'
+import type { AgentAttachment, SceneParam } from '@shared/protocol'
 import {
   FEATURE_CATALOG,
   FEATURE_CATEGORIES,
@@ -41,89 +41,9 @@ export interface SceneToolboxPreset {
   desc: string
   prompt: string
   params: ScenePresetParamDef[]
+  /** 来自任务目录时透传的场景参数（featureCode / skills / templates 等），微调路径必须原样带给运行时 */
+  sceneParam?: SceneParam
 }
-
-export const TOOLBOX_PRESETS: SceneToolboxPreset[] = [
-  {
-    id: 'ai-scheme',
-    category: '策划与方案',
-    title: 'AI 空间方案策划',
-    desc: '基于任务书、CAD 或现场资料完成功能分区、动线推敲与概念策划',
-    prompt: '请帮我结合任务要求与本地资料，制定完整空间概念策划与平面动线布局方案。',
-    params: [
-      {
-        name: '空间类型',
-        options: ['茶室/会所', '商业展厅', '住宅客厅', '办公空间', '餐厅/咖啡'],
-        defaultValue: '茶室/会所'
-      },
-      { name: '设计风格', options: ['新中式', '现代极简', '侘寂原木', '轻奢商业'], defaultValue: '新中式' },
-      { name: '交付深度', options: ['概念策划', '深化清单', '汇报全案'], defaultValue: '概念策划' }
-    ]
-  },
-  {
-    id: 'ai-render',
-    category: '效果图创作',
-    title: '效果图生成 / 垫图精修',
-    desc: '文生效果图或基于白模/手绘标注进行图生图局部改造与光影渲染',
-    prompt: '请根据我指定的空间氛围与材质要求生成高清效果图，并支持后续圈选局部改图。',
-    params: [
-      {
-        name: '出图阶段',
-        options: ['文生概念图', '白模直出', '毛坯改造', '局部替换'],
-        defaultValue: '文生概念图'
-      },
-      { name: '画幅比例', options: ['16:9 宽屏', '4:3 室内透视', '1:1 方图'], defaultValue: '16:9 宽屏' },
-      { name: '光照时段', options: ['自然日光', '暖光夜景', '柔和漫射'], defaultValue: '自然日光' }
-    ]
-  },
-  {
-    id: 'cad-analysis',
-    category: '图纸工程',
-    title: 'CAD 图纸深度解析',
-    desc: '提取 DWG/DXF 图层、图幅、门洞尺寸与轴网指标，配合右侧框选批注协同',
-    prompt: '请读取工作区或附件中的 CAD 图纸，汇总空间功能指标、图层清单并排查尺寸与合规风险。',
-    params: [
-      {
-        name: '关注重点',
-        options: ['平面尺寸复核', '动线消防疏散', '无障碍设施核查', '家具与洁具布置'],
-        defaultValue: '平面尺寸复核'
-      },
-      { name: '图元输出', options: ['结构化指标表', '批注修改清单'], defaultValue: '结构化指标表' }
-    ]
-  },
-  {
-    id: 'dcc-modeling',
-    category: '三维联动',
-    title: 'SketchUp / Blender 建模联动',
-    desc: '通过本地 MCP 连接器直接驱动已打开的 SU/Blender/Rhino/3dsMax 生成模型体块',
-    prompt: '请检查并连接本机三维建模连接器，按照目标尺度在当前场景构建基础墙体与空间体块。',
-    params: [
-      { name: '建模软件', options: ['SketchUp', 'Blender', 'Rhino', '3ds Max'], defaultValue: 'SketchUp' },
-      { name: '精细程度', options: ['概念体块', '带家具软装', '渲染级材质灯光'], defaultValue: '概念体块' }
-    ]
-  },
-  {
-    id: 'ai-ppt',
-    category: '汇报表达',
-    title: '概念方案 PPT 策划生成',
-    desc: '自动规划页面大纲、配齐概念意向图并生成可编辑 PPTX，支持工作台元素级局改',
-    prompt: '请帮我策划并制作一套可编辑概念汇报 PPTX（16:9），图文混排并交付到成果区。',
-    params: [
-      { name: '汇报页数', options: ['8-10 页精简', '12-16 页完整', '20+ 页全案'], defaultValue: '12-16 页完整' },
-      { name: '版式基调', options: ['素雅留白', '深色高级感', '东方园林温润'], defaultValue: '素雅留白' }
-    ]
-  },
-  {
-    id: 'reg-check',
-    category: '合规依据',
-    title: '建筑规范检索与合规核查',
-    desc: '检索本地国标/地标条文库（支持 PDF/MD/JSON），输出带条号与适用条件的权威依据',
-    prompt: '请严格阅读 regulation-consultation 技能并检索本地规范知识库，逐条核对以下强制要求：',
-    params: [
-      { name: '规范层级', options: ['国标+地方对比', '仅查强制性条文', '无障碍专项'], defaultValue: '国标+地方对比' }
-    ]
-  }
-]
 
 const CATEGORY_STYLE: Record<string, { badge: string; icon: React.FC<{ className?: string }> }> = {
   策划: { badge: 'bg-sky-50 text-sky-700 border-sky-200/70', icon: Compass },

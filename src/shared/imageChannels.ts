@@ -36,7 +36,9 @@ function sanitizeChannel(raw: Partial<ImageGenChannel>, index: number): ImageGen
     editModel: typeof raw.editModel === 'string' ? raw.editModel : undefined,
     protocol: sanitizeProtocol(raw.protocol),
     defaultSize: typeof raw.defaultSize === 'string' ? raw.defaultSize : undefined,
-    roles: sanitizeRoles(raw.roles)
+    roles: sanitizeRoles(raw.roles),
+    // 从 CC Switch 导入时记录的 uid：保留下来，脱敏 Key 才能反查到真实 Key
+    ...(typeof raw.ccUid === 'string' && raw.ccUid.trim() ? { ccUid: raw.ccUid.trim() } : {})
   }
 }
 
@@ -84,7 +86,8 @@ export function normalizeImageGenConfig(config: ImageGenConfig): ImageGenConfig 
       model: config.model,
       editModel: config.editModel,
       defaultSize: config.defaultSize,
-      enabled: config.enabled
+      enabled: config.enabled,
+      ...(config.ccUid ? { ccUid: config.ccUid } : {})
     }
   }
   const primary = channels[0]
@@ -95,6 +98,7 @@ export function normalizeImageGenConfig(config: ImageGenConfig): ImageGenConfig 
     model: primary.model,
     editModel: primary.editModel,
     defaultSize: primary.defaultSize,
+    ...(primary.ccUid ? { ccUid: primary.ccUid } : {}),
     channels
   }
 }

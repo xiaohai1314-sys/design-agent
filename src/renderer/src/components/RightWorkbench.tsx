@@ -4,6 +4,7 @@ import {
   BookOpen,
   BrainCircuit,
   Check,
+  CloudDownload,
   ExternalLink,
   Eye,
   File,
@@ -18,7 +19,7 @@ import {
   X
 } from 'lucide-react'
 import clsx from 'clsx'
-import type { FileSnapshotEntry, SkillInfo, WorkspaceEntry } from '@shared/ipc'
+import type { FileSnapshotEntry, SkillInfo, SkillSyncStateInfo, WorkspaceEntry } from '@shared/ipc'
 import type { AgentAttachment, ModelAnnotationRef, PptProposal, PptWorkbenchSelection } from '@shared/protocol'
 import { BeforeAfterDiffView } from './BeforeAfterDiffView'
 import { CadViewerPanel } from './CadViewerPanel'
@@ -73,6 +74,8 @@ interface RightWorkbenchProps {
   pptSelection: PptWorkbenchSelection | null
   pendingPptProposals: Record<string, PptProposal>
   onTabChange: (tab: 'files' | 'preview' | 'skills' | 'memory') => void
+  /** 重新扫描本地技能目录（模型自建 / 远端热更新后刷新列表） */
+  onRefreshSkills: () => Promise<void>
   onSelectPreview: (path: string, title: string) => void
   onAttachAnnotations: (ref: ModelAnnotationRef) => void
   onAttachFileToChat?: (att: AgentAttachment) => void
@@ -90,6 +93,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   pptSelection,
   pendingPptProposals,
   onTabChange,
+  onRefreshSkills,
   onSelectPreview,
   onAttachAnnotations,
   onAttachFileToChat,
@@ -116,6 +120,34 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
     size?: number
     error?: string
   }>({ loading: false })
+  const [skillSync, setSkillSync] = useState<SkillSyncStateInfo | null>(null)
+  const [skillSyncing, setSkillSyncing] = useState(false)
+
+  useEffect(() => {
+    if (activeTab !== 'skills') return
+    let cancelled = false
+    void window.designAgent.skills
+      .syncState()
+      .then((state) => {
+        if (!cancelled) setSkillSync(state)
+      })
+      .catch(() => {
+        // 状态读取失败不影响技能列表
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeTab])
+
+  const runSkillSync = async (): Promise<void> => {
+    setSkillSyncing(true)
+    try {
+      setSkillSync(await window.designAgent.skills.syncNow())
+      await onRefreshSkills()
+    } finally {
+      setSkillSyncing(false)
+    }
+  }
 
   useEffect(() => {
     if (rootDir) setCurrentDir(rootDir)
@@ -181,6 +213,9 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
       isDocxTarget ||
       isPptxTarget
     ) {
+      // 这些预览走各自的面板，清空文本预览状态，避免沿用上一个文件的大小/类型
+      setEditingTextMode(false)
+      setPreviewState({ loading: false })
       return
     }
     let cancelled = false
@@ -640,9 +675,48 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
 
         {activeTab === 'skills' && (
           <div className="p-3 space-y-2.5">
-            <div className="px-2.5 py-2 rounded-xl bg-blue-50/60 border border-blue-100 text-[11px] text-blue-900 leading-relaxed">
-              以下本地专业技能已原装挂载至智能体。智能体会在命中对应设计场景时自动按需读取对应的{' '}
-              <code className="font-mono">SKILL.md</code> 与执行脚本。
+            <div className="rounded-xl bg-blue-50/60 border border-blue-100 p-2.5 space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-[11px] text-blue-900 leading-relaxed">
+                  以下本地专业技能已原装挂载至智能体。智能体会在命中对应设计场景时自动按需读取对应的{' '}
+                  <code className="font-mono">SKILL.md</code> 与执行脚本。
+                </p>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void onRefreshSkills()}
+                    title="重新扫描本地技能目录（模型自建技能无需重启即可显示）"
+                    className="p-1 rounded hover:bg-blue-100 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-blue-700" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={skillSyncing}
+                    onClick={() => void runSkillSync()}
+                    title="从远端技能源检查更新"
+                    className="p-1 rounded hover:bg-blue-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    <CloudDownload
+                      className={clsx('w-3.5 h-3.5 text-blue-700', skillSyncing && 'animate-pulse')}
+                    />
+                  </button>
+                </div>
+              </div>
+              {skillSync && (
+                <div className="text-[10.5px] text-blue-800/80 leading-relaxed">
+                  {skillSync.status === 'disabled' && '未配置远端技能源（可选），本地技能已直接生效。'}
+                  {skillSync.status === 'idle' && '尚未检查过远端更新。'}
+                  {skillSync.status === 'syncing' && '正在检查更新…'}
+                  {skillSync.status === 'up-to-date' &&
+                    `已是最新${skillSync.lastCheckedAt ? ` · ${new Date(skillSync.lastCheckedAt).toLocaleString()}` : ''}`}
+                  {skillSync.status === 'updated' &&
+                    `已更新 ${skillSync.updatedFiles.length} 个文件${
+                      skillSync.updatedSkills.length > 0 ? `（${skillSync.updatedSkills.join('、')}）` : ''
+                    }`}
+                  {skillSync.status === 'error' && `同步失败：${skillSync.error ?? '未知错误'}`}
+                </div>
+              )}
             </div>
             {skills.map((sk) => (
               <div
