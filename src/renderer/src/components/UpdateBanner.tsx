@@ -56,7 +56,7 @@ export function UpdateBanner(): React.JSX.Element | null {
 
   if (status === 'available') {
     return (
-      <div className="flex items-center gap-3 border-b border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900">
+      <div className="flex items-center gap-3 border-b border-brand-border bg-brand-soft px-4 py-2 text-xs text-brand-deep">
         <Download className="w-3.5 h-3.5 shrink-0" />
         <span className="flex-1">
           有新版本 <span className="font-semibold">v{version}</span>，下载完成后重启即可生效。
@@ -65,14 +65,14 @@ export function UpdateBanner(): React.JSX.Element | null {
           type="button"
           disabled={busy}
           onClick={() => void run(() => window.designAgent.updates.download())}
-          className="cursor-pointer rounded-lg bg-zinc-900 px-3 py-1 text-white disabled:opacity-50"
+          className="cursor-pointer rounded-lg bg-shade-strong px-3 py-1 text-white disabled:opacity-50"
         >
           下载
         </button>
         <button
           type="button"
           onClick={close}
-          className="cursor-pointer text-blue-500 hover:text-blue-800"
+          className="cursor-pointer text-brand hover:text-brand-deep"
           title="忽略这个版本"
         >
           <X className="w-3.5 h-3.5" />
@@ -84,15 +84,15 @@ export function UpdateBanner(): React.JSX.Element | null {
   if (status === 'downloading') {
     const percent = Math.max(0, Math.min(100, state.percent ?? 0))
     return (
-      <div className="flex items-center gap-3 border-b border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900">
+      <div className="flex items-center gap-3 border-b border-brand-border bg-brand-soft px-4 py-2 text-xs text-brand-deep">
         <Download className="w-3.5 h-3.5 shrink-0" />
         <span className="shrink-0">
           正在下载 v{version} {percent.toFixed(0)}%
         </span>
-        <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-blue-100">
-          <div className="h-full bg-blue-500 transition-[width]" style={{ width: `${percent}%` }} />
+        <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-brand-soft-hover">
+          <div className="h-full bg-brand transition-[width]" style={{ width: `${percent}%` }} />
         </div>
-        <span className="shrink-0 tabular-nums text-blue-700">
+        <span className="shrink-0 tabular-nums text-brand">
           {mb(state.transferred)}
           {state.total ? ` / ${mb(state.total)}` : ''} {speed(state.bytesPerSecond)}
         </span>
@@ -110,7 +110,7 @@ export function UpdateBanner(): React.JSX.Element | null {
         <button
           type="button"
           onClick={() => void run(() => window.designAgent.updates.install())}
-          className="cursor-pointer rounded-lg bg-zinc-900 px-3 py-1 text-white"
+          className="cursor-pointer rounded-lg bg-shade-strong px-3 py-1 text-white"
         >
           立即重启
         </button>

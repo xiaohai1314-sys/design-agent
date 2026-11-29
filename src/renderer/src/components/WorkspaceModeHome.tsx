@@ -28,6 +28,8 @@ import {
   type FeatureCatalogItem
 } from '../features/taskForm/compose'
 import type { ComposerMode } from '../store/useWorkspaceStore'
+import { FeatureCover } from './ui/FeatureCover'
+import { Badge } from './ui/Badge'
 
 export const MODE_TABS: Array<{
   id: ComposerMode
@@ -78,15 +80,15 @@ export const ReportTemplateSlot: React.FC<{
   onClearTemplate: () => void
   onHelperPrompt: () => void
 }> = ({ templateAtt, onPickTemplate, onClearTemplate, onHelperPrompt }) => (
-  <div className="flex items-center gap-2 mb-2 pb-2 border-b border-zinc-100 text-xs">
+  <div className="flex items-center gap-2 mb-2 pb-2 border-b border-line text-xs">
     {templateAtt ? (
-      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-blue-50 border border-blue-200 text-blue-900">
-        <Presentation className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-brand-soft border border-brand-border text-brand-deep">
+        <Presentation className="w-3.5 h-3.5 text-brand shrink-0" />
         <span className="max-w-52 truncate font-medium">{templateAtt.name}</span>
         <button
           type="button"
           onClick={onClearTemplate}
-          className="text-blue-400 hover:text-blue-800 cursor-pointer"
+          className="text-brand/70 hover:text-brand-deep cursor-pointer"
           title="移除已选模板"
         >
           <X className="w-3 h-3" />
@@ -96,7 +98,7 @@ export const ReportTemplateSlot: React.FC<{
       <button
         type="button"
         onClick={onPickTemplate}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-zinc-300 bg-zinc-50 text-zinc-500 hover:border-blue-400 hover:text-blue-600 cursor-pointer transition-colors"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-line-strong bg-surface-muted text-secondary-ink hover:border-brand hover:text-brand cursor-pointer transition-colors"
       >
         <Presentation className="w-3.5 h-3.5" />
         <span>未选择模板（点此选本地 PPTX）</span>
@@ -106,7 +108,7 @@ export const ReportTemplateSlot: React.FC<{
     <button
       type="button"
       onClick={onHelperPrompt}
-      className="px-2.5 py-1 rounded-lg bg-zinc-100 hover:bg-zinc-200/80 text-[11px] text-zinc-700 cursor-pointer transition-colors"
+      className="px-2.5 py-1 rounded-lg bg-surface-muted hover:bg-surface-hover text-xs text-secondary-ink cursor-pointer transition-colors"
     >
       帮我描述
     </button>
@@ -138,7 +140,7 @@ const MCP_BADGE_THEME: Record<
     fg: 'text-white'
   },
   rhino: {
-    bg: 'bg-gradient-to-br from-zinc-700 to-zinc-900',
+    bg: 'bg-gradient-to-br from-shade-raised to-shade-strong',
     short: 'RH',
     fg: 'text-white'
   },
@@ -164,7 +166,7 @@ export const ModelingMcpStrip: React.FC<{
       <div className="group/mcp flex items-center -space-x-1.5 hover:space-x-1 transition-all duration-150 shrink-0 flex-nowrap py-0.5">
         {modelingConns.map((conn) => {
           const theme = MCP_BADGE_THEME[conn.name] ?? {
-            bg: 'bg-zinc-600',
+            bg: 'bg-shade-raised',
             short: conn.label.slice(0, 2).toUpperCase(),
             fg: 'text-white'
           }
@@ -200,7 +202,7 @@ export const ModelingMcpStrip: React.FC<{
           'inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] transition-colors cursor-pointer whitespace-nowrap shrink-0',
           enabledConns.length > 0
             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium hover:bg-emerald-100/80'
-            : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800'
+            : 'text-subtle-ink hover:bg-surface-hover hover:text-secondary-ink'
         )}
       >
         <span>
@@ -216,13 +218,13 @@ export const ModelingMcpStrip: React.FC<{
       {menuOpen && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
-          <div className="absolute left-0 bottom-9 z-40 w-60 rounded-2xl border border-zinc-200 bg-white shadow-xl p-1.5 space-y-0.5 text-xs">
-            <div className="px-2.5 py-1 text-[10px] font-medium text-zinc-400">
+          <div className="absolute left-0 bottom-9 z-40 w-60 rounded-2xl border border-line bg-surface shadow-xl p-1.5 space-y-0.5 text-xs">
+            <div className="px-2.5 py-1 text-[10px] font-medium text-subtle-ink">
               本机建模 / CAD 软件连接器（点击开关）
             </div>
             {modelingConns.map((conn) => {
               const theme = MCP_BADGE_THEME[conn.name] ?? {
-                bg: 'bg-zinc-600',
+                bg: 'bg-shade-raised',
                 short: conn.label.slice(0, 2).toUpperCase(),
                 fg: 'text-white'
               }
@@ -231,7 +233,7 @@ export const ModelingMcpStrip: React.FC<{
                   key={conn.name}
                   type="button"
                   onClick={() => onToggle(conn.name, !conn.enabled)}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl hover:bg-zinc-100 cursor-pointer transition-colors"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl hover:bg-surface-hover cursor-pointer transition-colors"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <span
@@ -243,14 +245,14 @@ export const ModelingMcpStrip: React.FC<{
                     >
                       {theme.short}
                     </span>
-                    <span className="truncate text-zinc-800">{conn.label}</span>
+                    <span className="truncate text-secondary-ink">{conn.label}</span>
                   </span>
                   <span
                     className={clsx(
                       'inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full shrink-0',
                       conn.enabled
                         ? 'bg-emerald-50 text-emerald-700 font-medium'
-                        : 'text-zinc-400'
+                        : 'text-subtle-ink'
                     )}
                   >
                     {conn.enabled && <Check className="w-2.5 h-2.5" />}
@@ -283,10 +285,10 @@ export const RegulationScopeStrip: React.FC<{
           type="button"
           onClick={() => onChange(it.id)}
           className={clsx(
-            'px-2.5 py-1 rounded-full text-[11px] border transition-colors cursor-pointer',
+            'px-2.5 py-1 rounded-full text-xs border transition-colors cursor-pointer',
             scope === it.id
-              ? 'bg-zinc-900 text-white border-zinc-900 font-medium'
-              : 'bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300'
+              ? 'bg-brand text-white border-brand font-medium'
+              : 'bg-surface text-secondary-ink border-line hover:border-brand-border hover:text-brand'
           )}
         >
           {it.label}
@@ -471,16 +473,18 @@ export const ModeEcosystemPanel: React.FC<{
                   ? onOpenCatalogFeature(sc.featureCode)
                   : onQuickPrompt(sc.prompt, sc.title, false)
               }
-              className="group p-4 rounded-2xl border border-zinc-200/90 bg-white text-left hover:border-blue-400 hover:shadow-sm transition-all cursor-pointer space-y-1.5"
+              className="group p-4 rounded-card da-card-surface text-left cursor-pointer space-y-1.5"
             >
-              <div className="flex items-center justify-between text-xs font-semibold text-zinc-900 group-hover:text-blue-600">
+              <div className="flex items-center justify-between text-[13px] font-semibold text-ink group-hover:text-brand transition-colors">
                 <span className="inline-flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                  <Sparkles className="w-3.5 h-3.5 text-brand" />
                   <span>{sc.title}</span>
                 </span>
-                <span className="text-[10px] text-zinc-400 font-normal">打开表单 →</span>
+                <span className="text-[11px] text-muted-ink group-hover:text-brand font-normal transition-colors">
+                  打开表单 →
+                </span>
               </div>
-              <p className="text-[11px] text-zinc-500 leading-relaxed">{sc.desc}</p>
+              <p className="text-xs text-muted-ink leading-relaxed">{sc.desc}</p>
             </button>
           ))}
         </div>
@@ -488,7 +492,7 @@ export const ModeEcosystemPanel: React.FC<{
           <button
             type="button"
             onClick={onOpenAllToolbox}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full border border-zinc-200 bg-white hover:border-blue-400 hover:text-blue-600 text-xs font-medium text-zinc-600 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full border border-line bg-surface hover:border-brand-border hover:bg-brand-soft hover:text-brand text-xs font-medium text-secondary-ink transition-colors cursor-pointer"
           >
             <Layers className="w-3.5 h-3.5" />
             <span>浏览全部 {FEATURE_CATALOG.length} 项专业设计工作流与表单 →</span>
@@ -509,29 +513,29 @@ export const ModeEcosystemPanel: React.FC<{
                 type="button"
                 onClick={() => setImgCat(cat)}
                 className={clsx(
-                  'px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer',
+                  'px-3 py-1 rounded-full text-xs transition-colors cursor-pointer',
                   imgCat === cat
-                    ? 'bg-zinc-900 text-white font-medium'
-                    : 'text-zinc-600 hover:bg-zinc-100'
+                    ? 'bg-brand text-white font-medium shadow-2xs'
+                    : 'text-secondary-ink hover:bg-surface hover:text-ink'
                 )}
               >
                 {cat}
               </button>
             ))}
           </div>
-          <div className="relative w-44">
-            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-2" />
+          <div className="relative w-48">
+            <Search className="w-3.5 h-3.5 text-muted-ink absolute left-3 top-2" />
             <input
               type="text"
               value={imgSearch}
               onChange={(e) => setImgSearch(e.target.value)}
               placeholder="搜索生图或工作流…"
-              className="w-full pl-8 pr-2.5 py-1.5 rounded-full border border-zinc-200 bg-white text-[11px] outline-none focus:border-blue-500"
+              className="w-full pl-8 pr-3 py-1.5 rounded-full border border-line bg-surface text-xs text-ink placeholder:text-subtle-ink outline-none focus:border-brand"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {imageModeFeatures.map((item: FeatureCatalogItem) => {
             const reqCount = FEATURE_FORMS[item.featureCode]?.fields?.filter((f) => f.required).length ?? 0
             return (
@@ -539,18 +543,17 @@ export const ModeEcosystemPanel: React.FC<{
                 key={item.featureCode}
                 type="button"
                 onClick={() => onOpenCatalogFeature(item.featureCode)}
-                className="group p-3.5 rounded-2xl border border-zinc-200/90 bg-white text-left hover:border-blue-400 hover:shadow-sm transition-all cursor-pointer flex flex-col gap-1.5"
+                className="group p-3.5 rounded-card da-card-surface text-left cursor-pointer flex flex-col gap-1.5"
               >
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-medium">
-                    {item.category} · {item.featureCode}
-                  </span>
-                  <span className="text-zinc-400">{reqCount} 项必填</span>
+                <FeatureCover cover={item.cover} alt={item.title} />
+                <div className="flex items-center justify-between text-[11px]">
+                  <Badge tone="brand">{item.category} · {item.featureCode}</Badge>
+                  <span className="text-muted-ink">{reqCount} 项必填</span>
                 </div>
-                <div className="text-[13px] font-semibold text-zinc-900 group-hover:text-blue-600">
+                <div className="text-[13px] font-semibold text-ink group-hover:text-brand transition-colors">
                   {item.title}
                 </div>
-                <p className="text-[11px] text-zinc-500 leading-relaxed line-clamp-2">
+                <p className="text-xs text-muted-ink leading-relaxed line-clamp-2">
                   {item.description}
                 </p>
               </button>
@@ -574,7 +577,7 @@ export const ModeEcosystemPanel: React.FC<{
               key={pill.code}
               type="button"
               onClick={() => onQuickPrompt(pill.prompt, pill.label, false)}
-              className="px-3.5 py-1.5 rounded-full border border-zinc-200 bg-white hover:border-blue-400 hover:text-blue-600 text-xs text-zinc-700 cursor-pointer transition-colors"
+              className="px-3.5 py-1.5 rounded-full border border-line bg-surface hover:border-brand-border hover:bg-brand-soft hover:text-brand text-xs text-secondary-ink font-medium cursor-pointer transition-colors"
             >
               {pill.label}
             </button>
@@ -583,58 +586,58 @@ export const ModeEcosystemPanel: React.FC<{
 
         <div className="space-y-2">
           <div className="flex items-center justify-between px-0.5">
-            <span className="text-[11px] font-medium text-zinc-500">
+            <span className="text-xs font-medium text-secondary-ink">
               预置参数化建模包（极速直出 SketchUp · 确定性 Ruby 工程，无需现写几何代码）
             </span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium">
+            <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200/70 text-emerald-700 font-medium">
               已就绪 · living-room-modeling-v1
             </span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {LIVING_ROOM_PRESET_PACKS.map((pack) => (
               <button
                 key={pack.title}
                 type="button"
                 onClick={() => onQuickPrompt(pack.prompt, '照图建模', false, pack.presetScene)}
-                className="group p-3.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/30 text-left hover:border-emerald-400 hover:bg-white hover:shadow-sm transition-all cursor-pointer space-y-1.5"
+                className="group p-3.5 rounded-card border border-emerald-200/80 bg-surface text-left hover:border-emerald-400 hover:shadow-sm transition-all cursor-pointer space-y-1.5"
               >
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-medium">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-medium">
                     SketchUp · {pack.styleLabel}
                   </span>
-                  <span className="text-zinc-400 font-mono">{pack.dimsLabel}</span>
+                  <span className="text-muted-ink font-mono text-[10px]">{pack.dimsLabel}</span>
                 </div>
-                <div className="text-xs font-semibold text-zinc-900 group-hover:text-emerald-700">
+                <div className="text-[13px] font-semibold text-ink group-hover:text-emerald-700 transition-colors">
                   {pack.title}
                 </div>
-                <p className="text-[11px] text-zinc-500 line-clamp-2 leading-relaxed">{pack.desc}</p>
+                <p className="text-xs text-muted-ink line-clamp-2 leading-relaxed">{pack.desc}</p>
               </button>
             ))}
           </div>
         </div>
 
         <div className="space-y-2">
-          <div className="text-[11px] font-medium text-zinc-400 px-0.5">
+          <div className="text-xs font-medium text-muted-ink px-0.5">
             常用建模场景（点击展开结构化参数表单）
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {modelingCards.map((card) => (
               <button
                 key={card.featureCode}
                 type="button"
                 onClick={() => onOpenCatalogFeature(card.featureCode)}
-                className="group p-3.5 rounded-2xl border border-zinc-200/90 bg-white text-left hover:border-blue-400 hover:shadow-sm transition-all cursor-pointer space-y-1.5"
+                className="group p-3.5 rounded-card da-card-surface text-left cursor-pointer space-y-1.5"
               >
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 font-medium">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="px-1.5 py-0.5 rounded bg-brand-soft text-brand font-medium">
                     {card.featureCode === 'B3.1' ? '2D / CAD' : '3D / MCP'}
                   </span>
-                  <Box className="w-3.5 h-3.5 text-zinc-400 group-hover:text-blue-600" />
+                  <Box className="w-3.5 h-3.5 text-muted-ink group-hover:text-brand transition-colors" />
                 </div>
-                <div className="text-xs font-semibold text-zinc-900 group-hover:text-blue-600">
+                <div className="text-[13px] font-semibold text-ink group-hover:text-brand transition-colors">
                   {card.title}
                 </div>
-                <p className="text-[11px] text-zinc-500 line-clamp-2 leading-relaxed">
+                <p className="text-xs text-muted-ink line-clamp-2 leading-relaxed">
                   {card.description}
                 </p>
               </button>
@@ -652,22 +655,22 @@ export const ModeEcosystemPanel: React.FC<{
           <button
             type="button"
             onClick={onPickTemplate}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-zinc-200 bg-white hover:border-blue-400 text-xs font-medium text-zinc-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-line bg-surface hover:border-brand-border hover:bg-brand-soft hover:text-brand text-xs font-medium text-secondary-ink cursor-pointer transition-colors"
           >
-            <Upload className="w-3.5 h-3.5 text-blue-600" />
+            <Upload className="w-3.5 h-3.5 text-brand" />
             <span>本地模板 (.pptx/.potx)</span>
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           <button
             type="button"
             onClick={onPickTemplate}
-            className="p-4 rounded-2xl border border-dashed border-zinc-300 bg-zinc-50/70 hover:bg-blue-50/40 hover:border-blue-400 text-center flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-colors min-h-24"
+            className="p-4 rounded-card border border-dashed border-line-strong bg-surface/60 hover:bg-brand-soft/60 hover:border-brand text-center flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-colors min-h-24"
           >
-            <Upload className="w-4 h-4 text-blue-600" />
-            <span className="text-xs font-medium text-zinc-800">选择本机 PPTX / POTX 模板</span>
-            <span className="text-[10px] text-zinc-400">基于自有母版风格生成汇报文件</span>
+            <Upload className="w-4 h-4 text-brand" />
+            <span className="text-xs font-medium text-ink">选择本机 PPTX / POTX 模板</span>
+            <span className="text-[11px] text-muted-ink">基于自有母版风格生成汇报文件</span>
           </button>
 
           {localPptTemplates.slice(0, 2).map((tpl) => (
@@ -675,15 +678,13 @@ export const ModeEcosystemPanel: React.FC<{
               key={tpl.path}
               type="button"
               onClick={() => onSelectLocalTemplate(tpl)}
-              className="group p-3.5 rounded-2xl border border-zinc-200 bg-white hover:border-blue-400 text-left flex flex-col justify-between gap-1.5 cursor-pointer min-h-24"
+              className="group p-3.5 rounded-card da-card-surface text-left flex flex-col justify-between gap-1.5 cursor-pointer min-h-24"
             >
-              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-medium w-fit">
-                最近使用模板
-              </span>
-              <div className="text-xs font-semibold text-zinc-900 truncate group-hover:text-blue-600">
+              <Badge tone="success">最近使用模板</Badge>
+              <div className="text-[13px] font-semibold text-ink truncate group-hover:text-brand transition-colors">
                 {tpl.name}
               </div>
-              <div className="text-[10px] text-zinc-400 truncate">{tpl.path}</div>
+              <div className="text-[11px] text-muted-ink truncate">{tpl.path}</div>
             </button>
           ))}
 
@@ -692,18 +693,16 @@ export const ModeEcosystemPanel: React.FC<{
               key={rf.featureCode}
               type="button"
               onClick={() => onOpenCatalogFeature(rf.featureCode)}
-              className="group p-3.5 rounded-2xl border border-zinc-200 bg-white hover:border-blue-400 text-left flex flex-col gap-1.5 cursor-pointer min-h-24"
+              className="group p-3.5 rounded-card da-card-surface text-left flex flex-col gap-1.5 cursor-pointer min-h-24"
             >
-              <div className="flex items-center justify-between text-[10px]">
-                <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium">
-                  汇报工作流 · {rf.featureCode}
-                </span>
-                <Presentation className="w-3.5 h-3.5 text-zinc-400 group-hover:text-blue-600" />
+              <div className="flex items-center justify-between text-[11px]">
+                <Badge tone="brand">汇报工作流 · {rf.featureCode}</Badge>
+                <Presentation className="w-3.5 h-3.5 text-muted-ink group-hover:text-brand transition-colors" />
               </div>
-              <div className="text-xs font-semibold text-zinc-900 group-hover:text-blue-600">
+              <div className="text-[13px] font-semibold text-ink group-hover:text-brand transition-colors">
                 {rf.title}
               </div>
-              <p className="text-[11px] text-zinc-500 line-clamp-2 leading-relaxed">
+              <p className="text-xs text-muted-ink line-clamp-2 leading-relaxed">
                 {rf.description}
               </p>
             </button>
@@ -718,11 +717,11 @@ export const ModeEcosystemPanel: React.FC<{
     <div className="space-y-4">
       <div className="space-y-2">
         <div className="flex items-center justify-between text-xs">
-          <span className="font-medium text-zinc-700">试试这样问</span>
+          <span className="font-medium text-secondary-ink">试试这样问</span>
           <button
             type="button"
             onClick={() => setRegSeed((s) => (s + 3) % REG_PRESET_POOL.length)}
-            className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+            className="inline-flex items-center gap-1 text-xs text-muted-ink hover:text-brand cursor-pointer transition-colors"
           >
             <RefreshCw className="w-3 h-3" />
             <span>换一换</span>
@@ -735,10 +734,10 @@ export const ModeEcosystemPanel: React.FC<{
               key={i}
               type="button"
               onClick={() => onQuickPrompt(rc.q, '建筑规范检索与合规核查', false)}
-              className="group p-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 hover:bg-white hover:border-blue-400 text-left cursor-pointer transition-all space-y-1"
+              className="group p-3.5 rounded-card da-card-surface text-left cursor-pointer space-y-1"
             >
-              <div className="text-[10px] text-zinc-400 font-medium">{rc.mode}</div>
-              <div className="text-[11px] text-zinc-800 leading-relaxed line-clamp-2 group-hover:text-blue-600">
+              <div className="text-[11px] text-muted-ink font-medium">{rc.mode}</div>
+              <div className="text-xs text-ink leading-relaxed line-clamp-2 group-hover:text-brand transition-colors">
                 {rc.q}
               </div>
             </button>
@@ -747,10 +746,10 @@ export const ModeEcosystemPanel: React.FC<{
       </div>
 
       {/* 真实本地规范知识库统计卡片（只展示本机实际存在的文件与索引条文数） */}
-      <div className="rounded-2xl border border-zinc-200 bg-zinc-50/60 p-4 space-y-2.5">
+      <div className="rounded-card border border-line bg-surface p-4 space-y-3 shadow-2xs">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
-            <Compass className="w-4 h-4 text-teal-600" />
+          <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+            <Compass className="w-4 h-4 text-brand" />
             <span>本地规范知识库</span>
           </div>
           <div className="flex items-center gap-2">
@@ -758,7 +757,7 @@ export const ModeEcosystemPanel: React.FC<{
               <button
                 type="button"
                 onClick={() => void window.designAgent.shell.openPath(regulationStats.folderPath)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white text-[11px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line bg-surface-muted text-xs text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
               >
                 <FolderOpen className="w-3 h-3" />
                 <span>打开规范目录</span>
@@ -768,7 +767,7 @@ export const ModeEcosystemPanel: React.FC<{
               type="button"
               onClick={() => onRefreshRegulationStats()}
               title="重新统计规范库文件数、条文数与最后更新时间"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white text-[11px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line bg-surface-muted text-xs text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
             >
               <RefreshCw className="w-3 h-3" />
               <span>重新扫描</span>
@@ -779,7 +778,7 @@ export const ModeEcosystemPanel: React.FC<{
                 onOpenRegulationSettings()
                 onRefreshRegulationStats()
               }}
-              className="px-2.5 py-1 rounded-lg border border-zinc-200 bg-white text-[11px] text-blue-600 hover:bg-blue-50 cursor-pointer"
+              className="px-2.5 py-1 rounded-lg border border-brand-border bg-brand-soft text-xs text-brand font-medium hover:bg-brand-soft-hover cursor-pointer transition-colors"
             >
               设置目录
             </button>
@@ -787,25 +786,25 @@ export const ModeEcosystemPanel: React.FC<{
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-          <div className="rounded-xl bg-white border border-zinc-200/70 px-3 py-2">
-            <div className="text-[10px] text-zinc-400">本地规范文件数</div>
-            <div className="text-base font-semibold text-zinc-900 tabular-nums mt-0.5">
+          <div className="rounded-xl bg-surface-muted border border-line/80 px-3 py-2.5">
+            <div className="text-[11px] text-muted-ink">本地规范文件数</div>
+            <div className="text-base font-semibold text-ink tabular-nums mt-0.5">
               {regulationStats?.fileCount ?? 0} 份
             </div>
           </div>
-          <div className="rounded-xl bg-white border border-zinc-200/70 px-3 py-2">
-            <div className="text-[10px] text-zinc-400">已收录 JSON 条文 / 文档</div>
-            <div className="text-base font-semibold text-zinc-900 tabular-nums mt-0.5">
+          <div className="rounded-xl bg-surface-muted border border-line/80 px-3 py-2.5">
+            <div className="text-[11px] text-muted-ink">已收录 JSON 条文 / 文档</div>
+            <div className="text-base font-semibold text-ink tabular-nums mt-0.5">
               {regulationStats?.chunkCount ?? 0} 项
             </div>
           </div>
-          <div className="rounded-xl bg-white border border-zinc-200/70 px-3 py-2 col-span-2 sm:col-span-1">
-            <div className="text-[10px] text-zinc-400">支持本地扩展格式</div>
-            <div className="text-[11px] text-zinc-700 font-mono mt-1">.json / .md / .txt / .pdf</div>
+          <div className="rounded-xl bg-surface-muted border border-line/80 px-3 py-2.5 col-span-2 sm:col-span-1">
+            <div className="text-[11px] text-muted-ink">支持本地扩展格式</div>
+            <div className="text-xs text-secondary-ink font-mono mt-1">.json / .md / .txt / .pdf</div>
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-ink">
           <span>
             {regulationStats?.updatedAt
               ? `资料最后更新：${new Date(regulationStats.updatedAt).toLocaleString()}`
@@ -819,7 +818,7 @@ export const ModeEcosystemPanel: React.FC<{
             {regulationStats.sampleFiles.map((fname) => (
               <span
                 key={fname}
-                className="px-2 py-0.5 rounded-md bg-white border border-zinc-200 text-[10px] text-zinc-600"
+                className="px-2 py-0.5 rounded-md bg-surface-muted border border-line text-[11px] text-secondary-ink"
               >
                 {fname}
               </span>

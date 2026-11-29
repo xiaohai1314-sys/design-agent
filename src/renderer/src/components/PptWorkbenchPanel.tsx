@@ -142,8 +142,8 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
 
   if (loading) {
     return (
-      <div className="flex-1 flex items-center justify-center gap-2 text-xs text-zinc-500 py-12">
-        <LoaderCircle className="w-4 h-4 animate-spin text-blue-600" />
+      <div className="flex-1 flex items-center justify-center gap-2 text-xs text-subtle-ink py-12">
+        <LoaderCircle className="w-4 h-4 animate-spin text-brand" />
         <span>正在加载交互式 PPT 工作台画布…</span>
       </div>
     )
@@ -156,12 +156,12 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2">
       {/* 顶部工具与选中状态条 */}
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-zinc-100 text-xs shrink-0">
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-surface-hover text-xs shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-semibold text-zinc-800">
+          <span className="font-semibold text-secondary-ink">
             PPT 工作台 ({deck.slides.length} 页)
           </span>
-          <span className="text-[11px] text-zinc-500 truncate">
+          <span className="text-[11px] text-subtle-ink truncate">
             点击画布内文本框或元素可选中作为 AI 局改范围
           </span>
         </div>
@@ -172,8 +172,8 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
             className={clsx(
               'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors shrink-0',
               isSelectedRef({ kind: 'slide', slideId: activeSlide.slideId })
-                ? 'bg-blue-600 text-white'
-                : 'bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50'
+                ? 'bg-brand text-white'
+                : 'bg-surface border border-line text-secondary-ink hover:bg-surface-hover'
             )}
           >
             <CheckSquare className="w-3 h-3" />
@@ -212,7 +212,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                 type="button"
                 disabled={resolving}
                 onClick={() => void onResolveProposal(filePath, false)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-zinc-300 text-zinc-700 text-[11px] hover:bg-zinc-50 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface border border-line-strong text-secondary-ink text-[11px] hover:bg-surface-hover cursor-pointer"
               >
                 <X className="w-3 h-3" />
                 <span>拒绝</span>
@@ -236,15 +236,15 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                 className={clsx(
                   'w-full rounded-lg border p-1.5 text-left transition-all cursor-pointer',
                   isCur
-                    ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-500'
-                    : 'border-zinc-200 bg-white hover:border-zinc-300'
+                    ? 'border-brand bg-brand-soft ring-1 ring-brand'
+                    : 'border-line bg-surface hover:border-line-strong'
                 )}
               >
-                <div className="flex items-center justify-between text-[10px] font-semibold text-zinc-700">
+                <div className="flex items-center justify-between text-[10px] font-semibold text-secondary-ink">
                   <span>第 {sl.index} 页</span>
                   {hasProposal && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
                 </div>
-                <div className="text-[10px] text-zinc-400 truncate mt-0.5">
+                <div className="text-[10px] text-subtle-ink truncate mt-0.5">
                   {sl.elements.find((e) => e.text)?.text.slice(0, 18) || `${sl.elements.length} 元素`}
                 </div>
               </button>
@@ -252,11 +252,11 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
           })}
         </div>
 
-        <div className="flex-1 min-w-0 overflow-auto rounded-xl border border-zinc-200 bg-zinc-200/70 p-3 flex flex-col items-center justify-start gap-3">
+        <div className="flex-1 min-w-0 overflow-auto rounded-xl border border-line bg-line/70 p-3 flex flex-col items-center justify-start gap-3">
           {activeSlide && (
             <>
               <div
-                className="relative w-full bg-white shadow-md rounded-lg overflow-hidden border border-zinc-300 shrink-0"
+                className="relative w-full bg-surface shadow-md rounded-lg overflow-hidden border border-line-strong shrink-0"
                 style={{
                   aspectRatio: String(deck.aspectRatio || 16 / 9),
                   backgroundColor: activeSlide.backgroundHex || '#ffffff'
@@ -291,10 +291,10 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                       className={clsx(
                         'absolute overflow-hidden cursor-pointer transition-all p-1',
                         selected
-                          ? 'ring-2 ring-blue-600 bg-blue-50/20 z-20'
+                          ? 'ring-2 ring-brand bg-brand-soft/30 z-20'
                           : proposedText
                             ? 'ring-2 ring-amber-500 bg-amber-50/30 z-20'
-                            : 'hover:ring-1 hover:ring-blue-400/70 z-10'
+                            : 'hover:ring-1 hover:ring-brand/60 z-10'
                       )}
                     >
                       {el.kind === 'image' && el.imageDataUrl ? (
@@ -304,12 +304,12 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                           className="w-full h-full object-contain pointer-events-none"
                         />
                       ) : el.kind === 'table' && el.tableRows ? (
-                        <table className="w-full h-full border-collapse text-[9px] bg-white/90">
+                        <table className="w-full h-full border-collapse text-[9px] bg-surface/90">
                           <tbody>
                             {el.tableRows.slice(0, 8).map((r, ri) => (
-                              <tr key={ri} className={ri === 0 ? 'bg-zinc-100 font-semibold' : 'border-t border-zinc-200'}>
+                              <tr key={ri} className={ri === 0 ? 'bg-surface-hover font-semibold' : 'border-t border-line'}>
                                 {r.slice(0, 6).map((c, ci) => (
-                                  <td key={ci} className="px-1 py-0.5 border-r border-zinc-200 truncate">
+                                  <td key={ci} className="px-1 py-0.5 border-r border-line truncate">
                                     {c}
                                   </td>
                                 ))}
@@ -358,8 +358,8 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
               </div>
 
               {activeSlide.noteText && (
-                <div className="w-full rounded-lg bg-white border border-zinc-200 px-3 py-2 text-[11px] text-zinc-600">
-                  <span className="font-semibold text-zinc-800">演讲者备注：</span>
+                <div className="w-full rounded-lg bg-surface border border-line px-3 py-2 text-[11px] text-muted-ink">
+                  <span className="font-semibold text-secondary-ink">演讲者备注：</span>
                   {activeSlide.noteText}
                 </div>
               )}

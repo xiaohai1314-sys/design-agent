@@ -195,8 +195,8 @@ const pickedFolders = new Set<string>()
 const pickedModelFolders = new Set<string>()
 
 function buildAppIcon(): Electron.NativeImage {
-  // 16x16 / 32x32 清晰 SVG 矢量标志转为 NativeImage（无外部资源依赖）
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#18181b"/><path d="M9 10h14l-14 12h14" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`
+  // 石墨青建筑等轴测几何立方体矢量标志（与 BrandMark 及 build/icon.ico 一致）
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#1F4E5F"/><path d="M16 6.5L24.5 11.2V20.8L16 25.5L7.5 20.8V11.2L16 6.5Z" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round" fill="none"/><path d="M16 15.8L24.5 11.2M16 15.8L7.5 11.2M16 15.8V25.5" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round" stroke-opacity="0.88" fill="none"/><path d="M16 6.5L24.5 11.2L16 15.8L7.5 11.2L16 6.5Z" fill="#FFFFFF" fill-opacity="0.22"/></svg>`
   return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`)
 }
 
@@ -414,7 +414,7 @@ function createMainWindow(): void {
     frame: false,
     title: '空间设计智能体工作台',
     icon: buildAppIcon(),
-    backgroundColor: '#f8f9fb',
+    backgroundColor: '#F6F5F2',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       // S4：preload 只用到 contextBridge / ipcRenderer / webUtils，可以在沙箱中运行

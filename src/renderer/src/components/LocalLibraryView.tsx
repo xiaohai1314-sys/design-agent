@@ -18,6 +18,7 @@ import clsx from 'clsx'
 import type { LocalLibraryEntry, LocalLibrarySnapshot, RecentFileEntry } from '@shared/ipc'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import type { ThreadSlice } from '../store/useWorkspaceStore'
+import { EmptyState } from './ui/EmptyState'
 
 interface LocalLibraryViewProps {
   slices: Record<string, ThreadSlice>
@@ -85,7 +86,7 @@ const LibraryImageThumb: React.FC<{
       type="button"
       onClick={onClick}
       title={`点击预览：${name}`}
-      className="relative w-full h-36 rounded-xl overflow-hidden bg-zinc-100 border border-zinc-200/70 flex items-center justify-center group cursor-pointer"
+      className="relative w-full h-36 rounded-xl overflow-hidden bg-surface-hover border border-line/70 flex items-center justify-center group cursor-pointer"
     >
       {src ? (
         <>
@@ -96,14 +97,14 @@ const LibraryImageThumb: React.FC<{
             className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />
           <span className="absolute inset-0 bg-black/0 group-hover:bg-black/15 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/95 text-zinc-900 text-[11px] font-medium shadow-sm">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface/95 text-ink text-[11px] font-medium shadow-sm">
               <Eye className="w-3 h-3" />
               <span>查看大图</span>
             </span>
           </span>
         </>
       ) : (
-        <div className="flex flex-col items-center gap-1.5 text-zinc-400">
+        <div className="flex flex-col items-center gap-1.5 text-subtle-ink">
           <ImageIcon className="w-6 h-6" />
           <span className="text-[11px]">{failed ? '无法生成缩略图' : '正在加载效果图…'}</span>
         </div>
@@ -237,12 +238,12 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
   )
 
   return (
-    <div className="flex-1 overflow-y-auto px-6 py-6 bg-white">
+    <div className="flex-1 overflow-y-auto px-6 py-6 bg-canvas">
       <div className="max-w-6xl mx-auto space-y-4">
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div>
-            <h1 className="text-lg font-semibold text-zinc-900">本地资料库</h1>
-            <p className="text-xs text-zinc-500 mt-0.5">
+            <h1 className="text-lg font-semibold text-ink">本地资料库</h1>
+            <p className="text-xs text-muted-ink mt-0.5">
               自动汇总本机工作区与会话中生成的效果图、CAD/三维模型、汇报 PPT 与规范文档，支持直接看图与一键引用
             </p>
           </div>
@@ -251,16 +252,16 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
             <button
               type="button"
               onClick={() => void handleAddFolder()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50 text-xs font-medium text-zinc-700 whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-brand-border bg-brand-soft hover:bg-brand-soft-hover text-xs font-medium text-brand whitespace-nowrap cursor-pointer transition-colors"
             >
-              <FolderPlus className="w-3.5 h-3.5 text-blue-600" />
+              <FolderPlus className="w-3.5 h-3.5" />
               <span>添加本地目录</span>
             </button>
             <button
               type="button"
               onClick={() => void refreshLibrary()}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50 text-xs text-zinc-600 whitespace-nowrap cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-line bg-surface hover:border-line-strong hover:bg-surface-hover text-xs text-secondary-ink whitespace-nowrap cursor-pointer disabled:opacity-50 transition-colors"
             >
               <RefreshCw className={clsx('w-3.5 h-3.5', loading && 'animate-spin')} />
               <span>刷新</span>
@@ -285,15 +286,15 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
                 className={clsx(
                   'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border transition-colors cursor-pointer whitespace-nowrap',
                   filter === tab.id
-                    ? 'bg-zinc-900 text-white border-zinc-900 font-medium'
-                    : 'bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300'
+                    ? 'bg-brand text-white border-brand font-medium shadow-2xs'
+                    : 'bg-surface text-secondary-ink border-line hover:border-brand-border hover:text-brand'
                 )}
               >
                 <span>{tab.label}</span>
                 <span
                   className={clsx(
                     'text-[10px] tabular-nums',
-                    filter === tab.id ? 'text-zinc-300' : 'text-zinc-400'
+                    filter === tab.id ? 'text-white/80' : 'text-muted-ink'
                   )}
                 >
                   {counts[tab.id]}
@@ -303,24 +304,24 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
           </div>
 
           <div className="relative w-56">
-            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-2" />
+            <Search className="w-3.5 h-3.5 text-muted-ink absolute left-3 top-2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索文件名或路径…"
-              className="w-full pl-8 pr-3 py-1.5 rounded-full border border-zinc-200 bg-white text-xs text-zinc-800 outline-none focus:border-blue-500"
+              className="w-full pl-8 pr-3 py-1.5 rounded-full border border-line bg-surface text-xs text-ink placeholder:text-subtle-ink outline-none focus:border-brand transition-colors"
             />
           </div>
         </div>
 
         {(snapshot?.folders.length ?? 0) > 0 && (
-          <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-zinc-500">
+          <div className="flex items-center gap-1.5 flex-wrap text-xs text-muted-ink">
             <span>已挂载目录：</span>
             {snapshot!.folders.map((folder) => (
               <span
                 key={folder}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 font-mono"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface border border-line text-secondary-ink font-mono text-[11px]"
                 title={folder}
               >
                 <span className="max-w-[240px] truncate">{folder}</span>
@@ -328,7 +329,7 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
                   type="button"
                   onClick={() => void handleRemoveFolder(folder)}
                   title="移除目录"
-                  className="text-zinc-400 hover:text-rose-600 cursor-pointer"
+                  className="text-muted-ink hover:text-rose-600 cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -338,11 +339,27 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
         )}
 
         {filtered.length === 0 ? (
-          <div className="py-16 text-center text-xs text-zinc-400 border border-dashed border-zinc-200 rounded-2xl">
-            {items.length === 0
-              ? '当前暂无资料记录。在对话中生成效果图、PPT 或导入图纸，或点击右上角“添加本地目录”即可在这里浏览。'
-              : '未找到匹配的本地资料或效果图。'}
-          </div>
+          <EmptyState
+            icon={<FolderOpen className="w-5 h-5" />}
+            title={items.length === 0 ? '当前暂无本地资料' : '未找到匹配的资料'}
+            description={
+              items.length === 0
+                ? '在对话中生成效果图、PPT 或导入图纸，或点击下方添加本地项目目录即可在这里浏览与引用。'
+                : '请尝试更换搜索关键词或切换顶部分类筛选。'
+            }
+            action={
+              items.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => void handleAddFolder()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-brand text-white text-xs font-medium hover:bg-brand-hover cursor-pointer transition-colors"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  <span>添加本地目录</span>
+                </button>
+              ) : undefined
+            }
+          />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {filtered.map((item) => {
@@ -364,7 +381,7 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
               return (
                 <div
                   key={item.path}
-                  className="rounded-2xl border border-zinc-200/90 bg-white p-3.5 flex flex-col gap-2.5 hover:border-zinc-300 hover:shadow-xs transition-all min-w-0"
+                  className="rounded-card da-card-surface p-3.5 flex flex-col gap-2.5 min-w-0"
                 >
                   {item.group === 'image' ? (
                     <LibraryImageThumb
@@ -376,22 +393,22 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onPreview(item.path, item.name)}
-                      className="w-full h-24 rounded-xl bg-gradient-to-br from-zinc-50 to-zinc-100/80 border border-zinc-200/70 px-3 flex items-center justify-between gap-2 hover:from-zinc-100 hover:to-zinc-100 transition-colors cursor-pointer"
+                      className="w-full h-24 rounded-xl bg-surface-muted border border-line/80 px-3 flex items-center justify-between gap-2 hover:bg-surface-hover transition-colors cursor-pointer"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-10 h-10 rounded-xl bg-white border border-zinc-200/80 flex items-center justify-center shrink-0 text-zinc-700 shadow-2xs">
+                        <div className="w-10 h-10 rounded-xl bg-surface border border-line flex items-center justify-center shrink-0 text-brand shadow-2xs">
                           <Icon className="w-5 h-5" />
                         </div>
                         <div className="text-left min-w-0">
-                          <div className="text-[11px] font-semibold text-zinc-700">
+                          <div className="text-xs font-semibold text-ink">
                             {ext || 'FILE'}
                           </div>
-                          <div className="text-[10px] text-zinc-400">
+                          <div className="text-[11px] text-muted-ink">
                             {[sizeStr, timeStr].filter(Boolean).join(' · ') || '点击预览'}
                           </div>
                         </div>
                       </div>
-                      <span className="px-2 py-0.5 rounded bg-white border border-zinc-200/80 text-[10px] text-zinc-500 whitespace-nowrap shrink-0">
+                      <span className="px-2 py-0.5 rounded bg-surface border border-line text-[11px] text-secondary-ink whitespace-nowrap shrink-0">
                         {item.sourceLabel}
                       </span>
                     </button>
@@ -400,32 +417,32 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center justify-between gap-2">
                       <div
-                        className="text-xs font-semibold text-zinc-900 truncate"
+                        className="text-[13px] font-semibold text-ink truncate"
                         title={item.name}
                       >
                         {item.name}
                       </div>
                       {item.group === 'image' && (
-                        <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-[10px] text-zinc-500 whitespace-nowrap shrink-0">
+                        <span className="px-1.5 py-0.5 rounded bg-surface-muted text-[11px] text-secondary-ink whitespace-nowrap shrink-0">
                           {item.sourceLabel}
                         </span>
                       )}
                     </div>
-                    <div className="text-[10px] text-zinc-400 font-mono truncate" title={item.path}>
+                    <div className="text-[11px] text-muted-ink font-mono truncate" title={item.path}>
                       {item.path}
                     </div>
                     {item.group === 'image' && (sizeStr || timeStr) && (
-                      <div className="text-[10px] text-zinc-400">
+                      <div className="text-[11px] text-muted-ink">
                         {[ext, sizeStr, timeStr].filter(Boolean).join(' · ')}
                       </div>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 pt-2 mt-auto border-t border-zinc-100 text-[11px] flex-wrap">
+                  <div className="flex items-center gap-1.5 pt-2 mt-auto border-t border-line/70 text-xs flex-wrap">
                     <button
                       type="button"
                       onClick={() => onPreview(item.path, item.name)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-700 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-muted hover:bg-surface-hover text-secondary-ink whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                     >
                       <Eye className="w-3 h-3 shrink-0" />
                       <span>预览</span>
@@ -433,7 +450,7 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void window.designAgent.shell.showItemInFolder(item.path)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-700 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-muted hover:bg-surface-hover text-secondary-ink whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                     >
                       <FolderOpen className="w-3 h-3 shrink-0" />
                       <span>位置</span>
@@ -448,7 +465,7 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
                           size: item.size
                         })
                       }
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 whitespace-nowrap shrink-0 cursor-pointer ml-auto"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-soft hover:bg-brand-soft-hover text-brand font-medium whitespace-nowrap shrink-0 cursor-pointer ml-auto transition-colors"
                     >
                       <Sparkles className="w-3 h-3 shrink-0" />
                       <span>引用</span>

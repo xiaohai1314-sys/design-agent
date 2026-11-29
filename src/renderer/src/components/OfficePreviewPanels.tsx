@@ -109,7 +109,7 @@ export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =>
           const page = await pdf.getPage(pageNo)
           const viewport = page.getViewport({ scale })
           const wrap = document.createElement('div')
-          wrap.className = 'mb-3 bg-white shadow-sm rounded-lg overflow-hidden border border-zinc-200 mx-auto'
+          wrap.className = 'mb-3 bg-surface shadow-sm rounded-lg overflow-hidden border border-line mx-auto'
           wrap.style.width = `${Math.floor(viewport.width)}px`
 
           const canvas = document.createElement('canvas')
@@ -122,7 +122,7 @@ export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =>
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
           const footer = document.createElement('div')
-          footer.className = 'px-2 py-1 text-[10px] text-zinc-400 bg-zinc-50 border-t border-zinc-100 text-center'
+          footer.className = 'px-2 py-1 text-[10px] text-subtle-ink bg-surface-muted border-t border-line text-center'
           footer.textContent = `第 ${pageNo} / ${pdf.numPages} 页`
 
           wrap.appendChild(canvas)
@@ -144,8 +144,8 @@ export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =>
 
   if (loading) {
     return (
-      <div className="flex-1 flex items-center justify-center gap-2 text-xs text-zinc-500 py-12">
-        <LoaderCircle className="w-4 h-4 animate-spin text-blue-600" />
+      <div className="flex-1 flex items-center justify-center gap-2 text-xs text-subtle-ink py-12">
+        <LoaderCircle className="w-4 h-4 animate-spin text-brand" />
         <span>正在加载 PDF 文档…</span>
       </div>
     )
@@ -157,13 +157,13 @@ export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =>
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2">
-      <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-zinc-100 text-xs text-zinc-700 shrink-0">
+      <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-surface-hover text-xs text-secondary-ink shrink-0">
         <span>共 {numPages} 页</span>
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => setScale((s) => Math.max(0.5, Number((s - 0.15).toFixed(2))))}
-            className="p-1 rounded hover:bg-zinc-200 cursor-pointer"
+            className="p-1 rounded hover:bg-line cursor-pointer"
             title="缩小"
           >
             <ZoomOut className="w-3.5 h-3.5" />
@@ -172,7 +172,7 @@ export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =>
           <button
             type="button"
             onClick={() => setScale((s) => Math.min(2.5, Number((s + 0.15).toFixed(2))))}
-            className="p-1 rounded hover:bg-zinc-200 cursor-pointer"
+            className="p-1 rounded hover:bg-line cursor-pointer"
             title="放大"
           >
             <ZoomIn className="w-3.5 h-3.5" />
@@ -182,7 +182,7 @@ export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =>
 
       <div
         ref={containerRef}
-        className="flex-1 min-h-0 overflow-auto rounded-xl border border-zinc-200 bg-zinc-200/60 p-3"
+        className="flex-1 min-h-0 overflow-auto rounded-xl border border-line bg-line/60 p-3"
       />
     </div>
   )
@@ -325,8 +325,8 @@ export const SheetPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) 
 
   if (loading || parsing) {
     return (
-      <div className="flex-1 flex items-center justify-center gap-2 text-xs text-zinc-500 py-12">
-        <LoaderCircle className="w-4 h-4 animate-spin text-blue-600" />
+      <div className="flex-1 flex items-center justify-center gap-2 text-xs text-subtle-ink py-12">
+        <LoaderCircle className="w-4 h-4 animate-spin text-brand" />
         <span>正在解析 Excel 表格…</span>
       </div>
     )
@@ -351,7 +351,7 @@ export const SheetPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) 
               'px-2.5 py-1 rounded-lg text-xs whitespace-nowrap cursor-pointer border',
               idx === activeSheetIdx
                 ? 'bg-emerald-600 text-white border-emerald-600 font-medium'
-                : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                : 'bg-surface-muted text-secondary-ink border-line hover:bg-surface-hover'
             )}
           >
             {s.name}
@@ -359,18 +359,18 @@ export const SheetPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) 
         ))}
       </div>
 
-      <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-zinc-200 bg-white">
+      <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-line bg-surface">
         {cur.cells.length === 0 ? (
-          <div className="py-12 text-center text-xs text-zinc-400">当前工作表为空</div>
+          <div className="py-12 text-center text-xs text-subtle-ink">当前工作表为空</div>
         ) : (
           <table className="border-collapse text-[11px] w-max min-w-full">
-            <thead className="sticky top-0 z-10 bg-zinc-100 text-zinc-500">
+            <thead className="sticky top-0 z-10 bg-surface-hover text-subtle-ink">
               <tr>
-                <th className="border border-zinc-200 px-2 py-1 bg-zinc-100 w-9 text-center">#</th>
+                <th className="border border-line px-2 py-1 bg-surface-hover w-9 text-center">#</th>
                 {Array.from({ length: colCount }, (_, cIdx) => (
                   <th
                     key={cIdx}
-                    className="border border-zinc-200 px-2.5 py-1 font-mono font-medium min-w-20 text-center"
+                    className="border border-line px-2.5 py-1 font-mono font-medium min-w-20 text-center"
                   >
                     {colIndexToLetter(cIdx)}
                   </th>
@@ -379,8 +379,8 @@ export const SheetPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) 
             </thead>
             <tbody>
               {cur.cells.map((row, rIdx) => (
-                <tr key={rIdx} className="hover:bg-blue-50/30">
-                  <td className="border border-zinc-200 px-2 py-1 bg-zinc-50 text-zinc-400 font-mono text-center">
+                <tr key={rIdx} className="hover:bg-brand-soft/45">
+                  <td className="border border-line px-2 py-1 bg-surface-muted text-subtle-ink font-mono text-center">
                     {rIdx + 1}
                   </td>
                   {row.map((cell, cIdx) =>
@@ -389,7 +389,7 @@ export const SheetPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) 
                         key={cIdx}
                         rowSpan={cell.rowSpan}
                         colSpan={cell.colSpan}
-                        className="border border-zinc-200 px-2.5 py-1.5 text-zinc-800 whitespace-pre-wrap align-top"
+                        className="border border-line px-2.5 py-1.5 text-secondary-ink whitespace-pre-wrap align-top"
                       >
                         {cell.value}
                       </td>
@@ -430,8 +430,8 @@ export const DocxPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =
 
   if (loading) {
     return (
-      <div className="flex-1 flex items-center justify-center gap-2 text-xs text-zinc-500 py-12">
-        <LoaderCircle className="w-4 h-4 animate-spin text-blue-600" />
+      <div className="flex-1 flex items-center justify-center gap-2 text-xs text-subtle-ink py-12">
+        <LoaderCircle className="w-4 h-4 animate-spin text-brand" />
         <span>正在解析 Word 文档…</span>
       </div>
     )
@@ -442,7 +442,7 @@ export const DocxPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =
   }
 
   return (
-    <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-zinc-200 bg-white p-5">
+    <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-line bg-surface p-5">
       <div
         className="design-agent-markdown"
         // mammoth 已转换出安全 HTML 段落与表格
@@ -536,8 +536,8 @@ export const PptxPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =
 
   if (loading) {
     return (
-      <div className="flex-1 flex items-center justify-center gap-2 text-xs text-zinc-500 py-12">
-        <LoaderCircle className="w-4 h-4 animate-spin text-blue-600" />
+      <div className="flex-1 flex items-center justify-center gap-2 text-xs text-subtle-ink py-12">
+        <LoaderCircle className="w-4 h-4 animate-spin text-brand" />
         <span>正在解析 PPTX 幻灯片…</span>
       </div>
     )
@@ -548,17 +548,17 @@ export const PptxPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =
   }
 
   return (
-    <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-zinc-200 bg-zinc-100 p-3 space-y-3">
+    <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-line bg-surface-hover p-3 space-y-3">
       {slides.length === 0 ? (
-        <div className="py-12 text-center text-xs text-zinc-400">未解析到幻灯片内容</div>
+        <div className="py-12 text-center text-xs text-subtle-ink">未解析到幻灯片内容</div>
       ) : (
         slides.map((sl) => (
           <div
             key={sl.index}
-            className="rounded-xl bg-white border border-zinc-200 shadow-xs overflow-hidden"
+            className="rounded-xl bg-surface border border-line shadow-xs overflow-hidden"
           >
-            <div className="px-3.5 py-2 bg-zinc-50 border-b border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
-              <span className="font-semibold text-zinc-700">第 {sl.index} 页</span>
+            <div className="px-3.5 py-2 bg-surface-muted border-b border-line flex items-center justify-between text-[11px] text-subtle-ink">
+              <span className="font-semibold text-secondary-ink">第 {sl.index} 页</span>
               <span>{sl.texts.length} 段文字 · {sl.images.length} 张配图</span>
             </div>
             <div className="p-4 space-y-3">
@@ -569,8 +569,8 @@ export const PptxPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =
                       key={i}
                       className={clsx(
                         i === 0
-                          ? 'text-sm font-semibold text-zinc-900'
-                          : 'text-xs text-zinc-700 leading-relaxed'
+                          ? 'text-sm font-semibold text-ink'
+                          : 'text-xs text-secondary-ink leading-relaxed'
                       )}
                     >
                       {line}
@@ -585,7 +585,7 @@ export const PptxPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =
                       key={i}
                       src={src}
                       alt={`slide-${sl.index}-img-${i}`}
-                      className="rounded-lg border border-zinc-100 object-cover max-h-40 w-full"
+                      className="rounded-lg border border-line object-cover max-h-40 w-full"
                     />
                   ))}
                 </div>

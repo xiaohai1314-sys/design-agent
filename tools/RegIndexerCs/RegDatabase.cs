@@ -50,7 +50,7 @@ internal sealed record StatsResponse(
 
 internal static partial class RegDatabase
 {
-    private const long IndexSchemaVersion = 2;
+    private const long IndexSchemaVersion = 3;
 
     [GeneratedRegex(@"^第?\s*(\d{1,3}(?:\.\d{1,3}){1,4})\s*[条款]?")]
     private static partial Regex ClauseLineRegex();
@@ -129,11 +129,32 @@ internal static partial class RegDatabase
 
             CREATE VIRTUAL TABLE IF NOT EXISTS reg_pages_fts USING fts5(
                 fts_tokens,
-                content='',
                 tokenize='unicode61'
             );
             """;
         cmd.ExecuteNonQuery();
+
+        // 旧版建表语句含 content=''，删改文件时会触发 cannot DELETE from contentless fts5 table；
+        // 检测到旧表定义时重建为标准 FTS5 表，并触发后续按 IndexSchemaVersion=3 全量重建索引
+        using (var chk = conn.CreateCommand())
+        {
+            chk.CommandText = "SELECT sql FROM sqlite_master WHERE type='table' AND name='reg_pages_fts'";
+            var ftsSql = chk.ExecuteScalar() as string ?? string.Empty;
+            if (ftsSql.Contains("content=''", StringComparison.OrdinalIgnoreCase))
+            {
+                using var mig = conn.CreateCommand();
+                mig.CommandText = """
+                    DROP TABLE IF EXISTS reg_pages_fts;
+                    DELETE FROM reg_pages;
+                    DELETE FROM reg_documents;
+                    CREATE VIRTUAL TABLE reg_pages_fts USING fts5(
+                        fts_tokens,
+                        tokenize='unicode61'
+                    );
+                    """;
+                mig.ExecuteNonQuery();
+            }
+        }
 
         foreach (var colDef in new[]
         {
@@ -352,7 +373,119 @@ internal static partial class RegDatabase
             addedOrUpdated++;
         }
 
+        ReconcileSameStandardVersions(conn);
+
         return new SyncSummary(normRoot, diskFiles.Count, addedOrUpdated, skipped, removed, failed);
+    }
+
+    /// <summary>
+    /// 扫描同一标准主号（如 GB 50016）的多个年份版本：
+    /// 较旧年份自动标记为 superseded_version（旧版本，检索降权，currentOnly 时过滤，但保留供新旧对照）；
+    /// 若较新年份被移除，旧年份自动恢复为其自身的基础效力状态。
+    /// </summary>
+    private static void ReconcileSameStandardVersions(SqliteConnection conn)
+    {
+        var docs = new List<(long Id, string Title, string Code, string Status, string? SupersededBy)>();
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT id, doc_title, standard_code, status, superseded_by FROM reg_documents";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                docs.Add((
+                    reader.GetInt64(0),
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    reader.GetString(3),
+                    reader.IsDBNull(4) ? null : reader.GetString(4)
+                ));
+            }
+        }
+        if (docs.Count == 0) return;
+
+        var byFamily = new Dictionary<string, List<(long Id, string Title, string Code, string Status, string? SupersededBy, int Year)>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in docs)
+        {
+            var ver = MetadataEngine.TrySplitStandardVersion(d.Code, d.Title);
+            if (ver is null) continue;
+            if (!byFamily.TryGetValue(ver.Value.Family, out var list))
+            {
+                list = [];
+                byFamily[ver.Value.Family] = list;
+            }
+            list.Add((d.Id, d.Title, d.Code, d.Status, d.SupersededBy, ver.Value.Year));
+        }
+
+        var updates = new List<(long Id, string Status, string Label, string? SupersededBy, string? Warning)>();
+        var supersededIds = new HashSet<long>();
+
+        foreach (var list in byFamily.Values)
+        {
+            int maxYear = list.Max(x => x.Year);
+            if (list.All(x => x.Year == maxYear)) continue;
+
+            var newest = list.First(x => x.Year == maxYear);
+            var newestRef = !string.IsNullOrWhiteSpace(newest.Title) ? newest.Title : newest.Code;
+
+            foreach (var item in list)
+            {
+                if (item.Year >= maxYear) continue;
+                if (item.Status == "repealed") continue;
+                supersededIds.Add(item.Id);
+
+                var baseMeta = MetadataEngine.Inspect(item.Title, string.Empty);
+                var combinedReplacer = string.IsNullOrWhiteSpace(baseMeta.SupersededBy) ||
+                                       baseMeta.SupersededBy.Contains(newestRef, StringComparison.OrdinalIgnoreCase)
+                    ? newestRef
+                    : $"{newestRef}；{baseMeta.SupersededBy}";
+                var warning = $"本地规范库中存在更新版本（{newestRef}），现行设计请以最新版本为准；本版本仅作新旧对照参考。";
+                if (item.Status != "superseded_version" || item.SupersededBy != combinedReplacer)
+                {
+                    updates.Add((item.Id, "superseded_version", "旧版本(已有更新年版)", combinedReplacer, warning));
+                }
+            }
+        }
+
+        // 若此前被标为旧版本的文档，其更新版本已从目录中删除，则恢复基础状态
+        foreach (var d in docs)
+        {
+            if (d.Status == "superseded_version" && !supersededIds.Contains(d.Id))
+            {
+                var restored = MetadataEngine.Inspect(d.Title, string.Empty);
+                updates.Add((
+                    d.Id,
+                    MetadataEngine.StatusToDbString(restored.Status),
+                    restored.StatusLabel,
+                    restored.SupersededBy,
+                    restored.WarningText
+                ));
+            }
+        }
+
+        if (updates.Count == 0) return;
+        using var tx = conn.BeginTransaction();
+        using var upd = conn.CreateCommand();
+        upd.Transaction = tx;
+        upd.CommandText = """
+            UPDATE reg_documents
+            SET status = $st, status_label = $sl, superseded_by = $sb, warning_text = $wt
+            WHERE id = $id
+            """;
+        var pSt = upd.Parameters.Add("$st", SqliteType.Text);
+        var pSl = upd.Parameters.Add("$sl", SqliteType.Text);
+        var pSb = upd.Parameters.Add("$sb", SqliteType.Text);
+        var pWt = upd.Parameters.Add("$wt", SqliteType.Text);
+        var pId = upd.Parameters.Add("$id", SqliteType.Integer);
+        foreach (var u in updates)
+        {
+            pSt.Value = u.Status;
+            pSl.Value = u.Label;
+            pSb.Value = (object?)u.SupersededBy ?? DBNull.Value;
+            pWt.Value = (object?)u.Warning ?? DBNull.Value;
+            pId.Value = u.Id;
+            upd.ExecuteNonQuery();
+        }
+        tx.Commit();
     }
 
     internal static QueryResponse Query(
@@ -426,7 +559,7 @@ internal static partial class RegDatabase
         }
         if (currentOnly)
         {
-            whereParts.Add("(d.status != 'repealed' AND p.row_validity NOT LIKE '%废止%')");
+            whereParts.Add("(d.status NOT IN ('repealed', 'superseded_version') AND p.row_validity NOT LIKE '%废止%' AND p.row_validity NOT LIKE '%旧版本%')");
         }
         if (mandatoryOnly)
         {
@@ -478,7 +611,14 @@ internal static partial class RegDatabase
             string? effSuperseded;
             string? effWarning;
 
-            if (!string.IsNullOrEmpty(effCode) && effCode != effTitle)
+            if (docStatusStr == "superseded_version" && string.IsNullOrEmpty(rowStdNo))
+            {
+                effStatus = StandardStatus.SupersededByNewerEdition;
+                effLabel = docStatusLabel;
+                effSuperseded = docSupersededBy;
+                effWarning = docWarningText;
+            }
+            else if (!string.IsNullOrEmpty(effCode) && effCode != effTitle)
             {
                 var rm = MetadataEngine.Inspect($"{effCode} {effTitle}", pageText);
                 effStatus = rm.Status;

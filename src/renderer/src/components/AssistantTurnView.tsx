@@ -73,11 +73,11 @@ const DeliverableIcon: React.FC<{ kind: Deliverable['kind'] }> = ({ kind }) => {
     case 'spreadsheet':
       return <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
     case 'image':
-      return <ImageIcon className="w-5 h-5 text-zinc-400" />
+      return <ImageIcon className="w-5 h-5 text-subtle-ink" />
     case 'pdf':
       return <FileText className="w-5 h-5 text-rose-500" />
     default:
-      return <FileText className="w-5 h-5 text-blue-600" />
+      return <FileText className="w-5 h-5 text-brand" />
   }
 }
 
@@ -103,8 +103,8 @@ const ImageThumbPreview: React.FC<{ path: string; title: string }> = ({ path, ti
 
   if (!thumbSrc) {
     return (
-      <div className="w-10 h-10 rounded-lg bg-zinc-200/70 flex items-center justify-center shrink-0">
-        <ImageIcon className="w-4 h-4 text-zinc-400" />
+      <div className="w-10 h-10 rounded-lg bg-line/70 flex items-center justify-center shrink-0">
+        <ImageIcon className="w-4 h-4 text-subtle-ink" />
       </div>
     )
   }
@@ -113,7 +113,7 @@ const ImageThumbPreview: React.FC<{ path: string; title: string }> = ({ path, ti
     <img
       src={thumbSrc}
       alt={title}
-      className="w-10 h-10 rounded-lg object-cover shrink-0 bg-zinc-200"
+      className="w-10 h-10 rounded-lg object-cover shrink-0 bg-line"
     />
   )
 }
@@ -139,12 +139,12 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
 
   if (askData) {
     return (
-      <div className="my-1 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3 py-2 text-xs">
-        <div className="flex items-center gap-1.5 font-medium text-zinc-800 mb-1">
-          <MessageSquareMore className="w-3.5 h-3.5 text-zinc-500" />
+      <div className="my-1 rounded-xl border border-line/80 bg-surface-muted/70 px-3 py-2 text-xs">
+        <div className="flex items-center gap-1.5 font-medium text-secondary-ink mb-1">
+          <MessageSquareMore className="w-3.5 h-3.5 text-subtle-ink" />
           <span>需求已澄清</span>
         </div>
-        <div className="space-y-1 text-zinc-600">
+        <div className="space-y-1 text-muted-ink">
           {askData.questions.map((q, idx) => {
             const ans = askData.answers[idx]
             const val =
@@ -152,8 +152,8 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
               (ans?.selected && ans.selected.length > 0 ? ans.selected.join('、') : '已跳过')
             return (
               <div key={idx} className="flex flex-wrap gap-1">
-                <span className="text-zinc-500">{q.question}：</span>
-                <span className="font-medium text-zinc-900">{val}</span>
+                <span className="text-subtle-ink">{q.question}：</span>
+                <span className="font-medium text-ink">{val}</span>
               </div>
             )
           })}
@@ -205,14 +205,14 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
       : null
 
   return (
-    <div className="rounded-lg border border-zinc-200/70 bg-zinc-50/60 overflow-hidden">
+    <div className="rounded-lg border border-line/70 bg-surface-muted/60 overflow-hidden">
       <button
         type="button"
         onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-zinc-100/70 transition-colors cursor-pointer"
+        className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-surface-hover/70 transition-colors cursor-pointer"
       >
         {tc.status === 'running' ? (
-          <LoaderCircle className="w-3.5 h-3.5 text-zinc-500 animate-spin shrink-0" />
+          <LoaderCircle className="w-3.5 h-3.5 text-subtle-ink animate-spin shrink-0" />
         ) : tc.status === 'error' ? (
           <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
         ) : (
@@ -220,7 +220,7 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
         )}
 
         {tc.name === 'task' ? (
-          <Layers className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+          <Layers className="w-3.5 h-3.5 text-subtle-ink shrink-0" />
         ) : regData ? (
           <BookCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
         ) : webSearchData ? (
@@ -230,33 +230,33 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
         ) : pptWbData ? (
           <Presentation className="w-3.5 h-3.5 text-orange-600 shrink-0" />
         ) : (
-          <Wrench className="w-3 h-3 text-zinc-400 shrink-0" />
+          <Wrench className="w-3 h-3 text-subtle-ink shrink-0" />
         )}
 
-        <span className="font-medium text-zinc-700 shrink-0">{tc.message}</span>
+        <span className="font-medium text-secondary-ink shrink-0">{tc.message}</span>
         {regData ? (
-          <span className="text-zinc-500 truncate flex-1">
+          <span className="text-subtle-ink truncate flex-1">
             命中 {regData.total} 条规范条文
           </span>
         ) : webSearchData ? (
-          <span className="text-zinc-500 truncate flex-1">
+          <span className="text-subtle-ink truncate flex-1">
             检索「{webSearchData.query}」· {webSearchData.results.length} 条结果
           </span>
         ) : inspData ? (
-          <span className="text-zinc-500 truncate flex-1">
+          <span className="text-subtle-ink truncate flex-1">
             检索「{inspData.query}」· 本地命中 {inspData.total} 条
             {inspData.webFallbackUsed ? ' · 已联网补充' : ''}
           </span>
         ) : pptWbData ? (
-          <span className="text-zinc-500 truncate flex-1">
+          <span className="text-subtle-ink truncate flex-1">
             {pptWbData.summary || `${pptWbData.action} (${pptWbData.slideCount ?? 0} 页)`}
           </span>
         ) : imgEditData ? (
-          <span className="text-zinc-500 truncate flex-1">
+          <span className="text-subtle-ink truncate flex-1">
             {imgEditData.result === 'confirmed' ? '已完成局部圈选标注' : '已取消标注'}
           </span>
         ) : tc.delta ? (
-          <span className="text-zinc-400 font-mono truncate flex-1">{tc.delta}</span>
+          <span className="text-subtle-ink font-mono truncate flex-1">{tc.delta}</span>
         ) : (
           <span className="flex-1" />
         )}
@@ -284,7 +284,7 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
               }
             }}
             title="在工作台打开 Before / After 滑块对比"
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 text-[10px] font-medium shrink-0"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-brand-soft border border-brand-border text-brand hover:bg-brand-soft-hover text-[10px] font-medium shrink-0"
           >
             <SplitSquareHorizontal className="w-3 h-3" />
             <span>滑块对比</span>
@@ -292,27 +292,27 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
         )}
         <ChevronRight
           className={clsx(
-            'w-3.5 h-3.5 text-zinc-400 transition-transform shrink-0',
+            'w-3.5 h-3.5 text-subtle-ink transition-transform shrink-0',
             expanded && 'rotate-90'
           )}
         />
       </button>
 
       {expanded && (
-        <div className="px-3 py-2 border-t border-zinc-200/60 bg-white text-[11px] space-y-2">
+        <div className="px-3 py-2 border-t border-line/60 bg-surface text-[11px] space-y-2">
           {regData && regData.retrievedChunks.length > 0 && (
             <div className="space-y-1.5">
               <div className="text-emerald-700 font-medium">检索命中的规范依据：</div>
               {regData.retrievedChunks.map((ch, idx) => (
                 <div key={idx} className="p-2 rounded bg-emerald-50/50 border border-emerald-100 space-y-1">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="font-semibold text-zinc-900">
+                    <div className="font-semibold text-ink">
                       {ch.standardNo}《{ch.standardName}》
                       {ch.clauseId ? ` 第 ${ch.clauseId} 条` : ''}
                     </div>
                     <div className="flex items-center gap-1 shrink-0 text-[10px]">
                       {typeof ch.pageNo === 'number' && ch.pageNo > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-white border border-zinc-200 text-zinc-600 font-mono">
+                        <span className="px-1.5 py-0.5 rounded bg-surface border border-line text-muted-ink font-mono">
                           P.{ch.pageNo}
                         </span>
                       )}
@@ -335,7 +335,7 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                       {ch.warningText || `部分强条已由 ${ch.supersededBy} 替代`}
                     </div>
                   )}
-                  <div className="text-zinc-600 line-clamp-3">{ch.text}</div>
+                  <div className="text-muted-ink line-clamp-3">{ch.text}</div>
                 </div>
               ))}
             </div>
@@ -346,9 +346,9 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
               <div className="text-sky-700 font-medium">联网检索参考来源：</div>
               {webSearchData.results.map((r, idx) => (
                 <div key={idx} className="p-2 rounded bg-sky-50/50 border border-sky-100 space-y-0.5">
-                  <div className="font-semibold text-zinc-900 truncate">{r.title}</div>
+                  <div className="font-semibold text-ink truncate">{r.title}</div>
                   <div className="text-[10px] text-sky-700 font-mono truncate">{r.url}</div>
-                  {r.snippet && <div className="text-zinc-600 line-clamp-2">{r.snippet}</div>}
+                  {r.snippet && <div className="text-muted-ink line-clamp-2">{r.snippet}</div>}
                 </div>
               ))}
             </div>
@@ -362,7 +362,7 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                   key={h.id}
                   className="p-2 rounded bg-violet-50/50 border border-violet-100 space-y-0.5"
                 >
-                  <div className="font-semibold text-zinc-900 truncate">
+                  <div className="font-semibold text-ink truncate">
                     {h.kind === 'recipe' ? '参考图' : '素材'} · {h.title}
                   </div>
                   {(h.style || h.buildingType) && (
@@ -371,12 +371,12 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                     </div>
                   )}
                   {h.filePath && (
-                    <div className="text-[10px] text-zinc-500 font-mono truncate">{h.filePath}</div>
+                    <div className="text-[10px] text-subtle-ink font-mono truncate">{h.filePath}</div>
                   )}
                   {!h.filePath && h.sourceUrl && (
                     <div className="text-[10px] text-violet-700 font-mono truncate">{h.sourceUrl}</div>
                   )}
-                  <div className="text-[10px] text-zinc-400">来源：{h.source}</div>
+                  <div className="text-[10px] text-subtle-ink">来源：{h.source}</div>
                 </div>
               ))}
             </div>
@@ -384,20 +384,20 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
 
           {tc.args && Object.keys(tc.args).length > 0 && (
             <div>
-              <div className="text-zinc-400 mb-1">
+              <div className="text-subtle-ink mb-1">
                 {tc.name === 'execute' ? '执行脚本 / 命令：' : '调用参数：'}
               </div>
               {tc.name === 'execute' && typeof tc.args.command === 'string' ? (
-                <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 text-[11px] text-zinc-700 space-y-1.5">
+                <div className="rounded-lg border border-line bg-surface-muted p-2.5 text-[11px] text-secondary-ink space-y-1.5">
                   {typeof tc.args.description === 'string' && tc.args.description.trim() && (
-                    <div className="text-zinc-600 font-medium">{tc.args.description}</div>
+                    <div className="text-muted-ink font-medium">{tc.args.description}</div>
                   )}
-                  <pre className="font-mono text-zinc-700 whitespace-pre-wrap break-all max-h-40 overflow-y-auto leading-relaxed">
+                  <pre className="font-mono text-secondary-ink whitespace-pre-wrap break-all max-h-40 overflow-y-auto leading-relaxed">
                     {tc.args.command}
                   </pre>
                 </div>
               ) : (
-                <pre className="p-2.5 rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-700 whitespace-pre-wrap break-all max-h-40 overflow-y-auto leading-relaxed">
+                <pre className="p-2.5 rounded-lg border border-line bg-surface-muted text-secondary-ink whitespace-pre-wrap break-all max-h-40 overflow-y-auto leading-relaxed">
                   {JSON.stringify(tc.args, null, 2)}
                 </pre>
               )}
@@ -411,11 +411,11 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                 {tc.subagentEvents
                   .filter((e) => e.type === 'tool')
                   .map((e, idx) => (
-                    <div key={idx} className="text-zinc-700 font-mono">
+                    <div key={idx} className="text-secondary-ink font-mono">
                       • {e.message || e.name}
                     </div>
                   ))}
-                <div className="text-zinc-600 whitespace-pre-wrap">
+                <div className="text-muted-ink whitespace-pre-wrap">
                   {tc.subagentEvents
                     .filter((e) => e.type === 'token')
                     .map((e) => e.delta)
@@ -449,21 +449,21 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) =>
       {item.kind === 'image' ? (
         <ImageThumbPreview path={item.path} title={item.title} />
       ) : (
-        <div className="w-10 h-10 rounded-lg bg-white/80 flex items-center justify-center shrink-0">
+        <div className="w-10 h-10 rounded-lg bg-surface/80 flex items-center justify-center shrink-0">
           <DeliverableIcon kind={item.kind} />
         </div>
       )}
 
       <div className="min-w-0 flex-1">
         <div
-          className="flex items-baseline text-[13px] font-medium text-zinc-900 leading-5"
+          className="flex items-baseline text-[13px] font-medium text-ink leading-5"
           title={item.title}
         >
           <span className="truncate">{base}</span>
           {ext && <span className="shrink-0 font-semibold">{ext}</span>}
         </div>
         {metaText && (
-          <div className="text-[11px] text-zinc-500 mt-0.5 tabular-nums">{metaText}</div>
+          <div className="text-[11px] text-subtle-ink mt-0.5 tabular-nums">{metaText}</div>
         )}
       </div>
 
@@ -471,23 +471,23 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) =>
         <button
           type="button"
           onClick={() => setMenuOpen(!menuOpen)}
-          className="inline-flex items-center gap-1.5 rounded-full border border-[#efefef] bg-white px-4 py-1.5 text-xs text-zinc-800 hover:text-black hover:bg-zinc-50 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#efefef] bg-surface px-4 py-1.5 text-xs text-secondary-ink hover:text-black hover:bg-surface-hover transition-colors cursor-pointer"
         >
           <span>打开</span>
-          <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
+          <ChevronDown className="w-3.5 h-3.5 text-subtle-ink" />
         </button>
 
         {menuOpen && (
           <>
             <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
-            <div className="absolute right-0 bottom-10 z-40 w-40 rounded-xl border border-zinc-200 bg-white shadow-lg p-1 text-xs space-y-0.5">
+            <div className="absolute right-0 bottom-10 z-40 w-40 rounded-xl border border-line bg-surface shadow-lg p-1 text-xs space-y-0.5">
               <button
                 type="button"
                 onClick={() => {
                   setMenuOpen(false)
                   onPreview(item.path, item.title)
                 }}
-                className="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                className="w-full text-left px-2.5 py-1.5 rounded-lg text-secondary-ink hover:bg-surface-hover cursor-pointer"
               >
                 预览
               </button>
@@ -497,7 +497,7 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) =>
                   setMenuOpen(false)
                   void window.designAgent.shell.openPath(item.path)
                 }}
-                className="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                className="w-full text-left px-2.5 py-1.5 rounded-lg text-secondary-ink hover:bg-surface-hover cursor-pointer"
               >
                 默认应用打开
               </button>
@@ -507,7 +507,7 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) =>
                   setMenuOpen(false)
                   void window.designAgent.shell.showItemInFolder(item.path)
                 }}
-                className="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                className="w-full text-left px-2.5 py-1.5 rounded-lg text-secondary-ink hover:bg-surface-hover cursor-pointer"
               >
                 打开所在文件夹
               </button>
@@ -522,7 +522,7 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) =>
                     }
                     setMenuOpen(false)
                   }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-secondary-ink hover:bg-surface-hover cursor-pointer"
                 >
                   {copiedImg ? '已复制图片' : '复制图片'}
                 </button>
@@ -533,7 +533,7 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) =>
                   setMenuOpen(false)
                   void window.designAgent.files.saveAs(item.path)
                 }}
-                className="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                className="w-full text-left px-2.5 py-1.5 rounded-lg text-secondary-ink hover:bg-surface-hover cursor-pointer"
               >
                 另存为
               </button>
@@ -647,7 +647,7 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
   }
 
   return (
-    <div className="space-y-3 text-[15px] text-zinc-900">
+    <div className="space-y-3 text-[15px] text-ink">
       {/* 折叠式单行执行态摘要（TaskStatusRow：默认折叠为「已处理 5m 48s >」 / 「失败 · 已中断 >」） */}
       {hasProcess && (
         <div className="space-y-2.5">
@@ -661,12 +661,12 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
               !isStreaming && 'cursor-pointer hover:opacity-80'
             )}
           >
-            <span className="font-semibold text-zinc-900">{statusLabel}</span>
-            {statusMeta && <span className="text-zinc-500 tabular-nums">{statusMeta}</span>}
+            <span className="font-semibold text-ink">{statusLabel}</span>
+            {statusMeta && <span className="text-subtle-ink tabular-nums">{statusMeta}</span>}
             {!isStreaming && (
               <ChevronRight
                 className={clsx(
-                  'w-3.5 h-3.5 text-zinc-400 transition-transform',
+                  'w-3.5 h-3.5 text-subtle-ink transition-transform',
                   processOpen && 'rotate-90'
                 )}
               />
@@ -674,26 +674,26 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
           </button>
 
           {processOpen && (
-            <div className="ml-1.5 pl-4 border-l border-dashed border-zinc-200 space-y-2">
+            <div className="ml-1.5 pl-4 border-l border-dashed border-line space-y-2">
               {hasReasoning && (
                 <div className="space-y-1">
                   <button
                     type="button"
                     onClick={() => setReasoningOpen((v) => !v)}
-                    className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 text-xs text-subtle-ink hover:text-secondary-ink cursor-pointer"
                   >
-                    <span className="font-medium text-zinc-700">
+                    <span className="font-medium text-secondary-ink">
                       {isStreaming && !turn.content ? '深度思考中…' : '已深度思考'}
                     </span>
                     <ChevronRight
                       className={clsx(
-                        'w-3.5 h-3.5 text-zinc-400 transition-transform',
+                        'w-3.5 h-3.5 text-subtle-ink transition-transform',
                         reasoningOpen && 'rotate-90'
                       )}
                     />
                   </button>
                   {reasoningOpen && (
-                    <div className="rounded-xl border border-zinc-200/70 bg-zinc-50/70 px-3 py-2 text-xs text-zinc-600 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
+                    <div className="rounded-xl border border-line/70 bg-surface-muted/70 px-3 py-2 text-xs text-muted-ink whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
                       {turn.reasoning}
                     </div>
                   )}
@@ -714,12 +714,12 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
 
       {/* 主回答内容（直接铺在白底，无边框/黑色头像框） */}
       {turn.content ? (
-        <div className="design-agent-markdown text-[15px] leading-[1.7] text-zinc-900">
+        <div className="design-agent-markdown text-[15px] leading-[1.7] text-ink">
           <MarkdownRenderer content={turn.content} />
         </div>
       ) : isStreaming && !hasProcess ? (
-        <div className="inline-flex items-center gap-2 text-[13px] text-zinc-500">
-          <LoaderCircle className="w-3.5 h-3.5 animate-spin text-zinc-500" />
+        <div className="inline-flex items-center gap-2 text-[13px] text-subtle-ink">
+          <LoaderCircle className="w-3.5 h-3.5 animate-spin text-subtle-ink" />
           <span>思考中…</span>
         </div>
       ) : null}
@@ -727,7 +727,7 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
       {/* 交付到成果区 · N 个文件 */}
       {turn.deliverables && turn.deliverables.length > 0 && (
         <div className="pt-1 space-y-2.5">
-          <div className="text-xs font-medium text-zinc-500">
+          <div className="text-xs font-medium text-subtle-ink">
             交付到成果区 · {turn.deliverables.length} 个文件
           </div>
           {docDeliverables.length > 0 && (
@@ -772,19 +772,19 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
                   <button
                     type="button"
                     onClick={onRetry}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1 text-xs text-zinc-800 hover:bg-zinc-50 cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1 text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer transition-colors"
                   >
-                    <RotateCcw className="w-3.5 h-3.5 text-zinc-500" />
+                    <RotateCcw className="w-3.5 h-3.5 text-subtle-ink" />
                     <span>重试</span>
                   </button>
-                  <span className="text-xs text-zinc-400">将沿用本轮输入重新发送一条消息</span>
+                  <span className="text-xs text-subtle-ink">将沿用本轮输入重新发送一条消息</span>
                 </>
               )}
               {onShowDiagnostics && (
                 <button
                   type="button"
                   onClick={onShowDiagnostics}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1 text-xs text-zinc-700 hover:bg-zinc-50 cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1 text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer transition-colors"
                 >
                   <Stethoscope className="w-3.5 h-3.5 text-rose-500" />
                   <span>查看诊断</span>
@@ -797,13 +797,13 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
 
       {/* 中断态 */}
       {turn.status === 'aborted' && (
-        <div className="inline-flex items-center gap-2 text-xs text-zinc-400">
+        <div className="inline-flex items-center gap-2 text-xs text-subtle-ink">
           <span>已停止</span>
           {isLastTurn && onContinueInterrupted && (
             <button
               type="button"
               onClick={onContinueInterrupted}
-              className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 text-xs text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-0.5 text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
             >
               继续生成
             </button>
@@ -813,13 +813,13 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
 
       {/* 底部操作图标栏（复制 / 点赞 / 点踩） */}
       {turn.status === 'completed' && (turn.content.trim() || (turn.deliverables?.length ?? 0) > 0) && (
-        <div className="flex items-center gap-1 pt-0.5 text-zinc-400">
+        <div className="flex items-center gap-1 pt-0.5 text-subtle-ink">
           <button
             type="button"
             onClick={() => void copyAnswer()}
             title="复制"
             aria-label="复制"
-            className="p-1.5 rounded-lg hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer transition-colors"
+            className="p-1.5 rounded-lg hover:bg-surface-hover hover:text-secondary-ink cursor-pointer transition-colors"
           >
             {copiedAnswer ? (
               <Check className="w-4 h-4 text-emerald-600" />
@@ -833,8 +833,8 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
             title="有帮助"
             aria-label="点赞"
             className={clsx(
-              'p-1.5 rounded-lg hover:bg-zinc-100 cursor-pointer transition-colors',
-              feedback === 'up' ? 'text-zinc-900' : 'hover:text-zinc-700'
+              'p-1.5 rounded-lg hover:bg-surface-hover cursor-pointer transition-colors',
+              feedback === 'up' ? 'text-ink' : 'hover:text-secondary-ink'
             )}
           >
             <ThumbsUp className="w-4 h-4" />
@@ -845,8 +845,8 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
             title="需改进"
             aria-label="点踩"
             className={clsx(
-              'p-1.5 rounded-lg hover:bg-zinc-100 cursor-pointer transition-colors',
-              feedback === 'down' ? 'text-zinc-900' : 'hover:text-zinc-700'
+              'p-1.5 rounded-lg hover:bg-surface-hover cursor-pointer transition-colors',
+              feedback === 'down' ? 'text-ink' : 'hover:text-secondary-ink'
             )}
           >
             <ThumbsDown className="w-4 h-4" />
@@ -860,7 +860,7 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
                 : 0
             return (
               <span
-                className="ml-2 text-[11px] text-zinc-400 hover:text-zinc-600 transition-colors"
+                className="ml-2 text-[11px] text-subtle-ink hover:text-muted-ink transition-colors"
                 title={`本轮 ${turn.usage.modelCalls} 次模型调用 · 总输入 ${turn.usage.inputTokens.toLocaleString()}（缓存命中 ${turn.usage.cacheReadTokens.toLocaleString()}，省 ${cachePct}%）· 输出 ${turn.usage.outputTokens.toLocaleString()}`}
               >
                 实耗 {fmtTok(netTokens)} tok{cachePct > 0 ? ` · 缓存 ${cachePct}%` : ''}
@@ -879,10 +879,10 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
                 type="button"
                 onClick={() => onPickSuggestion(item)}
                 title="填入输入框"
-                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50 text-xs text-zinc-700 transition-all cursor-pointer"
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-line bg-surface hover:border-line-strong hover:bg-surface-hover text-xs text-secondary-ink transition-all cursor-pointer"
               >
                 <span>{item}</span>
-                <ArrowRight className="w-3.5 h-3.5 text-zinc-400" />
+                <ArrowRight className="w-3.5 h-3.5 text-subtle-ink" />
               </button>
             </li>
           ))}

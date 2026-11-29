@@ -83,12 +83,12 @@ export function VisionTab({ draft, setDraft }: VisionTabProps): React.JSX.Elemen
           type="checkbox"
           checked={vision.enabled}
           onChange={(e) => patch({ enabled: e.target.checked })}
-          className="w-4 h-4 rounded accent-blue-600"
+          className="w-4 h-4 rounded accent-[#1F4E5F]"
         />
-        <span className="font-semibold text-zinc-900">启用独立视觉模型</span>
+        <span className="font-semibold text-ink">启用独立视觉模型</span>
       </label>
       {!vision.enabled && (
-        <p className="text-[11px] text-zinc-500 leading-relaxed">
+        <p className="text-[11px] text-subtle-ink leading-relaxed">
           未启用时，只有主对话模型本身支持看图才能审图；纯文本主模型下出图后无法自动审查，
           智能体会如实告知「这张图未经自动审查」而不会假装检查过。
         </p>
@@ -96,45 +96,45 @@ export function VisionTab({ draft, setDraft }: VisionTabProps): React.JSX.Elemen
 
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <label className="block font-medium text-zinc-700 mb-1">协议</label>
+          <label className="block font-medium text-secondary-ink mb-1">协议</label>
           <select
             value={vision.protocol}
             onChange={(e) => patch({ protocol: e.target.value as ApiProtocol })}
-            className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white outline-none focus:border-blue-500"
+            className="w-full px-3 py-2 rounded-lg border border-line bg-surface outline-none focus:border-brand"
           >
             <option value="openai">OpenAI 兼容</option>
             <option value="anthropic">Anthropic</option>
           </select>
         </div>
         <div>
-          <label className="block font-medium text-zinc-700 mb-1">模型名称</label>
+          <label className="block font-medium text-secondary-ink mb-1">模型名称</label>
           <input
             value={vision.model}
             onChange={(e) => patch({ model: e.target.value })}
             placeholder="qwen-vl-max / gpt-4o / gemini-2.0-flash"
-            className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono outline-none focus:border-blue-500"
+            className="w-full px-3 py-2 rounded-lg border border-line font-mono outline-none focus:border-brand"
           />
         </div>
       </div>
 
       <div>
-        <label className="block font-medium text-zinc-700 mb-1">Base URL</label>
+        <label className="block font-medium text-secondary-ink mb-1">Base URL</label>
         <input
           value={vision.baseUrl}
           onChange={(e) => patch({ baseUrl: e.target.value })}
           placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1"
-          className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono outline-none focus:border-blue-500"
+          className="w-full px-3 py-2 rounded-lg border border-line font-mono outline-none focus:border-brand"
         />
       </div>
 
       <div>
-        <label className="block font-medium text-zinc-700 mb-1">API Key</label>
+        <label className="block font-medium text-secondary-ink mb-1">API Key</label>
         <input
           type="password"
           value={vision.apiKey}
           onChange={(e) => patch({ apiKey: e.target.value })}
           placeholder="sk-..."
-          className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono outline-none focus:border-blue-500"
+          className="w-full px-3 py-2 rounded-lg border border-line font-mono outline-none focus:border-brand"
         />
       </div>
 
@@ -143,7 +143,7 @@ export function VisionTab({ draft, setDraft }: VisionTabProps): React.JSX.Elemen
           type="button"
           onClick={() => void testConnection()}
           disabled={probe?.status === 'testing'}
-          className="px-3 py-1.5 rounded-lg border border-zinc-300 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+          className="px-3 py-1.5 rounded-lg border border-line-strong text-secondary-ink hover:bg-surface-hover disabled:opacity-50"
         >
           {probe?.status === 'testing' ? '测试中…' : '测试连接'}
         </button>
@@ -156,11 +156,11 @@ export function VisionTab({ draft, setDraft }: VisionTabProps): React.JSX.Elemen
             {probe.message}
           </span>
         ) : (
-          <span className="text-zinc-400">会先握手，再发一红一蓝两张测试图确认能看图</span>
+          <span className="text-subtle-ink">会先握手，再发一红一蓝两张测试图确认能看图</span>
         )}
       </div>
 
-      <p className="text-[11px] leading-relaxed text-zinc-500">
+      <p className="text-[11px] leading-relaxed text-subtle-ink">
         {vision.supportsVision === false
           ? '上次测试没认出测试图，判定这个模型看不了图：审图与读图会退回主模型（主模型能看图时），否则不提供。换个支持视觉的模型再测一次。'
           : ready

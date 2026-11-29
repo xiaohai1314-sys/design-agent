@@ -29,13 +29,13 @@ export function WebSearchTab({ draft, setDraft }: WebSearchTabProps): React.JSX.
               }
             })
           }
-          className="w-4 h-4 rounded accent-blue-600"
+          className="w-4 h-4 rounded accent-[#1F4E5F]"
         />
-        <span className="font-semibold text-zinc-900">启用联网搜索工具 (web_search)</span>
+        <span className="font-semibold text-ink">启用联网搜索工具 (web_search)</span>
       </label>
 
       <div>
-        <label className="block font-medium text-zinc-700 mb-1">搜索引擎通道</label>
+        <label className="block font-medium text-secondary-ink mb-1">搜索引擎通道</label>
         <select
           value={draft.webSearch?.provider ?? 'duckduckgo'}
           onChange={(e) =>
@@ -48,7 +48,7 @@ export function WebSearchTab({ draft, setDraft }: WebSearchTabProps): React.JSX.
               }
             })
           }
-          className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white outline-none focus:border-blue-500"
+          className="w-full px-3 py-2 rounded-lg border border-line bg-surface outline-none focus:border-brand"
         >
           <option value="duckduckgo">DuckDuckGo HTML（免费免 API Key）</option>
           <option value="tavily">Tavily Search API（需填写 API Key）</option>
@@ -58,7 +58,7 @@ export function WebSearchTab({ draft, setDraft }: WebSearchTabProps): React.JSX.
 
       {draft.webSearch?.provider && draft.webSearch.provider !== 'duckduckgo' && (
         <div>
-          <label className="block font-medium text-zinc-700 mb-1">搜索服务 API Key</label>
+          <label className="block font-medium text-secondary-ink mb-1">搜索服务 API Key</label>
           <input
             type="password"
             value={draft.webSearch.apiKey ?? ''}
@@ -72,7 +72,7 @@ export function WebSearchTab({ draft, setDraft }: WebSearchTabProps): React.JSX.
               })
             }
             placeholder="tvly-... / sk-..."
-            className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono outline-none focus:border-blue-500"
+            className="w-full px-3 py-2 rounded-lg border border-line font-mono outline-none focus:border-brand"
           />
         </div>
       )}

@@ -48,44 +48,44 @@ export function DesktopTab({ genDraft, setGenDraft }: DesktopTabProps): React.JS
 
   return (
     <div className="flex-1 p-6 space-y-4 overflow-y-auto text-xs">
-      <div className="p-3.5 rounded-xl bg-zinc-100 border border-zinc-200 text-zinc-700 leading-relaxed">
+      <div className="p-3.5 rounded-xl bg-surface-hover border border-line text-secondary-ink leading-relaxed">
         配置后台长任务完成后是否弹出 Windows 系统通知，以及点击右上角关闭按钮时是最小化到系统托盘还是直接退出程序。
       </div>
 
-      <label className="flex items-start gap-2.5 cursor-pointer p-3 rounded-xl border border-zinc-200 hover:bg-zinc-50">
+      <label className="flex items-start gap-2.5 cursor-pointer p-3 rounded-xl border border-line hover:bg-surface-hover">
         <input
           type="checkbox"
           checked={genDraft.desktopNotifications}
           onChange={(e) => setGenDraft({ ...genDraft, desktopNotifications: e.target.checked })}
-          className="w-4 h-4 mt-0.5 rounded accent-blue-600"
+          className="w-4 h-4 mt-0.5 rounded accent-[#1F4E5F]"
         />
         <div>
-          <div className="font-semibold text-zinc-900">启用后台任务桌面系统通知</div>
-          <div className="text-zinc-500 mt-0.5">
+          <div className="font-semibold text-ink">启用后台任务桌面系统通知</div>
+          <div className="text-subtle-ink mt-0.5">
             窗口处于最小化或未聚焦状态时，当智能体完成任务或等待您审批/回答提问，弹出 Windows 通知提醒。
           </div>
         </div>
       </label>
 
-      <label className="flex items-start gap-2.5 cursor-pointer p-3 rounded-xl border border-zinc-200 hover:bg-zinc-50">
+      <label className="flex items-start gap-2.5 cursor-pointer p-3 rounded-xl border border-line hover:bg-surface-hover">
         <input
           type="checkbox"
           checked={genDraft.closeToTray}
           onChange={(e) => setGenDraft({ ...genDraft, closeToTray: e.target.checked })}
-          className="w-4 h-4 mt-0.5 rounded accent-blue-600"
+          className="w-4 h-4 mt-0.5 rounded accent-[#1F4E5F]"
         />
         <div>
-          <div className="font-semibold text-zinc-900">关闭主窗口时隐藏到系统托盘</div>
-          <div className="text-zinc-500 mt-0.5">
+          <div className="font-semibold text-ink">关闭主窗口时隐藏到系统托盘</div>
+          <div className="text-subtle-ink mt-0.5">
             点击右上角「×」不中断正在运行的任务，可在右下角托盘图标右键菜单彻底退出。
           </div>
         </div>
       </label>
 
-      <div className="flex items-start gap-2.5 p-3 rounded-xl border border-zinc-200">
+      <div className="flex items-start gap-2.5 p-3 rounded-xl border border-line">
         <div className="flex-1">
-          <div className="font-semibold text-zinc-900">版本与更新</div>
-          <div className="text-zinc-500 mt-0.5">{versionText()}</div>
+          <div className="font-semibold text-ink">版本与更新</div>
+          <div className="text-subtle-ink mt-0.5">{versionText()}</div>
           {update?.status === 'error' && update.error && (
             <div className="text-rose-600 mt-1 break-all">{update.error}</div>
           )}
@@ -94,7 +94,7 @@ export function DesktopTab({ genDraft, setGenDraft }: DesktopTabProps): React.JS
           type="button"
           disabled={checking || update?.status === 'disabled' || update?.status === 'downloading'}
           onClick={() => void checkNow()}
-          className="shrink-0 rounded-lg border border-zinc-300 px-3 py-1 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+          className="shrink-0 rounded-lg border border-line-strong px-3 py-1 text-secondary-ink hover:bg-surface-hover disabled:opacity-50"
         >
           检查更新
         </button>

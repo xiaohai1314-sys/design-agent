@@ -1,5 +1,6 @@
 import { Compass, Maximize2, Minimize2, Plus, Search, Settings, X } from 'lucide-react'
 import clsx from 'clsx'
+import { BrandMark } from '../ui/BrandMark'
 
 export interface WindowTitleBarTab {
   id: string
@@ -33,39 +34,39 @@ export function WindowTitleBar({
   isMaximized
 }: WindowTitleBarProps): React.JSX.Element {
   return (
-    <div className="h-9 shrink-0 bg-[#eceef2] border-b border-zinc-200/90 flex items-center px-2 select-none app-drag-region">
-      <div className="flex items-center gap-1 min-w-0 max-w-[calc(100%-250px)] overflow-x-auto">
-        <div className="w-6 h-6 rounded-md bg-zinc-900 text-white flex items-center justify-center text-[11px] font-bold shrink-0 mr-1">
-          Z
-        </div>
+    <div className="h-10 shrink-0 bg-titlebar border-b border-line flex items-center px-2.5 select-none app-drag-region">
+      <div className="flex items-center gap-1.5 min-w-0 max-w-[calc(100%-250px)] overflow-x-auto">
+        <BrandMark className="w-6 h-6 shrink-0 mr-0.5 shadow-2xs rounded-chip" />
 
         <button
           type="button"
           onClick={onToggleCalibration}
           className={clsx(
-            'app-no-drag inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium shrink-0 cursor-pointer transition-colors',
-            calibrationActive ? 'bg-blue-600 text-white shadow-2xs' : 'text-zinc-700 hover:bg-zinc-200/70'
+            'app-no-drag inline-flex items-center gap-1.5 px-2.5 py-1 rounded-control text-xs font-medium shrink-0 cursor-pointer transition-all',
+            calibrationActive
+              ? 'bg-brand text-white shadow-2xs'
+              : 'text-secondary-ink hover:bg-surface/80 hover:text-ink'
           )}
         >
-          <Compass className="w-3 h-3" />
+          <Compass className="w-3.5 h-3.5" />
           <span>图纸校准台</span>
         </button>
 
-        <div className="h-3.5 w-[1px] bg-zinc-300 mx-0.5 shrink-0" />
+        <div className="h-4 w-[1px] bg-line-strong mx-0.5 shrink-0" />
 
         {tabs.map((tab) => (
           <div
             key={tab.id}
             onClick={() => onSelectTask(tab.id)}
             className={clsx(
-              'app-no-drag group flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-md text-[11px] max-w-44 cursor-pointer transition-colors shrink-0',
+              'app-no-drag group flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-control text-xs max-w-48 cursor-pointer transition-all shrink-0',
               tab.active
-                ? 'bg-white text-zinc-900 font-medium shadow-2xs'
-                : 'text-zinc-600 hover:bg-zinc-200/60'
+                ? 'bg-surface text-ink font-medium shadow-2xs border border-line/80'
+                : 'text-muted-ink hover:bg-surface/65 hover:text-ink border border-transparent'
             )}
           >
             {tab.running && (
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-ping shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-brand animate-ping shrink-0" />
             )}
             <span className="truncate">{tab.title}</span>
             <button
@@ -75,7 +76,7 @@ export function WindowTitleBar({
                 onCloseTab(tab.id)
               }}
               title="关闭标签页"
-              className="p-0.5 rounded text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 cursor-pointer opacity-70 group-hover:opacity-100"
+              className="p-0.5 rounded text-subtle-ink hover:text-ink hover:bg-surface-hover cursor-pointer opacity-70 group-hover:opacity-100"
             >
               <X className="w-3 h-3" />
             </button>
@@ -86,7 +87,7 @@ export function WindowTitleBar({
           type="button"
           onClick={onCreateTask}
           title="新建任务标签页"
-          className="app-no-drag p-1 rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/70 cursor-pointer shrink-0"
+          className="app-no-drag p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface/75 cursor-pointer shrink-0 transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>
@@ -104,7 +105,7 @@ export function WindowTitleBar({
           type="button"
           onClick={onFocusSearch}
           title="搜索任务"
-          className="p-1.5 rounded-md text-zinc-600 hover:bg-zinc-200/70 cursor-pointer"
+          className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface/75 cursor-pointer transition-colors"
         >
           <Search className="w-3.5 h-3.5" />
         </button>
@@ -112,16 +113,16 @@ export function WindowTitleBar({
           type="button"
           onClick={onOpenSettings}
           title="API 与桌面设置"
-          className="p-1.5 rounded-md text-zinc-600 hover:bg-zinc-200/70 cursor-pointer"
+          className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface/75 cursor-pointer transition-colors"
         >
           <Settings className="w-3.5 h-3.5" />
         </button>
-        <div className="h-3.5 w-[1px] bg-zinc-300 mx-0.5" />
+        <div className="h-4 w-[1px] bg-line-strong mx-0.5" />
         <button
           type="button"
           onClick={() => window.designAgent.window.minimize()}
           aria-label="最小化"
-          className="p-1.5 rounded-md text-zinc-600 hover:bg-zinc-200/70 cursor-pointer"
+          className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface/75 cursor-pointer transition-colors"
         >
           <Minimize2 className="w-3 h-3" />
         </button>
@@ -129,7 +130,7 @@ export function WindowTitleBar({
           type="button"
           onClick={() => window.designAgent.window.toggleMaximize()}
           aria-label={isMaximized ? '还原' : '最大化'}
-          className="p-1.5 rounded-md text-zinc-600 hover:bg-zinc-200/70 cursor-pointer"
+          className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface/75 cursor-pointer transition-colors"
         >
           <Maximize2 className="w-3 h-3" />
         </button>
@@ -137,7 +138,7 @@ export function WindowTitleBar({
           type="button"
           onClick={() => window.designAgent.window.close()}
           aria-label="关闭"
-          className="p-1.5 rounded-md text-zinc-600 hover:bg-rose-500 hover:text-white cursor-pointer"
+          className="p-1.5 rounded-control text-muted-ink hover:bg-rose-600 hover:text-white cursor-pointer transition-colors"
         >
           <X className="w-3.5 h-3.5" />
         </button>

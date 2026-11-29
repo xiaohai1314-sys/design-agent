@@ -370,12 +370,12 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
           type="button"
           disabled={testing}
           onClick={() => void probeImageChannel(channel, 'probe')}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line-strong bg-surface text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
         >
           {testing && probe.level === 'probe' ? (
-            <LoaderCircle className="w-3.5 h-3.5 animate-spin text-blue-600" />
+            <LoaderCircle className="w-3.5 h-3.5 animate-spin text-brand" />
           ) : (
-            <Activity className="w-3.5 h-3.5 text-blue-600" />
+            <Activity className="w-3.5 h-3.5 text-brand" />
           )}
           <span>{testing && probe.level === 'probe' ? '测试中…' : '测试'}</span>
         </button>
@@ -383,16 +383,16 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
           type="button"
           disabled={testing}
           onClick={() => void probeImageChannel(channel, 'generate')}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line-strong bg-surface text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
         >
           {testing && probe.level === 'generate' ? (
-            <LoaderCircle className="w-3.5 h-3.5 animate-spin text-blue-600" />
+            <LoaderCircle className="w-3.5 h-3.5 animate-spin text-brand" />
           ) : (
-            <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
+            <ImageIcon className="w-3.5 h-3.5 text-brand" />
           )}
           <span>{testing && probe.level === 'generate' ? '出图测试中…' : '真实出图测试'}</span>
         </button>
-        <span className="text-[10px] text-zinc-400">
+        <span className="text-[10px] text-subtle-ink">
           「测试」为免费探活；「真实出图测试」会实际生成一张图、消耗一次出图调用
         </span>
       </div>
@@ -648,15 +648,17 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-3xl rounded-2xl bg-white border border-zinc-200 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
-        <div className="flex items-center justify-between px-5 py-3 border-b border-zinc-200">
-          <div className="flex items-center gap-1.5">
+      <div className="da-modal-enter w-full max-w-3xl rounded-modal bg-surface border border-line shadow-modal overflow-hidden flex flex-col max-h-[88vh]">
+        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-line bg-surface-muted/60">
+          <div className="flex items-center gap-1 overflow-x-auto">
             <button
               type="button"
               onClick={() => setTab('llm')}
               className={clsx(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors',
-                tab === 'llm' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0',
+                tab === 'llm'
+                  ? 'bg-brand text-white shadow-2xs'
+                  : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
               )}
             >
               <KeyRound className="w-3.5 h-3.5" />
@@ -666,41 +668,49 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
               type="button"
               onClick={() => setTab('image')}
               className={clsx(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors',
-                tab === 'image' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0',
+                tab === 'image'
+                  ? 'bg-brand text-white shadow-2xs'
+                  : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
               )}
             >
               <ImageIcon className="w-3.5 h-3.5" />
-              <span>效果图 / 图生图 API</span>
+              <span>效果图 / 图生图</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('vision')}
               className={clsx(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors',
-                tab === 'vision' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0',
+                tab === 'vision'
+                  ? 'bg-brand text-white shadow-2xs'
+                  : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
               )}
             >
               <Eye className="w-3.5 h-3.5" />
-              <span>视觉模型（审图）</span>
+              <span>视觉审图</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('regulation')}
               className={clsx(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors',
-                tab === 'regulation' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0',
+                tab === 'regulation'
+                  ? 'bg-brand text-white shadow-2xs'
+                  : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
               )}
             >
               <BookMarked className="w-3.5 h-3.5" />
-              <span>本地规范知识库</span>
+              <span>规范库</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('web')}
               className={clsx(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors',
-                tab === 'web' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0',
+                tab === 'web'
+                  ? 'bg-brand text-white shadow-2xs'
+                  : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
               )}
             >
               <Globe className="w-3.5 h-3.5" />
@@ -710,8 +720,10 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
               type="button"
               onClick={() => setTab('desktop')}
               className={clsx(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors',
-                tab === 'desktop' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0',
+                tab === 'desktop'
+                  ? 'bg-brand text-white shadow-2xs'
+                  : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
               )}
             >
               <Settings2 className="w-3.5 h-3.5" />
@@ -721,8 +733,10 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
               type="button"
               onClick={() => setTab('memory')}
               className={clsx(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors',
-                tab === 'memory' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0',
+                tab === 'memory'
+                  ? 'bg-brand text-white shadow-2xs'
+                  : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
               )}
             >
               <BrainCircuit className="w-3.5 h-3.5" />
@@ -732,7 +746,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+            className="p-1.5 rounded-lg text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer shrink-0 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -800,16 +814,16 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
           <MemoryTab />
         )}
 
-        <div className="flex items-center justify-end gap-2.5 px-5 py-3 border-t border-zinc-200 bg-zinc-50">
+        <div className="flex items-center justify-end gap-2.5 px-5 py-3 border-t border-line bg-surface-muted/60">
           {saveError && (
-            <div className="mr-auto text-[11px] text-rose-600 leading-snug max-w-[60%] truncate" title={saveError}>
+            <div className="mr-auto text-xs text-rose-600 leading-snug max-w-[60%] truncate" title={saveError}>
               保存失败：{saveError}
             </div>
           )}
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-lg text-xs font-medium border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+            className="px-4 py-1.5 rounded-lg text-xs font-medium border border-line bg-surface text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
           >
             取消
           </button>
@@ -817,7 +831,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
             type="button"
             disabled={saving}
             onClick={() => void handleSave()}
-            className="px-4 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+            className="px-4 py-1.5 rounded-lg text-xs font-medium bg-brand text-white hover:bg-brand-hover disabled:opacity-50 cursor-pointer transition-colors shadow-2xs"
           >
             {saving ? '保存中…' : '保存并应用'}
           </button>

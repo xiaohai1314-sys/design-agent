@@ -436,7 +436,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   if (loading) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-zinc-500">
-        <LoaderCircle className="w-5 h-5 animate-spin text-blue-600" />
+        <LoaderCircle className="w-5 h-5 animate-spin text-brand" />
         <span>正在转换三维模型网格并构建 WebGL 场景…</span>
       </div>
     )
@@ -463,7 +463,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
             }}
             className={clsx(
               'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              annotateMode ? 'bg-blue-600 text-white' : 'hover:bg-zinc-800'
+              annotateMode ? 'bg-brand text-white' : 'hover:bg-zinc-800'
             )}
           >
             <MapPinPlus className="w-3.5 h-3.5" />
@@ -558,7 +558,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         />
 
         {annotateMode && !pendingPin && (
-          <div className="absolute left-2.5 top-2.5 px-2.5 py-1 rounded-lg bg-blue-600/90 text-white text-[11px] pointer-events-none">
+          <div className="absolute left-2.5 top-2.5 px-2.5 py-1 rounded-lg bg-brand/90 text-white text-[11px] pointer-events-none">
             请直接点击三维模型表面添加批注点
           </div>
         )}
@@ -647,7 +647,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
                   for (const obj of sceneObjectsMapRef.current.values()) obj.visible = true
                   setTreeNodes((prev) => prev.map((x) => ({ ...x, visible: true })))
                 }}
-                className="text-[10px] text-blue-400 hover:underline font-normal cursor-pointer"
+                className="text-[10px] text-teal-400 hover:underline font-normal cursor-pointer"
               >
                 全部显示
               </button>
@@ -659,7 +659,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
                 value={treeSearch}
                 onChange={(e) => setTreeSearch(e.target.value)}
                 placeholder="搜索构件…"
-                className="w-full pl-6 pr-2 py-1 rounded bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-blue-500"
+                className="w-full pl-6 pr-2 py-1 rounded bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-teal-400"
               />
             </div>
             <div className="flex-1 overflow-y-auto space-y-0.5">
@@ -702,7 +702,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
                         setTreeNodes((prev) => prev.map((x) => ({ ...x, visible: x.uuid === n.uuid })))
                         focusObjRef.current?.(n.uuid)
                       }}
-                      className="opacity-0 group-hover:opacity-100 text-[10px] text-blue-400 hover:underline cursor-pointer shrink-0"
+                      className="opacity-0 group-hover:opacity-100 text-[10px] text-teal-400 hover:underline cursor-pointer shrink-0"
                     >
                       聚焦
                     </button>
@@ -713,8 +713,8 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         )}
 
         {pendingPin && (
-          <div className="absolute inset-x-3 bottom-3 rounded-xl bg-zinc-900/95 border border-blue-500/60 p-2.5 shadow-xl space-y-2">
-            <div className="text-[11px] text-blue-300">
+          <div className="absolute inset-x-3 bottom-3 rounded-xl bg-zinc-900/95 border border-teal-500/60 p-2.5 shadow-xl space-y-2">
+            <div className="text-[11px] text-teal-300">
               构件「{pendingPin.objectName}」坐标 ({pendingPin.point.join(', ')})：
             </div>
             <div className="flex items-center gap-1.5">
@@ -727,7 +727,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
                   if (e.key === 'Enter') confirmPinAnnotation()
                 }}
                 placeholder="输入针对该构件的修改意见…"
-                className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700 text-xs text-white outline-none focus:border-blue-400"
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700 text-xs text-white outline-none focus:border-teal-400"
               />
               <button
                 type="button"
@@ -739,7 +739,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
               <button
                 type="button"
                 onClick={confirmPinAnnotation}
-                className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-brand text-white text-xs font-medium hover:bg-brand-hover cursor-pointer"
               >
                 确定
               </button>
@@ -749,15 +749,15 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       </div>
 
       {annotations.length > 0 && (
-        <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-2.5 space-y-1.5">
+        <div className="rounded-xl border border-brand-border bg-brand-soft p-2.5 space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-blue-900">
+            <span className="text-xs font-semibold text-brand-deep">
               已标记 {annotations.length} 处三维模型批注
             </span>
             <button
               type="button"
               onClick={attachToChat}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand text-white text-xs font-medium hover:bg-brand-hover cursor-pointer"
             >
               <MessageSquarePlus className="w-3.5 h-3.5" />
               <span>加入对话</span>
@@ -767,7 +767,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
             {annotations.map((a, idx) => (
               <div key={a.id} className="flex items-center justify-between gap-2 text-[11px] text-zinc-700">
                 <span className="truncate">
-                  <strong className="text-blue-700">#{idx + 1}</strong> [{a.objectName}] {a.note}
+                  <strong className="text-brand">#{idx + 1}</strong> [{a.objectName}] {a.note}
                 </span>
                 <button
                   type="button"

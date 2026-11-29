@@ -54,34 +54,34 @@ export function CcSwitchImportDialog({
 
   return (
     <div className="absolute inset-0 z-10 bg-black/45 flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl max-h-[82vh] rounded-2xl bg-white border border-zinc-200 shadow-2xl flex flex-col overflow-hidden text-xs">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 bg-zinc-50">
+      <div className="da-modal-enter w-full max-w-2xl max-h-[82vh] rounded-modal bg-surface border border-line shadow-modal flex flex-col overflow-hidden text-xs">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-line bg-surface-muted/70">
           <div>
-            <h3 className="text-sm font-semibold text-zinc-900">
+            <h3 className="text-sm font-semibold text-ink">
               从 CC Switch / Claude / Codex 选择导入节点
             </h3>
-            <p className="text-[11px] text-zinc-500 mt-0.5">
+            <p className="text-xs text-muted-ink mt-0.5">
               会读取当前用户目录下的 ~/.cc-switch/cc-switch.db、~/.claude/settings.json 与 ~/.codex 配置（只读，不修改原文件；Key 只保留在本机主进程，导入后加密保存）。可先「测活」筛掉失效中转，再勾选需要的节点导入。
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/60 cursor-pointer"
+            className="p-1.5 rounded-lg text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-4 py-2.5 border-b border-zinc-200 flex flex-wrap items-center gap-2">
+        <div className="px-4 py-2.5 border-b border-line flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-44">
-            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-muted-ink absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="搜索节点名、地址、模型（如 gemini / wb / custom）"
-              className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500"
+              className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-line bg-surface text-ink outline-none focus:border-brand transition-colors"
             />
           </div>
           <button
@@ -93,7 +93,7 @@ export function CcSwitchImportDialog({
               }
               setChecked(next)
             }}
-            className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            className="px-2.5 py-1.5 rounded-lg border border-line bg-surface text-secondary-ink hover:bg-surface-hover cursor-pointer transition-colors"
           >
             仅选当前激活
           </button>
@@ -104,8 +104,8 @@ export function CcSwitchImportDialog({
               className={clsx(
                 'px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors',
                 showVariants
-                  ? 'border-blue-300 bg-blue-50 text-blue-700'
-                  : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                  ? 'border-brand-border bg-brand-soft text-brand font-medium'
+                  : 'border-line bg-surface text-secondary-ink hover:bg-surface-hover'
               )}
             >
               {showVariants ? '收起子模型' : `展开子模型 (+${variantCount})`}
@@ -114,7 +114,7 @@ export function CcSwitchImportDialog({
           <button
             type="button"
             onClick={() => setChecked({})}
-            className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            className="px-2.5 py-1.5 rounded-lg border border-line bg-surface text-secondary-ink hover:bg-surface-hover cursor-pointer transition-colors"
           >
             清空选择
           </button>
@@ -122,7 +122,7 @@ export function CcSwitchImportDialog({
             type="button"
             disabled={checkedCount === 0}
             onClick={onProbeChecked}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-brand-border bg-brand-soft text-brand hover:bg-brand-soft-hover disabled:opacity-40 cursor-pointer transition-colors"
           >
             <Activity className="w-3.5 h-3.5" />
             <span>测活已勾选项</span>
@@ -130,19 +130,19 @@ export function CcSwitchImportDialog({
         </div>
 
         {error && (
-          <div className="mx-4 mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+          <div className="mx-4 mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
             {error}
           </div>
         )}
 
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
           {loading ? (
-            <div className="py-12 flex items-center justify-center gap-2 text-zinc-500">
-              <LoaderCircle className="w-4 h-4 animate-spin text-blue-600" />
+            <div className="py-12 flex items-center justify-center gap-2 text-muted-ink">
+              <LoaderCircle className="w-4 h-4 animate-spin text-brand" />
               <span>正在扫描本机 CC Switch / Claude / Codex 节点…</span>
             </div>
           ) : candidates.length === 0 ? (
-            <div className="py-12 text-center text-zinc-500">
+            <div className="py-12 text-center text-muted-ink">
               未在当前用户目录下检测到 CC Switch、Claude Code 或 Codex 配置。
             </div>
           ) : (
@@ -161,8 +161,8 @@ export function CcSwitchImportDialog({
                     className={clsx(
                       'rounded-xl border p-3 transition-colors flex items-start gap-3',
                       isChecked
-                        ? 'border-blue-400 bg-blue-50/40'
-                        : 'border-zinc-200 bg-white hover:border-zinc-300'
+                        ? 'border-brand bg-brand-soft/60'
+                        : 'border-line bg-surface hover:border-line-strong'
                     )}
                   >
                     <input
@@ -171,12 +171,12 @@ export function CcSwitchImportDialog({
                       onChange={(e) =>
                         setChecked((prev) => ({ ...prev, [c.uid]: e.target.checked }))
                       }
-                      className="mt-1 w-4 h-4 rounded accent-blue-600 cursor-pointer shrink-0"
+                      className="mt-1 w-4 h-4 rounded accent-[#1F4E5F] cursor-pointer shrink-0"
                     />
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-semibold text-zinc-900">{c.name}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-[10px] text-zinc-600 font-mono">
+                        <span className="font-semibold text-ink">{c.name}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-surface-hover text-[10px] text-muted-ink font-mono">
                           {c.appType}
                         </span>
                         <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] text-slate-700">
@@ -202,7 +202,7 @@ export function CcSwitchImportDialog({
                         )}
                       </div>
                       <div
-                        className="text-[11px] font-mono text-zinc-500 truncate"
+                        className="text-[11px] font-mono text-subtle-ink truncate"
                         title={c.baseUrl}
                       >
                         {c.baseUrl} · {c.model} · Key: {c.maskedKey}
@@ -224,7 +224,7 @@ export function CcSwitchImportDialog({
                       type="button"
                       disabled={probe?.status === 'testing'}
                       onClick={() => onProbeCandidate(c)}
-                      className="shrink-0 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white text-[11px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                      className="shrink-0 px-2.5 py-1 rounded-lg border border-line bg-surface text-[11px] text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
                     >
                       {probe?.status === 'testing' ? '测活中…' : '测活'}
                     </button>
@@ -234,17 +234,17 @@ export function CcSwitchImportDialog({
           )}
         </div>
 
-        <div className="px-4 py-3 border-t border-zinc-200 bg-zinc-50 flex items-center justify-between">
-          <span className="text-zinc-500">
+        <div className="px-4 py-3 border-t border-line bg-surface-muted/70 flex items-center justify-between">
+          <span className="text-muted-ink">
             显示 {visibleCandidates.length} 个节点
             {variantCount > 0 && !showVariants && !q ? `（已折叠 ${variantCount} 个同节点子模型）` : ''}
-            ，已勾选 <strong className="text-zinc-900">{checkedCount}</strong> 个
+            ，已勾选 <strong className="text-ink">{checkedCount}</strong> 个
           </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-1.5 rounded-lg border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+              className="px-3.5 py-1.5 rounded-lg border border-line bg-surface text-secondary-ink hover:bg-surface-hover cursor-pointer transition-colors"
             >
               取消
             </button>
@@ -252,7 +252,7 @@ export function CcSwitchImportDialog({
               type="button"
               disabled={checkedCount === 0}
               onClick={onConfirm}
-              className="px-4 py-1.5 rounded-lg bg-zinc-900 text-white font-medium hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+              className="px-4 py-1.5 rounded-lg bg-brand text-white font-medium hover:bg-brand-hover disabled:opacity-40 cursor-pointer transition-colors shadow-2xs"
             >
               确认导入所选 ({checkedCount})
             </button>

@@ -802,9 +802,9 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
   if (error && !doc) {
     if (embedded) {
       return (
-        <div className="w-full h-full flex items-center justify-center bg-zinc-50 p-6">
-          <div className="rounded-xl bg-white border border-zinc-200 p-5 max-w-md w-full shadow-xs">
-            <div className="text-sm font-semibold text-zinc-900">平面审核视图加载失败</div>
+        <div className="w-full h-full flex items-center justify-center bg-surface-muted p-6">
+          <div className="rounded-xl bg-surface border border-line p-5 max-w-md w-full shadow-xs">
+            <div className="text-sm font-semibold text-ink">平面审核视图加载失败</div>
             <div className="mt-2 text-xs text-rose-600 break-all">{error}</div>
           </div>
         </div>
@@ -812,11 +812,11 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
     }
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-        <div className="rounded-2xl bg-white p-6 max-w-md w-full shadow-2xl">
-          <div className="text-sm font-semibold text-zinc-900">平面审核框打不开</div>
+        <div className="rounded-modal bg-surface p-6 max-w-md w-full shadow-modal">
+          <div className="text-sm font-semibold text-ink">平面审核框打不开</div>
           <div className="mt-2 text-xs text-rose-600 break-all">{error}</div>
           <div className="mt-4 flex justify-end">
-            <button type="button" onClick={() => void onCancel()} className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-xs cursor-pointer">
+            <button type="button" onClick={() => void onCancel()} className="px-3 py-1.5 rounded-lg bg-shade-strong text-white text-xs cursor-pointer">
               跳过审核
             </button>
           </div>
@@ -826,11 +826,11 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
   }
   if (!doc || !prep) {
     if (embedded) {
-      return <div className="w-full h-full flex items-center justify-center bg-zinc-50 text-xs text-zinc-500">正在载入平面与底图…</div>
+      return <div className="w-full h-full flex items-center justify-center bg-surface-muted text-xs text-subtle-ink">正在载入平面与底图…</div>
     }
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-        <div className="rounded-xl bg-white px-5 py-3 text-xs text-zinc-600 shadow-xl">正在载入识别结果…</div>
+        <div className="rounded-xl bg-surface px-5 py-3 text-xs text-muted-ink shadow-xl">正在载入识别结果…</div>
       </div>
     )
   }
@@ -852,23 +852,23 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
   }
 
   return (
-    <div className={embedded ? 'w-full h-full flex flex-col bg-white overflow-hidden' : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3'}>
-      <div className={embedded ? 'w-full h-full flex flex-col overflow-hidden bg-white' : 'rounded-2xl bg-white border border-zinc-200 shadow-2xl overflow-hidden flex flex-col w-[96vw] h-[94vh]'}>
+    <div className={embedded ? 'w-full h-full flex flex-col bg-surface overflow-hidden' : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3'}>
+      <div className={embedded ? 'w-full h-full flex flex-col overflow-hidden bg-surface' : 'rounded-modal bg-surface border border-line shadow-modal overflow-hidden flex flex-col w-[96vw] h-[94vh]'}>
         {/* 标题 */}
         {!embedded && (
-          <div className="flex items-center justify-between px-5 py-3 border-b border-zinc-200 bg-zinc-50">
+          <div className="flex items-center justify-between px-5 py-3 border-b border-line bg-surface-muted">
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-blue-600">平面识别结果人工审核</div>
-              <div className="text-sm font-semibold text-zinc-900 mt-0.5 truncate">{hint}</div>
+              <div className="text-xs font-semibold text-brand">平面识别结果人工审核</div>
+              <div className="text-sm font-semibold text-ink mt-0.5 truncate">{hint}</div>
             </div>
-            <button type="button" onClick={() => void handleCancel()} className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-800 hover:bg-zinc-200/60 cursor-pointer">
+            <button type="button" onClick={() => void handleCancel()} className="p-1.5 rounded-lg text-subtle-ink hover:text-secondary-ink hover:bg-line/60 cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
         {/* 工具栏 */}
-        <div className="flex items-center gap-1.5 px-4 py-2 border-b border-zinc-100 text-xs flex-wrap">
+        <div className="flex items-center gap-1.5 px-4 py-2 border-b border-line text-xs flex-wrap">
           {TOOLS.map((t) => {
             const Icon = t.icon
             return (
@@ -882,7 +882,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                 }}
                 className={clsx(
                   'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium cursor-pointer',
-                  tool === t.id ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                  tool === t.id ? 'bg-shade-strong text-white' : 'bg-surface-hover text-secondary-ink hover:bg-line'
                 )}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -891,7 +891,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
             )
           })}
           {tool === 'wall' && (
-            <label className="flex items-center gap-1.5 ml-1 text-zinc-600">
+            <label className="flex items-center gap-1.5 ml-1 text-muted-ink">
               <span>墙厚</span>
               <input
                 type="number"
@@ -900,24 +900,24 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                 step={10}
                 value={newWallThickness}
                 onChange={(e) => setNewWallThickness(Math.max(50, Number(e.target.value) || 200))}
-                className="w-16 px-1.5 py-0.5 rounded border border-zinc-300"
+                className="w-16 px-1.5 py-0.5 rounded border border-line-strong"
               />
             </label>
           )}
-          <div className="w-px h-5 bg-zinc-200 mx-1" />
-          <button type="button" title="撤销（Ctrl+Z）" disabled={historyRef.current.length === 0} onClick={undo} className="p-1.5 rounded-lg text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 cursor-pointer">
+          <div className="w-px h-5 bg-line mx-1" />
+          <button type="button" title="撤销（Ctrl+Z）" disabled={historyRef.current.length === 0} onClick={undo} className="p-1.5 rounded-lg text-muted-ink hover:bg-surface-hover disabled:opacity-30 cursor-pointer">
             <Undo2 className="w-3.5 h-3.5" />
           </button>
-          <button type="button" title="重做（Ctrl+Y）" disabled={futureRef.current.length === 0} onClick={redo} className="p-1.5 rounded-lg text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 cursor-pointer">
+          <button type="button" title="重做（Ctrl+Y）" disabled={futureRef.current.length === 0} onClick={redo} className="p-1.5 rounded-lg text-muted-ink hover:bg-surface-hover disabled:opacity-30 cursor-pointer">
             <Redo2 className="w-3.5 h-3.5" />
           </button>
-          <button type="button" title="删除选中（Delete）" disabled={!sel} onClick={removeSelected} className="p-1.5 rounded-lg text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 cursor-pointer">
+          <button type="button" title="删除选中（Delete）" disabled={!sel} onClick={removeSelected} className="p-1.5 rounded-lg text-muted-ink hover:bg-surface-hover disabled:opacity-30 cursor-pointer">
             <Trash2 className="w-3.5 h-3.5" />
           </button>
-          <button type="button" title="全图" onClick={fitAll} className="p-1.5 rounded-lg text-zinc-600 hover:bg-zinc-100 cursor-pointer">
+          <button type="button" title="全图" onClick={fitAll} className="p-1.5 rounded-lg text-muted-ink hover:bg-surface-hover cursor-pointer">
             <Maximize className="w-3.5 h-3.5" />
           </button>
-          <div className="ml-auto flex items-center gap-3 text-zinc-600">
+          <div className="ml-auto flex items-center gap-3 text-muted-ink">
             {backdrop && (
               <label className="flex items-center gap-1.5">
                 <span>底图</span>
@@ -953,13 +953,13 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
 
         <div className="flex flex-1 min-h-0">
           {/* 画布 */}
-          <div ref={wrapRef} className="relative flex-1 min-w-0 bg-zinc-100">
+          <div ref={wrapRef} className="relative flex-1 min-w-0 bg-surface-hover">
             {activeHighlightLayer && prep.layer_vectors?.[activeHighlightLayer] && (() => {
               const shown = prep.layer_vectors[activeHighlightLayer].length
               const total = prep.layer_vector_totals?.[activeHighlightLayer] ?? shown
               const isSampled = total > shown
               return (
-                <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-rose-200 text-[11px] text-rose-700 shadow-xs">
+                <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface/95 border border-rose-200 text-[11px] text-rose-700 shadow-xs">
                   <span className="w-2 h-2 rounded-full bg-rose-600" />
                   <span className="font-semibold">
                     {isSampled ? '高亮（示意）' : '高亮'}：{activeHighlightLayer}
@@ -1550,7 +1550,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
             </svg>
 
             {/* 状态条 */}
-            <div className="absolute left-3 bottom-3 flex items-center gap-3 rounded-lg bg-white/90 px-2.5 py-1 text-[11px] text-zinc-600 shadow">
+            <div className="absolute left-3 bottom-3 flex items-center gap-3 rounded-lg bg-surface/90 px-2.5 py-1 text-[11px] text-muted-ink shadow">
               <span>{TOOLS.find((t) => t.id === tool)?.label}</span>
               {cursor && <span>{`x ${Math.round(cursor[0])}  y ${Math.round(cursor[1])}`}</span>}
               {snapHint && <span className="text-violet-600">{snapHint}</span>}
@@ -1561,14 +1561,14 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                 </span>
               )}
               {(tool === 'door' || tool === 'window') && <span>点在墙上</span>}
-              <span className="text-zinc-400">滚轮缩放 · 拖空白处平移</span>
+              <span className="text-subtle-ink">滚轮缩放 · 拖空白处平移</span>
             </div>
-            {toast && <div className="absolute left-1/2 top-3 -translate-x-1/2 rounded-lg bg-zinc-900/90 px-3 py-1.5 text-xs text-white shadow">{toast}</div>}
+            {toast && <div className="absolute left-1/2 top-3 -translate-x-1/2 rounded-lg bg-shade-strong/90 px-3 py-1.5 text-xs text-white shadow">{toast}</div>}
           </div>
 
           {/* 侧栏 */}
-          <div className="w-[320px] shrink-0 border-l border-zinc-200 flex flex-col min-h-0">
-            <div className="flex border-b border-zinc-200 text-xs">
+          <div className="w-[320px] shrink-0 border-l border-line flex flex-col min-h-0">
+            <div className="flex border-b border-line text-xs">
               {(
                 [
                   ['props', '属性', SlidersHorizontal],
@@ -1582,20 +1582,20 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                   key={key}
                   type="button"
                   onClick={() => setTab(key)}
-                  className={clsx('flex-1 inline-flex items-center justify-center gap-1 py-2 cursor-pointer', tab === key ? 'text-zinc-900 font-semibold border-b-2 border-zinc-900' : 'text-zinc-500')}
+                  className={clsx('flex-1 inline-flex items-center justify-center gap-1 py-2 cursor-pointer', tab === key ? 'text-ink font-semibold border-b-2 border-shade-strong' : 'text-subtle-ink')}
                 >
                   <Icon className="w-3.5 h-3.5" />
                   {label}
                 </button>
               ))}
             </div>
-            <div className="flex-1 min-h-0 overflow-auto p-3 text-xs text-zinc-700 space-y-3">
+            <div className="flex-1 min-h-0 overflow-auto p-3 text-xs text-secondary-ink space-y-3">
               {tab === 'props' && (
                 <>
                   {!sel && (
                     <div className="space-y-3">
-                      <div className="rounded-lg border border-zinc-200 p-2.5 space-y-2 bg-zinc-50/60">
-                        <div className="font-semibold text-zinc-900">本层竖向与场地基准</div>
+                      <div className="rounded-lg border border-line p-2.5 space-y-2 bg-surface-muted/60">
+                        <div className="font-semibold text-ink">本层竖向与场地基准</div>
                         <NumRow
                           label="本层层高"
                           value={doc.storey?.height ?? 2800}
@@ -1617,7 +1617,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                           />
                         )}
                       </div>
-                      <div className="text-zinc-500 leading-relaxed space-y-1.5">
+                      <div className="text-subtle-ink leading-relaxed space-y-1.5">
                         <div>点选墙、门窗、柱、房间、楼梯、栏杆或室外构件修改精细属性。</div>
                         <div>· 拖墙身平移，拖端点改长度；画墙会自动横平竖直、吸到端点和墙线</div>
                         <div>· 窗户支持切换「常规分格 / 飘窗 / 百叶 / 幕墙」；栏杆支持「立杆 / 实心栏板 / 玻璃 / 百叶」</div>
@@ -1633,7 +1633,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                       <NumRow label="起点 y" value={selWall.start[1]} onChange={(v) => doc && commit(moveWallEnd(doc, selWall.id, 'start', [selWall.start[0], v]))} />
                       <NumRow label="终点 x" value={selWall.end[0]} onChange={(v) => doc && commit(moveWallEnd(doc, selWall.id, 'end', [v, selWall.end[1]]))} />
                       <NumRow label="终点 y" value={selWall.end[1]} onChange={(v) => doc && commit(moveWallEnd(doc, selWall.id, 'end', [selWall.end[0], v]))} />
-                      <div className="text-zinc-500">长 {Math.round(wallLength(selWall))} mm，门窗 {doc.openings.filter((o) => o.wall === selWall.id).length} 个</div>
+                      <div className="text-subtle-ink">长 {Math.round(wallLength(selWall))} mm，门窗 {doc.openings.filter((o) => o.wall === selWall.id).length} 个</div>
                       {selWall.curve && (
                         <div className="text-[10px] text-violet-600 leading-relaxed">
                           弧形墙：半径 {Math.round(selWall.curve.radius)} mm，圆心 ({Math.round(selWall.curve.center[0])},{' '}
@@ -1654,7 +1654,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                                 d.openings = d.openings.map((o) => (o.id === selOpening.id ? setOpeningType(o, t) : o))
                               })
                             }
-                            className={clsx('flex-1 py-1 rounded cursor-pointer', selOpening.type === t ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700')}
+                            className={clsx('flex-1 py-1 rounded cursor-pointer', selOpening.type === t ? 'bg-shade-strong text-white' : 'bg-surface-hover text-secondary-ink')}
                           >
                             {OPENING_LABELS[t]}
                           </button>
@@ -1679,7 +1679,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                                   })
                                 )
                               }
-                              className="px-1.5 py-0.5 rounded border border-zinc-300"
+                              className="px-1.5 py-0.5 rounded border border-line-strong"
                             >
                               <option value="casement">常规分格窗</option>
                               <option value="bay">飘窗 / 凸窗</option>
@@ -1700,14 +1700,14 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                       {selOpening.type === 'door' && (
                         <label className="flex items-center justify-between">
                           <span>开启方式</span>
-                          <select value={selOpening.style ?? 'swing'} onChange={(e) => updateDoc((d) => mutOpening(d, selOpening.id, (o) => { o.style = e.target.value }))} className="px-1.5 py-0.5 rounded border border-zinc-300">
+                          <select value={selOpening.style ?? 'swing'} onChange={(e) => updateDoc((d) => mutOpening(d, selOpening.id, (o) => { o.style = e.target.value }))} className="px-1.5 py-0.5 rounded border border-line-strong">
                             <option value="swing">平开门（带门套）</option>
                             <option value="sliding">双轨推拉玻璃门</option>
                             <option value="roller">卷帘门</option>
                           </select>
                         </label>
                       )}
-                      <div className="text-zinc-500">在墙 {selOpening.wall} 上</div>
+                      <div className="text-subtle-ink">在墙 {selOpening.wall} 上</div>
                     </PropBlock>
                   )}
                   {selColumn && (
@@ -1723,21 +1723,21 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                       <TextRow label="名称" value={selRoom.name} onChange={(v) => updateDoc((d) => mutRoom(d, selRoom.id, (r) => { r.name = v }))} />
                       <label className="flex items-center justify-between">
                         <span>类型</span>
-                        <select value={selRoom.type ?? 'room'} onChange={(e) => updateDoc((d) => mutRoom(d, selRoom.id, (r) => { r.type = e.target.value }))} className="px-1.5 py-0.5 rounded border border-zinc-300">
+                        <select value={selRoom.type ?? 'room'} onChange={(e) => updateDoc((d) => mutRoom(d, selRoom.id, (r) => { r.type = e.target.value }))} className="px-1.5 py-0.5 rounded border border-line-strong">
                           <option value="room">普通房间</option>
                           <option value="stair">楼梯间 / 电梯井（通高洞口）</option>
                           <option value="void">挑空 / 上空（挖空楼板+护栏）</option>
                         </select>
                       </label>
-                      <div className="text-zinc-500">
+                      <div className="text-subtle-ink">
                         {selRoom.polygon.length >= 3 ? `面积 ${selRoom.area_m2 ?? '—'}㎡，置信度 ${selRoom.confidence ?? '—'}` : '新房间：确认后从房间名所在位置按墙生成轮廓'}
                       </div>
                       {selRoom.manual_polygon ? (
-                        <button type="button" onClick={() => updateDoc((d) => mutRoom(d, selRoom.id, (r) => { r.manual_polygon = false }))} className="w-full py-1 rounded bg-zinc-100 hover:bg-zinc-200 cursor-pointer">
+                        <button type="button" onClick={() => updateDoc((d) => mutRoom(d, selRoom.id, (r) => { r.manual_polygon = false }))} className="w-full py-1 rounded bg-surface-hover hover:bg-line cursor-pointer">
                           轮廓改回「按墙自动计算」
                         </button>
                       ) : (
-                        <div className="text-zinc-500">拖轮廓顶点可改成手画轮廓（之后不再按墙重算）</div>
+                        <div className="text-subtle-ink">拖轮廓顶点可改成手画轮廓（之后不再按墙重算）</div>
                       )}
                     </PropBlock>
                   )}
@@ -1749,16 +1749,16 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                             key={t}
                             type="button"
                             onClick={() => updateDoc((d) => mutStair(d, selStair.id, (s) => { s.type = t }))}
-                            className={clsx('flex-1 py-1 rounded cursor-pointer', selStair.type === t ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700')}
+                            className={clsx('flex-1 py-1 rounded cursor-pointer', selStair.type === t ? 'bg-shade-strong text-white' : 'bg-surface-hover text-secondary-ink')}
                           >
                             {t === 'double' ? '双跑' : '直跑'}
                           </button>
                         ))}
                       </div>
-                      <button type="button" onClick={() => updateDoc((d) => mutStair(d, selStair.id, (s) => { s.direction = s.direction > 0 ? -1 : 1 }))} className="w-full py-1 rounded bg-zinc-100 hover:bg-zinc-200 cursor-pointer">
+                      <button type="button" onClick={() => updateDoc((d) => mutStair(d, selStair.id, (s) => { s.direction = s.direction > 0 ? -1 : 1 }))} className="w-full py-1 rounded bg-surface-hover hover:bg-line cursor-pointer">
                         上楼方向反过来（中间平台换到另一头）
                       </button>
-                      <div className="text-zinc-500">{selStair.risers ? `${selStair.risers} 级，` : ''}踏步在确认后按层高重排</div>
+                      <div className="text-subtle-ink">{selStair.risers ? `${selStair.risers} 级，` : ''}踏步在确认后按层高重排</div>
                     </PropBlock>
                   )}
                   {selRailing && (
@@ -1768,7 +1768,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                         <select
                           value={selRailing.style ?? 'picket'}
                           onChange={(e) => updateDoc((d) => mutRailing(d, selRailing.id, (rl) => { rl.style = e.target.value; rl.manual = true }))}
-                          className="px-1.5 py-0.5 rounded border border-zinc-300"
+                          className="px-1.5 py-0.5 rounded border border-line-strong"
                         >
                           <option value="picket">立杆栏杆（净距≤110）</option>
                           <option value="solid">实心栏板 + 压顶</option>
@@ -1796,7 +1796,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                             const st = d.site?.steps?.find((x) => x.id === selSiteStep.id)
                             if (st) { st.kind = e.target.value as 'straight' | 'wrap3'; st.manual = true }
                           })}
-                          className="px-1.5 py-0.5 rounded border border-zinc-300"
+                          className="px-1.5 py-0.5 rounded border border-line-strong"
                         >
                           <option value="straight">单向直跑台阶</option>
                           <option value="wrap3">三面回字形台阶</option>
@@ -1844,7 +1844,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                           const rm = d.site?.ramps?.find((x) => x.id === selSiteRamp.id)
                           if (rm) { rm.points = [...rm.points].reverse(); rm.manual = true }
                         })}
-                        className="w-full py-1 rounded bg-zinc-100 hover:bg-zinc-200 cursor-pointer"
+                        className="w-full py-1 rounded bg-surface-hover hover:bg-line cursor-pointer"
                       >
                         反转上下坡方向
                       </button>
@@ -1880,7 +1880,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                             const tm = d.site?.trims?.find((x) => x.id === selSiteTrim.id)
                             if (tm) { tm.kind = e.target.value as 'pilaster' | 'fin'; tm.manual = true }
                           })}
-                          className="px-1.5 py-0.5 rounded border border-zinc-300"
+                          className="px-1.5 py-0.5 rounded border border-line-strong"
                         >
                           <option value="pilaster">附墙装饰柱</option>
                           <option value="fin">竖向遮阳翼墙</option>
@@ -1909,7 +1909,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
 
               {tab === 'site' && (
                 <div className="space-y-3">
-                  <div className="text-zinc-500 leading-relaxed">
+                  <div className="text-subtle-ink leading-relaxed">
                     首层出入口的室外台阶、无障碍坡道、雨篷与装饰壁柱。纯室内户型留空即可（不会生成勒脚和场地构件）。
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -1933,7 +1933,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                         }}
                         className={clsx(
                           'py-1.5 px-2 rounded-lg border text-center cursor-pointer',
-                          siteDraw?.kind === kind ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-zinc-50 hover:bg-zinc-100 border-zinc-200'
+                          siteDraw?.kind === kind ? 'bg-shade-strong text-white border-shade-strong' : 'bg-surface-muted hover:bg-surface-hover border-line'
                         )}
                       >
                         + {label}
@@ -1941,7 +1941,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                     ))}
                   </div>
                   {siteDraw && (
-                    <div className="rounded-lg bg-blue-50 border border-blue-200 p-2 text-blue-800 space-y-1.5">
+                    <div className="rounded-lg bg-brand-soft border border-brand-border p-2 text-brand-deep space-y-1.5">
                       <div>
                         {siteDraw.kind === 'ramp'
                           ? `正在画坡道中心线（已点 ${siteDraw.points.length} 点），至少 2 点后按回车或点下方按钮结束`
@@ -1962,18 +1962,18 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                               setSel({ kind: 'site-ramp', id })
                               setTab('props')
                             }}
-                            className="flex-1 py-1 rounded bg-blue-600 text-white cursor-pointer"
+                            className="flex-1 py-1 rounded bg-brand text-white cursor-pointer"
                           >
                             完成坡道
                           </button>
                         )}
-                        <button type="button" onClick={() => setSiteDraw(null)} className="flex-1 py-1 rounded bg-white border border-zinc-300 text-zinc-700 cursor-pointer">
+                        <button type="button" onClick={() => setSiteDraw(null)} className="flex-1 py-1 rounded bg-surface border border-line-strong text-secondary-ink cursor-pointer">
                           取消
                         </button>
                       </div>
                     </div>
                   )}
-                  <div className="rounded-lg border border-zinc-200 p-2.5 space-y-2">
+                  <div className="rounded-lg border border-line p-2.5 space-y-2">
                     <NumRow
                       label="默认室外标高"
                       value={doc.site?.ground_elevation ?? 0}
@@ -1987,32 +1987,32 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                         })
                       }
                     />
-                    <div className="text-zinc-400">0 表示室内平接无勒脚；负值（如 -450、-150）在首层外轮廓生成对应高差勒脚。</div>
+                    <div className="text-subtle-ink">0 表示室内平接无勒脚；负值（如 -450、-150）在首层外轮廓生成对应高差勒脚。</div>
                   </div>
                 </div>
               )}
 
               {tab === 'roof' && (
                 <div className="space-y-3">
-                  <div className="text-zinc-500 leading-relaxed">
+                  <div className="text-subtle-ink leading-relaxed">
                     檐口轮廓照着建筑外轮廓描（挑檐在这里再往外扩），屋脊画在屋面最高处。坡面、斜脊、天沟、山墙确认后按几何算出来。
                   </div>
                   <button
                     type="button"
                     onClick={handleAddRoof}
-                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-zinc-900 text-white cursor-pointer hover:bg-zinc-800"
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-shade-strong text-white cursor-pointer hover:bg-shade-raised"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     加屋顶
                   </button>
                   {(doc.roofs ?? []).length === 0 && (
-                    <div className="text-zinc-500">还没有屋顶。先把墙改对，再点「加屋顶」—— 会按建筑外轮廓起头，接着画屋脊就行。</div>
+                    <div className="text-subtle-ink">还没有屋顶。先把墙改对，再点「加屋顶」—— 会按建筑外轮廓起头，接着画屋脊就行。</div>
                   )}
                   {(doc.roofs ?? []).map((block) => {
                     const selected = sel?.kind === 'roof' && sel.id === block.id
                     const drawing = roofDraw?.id === block.id ? roofDraw.kind : null
                     return (
-                      <div key={block.id} className={clsx('rounded-lg border p-2 space-y-1.5', selected ? 'border-cyan-400 bg-cyan-50/40' : 'border-zinc-200')}>
+                      <div key={block.id} className={clsx('rounded-lg border p-2 space-y-1.5', selected ? 'border-cyan-400 bg-cyan-50/40' : 'border-line')}>
                         <div className="flex items-center justify-between gap-1">
                           <button
                             type="button"
@@ -2020,7 +2020,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                               setSel({ kind: 'roof', id: block.id })
                               setTab('roof')
                             }}
-                            className="font-semibold text-zinc-900 truncate cursor-pointer"
+                            className="font-semibold text-ink truncate cursor-pointer"
                           >
                             {block.name ?? '屋面'}
                           </button>
@@ -2048,7 +2048,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                                 })
                               )
                             }
-                            className="px-1.5 py-0.5 rounded border border-zinc-300"
+                            className="px-1.5 py-0.5 rounded border border-line-strong"
                           >
                             {ROOF_FORMS.map((f) => (
                               <option key={f.value} value={f.value}>
@@ -2083,7 +2083,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                           <button
                             type="button"
                             onClick={() => startRoofDraw(block.id, 'outline')}
-                            className={clsx('flex-1 py-1 rounded cursor-pointer', drawing === 'outline' ? 'bg-cyan-600 text-white' : 'bg-zinc-100 hover:bg-zinc-200')}
+                            className={clsx('flex-1 py-1 rounded cursor-pointer', drawing === 'outline' ? 'bg-cyan-600 text-white' : 'bg-surface-hover hover:bg-line')}
                           >
                             {block.outline.length >= 3 ? '重画轮廓' : '画轮廓'}
                           </button>
@@ -2091,7 +2091,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                             type="button"
                             disabled={block.outline.length < 3}
                             onClick={() => startRoofDraw(block.id, 'ridge')}
-                            className={clsx('flex-1 py-1 rounded disabled:opacity-40 cursor-pointer', drawing === 'ridge' ? 'bg-rose-600 text-white' : 'bg-zinc-100 hover:bg-zinc-200')}
+                            className={clsx('flex-1 py-1 rounded disabled:opacity-40 cursor-pointer', drawing === 'ridge' ? 'bg-rose-600 text-white' : 'bg-surface-hover hover:bg-line')}
                           >
                             {block.ridge ? '重画屋脊' : '画屋脊'}
                           </button>
@@ -2101,7 +2101,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                             type="button"
                             disabled={!doc.roof?.outline || doc.roof.outline.length < 3}
                             onClick={() => useBuildingOutline(block.id)}
-                            className="flex-1 py-1 rounded bg-zinc-100 hover:bg-zinc-200 disabled:opacity-40 cursor-pointer"
+                            className="flex-1 py-1 rounded bg-surface-hover hover:bg-line disabled:opacity-40 cursor-pointer"
                           >
                             用建筑外轮廓
                           </button>
@@ -2109,13 +2109,13 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                             <button
                               type="button"
                               onClick={() => commit(setRoofRidge(doc, block.id, null))}
-                              className="flex-1 py-1 rounded bg-zinc-100 hover:bg-zinc-200 cursor-pointer"
+                              className="flex-1 py-1 rounded bg-surface-hover hover:bg-line cursor-pointer"
                             >
                               清除屋脊
                             </button>
                           )}
                         </div>
-                        <div className="text-zinc-500">
+                        <div className="text-subtle-ink">
                           轮廓 {block.outline.length} 点
                           {block.outline.length >= 3 ? ` · 投影 ${(polygonArea(block.outline) / 1e6).toFixed(1)}㎡` : ''} · 屋脊 {block.ridge ? '已画' : '未画'}
                           {block.area_m2 ? ` · 坡面 ${block.area_m2}㎡` : ''}
@@ -2133,31 +2133,31 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
 
               {tab === 'issues' && (
                 <div className="space-y-2">
-                  {prep.note && <div className="text-zinc-400">{prep.note}</div>}
+                  {prep.note && <div className="text-subtle-ink">{prep.note}</div>}
                   {issueOpen.length > 0 && (
-                    <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-zinc-100">
-                      <span className="text-[11px] text-zinc-600 font-medium">
+                    <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-line">
+                      <span className="text-[11px] text-muted-ink font-medium">
                         异常定位 {activeIssueIdx >= 0 ? `${activeIssueIdx + 1}/${issueOpen.length}` : `共 ${issueOpen.length} 项`}
                       </span>
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => jumpToIssue(activeIssueIdx <= 0 ? issueOpen.length - 1 : activeIssueIdx - 1)}
-                          className="px-2 py-0.5 rounded border border-zinc-200 text-[11px] hover:bg-zinc-100 cursor-pointer"
+                          className="px-2 py-0.5 rounded border border-line text-[11px] hover:bg-surface-hover cursor-pointer"
                         >
                           上一条
                         </button>
                         <button
                           type="button"
                           onClick={() => jumpToIssue(activeIssueIdx + 1)}
-                          className="px-2 py-0.5 rounded bg-zinc-900 text-white text-[11px] hover:bg-zinc-800 cursor-pointer"
+                          className="px-2 py-0.5 rounded bg-shade-strong text-white text-[11px] hover:bg-shade-raised cursor-pointer"
                         >
                           下一条
                         </button>
                       </div>
                     </div>
                   )}
-                  {issueOpen.length === 0 && <div className="text-zinc-500">没有待核项，本层几何非常干净。</div>}
+                  {issueOpen.length === 0 && <div className="text-subtle-ink">没有待核项，本层几何非常干净。</div>}
                   {issueOpen.map((i, k) => (
                     <button
                       key={i.id}
@@ -2178,7 +2178,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                       className={clsx(
                         'w-full text-left rounded-lg border px-2.5 py-2 leading-relaxed cursor-pointer transition-colors',
                         activeIssueIdx === k
-                          ? 'border-blue-500 bg-blue-50/70'
+                          ? 'border-brand bg-brand-soft'
                           : i.level === 'warn'
                             ? 'border-rose-200 hover:bg-rose-50/40'
                             : 'border-amber-200 hover:bg-amber-50/40'
@@ -2193,7 +2193,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                             setSel(i.target!)
                             setTab('props')
                           }}
-                          className="ml-1.5 text-[10px] text-blue-600 underline"
+                          className="ml-1.5 text-[10px] text-brand underline"
                         >
                           去属性修改
                         </span>
@@ -2205,12 +2205,12 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
 
               {tab === 'layers' && (
                 <div className="space-y-2.5">
-                  <div className="text-zinc-500 leading-relaxed">
+                  <div className="text-subtle-ink leading-relaxed">
                     鼠标悬停任意图层可在画布上红线高亮对应图元，点击图元名可锁定高亮；改完用途后点下方重新识别。
                   </div>
                   {layerTemplates && layerTemplates.length > 0 && (
-                    <div className="rounded-lg border border-zinc-200 bg-zinc-50/80 p-2 space-y-1.5">
-                      <div className="text-[11px] font-semibold text-zinc-700">快速套用图层模板</div>
+                    <div className="rounded-lg border border-line bg-surface-muted/80 p-2 space-y-1.5">
+                      <div className="text-[11px] font-semibold text-secondary-ink">快速套用图层模板</div>
                       <div className="flex flex-wrap gap-1">
                         {layerTemplates.map((tpl) => (
                           <button
@@ -2228,7 +2228,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                               })
                               setToast(`已套用模板「${tpl.name}」`)
                             }}
-                            className="px-2 py-0.5 rounded bg-white border border-zinc-200 text-[11px] hover:border-blue-400 hover:text-blue-700 cursor-pointer"
+                            className="px-2 py-0.5 rounded bg-surface border border-line text-[11px] hover:border-brand hover:text-brand cursor-pointer"
                           >
                             {tpl.name}
                           </button>
@@ -2240,7 +2240,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                             value={tplNameDraft}
                             onChange={(e) => setTplNameDraft(e.target.value)}
                             placeholder="保存当前映射为模板名…"
-                            className="flex-1 min-w-0 px-2 py-1 rounded border border-zinc-300 bg-white text-[11px]"
+                            className="flex-1 min-w-0 px-2 py-1 rounded border border-line-strong bg-surface text-[11px]"
                           />
                           <button
                             type="button"
@@ -2253,7 +2253,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                                 setToast(`已保存图层模板「${name}」`)
                               })
                             }}
-                            className="px-2 py-1 rounded bg-blue-600 text-white text-[11px] disabled:opacity-40 cursor-pointer shrink-0"
+                            className="px-2 py-1 rounded bg-brand text-white text-[11px] disabled:opacity-40 cursor-pointer shrink-0"
                           >
                             存模板
                           </button>
@@ -2272,7 +2272,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                           onMouseLeave={() => setHoveredLayer((cur) => (cur === layer.name ? null : cur))}
                           className={clsx(
                             'flex items-center gap-1.5 px-1.5 py-1 rounded-md transition-colors',
-                            isHi ? 'bg-rose-50 ring-1 ring-rose-300' : 'hover:bg-zinc-50'
+                            isHi ? 'bg-rose-50 ring-1 ring-rose-300' : 'hover:bg-surface-hover'
                           )}
                         >
                           <button
@@ -2281,17 +2281,17 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                             title={hasVec ? '悬停高亮，点击锁定/取消红线高亮' : layer.name}
                             className={clsx(
                               'flex-1 text-left truncate text-xs cursor-pointer',
-                              isHi ? 'text-rose-700 font-semibold' : 'text-zinc-800'
+                              isHi ? 'text-rose-700 font-semibold' : 'text-secondary-ink'
                             )}
                           >
                             {pinnedLayer === layer.name ? '● ' : ''}
                             {layer.name}
                           </button>
-                          <span className="text-zinc-400 w-9 text-right text-[11px]">{layer.count || ''}</span>
+                          <span className="text-subtle-ink w-9 text-right text-[11px]">{layer.count || ''}</span>
                           <select
                             value={layerRoles[layer.name] ?? ''}
                             onChange={(e) => setLayerRoles((m) => ({ ...m, [layer.name]: e.target.value }))}
-                            className={clsx('w-24 px-1 py-0.5 rounded border text-[11px]', layerRoles[layer.name] ? 'border-blue-300 bg-blue-50' : 'border-zinc-300')}
+                            className={clsx('w-24 px-1 py-0.5 rounded border text-[11px]', layerRoles[layer.name] ? 'border-brand-border bg-brand-soft' : 'border-line-strong')}
                           >
                             {LAYER_ROLES.map((role) => (
                               <option key={role.value} value={role.value}>
@@ -2303,7 +2303,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                       )
                     })}
                   </div>
-                  <button type="button" disabled={submitting} onClick={() => void handleReextract()} className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-zinc-900 text-white disabled:opacity-40 cursor-pointer">
+                  <button type="button" disabled={submitting} onClick={() => void handleReextract()} className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-shade-strong text-white disabled:opacity-40 cursor-pointer">
                     <RotateCcw className="w-3.5 h-3.5" />
                     按这些图层重新识别
                   </button>
@@ -2314,8 +2314,8 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
         </div>
 
         {/* 底栏 */}
-        <div className="flex items-center justify-between gap-2.5 px-5 py-3 border-t border-zinc-200 bg-zinc-50 text-xs">
-          <div className="text-zinc-600">
+        <div className="flex items-center justify-between gap-2.5 px-5 py-3 border-t border-line bg-surface-muted text-xs">
+          <div className="text-muted-ink">
             墙 {doc.walls.length} · 门 {doc.openings.filter((o) => o.type === 'door').length} · 窗 {doc.openings.filter((o) => o.type === 'window').length} · 柱 {(doc.columns ?? []).length} · 房间 {doc.rooms.length}
             {(doc.roofs ?? []).length > 0 && ` · 屋顶 ${(doc.roofs ?? []).length}`}
             {changes > 0 && <span className="ml-3 font-semibold text-violet-700">已改 {changes} 处</span>}
@@ -2323,11 +2323,11 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
           </div>
           <div className="flex items-center gap-2.5">
             {!embedded && (
-              <button type="button" disabled={submitting} onClick={() => void handleCancel()} className="px-3.5 py-1.5 rounded-lg border border-zinc-300 text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 cursor-pointer">
+              <button type="button" disabled={submitting} onClick={() => void handleCancel()} className="px-3.5 py-1.5 rounded-lg border border-line-strong text-secondary-ink hover:bg-surface-hover disabled:opacity-40 cursor-pointer">
                 {cancelLabel ?? '取消（不改）'}
               </button>
             )}
-            <button type="button" disabled={submitting} onClick={() => void handleConfirm()} className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 cursor-pointer">
+            <button type="button" disabled={submitting} onClick={() => void handleConfirm()} className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-brand text-white hover:bg-brand-hover disabled:opacity-40 cursor-pointer">
               <Check className="w-3.5 h-3.5" />
               {confirmLabel ?? (changes > 0 ? `确认 ${changes} 处修改，继续` : '没有问题，继续')}
             </button>
@@ -2345,7 +2345,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
 const PropBlock: React.FC<{ title: string; onDelete: () => void; children: React.ReactNode }> = ({ title, onDelete, children }) => (
   <div className="space-y-2">
     <div className="flex items-center justify-between">
-      <div className="font-semibold text-zinc-900">{title}</div>
+      <div className="font-semibold text-ink">{title}</div>
       <button type="button" onClick={onDelete} className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-rose-600 hover:bg-rose-50 cursor-pointer">
         <Trash2 className="w-3 h-3" />
         删除
@@ -2374,7 +2374,7 @@ const NumRow: React.FC<{ label: string; value: number; onChange: (v: number) => 
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
         }}
-        className="w-24 px-1.5 py-0.5 rounded border border-zinc-300 text-right"
+        className="w-24 px-1.5 py-0.5 rounded border border-line-strong text-right"
       />
     </label>
   )
@@ -2394,7 +2394,7 @@ const TextRow: React.FC<{ label: string; value: string; onChange: (v: string) =>
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
         }}
-        className="w-36 px-1.5 py-0.5 rounded border border-zinc-300"
+        className="w-36 px-1.5 py-0.5 rounded border border-line-strong"
       />
     </label>
   )

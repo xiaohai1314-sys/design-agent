@@ -8,6 +8,7 @@ internal enum StandardStatus
     CurrentStandard,
     LocalGuideline,
     PartiallySuperseded,
+    SupersededByNewerEdition,
     Repealed
 }
 
@@ -40,10 +41,17 @@ internal static partial class MetadataEngine
     [GeneratedRegex(@"((?:GB|DB\d{2}|JGJ|CJJ|CECS|T/\w+)\s*/?\s*T?\s*[0-9]{2,5}(?:[-—][0-9]{4})?)", RegexOptions.IgnoreCase)]
     private static partial Regex StandardCodeRegex();
 
+    [GeneratedRegex(@"^((?:GB|DB\d{2}|JGJ|CJJ|CECS|T/\w+)(?:\s*/\s*T)?)\s*([0-9]{2,5})\s*[-—]\s*((?:19|20)\d{2})$", RegexOptions.IgnoreCase)]
+    private static partial Regex StandardVersionRegex();
+
+    [GeneratedRegex(@"[（(]\s*((?:19|20)\d{2})\s*年?\s*版\s*[)）]")]
+    private static partial Regex RevisionYearRegex();
+
     internal static string StatusToDbString(StandardStatus s) => s switch
     {
         StandardStatus.CurrentMandatoryGeneral => "current_mandatory_general",
         StandardStatus.PartiallySuperseded => "partially_superseded",
+        StandardStatus.SupersededByNewerEdition => "superseded_version",
         StandardStatus.Repealed => "repealed",
         StandardStatus.LocalGuideline => "local_guideline",
         _ => "current"
@@ -53,6 +61,7 @@ internal static partial class MetadataEngine
     {
         "current_mandatory_general" => StandardStatus.CurrentMandatoryGeneral,
         "partially_superseded" => StandardStatus.PartiallySuperseded,
+        "superseded_version" => StandardStatus.SupersededByNewerEdition,
         "repealed" => StandardStatus.Repealed,
         "local_guideline" => StandardStatus.LocalGuideline,
         _ => StandardStatus.CurrentStandard
@@ -64,9 +73,37 @@ internal static partial class MetadataEngine
         StandardStatus.CurrentStandard => 25,
         StandardStatus.LocalGuideline => 18,
         StandardStatus.PartiallySuperseded => 6,
+        StandardStatus.SupersededByNewerEdition => -20,
         StandardStatus.Repealed => -50,
         _ => 10
     };
+
+    /// <summary>
+    /// 从标准号和文件名拆出「标准主号族 + 年份」，例如：
+    /// GB 50016-2014 → ("GB 50016", 2014)；GB 50016-2014（2018年版）→ ("GB 50016", 2018)。
+    /// 用于同目录混放多版本时自动将旧年份降权并标为被新年份替代。
+    /// </summary>
+    internal static (string Family, int Year)? TrySplitStandardVersion(string standardCode, string docTitle)
+    {
+        var candidate = ExtractStandardCode(standardCode) ?? ExtractStandardCode(docTitle);
+        if (string.IsNullOrWhiteSpace(candidate)) return null;
+        var norm = Regex.Replace(candidate.Trim().ToUpperInvariant(), @"\s*/\s*", "/");
+        norm = Regex.Replace(norm, @"\s+", " ");
+        var m = StandardVersionRegex().Match(norm);
+        if (!m.Success) return null;
+
+        var prefix = Regex.Replace(m.Groups[1].Value.Trim().ToUpperInvariant(), @"\s+", "");
+        var num = m.Groups[2].Value;
+        if (!int.TryParse(m.Groups[3].Value, out int year)) return null;
+
+        // 局部修订年份（如「2018年版」）优先于发布年份（2014）
+        var rev = RevisionYearRegex().Match(docTitle ?? string.Empty);
+        if (rev.Success && int.TryParse(rev.Groups[1].Value, out int revYear) && revYear > year)
+        {
+            year = revYear;
+        }
+        return ($"{prefix} {num}", year);
+    }
 
     internal static string? ExtractStandardCode(string text)
     {

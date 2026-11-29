@@ -16,15 +16,15 @@ export function CharterModal({
 }: CharterModalProps): React.JSX.Element {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-xl rounded-2xl bg-white border border-zinc-200 shadow-2xl overflow-hidden flex flex-col">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200">
-          <div className="text-xs font-semibold text-zinc-900">
+      <div className="da-modal-enter w-full max-w-xl rounded-modal bg-surface border border-line shadow-modal overflow-hidden flex flex-col">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-line bg-surface-muted/60">
+          <div className="text-[13px] font-semibold text-ink">
             项目宪章 (DESIGN-AGENT.md) · 自动注入到本工作区所有智能体对话
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-zinc-400 hover:text-zinc-700 cursor-pointer"
+            className="p-1 rounded-lg text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -35,21 +35,21 @@ export function CharterModal({
             value={draft}
             onChange={(e) => onChange(e.target.value)}
             placeholder="可填写项目硬约束、品牌调性、面积指标、出图规范等（Markdown 格式）…"
-            className="w-full p-3 rounded-xl border border-zinc-200 text-xs font-mono outline-none focus:border-blue-500 resize-y"
+            className="w-full p-3 rounded-xl border border-line bg-surface-muted/50 text-xs font-mono text-ink outline-none focus:bg-surface focus:border-brand resize-y transition-colors"
           />
         </div>
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-zinc-200 bg-zinc-50">
+        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-surface-muted/60">
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-1.5 rounded-lg text-xs border border-zinc-300 bg-white text-zinc-700 cursor-pointer"
+            className="px-3.5 py-1.5 rounded-lg text-xs border border-line bg-surface text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
           >
             取消
           </button>
           <button
             type="button"
             onClick={() => void onSave()}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
+            className="px-4 py-1.5 rounded-lg text-xs font-medium bg-brand text-white hover:bg-brand-hover cursor-pointer transition-colors shadow-2xs"
           >
             保存 DESIGN-AGENT.md
           </button>

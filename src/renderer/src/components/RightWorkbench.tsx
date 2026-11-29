@@ -31,6 +31,7 @@ import {
   PdfPreviewPanel,
   SheetPreviewPanel
 } from './OfficePreviewPanels'
+import { EmptyState, SkeletonLines } from './ui/EmptyState'
 
 const CAD_EXTS = new Set(['dwg', 'dxf'])
 const MODEL_3D_EXTS = new Set([
@@ -272,8 +273,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   }
 
   return (
-    <aside className="w-[420px] xl:w-[540px] shrink-0 border-l border-zinc-200 bg-white flex flex-col h-full">
-      <div className="h-12 px-3 border-b border-zinc-200 flex items-center justify-between gap-2 shrink-0">
+    <aside className="w-[420px] xl:w-[540px] shrink-0 border-l border-line bg-surface flex flex-col h-full">
+      <div className="h-12 px-3 border-b border-line flex items-center justify-between gap-2 shrink-0 bg-surface-muted/40">
         <div className="flex items-center gap-1 overflow-x-auto">
           <button
             type="button"
@@ -281,8 +282,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
             className={clsx(
               'px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
               activeTab === 'files'
-                ? 'bg-zinc-900 text-white'
-                : 'text-zinc-600 hover:bg-zinc-100'
+                ? 'bg-brand text-white shadow-2xs'
+                : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
             )}
           >
             工作区文件
@@ -293,8 +294,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
             className={clsx(
               'px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
               activeTab === 'preview'
-                ? 'bg-zinc-900 text-white'
-                : 'text-zinc-600 hover:bg-zinc-100'
+                ? 'bg-brand text-white shadow-2xs'
+                : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
             )}
           >
             专业预览
@@ -305,8 +306,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
             className={clsx(
               'px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
               activeTab === 'skills'
-                ? 'bg-zinc-900 text-white'
-                : 'text-zinc-600 hover:bg-zinc-100'
+                ? 'bg-brand text-white shadow-2xs'
+                : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
             )}
           >
             本地技能 ({skills.length})
@@ -318,8 +319,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
               className={clsx(
                 'px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
                 activeTab === 'memory'
-                  ? 'bg-zinc-900 text-white'
-                  : 'text-zinc-600 hover:bg-zinc-100'
+                  ? 'bg-brand text-white shadow-2xs'
+                  : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
               )}
             >
               项目记忆
@@ -331,7 +332,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
           type="button"
           onClick={onClose}
           title="收起右侧工作台"
-          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100 cursor-pointer shrink-0"
+          className="p-1.5 rounded-lg text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer shrink-0 transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
@@ -342,12 +343,12 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
           <div className="p-3 space-y-2">
             {currentDir ? (
               <>
-                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-50 border border-zinc-200/80 text-[11px] text-zinc-600">
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-muted border border-line text-[11px] text-secondary-ink">
                   <button
                     type="button"
                     onClick={goParentDir}
                     title="返回上级目录"
-                    className="p-1 rounded hover:bg-zinc-200/70 cursor-pointer"
+                    className="p-1 rounded hover:bg-surface-hover cursor-pointer"
                   >
                     <ArrowUp className="w-3.5 h-3.5" />
                   </button>
@@ -358,7 +359,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                     type="button"
                     onClick={() => void refreshFiles(currentDir)}
                     title="刷新"
-                    className="p-1 rounded hover:bg-zinc-200/70 cursor-pointer"
+                    className="p-1 rounded hover:bg-surface-hover cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                   </button>
@@ -366,18 +367,21 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                     type="button"
                     onClick={() => void window.designAgent.shell.openPath(currentDir)}
                     title="在资源管理器中打开"
-                    className="p-1 rounded hover:bg-zinc-200/70 cursor-pointer"
+                    className="p-1 rounded hover:bg-surface-hover cursor-pointer"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
                 {entries.length === 0 ? (
-                  <div className="py-12 text-center text-xs text-zinc-400">
-                    当前工作区暂无文件，发送消息或上传图纸/模型后将显示在这里
-                  </div>
+                  <EmptyState
+                    compact
+                    icon={<FolderOpen className="w-4 h-4" />}
+                    title="当前工作区暂无文件"
+                    description="发送消息或上传图纸/模型后，工作区文件将显示在这里。"
+                  />
                 ) : (
-                  <div className="divide-y divide-zinc-100 border border-zinc-200/70 rounded-xl overflow-hidden">
+                  <div className="divide-y divide-line/60 border border-line rounded-xl overflow-hidden bg-surface">
                     {entries.map((item) => (
                       <button
                         key={item.path}
@@ -389,16 +393,16 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                             onSelectPreview(item.path, item.name)
                           }
                         }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs hover:bg-zinc-50 transition-colors cursor-pointer"
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs hover:bg-surface-muted transition-colors cursor-pointer"
                       >
                         {item.isDirectory ? (
                           <Folder className="w-4 h-4 text-amber-500 shrink-0" />
                         ) : (
-                          <File className="w-4 h-4 text-zinc-400 shrink-0" />
+                          <File className="w-4 h-4 text-muted-ink shrink-0" />
                         )}
-                        <span className="truncate flex-1 text-zinc-800">{item.name}</span>
+                        <span className="truncate flex-1 text-ink">{item.name}</span>
                         {!item.isDirectory && (
-                          <span className="text-[11px] text-zinc-400 tabular-nums shrink-0">
+                          <span className="text-[11px] text-muted-ink tabular-nums shrink-0">
                             {item.size < 1024
                               ? `${item.size} B`
                               : `${Math.round(item.size / 1024)} KB`}
@@ -410,9 +414,12 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                 )}
               </>
             ) : (
-              <div className="py-12 text-center text-xs text-zinc-400">
-                新建或选择一个对话后显示其工作区目录
-              </div>
+              <EmptyState
+                compact
+                icon={<Folder className="w-4 h-4" />}
+                title="暂无活动工作区"
+                description="新建或选择一个对话后，这里将展示对应的工作区目录。"
+              />
             )}
           </div>
         )}
@@ -420,18 +427,19 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
         {activeTab === 'preview' && (
           <div className="p-3 flex-1 min-h-0 flex flex-col">
             {!previewTarget ? (
-              <div className="py-16 text-center text-xs text-zinc-400 space-y-1">
-                <div>支持直接预览 CAD(.dwg/.dxf)、3D(.skp/.3dm/.obj/.fbx/.glb)、PDF、Excel、Word、PPTX、HTML 与图片</div>
-                <div className="text-[11px] text-zinc-300">在 CAD 与 3D 视口内可圈选或打点批注直接加入对话</div>
-              </div>
+              <EmptyState
+                icon={<Eye className="w-5 h-5" />}
+                title="专业交付件预览视口"
+                description="支持直接预览 CAD(.dwg/.dxf)、3D(.skp/.3dm/.obj/.fbx/.glb)、PDF、Excel、Word、PPTX、HTML 与图片；在 CAD 与 3D 视口内可圈选或打点批注。"
+              />
             ) : (
               <div className="flex-1 min-h-0 flex flex-col gap-2.5">
-                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200 shrink-0">
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface-muted border border-line shrink-0">
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-zinc-900 truncate">
+                    <div className="text-xs font-semibold text-ink truncate">
                       {previewTarget.title}
                     </div>
-                    <div className="text-[11px] text-zinc-400 font-mono truncate">
+                    <div className="text-[11px] text-muted-ink font-mono truncate">
                       {previewTarget.path}
                     </div>
                   </div>
@@ -444,7 +452,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                         className={clsx(
                           'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors',
                           diffMode
-                            ? 'bg-blue-600 text-white'
+                            ? 'bg-brand text-white'
                             : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
                         )}
                       >
@@ -471,7 +479,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                           })
                         }}
                         title="将此文件加入左侧对话附件"
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[11px] font-medium cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-brand-soft text-brand hover:bg-brand-soft-hover text-[11px] font-medium cursor-pointer transition-colors"
                       >
                         <MessageSquarePlus className="w-3.5 h-3.5" />
                         <span>加入对话</span>
@@ -486,8 +494,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                           className={clsx(
                             'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] cursor-pointer',
                             editingTextMode
-                              ? 'bg-zinc-900 text-white'
-                              : 'text-zinc-600 hover:bg-zinc-200/70'
+                              ? 'bg-shade-strong text-white'
+                              : 'text-muted-ink hover:bg-line/70'
                           )}
                         >
                           {editingTextMode ? <Eye className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
@@ -497,7 +505,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                           type="button"
                           onClick={() => setReloadTextTick((t) => t + 1)}
                           title="重新读取此文件"
-                          className="p-1.5 rounded-lg text-zinc-600 hover:bg-zinc-200/70 cursor-pointer"
+                          className="p-1.5 rounded-lg text-muted-ink hover:bg-line/70 cursor-pointer"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
                         </button>
@@ -507,7 +515,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                       type="button"
                       onClick={() => void window.designAgent.shell.openPath(previewTarget.path)}
                       title="使用系统默认软件打开"
-                      className="p-1.5 rounded-lg text-zinc-600 hover:bg-zinc-200/70 cursor-pointer"
+                      className="p-1.5 rounded-lg text-muted-ink hover:bg-line/70 cursor-pointer"
                     >
                       <ExternalLink className="w-4 h-4" />
                     </button>
@@ -515,7 +523,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                       type="button"
                       onClick={() => void window.designAgent.shell.showItemInFolder(previewTarget.path)}
                       title="在文件夹中定位"
-                      className="p-1.5 rounded-lg text-zinc-600 hover:bg-zinc-200/70 cursor-pointer"
+                      className="p-1.5 rounded-lg text-muted-ink hover:bg-line/70 cursor-pointer"
                     >
                       <FolderOpen className="w-4 h-4" />
                     </button>
@@ -566,9 +574,11 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                     onResolveProposal={onResolvePptProposal}
                   />
                 ) : (
-                  <div className="flex-1 min-h-0 rounded-xl border border-zinc-200 bg-zinc-50/50 overflow-auto p-3">
+                  <div className="flex-1 min-h-0 rounded-xl border border-line bg-surface-muted/50 overflow-auto p-3">
                     {previewState.loading ? (
-                      <div className="text-xs text-zinc-400 py-8 text-center">正在读取预览…</div>
+                      <div className="py-6 px-2">
+                        <SkeletonLines rows={5} />
+                      </div>
                     ) : previewState.error ? (
                       <div className="text-xs text-rose-600 py-8 text-center">
                         {previewState.error}
@@ -582,7 +592,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                     ) : previewState.kind === 'text' && previewState.content !== undefined ? (
                       editingTextMode ? (
                         <div className="h-full flex flex-col gap-2">
-                          <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                          <div className="flex items-center justify-between text-[11px] text-subtle-ink">
                             <span>文件编辑器（直接保存回工作区磁盘）</span>
                             <button
                               type="button"
@@ -608,7 +618,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                           <textarea
                             value={editedTextDraft}
                             onChange={(e) => setEditedTextDraft(e.target.value)}
-                            className="flex-1 min-h-[340px] w-full p-3 rounded-lg border border-zinc-200 bg-white text-xs font-mono text-zinc-900 outline-none focus:border-blue-500 resize-none"
+                            className="flex-1 min-h-[340px] w-full p-3 rounded-lg border border-line bg-surface text-xs font-mono text-ink outline-none focus:border-brand resize-none"
                           />
                         </div>
                       ) : targetExt === 'html' || targetExt === 'htm' ? (
@@ -616,14 +626,14 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                           title={previewTarget.title}
                           sandbox="allow-scripts"
                           srcDoc={previewState.content}
-                          className="w-full h-full min-h-[380px] rounded-lg border border-zinc-200 bg-white"
+                          className="w-full h-full min-h-[380px] rounded-lg border border-line bg-surface"
                         />
                       ) : targetExt === 'md' || targetExt === 'markdown' ? (
-                        <div className="bg-white rounded-lg p-4 border border-zinc-200/70 design-agent-markdown">
+                        <div className="bg-surface rounded-lg p-4 border border-line/70 design-agent-markdown">
                           <MarkdownRenderer content={previewState.content} />
                         </div>
                       ) : targetExt === 'csv' || targetExt === 'tsv' ? (
-                        <div className="overflow-auto bg-white rounded-lg border border-zinc-200">
+                        <div className="overflow-auto bg-surface rounded-lg border border-line">
                           <table className="w-full border-collapse text-xs">
                             <tbody>
                               {parseCsvRows(
@@ -632,10 +642,10 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                               ).map((row, rIdx) => (
                                 <tr
                                   key={rIdx}
-                                  className={rIdx === 0 ? 'bg-zinc-100 font-semibold' : 'border-t border-zinc-100'}
+                                  className={rIdx === 0 ? 'bg-surface-hover font-semibold' : 'border-t border-line'}
                                 >
                                   {row.map((cell, cIdx) => (
-                                    <td key={cIdx} className="px-2.5 py-1.5 border-r border-zinc-100">
+                                    <td key={cIdx} className="px-2.5 py-1.5 border-r border-line">
                                       {cell}
                                     </td>
                                   ))}
@@ -645,13 +655,13 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                           </table>
                         </div>
                       ) : (
-                        <pre className="text-xs font-mono text-zinc-800 whitespace-pre-wrap break-words leading-relaxed">
+                        <pre className="text-xs font-mono text-secondary-ink whitespace-pre-wrap break-words leading-relaxed">
                           {previewState.content}
                         </pre>
                       )
                     ) : (
                       <div className="py-12 text-center space-y-3">
-                        <p className="text-xs text-zinc-500">
+                        <p className="text-xs text-subtle-ink">
                           此文件为专业二进制格式（
                           {(previewState.size ?? 0) > 0
                             ? `${Math.round((previewState.size ?? 0) / 1024)} KB`
@@ -661,7 +671,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                         <button
                           type="button"
                           onClick={() => void window.designAgent.shell.openPath(previewTarget.path)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-zinc-900 text-white text-xs font-medium hover:bg-zinc-800 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-shade-strong text-white text-xs font-medium hover:opacity-85 cursor-pointer"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                           <span>用本机软件打开</span>
@@ -677,9 +687,9 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
 
         {activeTab === 'skills' && (
           <div className="p-3 space-y-2.5">
-            <div className="rounded-xl bg-blue-50/60 border border-blue-100 p-2.5 space-y-1.5">
+            <div className="rounded-xl bg-brand-soft border border-brand-border p-3 space-y-1.5">
               <div className="flex items-start justify-between gap-2">
-                <p className="text-[11px] text-blue-900 leading-relaxed">
+                <p className="text-xs text-brand-deep leading-relaxed">
                   以下本地专业技能已原装挂载至智能体。智能体会在命中对应设计场景时自动按需读取对应的{' '}
                   <code className="font-mono">SKILL.md</code> 与执行脚本。
                 </p>
@@ -688,25 +698,25 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                     type="button"
                     onClick={() => void onRefreshSkills()}
                     title="重新扫描本地技能目录（模型自建技能无需重启即可显示）"
-                    className="p-1 rounded hover:bg-blue-100 cursor-pointer"
+                    className="p-1 rounded hover:bg-brand-soft-hover cursor-pointer"
                   >
-                    <RefreshCw className="w-3.5 h-3.5 text-blue-700" />
+                    <RefreshCw className="w-3.5 h-3.5 text-brand" />
                   </button>
                   <button
                     type="button"
                     disabled={skillSyncing}
                     onClick={() => void runSkillSync()}
                     title="从远端技能源检查更新"
-                    className="p-1 rounded hover:bg-blue-100 disabled:opacity-50 cursor-pointer"
+                    className="p-1 rounded hover:bg-brand-soft-hover disabled:opacity-50 cursor-pointer"
                   >
                     <CloudDownload
-                      className={clsx('w-3.5 h-3.5 text-blue-700', skillSyncing && 'animate-pulse')}
+                      className={clsx('w-3.5 h-3.5 text-brand', skillSyncing && 'animate-pulse')}
                     />
                   </button>
                 </div>
               </div>
               {skillSync && (
-                <div className="text-[10.5px] text-blue-800/80 leading-relaxed">
+                <div className="text-[11px] text-brand-deep/80 leading-relaxed">
                   {skillSync.status === 'disabled' && '未配置远端技能源（可选），本地技能已直接生效。'}
                   {skillSync.status === 'idle' && '尚未检查过远端更新。'}
                   {skillSync.status === 'syncing' && '正在检查更新…'}
@@ -723,23 +733,23 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
             {skills.map((sk) => (
               <div
                 key={sk.path}
-                className="rounded-xl border border-zinc-200 bg-white p-3 space-y-1.5 hover:border-zinc-300 transition-colors"
+                className="rounded-xl border border-line bg-surface p-3 space-y-1.5 hover:border-brand-border transition-colors"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                    <span className="text-xs font-semibold text-zinc-900">{sk.name}</span>
+                    <Sparkles className="w-3.5 h-3.5 text-brand" />
+                    <span className="text-xs font-semibold text-ink">{sk.name}</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => onSelectPreview(sk.path, `${sk.name}/SKILL.md`)}
-                    className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-xs text-brand hover:underline cursor-pointer"
                   >
                     <BookOpen className="w-3 h-3" />
                     <span>查看规则</span>
                   </button>
                 </div>
-                <p className="text-[11px] text-zinc-600 leading-relaxed">{sk.description}</p>
+                <p className="text-xs text-muted-ink leading-relaxed">{sk.description}</p>
               </div>
             ))}
           </div>
@@ -761,20 +771,20 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
               </button>
             </div>
 
-            <div className="rounded-xl border border-zinc-200 bg-white p-3 space-y-2">
-              <div className="text-xs font-semibold text-zinc-900">关键决策记录 (project_decisions.md)</div>
+            <div className="rounded-xl border border-line bg-surface p-3 space-y-2">
+              <div className="text-xs font-semibold text-ink">关键决策记录 (project_decisions.md)</div>
               {memoryState.decisions ? (
                 <div className="design-agent-markdown text-xs">
                   <MarkdownRenderer content={memoryState.decisions} />
                 </div>
               ) : (
-                <div className="text-xs text-zinc-400">暂无自动蒸馏的项目决策记录</div>
+                <div className="text-xs text-subtle-ink">暂无自动蒸馏的项目决策记录</div>
               )}
             </div>
 
             {memoryState.memory && (
-              <div className="rounded-xl border border-zinc-200 bg-white p-3 space-y-2">
-                <div className="text-xs font-semibold text-zinc-900">长期记忆索引 (memory.md)</div>
+              <div className="rounded-xl border border-line bg-surface p-3 space-y-2">
+                <div className="text-xs font-semibold text-ink">长期记忆索引 (memory.md)</div>
                 <div className="design-agent-markdown text-xs">
                   <MarkdownRenderer content={memoryState.memory} />
                 </div>

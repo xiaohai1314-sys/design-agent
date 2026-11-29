@@ -254,46 +254,46 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-3xl rounded-2xl bg-white border border-zinc-200 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200">
-          <div className="text-xs font-semibold text-zinc-900">
+      <div className="da-modal-enter w-full max-w-3xl rounded-modal bg-surface border border-line shadow-modal overflow-hidden flex flex-col max-h-[88vh]">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-line bg-surface-muted/60">
+          <div className="text-[13px] font-semibold text-ink">
             项目档案：{target.name}（自动注入本项目所有对话）
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-zinc-400 hover:text-zinc-700 cursor-pointer"
+            className="p-1 rounded-lg text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-          <div className="rounded-lg bg-blue-50/70 border border-blue-100 px-3 py-2 text-[11px] text-blue-900 leading-relaxed">
+          <div className="rounded-xl bg-brand-soft border border-brand-border px-3.5 py-2.5 text-xs text-brand-deep leading-relaxed">
             这份档案就是 AI 维护的 <code className="font-mono">project.json</code>：这里改过的内容会同步给后续对话，
             建模、出图与规范核查都以它为准。已确认决策、平面数据文件等由 AI 维护的字段不会在这里被改动。
           </div>
 
           {!loading && (
-            <section className="space-y-2 rounded-xl border border-zinc-200 p-3">
+            <section className="space-y-2 rounded-xl border border-line p-3">
               <div className="flex items-center justify-between gap-2">
-                <div className="font-semibold text-zinc-900">方案分支</div>
+                <div className="font-semibold text-ink">方案分支</div>
                 <div className="flex items-center gap-2">
                   {schemes.length >= 2 && (
                     <button
                       type="button"
                       onClick={() => setShowCompare((v) => !v)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-200 bg-white text-[10.5px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line bg-surface text-[10.5px] text-secondary-ink hover:bg-surface-hover cursor-pointer"
                     >
                       <Columns2 className="w-3 h-3" />
                       <span>{showCompare ? '收起对比表' : '并排对比'}</span>
                     </button>
                   )}
-                  <span className="text-[10px] text-zinc-400">同一项目下的多个候选方案，共享项目决策</span>
+                  <span className="text-[10px] text-subtle-ink">同一项目下的多个候选方案，共享项目决策</span>
                 </div>
               </div>
               {schemes.length === 0 && (
-                <div className="text-[11px] text-zinc-400">
+                <div className="text-[11px] text-subtle-ink">
                   还没有方案。把当前档案存成一个命名方案，改完再存一个，就能在方案之间切换和对比。
                 </div>
               )}
@@ -301,15 +301,15 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                 {schemes.map((scheme) => (
                   <div
                     key={scheme.id}
-                    className="rounded-lg border border-zinc-200 px-2.5 py-1.5 space-y-1.5"
+                    className="rounded-lg border border-line px-2.5 py-1.5 space-y-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-[11px] font-medium text-zinc-900 truncate">
+                        <div className="text-[11px] font-medium text-ink truncate">
                           {activeScheme === scheme.id && <span className="text-emerald-600 mr-1">●</span>}
                           {scheme.id} {scheme.name}
                         </div>
-                        <div className="text-[10px] text-zinc-400 truncate">
+                        <div className="text-[10px] text-subtle-ink truncate">
                           {scheme.profile.total_area_m2 !== undefined
                             ? `${scheme.profile.total_area_m2}㎡`
                             : scheme.profile.area_text || ''}
@@ -323,7 +323,7 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                           type="button"
                           onClick={() => void pickSchemeRenders(scheme)}
                           title="为此方案绑定效果图用于并排对比"
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 bg-white text-[10.5px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-[10.5px] text-secondary-ink hover:bg-surface-hover cursor-pointer"
                         >
                           <ImagePlus className="w-3 h-3" />
                           <span>附图</span>
@@ -332,14 +332,14 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                           type="button"
                           disabled={activeScheme === scheme.id}
                           onClick={() => void switchScheme(scheme)}
-                          className="px-2 py-1 rounded-md border border-zinc-200 bg-white text-[10.5px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 cursor-pointer"
+                          className="px-2 py-1 rounded-md border border-line bg-surface text-[10.5px] text-secondary-ink hover:bg-surface-hover disabled:opacity-40 cursor-pointer"
                         >
                           切换
                         </button>
                         <button
                           type="button"
                           onClick={() => void deleteScheme(scheme)}
-                          className="px-2 py-1 rounded-md border border-rose-200 bg-white text-[10.5px] text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          className="px-2 py-1 rounded-md border border-rose-200 bg-surface text-[10.5px] text-rose-600 hover:bg-rose-50 cursor-pointer"
                         >
                           删除
                         </button>
@@ -350,13 +350,13 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                         {scheme.render_images.map((imgPath) => (
                           <div
                             key={imgPath}
-                            className="relative group w-16 h-11 rounded overflow-hidden border border-zinc-200 bg-zinc-100"
+                            className="relative group w-16 h-11 rounded overflow-hidden border border-line bg-surface-hover"
                             title={imgPath}
                           >
                             {schemeThumbs[imgPath] ? (
                               <img src={schemeThumbs[imgPath]} alt="" className="w-full h-full object-cover" />
                             ) : (
-                              <div className="w-full h-full flex items-center justify-center text-[9px] text-zinc-400 px-1 truncate">
+                              <div className="w-full h-full flex items-center justify-center text-[9px] text-subtle-ink px-1 truncate">
                                 图
                               </div>
                             )}
@@ -376,23 +376,23 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                 ))}
               </div>
               {schemes.length >= 2 && showCompare && (
-                <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-50/50">
+                <div className="overflow-x-auto rounded-lg border border-line bg-surface-muted/50">
                   <table className="w-full text-[11px] border-collapse">
                     <thead>
-                      <tr className="border-b border-zinc-200 bg-zinc-100/70 text-zinc-600">
+                      <tr className="border-b border-line bg-surface-hover/70 text-muted-ink">
                         <th className="text-left px-2.5 py-1.5 font-medium w-20">对比项</th>
                         {schemes.map((s) => (
-                          <th key={s.id} className="text-left px-2.5 py-1.5 font-semibold text-zinc-900">
+                          <th key={s.id} className="text-left px-2.5 py-1.5 font-semibold text-ink">
                             {activeScheme === s.id && <span className="text-emerald-600 mr-1">●</span>}
                             {s.id} {s.name}
                           </th>
                         ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-200/70">
+                    <tbody className="divide-y divide-line/70">
                       {schemes.some((s) => (s.render_images?.length ?? 0) > 0) && (
                         <tr>
-                          <td className="px-2.5 py-1.5 text-zinc-500 align-top">效果图</td>
+                          <td className="px-2.5 py-1.5 text-subtle-ink align-top">效果图</td>
                           {schemes.map((s) => (
                             <td key={s.id} className="px-2.5 py-1.5 align-top">
                               {s.render_images && s.render_images.length > 0 ? (
@@ -403,26 +403,26 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                                         key={p}
                                         src={schemeThumbs[p]}
                                         alt=""
-                                        className="w-24 h-16 object-cover rounded border border-zinc-200"
+                                        className="w-24 h-16 object-cover rounded border border-line"
                                       />
                                     ) : (
-                                      <span key={p} className="text-[10px] text-zinc-400">
+                                      <span key={p} className="text-[10px] text-subtle-ink">
                                         {p.split(/[\\/]/).pop()}
                                       </span>
                                     )
                                   )}
                                 </div>
                               ) : (
-                                <span className="text-zinc-400">-</span>
+                                <span className="text-subtle-ink">-</span>
                               )}
                             </td>
                           ))}
                         </tr>
                       )}
                       <tr>
-                        <td className="px-2.5 py-1.5 text-zinc-500">面积/房间</td>
+                        <td className="px-2.5 py-1.5 text-subtle-ink">面积/房间</td>
                         {schemes.map((s) => (
-                          <td key={s.id} className="px-2.5 py-1.5 text-zinc-800">
+                          <td key={s.id} className="px-2.5 py-1.5 text-secondary-ink">
                             {s.profile.total_area_m2 !== undefined
                               ? `${s.profile.total_area_m2}㎡`
                               : s.profile.area_text || '-'}
@@ -431,9 +431,9 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                         ))}
                       </tr>
                       <tr>
-                        <td className="px-2.5 py-1.5 text-zinc-500">预算/报价</td>
+                        <td className="px-2.5 py-1.5 text-subtle-ink">预算/报价</td>
                         {schemes.map((s) => (
-                          <td key={s.id} className="px-2.5 py-1.5 text-zinc-800">
+                          <td key={s.id} className="px-2.5 py-1.5 text-secondary-ink">
                             {s.quote_total !== undefined
                               ? `报价 ${s.quote_total.toLocaleString()} 元`
                               : s.profile.budget?.total !== undefined
@@ -443,17 +443,17 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                         ))}
                       </tr>
                       <tr>
-                        <td className="px-2.5 py-1.5 text-zinc-500">风格</td>
+                        <td className="px-2.5 py-1.5 text-subtle-ink">风格</td>
                         {schemes.map((s) => (
-                          <td key={s.id} className="px-2.5 py-1.5 text-zinc-800">
+                          <td key={s.id} className="px-2.5 py-1.5 text-secondary-ink">
                             {s.profile.style?.direction || '-'}
                           </td>
                         ))}
                       </tr>
                       <tr>
-                        <td className="px-2.5 py-1.5 text-zinc-500">主材</td>
+                        <td className="px-2.5 py-1.5 text-subtle-ink">主材</td>
                         {schemes.map((s) => (
-                          <td key={s.id} className="px-2.5 py-1.5 text-zinc-800">
+                          <td key={s.id} className="px-2.5 py-1.5 text-secondary-ink">
                             {s.profile.materials?.length
                               ? s.profile.materials.map((m) => `${m.item}=${m.spec}`).join('、')
                               : '-'}
@@ -470,82 +470,82 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                   value={schemeName}
                   onChange={(e) => setSchemeName(e.target.value)}
                   placeholder="新方案名，如「两房朝南」「造价优先」"
-                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-line outline-none focus:border-brand"
                 />
                 <button
                   type="button"
                   onClick={() => void saveAsScheme()}
-                  className="px-2.5 py-1.5 rounded-lg bg-zinc-900 text-white text-[11px] hover:bg-zinc-800 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-shade-strong text-white text-[11px] hover:opacity-85 cursor-pointer"
                 >
                   保存当前为方案
                 </button>
               </div>
-              {schemeMsg && <div className="text-[11px] text-blue-700">{schemeMsg}</div>}
+              {schemeMsg && <div className="text-[11px] text-brand">{schemeMsg}</div>}
             </section>
           )}
 
           {loading ? (
-            <div className="flex items-center gap-2 text-zinc-400">
+            <div className="flex items-center gap-2 text-subtle-ink">
               <LoaderCircle className="w-4 h-4 animate-spin" />
               <span>正在读取项目档案…</span>
             </div>
           ) : (
             <>
               <section className="space-y-2">
-                <div className="font-semibold text-zinc-900">基本信息</div>
+                <div className="font-semibold text-ink">基本信息</div>
                 <div className="grid grid-cols-2 gap-3">
                   <label className="block">
-                    <span className="block font-medium text-zinc-700 mb-1">所属领域</span>
+                    <span className="block font-medium text-secondary-ink mb-1">所属领域</span>
                     <input
                       type="text"
                       value={meta.domain ?? ''}
                       onChange={(e) => setMeta({ ...meta, domain: e.target.value })}
                       placeholder="如 室内工装 / 住宅家装 / 建筑 / 景观"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-line outline-none focus:border-brand"
                     />
                   </label>
                   <label className="block">
-                    <span className="block font-medium text-zinc-700 mb-1">项目类型</span>
+                    <span className="block font-medium text-secondary-ink mb-1">项目类型</span>
                     <input
                       type="text"
                       value={meta.projectType ?? ''}
                       onChange={(e) => setMeta({ ...meta, projectType: e.target.value })}
                       placeholder="如 新中式茶室 / 商业展厅"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-line outline-none focus:border-brand"
                     />
                   </label>
                   <label className="block">
-                    <span className="block font-medium text-zinc-700 mb-1">项目地区</span>
+                    <span className="block font-medium text-secondary-ink mb-1">项目地区</span>
                     <input
                       type="text"
                       value={meta.region ?? ''}
                       onChange={(e) => setMeta({ ...meta, region: e.target.value })}
                       placeholder="如 北京（影响地方规范适配）"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-line outline-none focus:border-brand"
                     />
                   </label>
                   <label className="block">
-                    <span className="block font-medium text-zinc-700 mb-1">面积</span>
+                    <span className="block font-medium text-secondary-ink mb-1">面积</span>
                     <input
                       type="text"
                       value={meta.area ?? ''}
                       onChange={(e) => setMeta({ ...meta, area: e.target.value })}
                       placeholder="如 280㎡"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-line outline-none focus:border-brand"
                     />
                   </label>
                   <label className="block">
-                    <span className="block font-medium text-zinc-700 mb-1">预算</span>
+                    <span className="block font-medium text-secondary-ink mb-1">预算</span>
                     <input
                       type="text"
                       value={meta.budget ?? ''}
                       onChange={(e) => setMeta({ ...meta, budget: e.target.value })}
                       placeholder="如 60万 / 800000"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-line outline-none focus:border-brand"
                     />
                   </label>
                   <label className="block">
-                    <span className="block font-medium text-zinc-700 mb-1">层高（mm）</span>
+                    <span className="block font-medium text-secondary-ink mb-1">层高（mm）</span>
                     <input
                       type="number"
                       min={1500}
@@ -553,43 +553,43 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                       value={heightMm}
                       onChange={(e) => setHeightMm(e.target.value)}
                       placeholder="如 2900"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-line outline-none focus:border-brand"
                     />
                   </label>
                 </div>
                 <label className="block">
-                  <span className="block font-medium text-zinc-700 mb-1">任务书 / 客户核心要求</span>
+                  <span className="block font-medium text-secondary-ink mb-1">任务书 / 客户核心要求</span>
                   <textarea
                     rows={3}
                     value={meta.brief ?? ''}
                     onChange={(e) => setMeta({ ...meta, brief: e.target.value })}
                     placeholder="填写客户明确的设计诉求、忌讳项或保留空间结构…"
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500 resize-y"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-line outline-none focus:border-brand resize-y"
                   />
                 </label>
               </section>
 
               <section className="space-y-2">
-                <div className="font-semibold text-zinc-900">风格方向</div>
+                <div className="font-semibold text-ink">风格方向</div>
                 <div className="grid grid-cols-2 gap-3">
                   <label className="block">
-                    <span className="block font-medium text-zinc-700 mb-1">风格</span>
+                    <span className="block font-medium text-secondary-ink mb-1">风格</span>
                     <input
                       type="text"
                       value={styleDirection}
                       onChange={(e) => setStyleDirection(e.target.value)}
                       placeholder="如 新中式"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-line outline-none focus:border-brand"
                     />
                   </label>
                   <label className="block">
-                    <span className="block font-medium text-zinc-700 mb-1">关键词（顿号或逗号分隔）</span>
+                    <span className="block font-medium text-secondary-ink mb-1">关键词（顿号或逗号分隔）</span>
                     <input
                       type="text"
                       value={styleKeywords}
                       onChange={(e) => setStyleKeywords(e.target.value)}
                       placeholder="如 胡桃木、留白、温润"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-line outline-none focus:border-brand"
                     />
                   </label>
                 </div>
@@ -597,18 +597,18 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
 
               <section className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <div className="font-semibold text-zinc-900">房间清单</div>
+                  <div className="font-semibold text-ink">房间清单</div>
                   <button
                     type="button"
                     onClick={() => setRooms([...rooms, { name: '' }])}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 bg-white text-[11px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-[11px] text-secondary-ink hover:bg-surface-hover cursor-pointer"
                   >
                     <Plus className="w-3 h-3" />
                     <span>添加房间</span>
                   </button>
                 </div>
                 {rooms.length === 0 && (
-                  <div className="text-[11px] text-zinc-400">
+                  <div className="text-[11px] text-subtle-ink">
                     还没有房间数据。可用 AI 的 plan_extract 识别平面后自动同步，也可以在这里手动添加。
                   </div>
                 )}
@@ -624,7 +624,7 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                           setRooms(next)
                         }}
                         placeholder="房间名，如 客厅"
-                        className="px-2 py-1 rounded-md border border-zinc-200 outline-none focus:border-blue-500"
+                        className="px-2 py-1 rounded-md border border-line outline-none focus:border-brand"
                       />
                       <input
                         type="number"
@@ -636,7 +636,7 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                           setRooms(next)
                         }}
                         placeholder="面积㎡"
-                        className="px-2 py-1 rounded-md border border-zinc-200 outline-none focus:border-blue-500"
+                        className="px-2 py-1 rounded-md border border-line outline-none focus:border-brand"
                       />
                       <input
                         type="text"
@@ -647,12 +647,12 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                           setRooms(next)
                         }}
                         placeholder="功能备注"
-                        className="px-2 py-1 rounded-md border border-zinc-200 outline-none focus:border-blue-500"
+                        className="px-2 py-1 rounded-md border border-line outline-none focus:border-brand"
                       />
                       <button
                         type="button"
                         onClick={() => setRooms(rooms.filter((_, i) => i !== index))}
-                        className="p-1.5 rounded-md text-zinc-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        className="p-1.5 rounded-md text-subtle-ink hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -663,17 +663,17 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
 
               <section className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <div className="font-semibold text-zinc-900">主材</div>
+                  <div className="font-semibold text-ink">主材</div>
                   <button
                     type="button"
                     onClick={() => setMaterials([...materials, { item: '', spec: '' }])}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 bg-white text-[11px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-[11px] text-secondary-ink hover:bg-surface-hover cursor-pointer"
                   >
                     <Plus className="w-3 h-3" />
                     <span>添加主材</span>
                   </button>
                 </div>
-                {materials.length === 0 && <div className="text-[11px] text-zinc-400">还没有记录主材。</div>}
+                {materials.length === 0 && <div className="text-[11px] text-subtle-ink">还没有记录主材。</div>}
                 <div className="space-y-1.5">
                   {materials.map((material, index) => (
                     <div key={index} className="grid grid-cols-[1fr_1.4fr_auto] gap-1.5 items-center">
@@ -686,7 +686,7 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                           setMaterials(next)
                         }}
                         placeholder="主材，如 地面"
-                        className="px-2 py-1 rounded-md border border-zinc-200 outline-none focus:border-blue-500"
+                        className="px-2 py-1 rounded-md border border-line outline-none focus:border-brand"
                       />
                       <input
                         type="text"
@@ -697,12 +697,12 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                           setMaterials(next)
                         }}
                         placeholder="规格，如 实木复合 15mm"
-                        className="px-2 py-1 rounded-md border border-zinc-200 outline-none focus:border-blue-500"
+                        className="px-2 py-1 rounded-md border border-line outline-none focus:border-brand"
                       />
                       <button
                         type="button"
                         onClick={() => setMaterials(materials.filter((_, i) => i !== index))}
-                        className="p-1.5 rounded-md text-zinc-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        className="p-1.5 rounded-md text-subtle-ink hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -713,37 +713,37 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
 
               <section className="grid grid-cols-2 gap-3">
                 <label className="block">
-                  <span className="block font-medium text-zinc-700 mb-1">硬约束（每行一条）</span>
+                  <span className="block font-medium text-secondary-ink mb-1">硬约束（每行一条）</span>
                   <textarea
                     rows={4}
                     value={constraintsText}
                     onChange={(e) => setConstraintsText(e.target.value)}
                     placeholder={'如：\n主卧不小于 16㎡\n厨房必须封闭'}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500 resize-y"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-line outline-none focus:border-brand resize-y"
                   />
                 </label>
                 <label className="block">
-                  <span className="block font-medium text-zinc-700 mb-1">已否决（每行一条）</span>
+                  <span className="block font-medium text-secondary-ink mb-1">已否决（每行一条）</span>
                   <textarea
                     rows={4}
                     value={rejectedText}
                     onChange={(e) => setRejectedText(e.target.value)}
                     placeholder={'如：\n不用大理石\n不要开放式厨房'}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 outline-none focus:border-blue-500 resize-y"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-line outline-none focus:border-brand resize-y"
                   />
                 </label>
               </section>
 
               {(profile?.plan_file || decisions.length > 0) && (
-                <section className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/60 p-3">
+                <section className="space-y-2 rounded-xl border border-line bg-surface-muted/60 p-3">
                   <div className="flex items-center justify-between">
-                    <div className="font-semibold text-zinc-900">AI 维护记录（只读查看，可删除过时决策）</div>
-                    <span className="text-[10px] text-zinc-400">由对话过程自动同步</span>
+                    <div className="font-semibold text-ink">AI 维护记录（只读查看，可删除过时决策）</div>
+                    <span className="text-[10px] text-subtle-ink">由对话过程自动同步</span>
                   </div>
                   {profile?.plan_file && (
-                    <div className="flex items-center gap-1.5 text-[11px] text-zinc-700 bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5">
-                      <FileCode2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                      <span className="text-zinc-500 shrink-0">关联平面数据：</span>
+                    <div className="flex items-center gap-1.5 text-[11px] text-secondary-ink bg-surface border border-line rounded-lg px-2.5 py-1.5">
+                      <FileCode2 className="w-3.5 h-3.5 text-brand shrink-0" />
+                      <span className="text-subtle-ink shrink-0">关联平面数据：</span>
                       <span className="font-mono truncate" title={profile.plan_file}>
                         {profile.plan_file}
                       </span>
@@ -751,16 +751,16 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                   )}
                   {decisions.length > 0 && (
                     <div className="space-y-1">
-                      <div className="text-[11px] font-medium text-zinc-600">已确认决策（{decisions.length} 条）</div>
+                      <div className="text-[11px] font-medium text-muted-ink">已确认决策（{decisions.length} 条）</div>
                       {decisions.map((d, idx) => (
                         <div
                           key={`${idx}-${d.text.slice(0, 20)}`}
-                          className="flex items-start justify-between gap-2 bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5"
+                          className="flex items-start justify-between gap-2 bg-surface border border-line rounded-lg px-2.5 py-1.5"
                         >
-                          <div className="min-w-0 text-[11px] text-zinc-800 leading-relaxed">
+                          <div className="min-w-0 text-[11px] text-secondary-ink leading-relaxed">
                             <span>{d.text}</span>
                             {(d.date || d.source) && (
-                              <span className="ml-1.5 text-[10px] text-zinc-400">
+                              <span className="ml-1.5 text-[10px] text-subtle-ink">
                                 {[d.date, d.source].filter(Boolean).join(' · ')}
                               </span>
                             )}
@@ -769,7 +769,7 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                             type="button"
                             onClick={() => setDecisions(decisions.filter((_, i) => i !== idx))}
                             title="删除此条过时决策（点下方「保存项目档案」生效）"
-                            className="p-1 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                            className="p-1 rounded text-subtle-ink hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -785,11 +785,11 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
           {error && <div className="text-[11px] text-rose-600">保存失败：{error}</div>}
         </div>
 
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-zinc-200 bg-zinc-50">
+        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-surface-muted/60">
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-1.5 rounded-lg text-xs border border-zinc-300 bg-white text-zinc-700 cursor-pointer"
+            className="px-3.5 py-1.5 rounded-lg text-xs border border-line bg-surface text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
           >
             取消
           </button>
@@ -797,7 +797,7 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
             type="button"
             disabled={loading || saving}
             onClick={() => void save()}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+            className="px-4 py-1.5 rounded-lg text-xs font-medium bg-brand text-white hover:bg-brand-hover disabled:opacity-50 cursor-pointer transition-colors shadow-2xs"
           >
             {saving ? '保存中…' : '保存项目档案'}
           </button>

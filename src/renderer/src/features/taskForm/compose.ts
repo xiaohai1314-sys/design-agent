@@ -4,18 +4,20 @@ import rawForms from '../../config/featureForms.json'
 
 export type FeatureFieldWidget = 'text' | 'textFile' | 'file'
 
+export interface FeatureCatalogCover {
+  kind: string
+  single?: string | null
+  input?: string | null
+  generated?: string | null
+}
+
 export interface FeatureCatalogItem {
   featureCode: string
   title: string
   category: string
   description: string
-  /** 预留的卡片封面图文件名（single / input / generated），当前界面尚未渲染，后续做封面图时直接使用 */
-  cover?: {
-    kind: string
-    single?: string | null
-    input?: string | null
-    generated?: string | null
-  }
+  /** 卡片封面图文件名（single / input / generated），图片放进 src/renderer/src/assets/covers/ 后由 FeatureCover 自动加载 */
+  cover?: FeatureCatalogCover
   order: number
   searchAlias: string[]
   recommendTab?: boolean

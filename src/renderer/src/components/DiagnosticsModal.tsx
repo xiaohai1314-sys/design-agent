@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { RefreshCw, Stethoscope, X } from 'lucide-react'
 import type { DiagnosticEntry } from '@shared/ipc'
+import { EmptyState, SkeletonLines } from './ui/EmptyState'
 
 interface DiagnosticsModalProps {
   rootDir?: string
@@ -31,12 +32,12 @@ export function DiagnosticsModal({ rootDir, onClose }: DiagnosticsModalProps): R
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-2xl rounded-2xl bg-white border border-zinc-200 shadow-2xl overflow-hidden flex flex-col max-h-[82vh]">
-        <div className="flex items-center justify-between px-5 py-3 border-b border-zinc-200">
-          <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
+      <div className="da-modal-enter w-full max-w-2xl rounded-modal bg-surface border border-line shadow-modal overflow-hidden flex flex-col max-h-[82vh]">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-line bg-surface-muted/60">
+          <div className="flex items-center gap-2 text-sm font-semibold text-ink">
             <Stethoscope className="w-4 h-4 text-rose-500" />
             <span>错误诊断</span>
-            <span className="text-[11px] font-normal text-zinc-400">
+            <span className="text-xs font-normal text-muted-ink">
               最近 20 条 · {rootDir ? rootDir : '默认工作区'}
             </span>
           </div>
@@ -45,62 +46,68 @@ export function DiagnosticsModal({ rootDir, onClose }: DiagnosticsModalProps): R
               type="button"
               onClick={() => setTick((t) => t + 1)}
               title="刷新"
-              className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
+              className="p-1.5 rounded-lg text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer transition-colors"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
+              className="p-1.5 rounded-lg text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-2.5 text-xs">
+        <div className="flex-1 overflow-y-auto p-4 space-y-2.5 text-xs bg-canvas/40">
           {error && (
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700">
               读取失败：{error}
             </div>
           )}
-          {entries === null && !error && <div className="text-zinc-400">读取中…</div>}
-          {entries && entries.length === 0 && (
-            <div className="text-zinc-400">
-              暂无诊断记录。工具报错时运行时会把结构化诊断写入工作区{' '}
-              <code className="font-mono">.design-agent/diagnostics/</code>。
+          {entries === null && !error && (
+            <div className="p-3">
+              <SkeletonLines rows={4} />
             </div>
           )}
+          {entries && entries.length === 0 && (
+            <EmptyState
+              compact
+              icon={<Stethoscope className="w-4 h-4" />}
+              title="暂无错误诊断记录"
+              description="运行正常。工具报错时运行时会自动把结构化诊断写入工作区 .design-agent/diagnostics/。"
+            />
+          )}
           {entries?.map((entry, i) => (
-            <div key={`${entry.at}-${i}`} className="rounded-xl border border-zinc-200 bg-white p-3 space-y-1.5">
+            <div key={`${entry.at}-${i}`} className="rounded-xl border border-line bg-surface p-3.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-mono text-[10.5px] shrink-0">
+                  <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-mono text-[11px] shrink-0">
                     {entry.code}
                   </span>
-                  <span className="font-semibold text-zinc-900 truncate">{entry.title}</span>
+                  <span className="font-semibold text-ink truncate">{entry.title}</span>
                 </div>
-                <span className="text-[10.5px] text-zinc-400 shrink-0">
+                <span className="text-[11px] text-muted-ink shrink-0">
                   {new Date(entry.at).toLocaleString()}
                 </span>
               </div>
-              <div className="text-zinc-600 leading-relaxed whitespace-pre-wrap break-words">
+              <div className="text-secondary-ink leading-relaxed whitespace-pre-wrap break-words">
                 {entry.message}
               </div>
-              <div className="text-[11px] text-emerald-700 leading-relaxed">建议：{entry.hint}</div>
+              <div className="text-xs text-emerald-700 leading-relaxed">建议：{entry.hint}</div>
               {entry.tool && (
-                <div className="text-[10.5px] text-zinc-400 font-mono">工具：{entry.tool}</div>
+                <div className="text-[11px] text-muted-ink font-mono">工具：{entry.tool}</div>
               )}
             </div>
           ))}
         </div>
 
-        <div className="px-5 py-3 border-t border-zinc-200 bg-zinc-50 flex justify-end">
+        <div className="px-5 py-3 border-t border-line bg-surface-muted/60 flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-lg text-xs font-medium border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+            className="px-4 py-1.5 rounded-lg text-xs font-medium border border-line bg-surface text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
           >
             关闭
           </button>

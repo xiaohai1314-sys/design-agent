@@ -12,6 +12,7 @@ import {
   X
 } from 'lucide-react'
 import clsx from 'clsx'
+import { Button } from './components/ui/Button'
 import type { AgentAttachment, SceneParam } from '@shared/protocol'
 import type { CalibrationLayerTemplate, ProjectSummary } from '@shared/ipc'
 import type { FeatureSubmission } from './features/taskForm/compose'
@@ -507,7 +508,7 @@ export const App: React.FC = () => {
 
   if (!initialized) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center text-xs text-zinc-500">
+      <div className="h-screen w-screen flex items-center justify-center text-xs text-subtle-ink">
         正在启动空间设计智能体工作台…
       </div>
     )
@@ -516,7 +517,7 @@ export const App: React.FC = () => {
   const enabledConnectors = mcpConnectors.filter((c) => c.enabled)
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#f8f9fb] text-zinc-900">
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-canvas text-ink">
       <WindowTitleBar
         calibrationActive={activeView === 'calibration'}
         onToggleCalibration={() => setActiveView(activeView === 'calibration' ? 'chat' : 'calibration')}
@@ -591,7 +592,7 @@ export const App: React.FC = () => {
       />
 
       {/* 中间对话主面板 */}
-      <main className="flex-1 min-w-0 flex flex-col h-full bg-white relative">
+      <main className="flex-1 min-w-0 flex flex-col h-full bg-canvas relative">
         {activeView === 'toolbox' ? (
           <ToolboxPanel
             initialFeatureCode={initialToolboxCode}
@@ -614,9 +615,9 @@ export const App: React.FC = () => {
           />
         ) : (
         <>
-        <header className="h-11 px-4 border-b border-zinc-100 bg-white flex items-center justify-between gap-3 shrink-0">
-          <div className="min-w-0 flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-zinc-900 truncate">
+        <header className="h-12 px-4 border-b border-line bg-surface/90 backdrop-blur-xs flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0 flex items-center gap-2.5">
+            <h2 className="text-[14px] font-semibold text-ink truncate">
               {activeTask?.title ?? '空间设计工作台'}
             </h2>
             {activeTask?.rootDir && (
@@ -624,7 +625,7 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={() => void window.designAgent.shell.openPath(activeTask.rootDir)}
                 title={`点击打开工作目录：${activeTask.rootDir}`}
-                className="hidden sm:inline-block max-w-64 truncate px-2 py-0.5 rounded-md bg-zinc-100 text-[11px] font-mono text-zinc-500 hover:text-zinc-800 cursor-pointer"
+                className="hidden sm:inline-block max-w-64 truncate px-2 py-0.5 rounded-chip bg-surface-hover border border-line/70 text-[11px] font-mono text-muted-ink hover:text-ink cursor-pointer transition-colors"
               >
                 {activeTask.rootDir}
               </button>
@@ -647,30 +648,22 @@ export const App: React.FC = () => {
               }}
             />
             {activeTask?.rootDir && (
-              <button
-                type="button"
+              <Button
                 onClick={() => void handleOpenCharter()}
                 title="编辑工作区项目宪章 (DESIGN-AGENT.md)"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
               >
-                <FileText className="w-3.5 h-3.5 text-zinc-500" />
+                <FileText className="w-3.5 h-3.5 text-muted-ink" />
                 <span>项目宪章</span>
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
+            <Button
               onClick={() => setWorkbenchOpen(!workbenchOpen)}
               title={workbenchOpen ? '收起工作台' : '打开工作台'}
-              className={clsx(
-                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs border transition-colors cursor-pointer',
-                workbenchOpen
-                  ? 'bg-zinc-900 text-white border-zinc-900'
-                  : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
-              )}
+              variant={workbenchOpen ? 'primary' : 'secondary'}
             >
               <PanelRight className="w-3.5 h-3.5" />
               <span>{workbenchOpen ? '收起工作台' : '打开工作台'}</span>
-            </button>
+            </Button>
           </div>
         </header>
 
@@ -737,13 +730,13 @@ export const App: React.FC = () => {
 
           if (isHomeEmpty) {
             return (
-              <div className="flex-1 min-h-0 overflow-y-auto px-4 py-8">
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-9">
                 <div className="max-w-[840px] mx-auto space-y-5">
-                  <div className="text-center space-y-1.5 pt-2">
-                    <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
+                  <div className="text-center space-y-2 pt-1">
+                    <h1 className="text-[26px] font-semibold tracking-tight text-ink leading-snug">
                       {headline.title}
                     </h1>
-                    <p className="text-xs text-zinc-500">{headline.subtitle}</p>
+                    <p className="text-[13px] text-muted-ink">{headline.subtitle}</p>
                   </div>
 
                   {/* 顶部 5 大模式切换胶囊（通用 / 生图 / 建模 / 汇报 / 查规范） */}
@@ -759,8 +752,8 @@ export const App: React.FC = () => {
                           className={clsx(
                             'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs border transition-all cursor-pointer',
                             active
-                              ? 'bg-white border-zinc-300 text-zinc-900 font-semibold shadow-xs'
-                              : 'bg-transparent border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100/80'
+                              ? 'bg-surface border-brand-border text-brand font-semibold shadow-2xs'
+                              : 'bg-transparent border-transparent text-secondary-ink hover:text-ink hover:bg-surface-hover/80'
                           )}
                         >
                           <Icon className="w-3.5 h-3.5" />
@@ -772,7 +765,7 @@ export const App: React.FC = () => {
                       type="button"
                       onClick={() => setActiveView('calibration')}
                       title="进入独立全屏图纸校准台（体检分幅、图层悬停映射、平立剖校准、精修与导出分层 DXF）"
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs border border-blue-200 bg-blue-50/80 text-blue-700 font-semibold hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-all cursor-pointer shadow-2xs"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs border border-brand-border bg-brand-soft text-brand font-semibold hover:bg-brand hover:text-white hover:border-brand transition-all cursor-pointer shadow-2xs"
                     >
                       <Compass className="w-3.5 h-3.5" />
                       <span>图纸校准台</span>
@@ -780,14 +773,14 @@ export const App: React.FC = () => {
                   </div>
 
                   {!hasApiKey && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 flex items-center justify-between gap-3 text-xs text-amber-900">
+                    <div className="rounded-card border border-amber-200 bg-amber-50/90 px-4 py-3 flex items-center justify-between gap-3 text-xs text-amber-900">
                       <span>
                         开始对话前，请先配置模型 API Key（可在输入框右下角点击「请配置模型」直接选用已识别配置）。
                       </span>
                       <button
                         type="button"
                         onClick={() => openSettingsAt('llm')}
-                        className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white font-medium shrink-0 cursor-pointer"
+                        className="px-3.5 py-1.5 rounded-lg bg-brand text-white hover:bg-brand-hover font-medium shrink-0 cursor-pointer transition-colors"
                       >
                         立即配置
                       </button>
@@ -795,7 +788,7 @@ export const App: React.FC = () => {
                   )}
 
                   {sendError && (
-                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-700 flex items-center justify-between gap-2">
+                    <div className="rounded-card border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 flex items-center justify-between gap-2">
                       <span>{sendError}</span>
                       <div className="flex items-center gap-2 shrink-0">
                         <button
@@ -816,13 +809,13 @@ export const App: React.FC = () => {
                     </div>
                   )}
 
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     {composerCard}
-                    <div className="flex items-center gap-4 px-2 text-xs text-zinc-500">
+                    <div className="flex items-center gap-4 px-2 text-xs text-muted-ink">
                       <button
                         type="button"
                         onClick={() => void handleCreateProject()}
-                        className="inline-flex items-center gap-1.5 hover:text-zinc-900 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 hover:text-ink cursor-pointer transition-colors"
                         title="绑定或切换当前项目目录"
                       >
                         <FolderPlus className="w-3.5 h-3.5" />
@@ -834,10 +827,10 @@ export const App: React.FC = () => {
                           void setPermissionMode(permissionMode === 'auto' ? 'default' : 'auto')
                         }
                         className={clsx(
-                          'inline-flex items-center gap-1 cursor-pointer',
+                          'inline-flex items-center gap-1 cursor-pointer transition-colors',
                           permissionMode === 'auto'
-                            ? 'text-amber-600 font-medium'
-                            : 'text-zinc-600 hover:text-zinc-900'
+                            ? 'text-amber-700 font-medium'
+                            : 'text-secondary-ink hover:text-ink'
                         )}
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
@@ -937,7 +930,7 @@ export const App: React.FC = () => {
                               {item.annotations?.map((ann, i) => (
                                 <span
                                   key={`ann_${i}`}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-800"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-soft border border-brand-border text-[11px] text-brand-deep"
                                 >
                                   📍 {ann.title} · {ann.count} 条批注
                                 </span>
@@ -947,7 +940,7 @@ export const App: React.FC = () => {
                                   key={`att_${i}`}
                                   type="button"
                                   onClick={() => openFilePreview(att.path, att.name)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#f4f4f5] border border-zinc-200/80 text-[11px] text-zinc-700 hover:bg-zinc-200/70 cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface border border-line text-[11px] text-secondary-ink hover:border-brand-border hover:text-brand cursor-pointer transition-colors"
                                 >
                                   📎 {att.name}
                                 </button>
@@ -955,7 +948,7 @@ export const App: React.FC = () => {
                             </div>
                           )}
                           {item.text && (
-                            <div className="max-w-[78%] rounded-2xl bg-[#f4f4f5] text-zinc-900 px-4 py-3 text-[14px] leading-relaxed">
+                            <div className="max-w-[78%] rounded-2xl bg-brand-soft/85 border border-brand-border/70 text-ink px-4 py-3 text-[14px] leading-relaxed shadow-2xs">
                               <div className="whitespace-pre-wrap break-words">{item.text}</div>
                             </div>
                           )}
@@ -1000,7 +993,7 @@ export const App: React.FC = () => {
                     type="button"
                     onClick={() => scrollBottomRef.current?.scrollIntoView({ behavior: 'smooth' })}
                     aria-label="回到底部"
-                    className="absolute left-1/2 -translate-x-1/2 bottom-3 z-20 w-8 h-8 rounded-full border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 shadow-sm flex items-center justify-center cursor-pointer transition-colors"
+                    className="absolute left-1/2 -translate-x-1/2 bottom-3 z-20 w-8 h-8 rounded-full border border-line bg-surface text-secondary-ink hover:bg-surface-hover shadow-sm flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <ChevronDown className="w-4 h-4" />
                   </button>

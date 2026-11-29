@@ -1,16 +1,77 @@
 @import "tailwindcss";
 
 :root {
-  --shell-sidebar-width: 216px;
-  --background: #ffffff;
-  --foreground: #18181b;
-  --card: #ffffff;
-  --muted: #f4f4f5;
-  --muted-foreground: #71717a;
-  --border: #e4e4e7;
-  --primary: #18181b;
+  --shell-sidebar-width: 232px;
+  --bg-canvas: #f6f5f2;
+  --bg-titlebar: #eae7e0;
+  --bg-sidebar: #f2f0eb;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #f9f8f5;
+  --bg-surface-hover: #f3f1ec;
+
+  --text-ink: #18181b;
+  --text-secondary: #3f3f46;
+  --text-muted: #52525b;
+  --text-subtle: #67676f;
+
+  --border-line: #e4e1da;
+  --border-strong: #d3cfc5;
+  --shade-raised: #27272a;
+  --shade-strong: #18181b;
+
+  /* 品牌主色：石墨青（建筑制图感、克制耐看） */
+  --brand: #1f4e5f;
+  --brand-hover: #173d4b;
+  --brand-deep: #12313d;
+  --brand-soft: #ebf3f5;
+  --brand-soft-hover: #dceaed;
+  --brand-border: #bdd6dd;
+
+  /* 兼容旧语义变量 */
+  --background: var(--bg-canvas);
+  --foreground: var(--text-ink);
+  --card: var(--bg-surface);
+  --muted: var(--bg-surface-muted);
+  --muted-foreground: var(--text-muted);
+  --border: var(--border-line);
+  --primary: var(--brand);
   --primary-foreground: #ffffff;
-  --accent: #2563eb;
+  --accent: var(--brand);
+
+  /* 卡片分层阴影（.da-card-surface 直接引用） */
+  --shadow-card: 0 1px 2px rgb(24 24 27 / 0.04), 0 1px 1px rgb(24 24 27 / 0.02);
+  --shadow-card-hover: 0 8px 20px rgb(31 78 95 / 0.09), 0 1px 3px rgb(24 24 27 / 0.05);
+}
+
+@theme {
+  --color-canvas: var(--bg-canvas);
+  --color-titlebar: var(--bg-titlebar);
+  --color-sidebar: var(--bg-sidebar);
+  --color-surface: var(--bg-surface);
+  --color-surface-muted: var(--bg-surface-muted);
+  --color-surface-hover: var(--bg-surface-hover);
+  --color-ink: var(--text-ink);
+  --color-secondary-ink: var(--text-secondary);
+  --color-muted-ink: var(--text-muted);
+  --color-subtle-ink: var(--text-subtle);
+  --color-line: var(--border-line);
+  --color-line-strong: var(--border-strong);
+  --color-shade-raised: var(--shade-raised);
+  --color-shade-strong: var(--shade-strong);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-deep: var(--brand-deep);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-soft-hover: var(--brand-soft-hover);
+  --color-brand-border: var(--brand-border);
+
+  /* 圆角档位：chip 徽标 / control 控件 / card 卡片 / modal 弹窗 */
+  --radius-chip: 6px;
+  --radius-control: 8px;
+  --radius-card: 14px;
+  --radius-modal: 16px;
+
+  --shadow-modal: 0 22px 48px rgb(24 24 27 / 0.16), 0 4px 12px rgb(24 24 27 / 0.08);
 }
 
 * {
@@ -25,17 +86,64 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--bg-canvas);
+  color: var(--text-ink);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* 细窄温润滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(113 113 122 / 0.24);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(31 78 95 / 0.42);
+}
+
+@keyframes daModalEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.da-modal-enter {
+  animation: daModalEnter 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.da-card-surface {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-line);
+  box-shadow: var(--shadow-card);
+  transition: border-color 150ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.da-card-surface:hover {
+  border-color: var(--brand-border);
+  box-shadow: var(--shadow-card-hover);
 }
 
 /* Markdown 专业排版样式 */
 .design-agent-markdown {
   font-size: 14px;
-  line-height: 1.72;
+  line-height: 1.74;
   color: #1f2329;
   word-break: break-word;
 }
@@ -53,7 +161,7 @@ body,
 .design-agent-markdown h3,
 .design-agent-markdown h4 {
   font-weight: 600;
-  color: #111827;
+  color: #142126;
   margin: 1.1em 0 0.5em;
   line-height: 1.35;
 }
@@ -82,18 +190,18 @@ body,
 .design-agent-markdown code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12.5px;
-  background: #f1f3f6;
-  padding: 0.15em 0.4em;
-  border-radius: 4px;
-  color: #be123c;
+  background: var(--brand-soft);
+  padding: 0.14em 0.42em;
+  border-radius: 5px;
+  color: var(--brand-deep);
 }
 
 .design-agent-markdown pre {
   margin: 0.75em 0;
   padding: 12px 14px;
-  background: #18181b;
+  background: #172026;
   color: #f4f4f5;
-  border-radius: 8px;
+  border-radius: 10px;
   overflow-x: auto;
 }
 
@@ -113,9 +221,24 @@ body,
 
 .design-agent-markdown th,
 .design-agent-markdown td {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border-line);
   padding: 6px 10px;
   text-align: left;
+}
+
+.design-agent-markdown th {
+  background: var(--bg-surface-muted);
+  font-weight: 600;
+  color: var(--text-ink);
+}
+
+.design-agent-markdown blockquote {
+  margin: 0.7em 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--brand);
+  color: var(--text-secondary);
+  background: var(--bg-surface-muted);
+  border-radius: 0 8px 8px 0;
 }
 
 /* Windows / Electron frameless window native drag region */
@@ -127,18 +250,4 @@ body,
 .app-no-drag {
   -webkit-app-region: no-drag;
   app-region: no-drag;
-}
-
-.design-agent-markdown th {
-  background: #f3f4f6;
-  font-weight: 600;
-}
-
-.design-agent-markdown blockquote {
-  margin: 0.7em 0;
-  padding: 4px 12px;
-  border-left: 3px solid #d1d5db;
-  color: #4b5563;
-  background: #f9fafb;
-  border-radius: 0 6px 6px 0;
 }

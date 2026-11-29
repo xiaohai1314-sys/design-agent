@@ -92,14 +92,14 @@ export function MemoryTab(): React.JSX.Element {
 
       <div>
         <div className="flex items-center justify-between mb-1.5">
-          <label className="block font-medium text-zinc-700">全局偏好（跨项目）</label>
+          <label className="block font-medium text-secondary-ink">全局偏好（跨项目）</label>
           <div className="flex items-center gap-2">
             {savedAt && <span className="text-[10px] text-emerald-600">已保存 {savedAt}</span>}
             <button
               type="button"
               onClick={() => void loadPrefs()}
               title="重新读取文件"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 bg-white text-[11px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-[11px] text-muted-ink hover:bg-surface-hover cursor-pointer"
             >
               <RefreshCw className="w-3 h-3" />
               <span>重读</span>
@@ -108,7 +108,7 @@ export function MemoryTab(): React.JSX.Element {
               type="button"
               disabled={saving || loading}
               onClick={() => void savePrefs()}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-900 text-white text-[11px] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-shade-strong text-white text-[11px] disabled:opacity-50 cursor-pointer"
             >
               <Save className="w-3 h-3" />
               <span>{saving ? '保存中…' : '保存'}</span>
@@ -121,17 +121,17 @@ export function MemoryTab(): React.JSX.Element {
           rows={10}
           spellCheck={false}
           placeholder={'- 出图默认 16:9 横幅\n- 木作偏好浅色橡木，不用深色胡桃木\n- 汇报默认 12-16 页、素雅留白版式'}
-          className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono leading-relaxed focus:border-blue-500 outline-none resize-y"
+          className="w-full px-3 py-2 rounded-lg border border-line font-mono leading-relaxed focus:border-brand outline-none resize-y"
         />
-        <div className="mt-1 text-[10px] text-zinc-400 font-mono truncate">{prefsPath}</div>
+        <div className="mt-1 text-[10px] text-subtle-ink font-mono truncate">{prefsPath}</div>
         {error && <div className="mt-1 text-[11px] text-rose-600">读取/保存失败：{error}</div>}
       </div>
 
-      <div className="rounded-xl border border-zinc-200 p-3.5 space-y-2">
+      <div className="rounded-xl border border-line p-3.5 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="font-semibold text-zinc-900">全局造价单价库</div>
-            <div className="text-[11px] text-zinc-500 mt-0.5">
+            <div className="font-semibold text-ink">全局造价单价库</div>
+            <div className="text-[11px] text-subtle-ink mt-0.5">
               工程量报价时，如果本轮没有指定项目单价表，会自动套用这里的单价。
             </div>
           </div>
@@ -140,7 +140,7 @@ export function MemoryTab(): React.JSX.Element {
               type="button"
               disabled={importing}
               onClick={() => void importLibrary()}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-[11px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-[11px] text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
             >
               <Upload className="w-3 h-3" />
               <span>{importing ? '导入中…' : '导入单价表'}</span>
@@ -149,7 +149,7 @@ export function MemoryTab(): React.JSX.Element {
               type="button"
               onClick={() => void window.designAgent.pricing.openFolder()}
               title="打开单价库所在文件夹"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-[11px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-[11px] text-secondary-ink hover:bg-surface-hover cursor-pointer"
             >
               <FolderOpen className="w-3 h-3" />
               <span>打开位置</span>
@@ -163,32 +163,32 @@ export function MemoryTab(): React.JSX.Element {
             value={regionInput}
             onChange={(e) => setRegionInput(e.target.value)}
             placeholder="适用地区（可选，如 北京 / 华东）"
-            className="px-2.5 py-1.5 rounded-lg border border-zinc-200 text-[11px] outline-none focus:border-blue-500"
+            className="px-2.5 py-1.5 rounded-lg border border-line text-[11px] outline-none focus:border-brand"
           />
           <input
             type="text"
             value={dateInput}
             onChange={(e) => setDateInput(e.target.value)}
             placeholder="生效日期（可选，如 2026-11）"
-            className="px-2.5 py-1.5 rounded-lg border border-zinc-200 text-[11px] outline-none focus:border-blue-500"
+            className="px-2.5 py-1.5 rounded-lg border border-line text-[11px] outline-none focus:border-brand"
           />
         </div>
 
-        <div className="text-[11px] text-zinc-600 leading-relaxed">
+        <div className="text-[11px] text-muted-ink leading-relaxed">
           {library?.exists ? (
             <>
-              已载入 <strong className="text-zinc-900">{library.itemCount}</strong> 条单价
+              已载入 <strong className="text-ink">{library.itemCount}</strong> 条单价
               {library.region ? ` · 地区 ${library.region}` : ''}
               {library.effectiveDate ? ` · 生效 ${library.effectiveDate}` : ''}
               {library.currency ? ` · 币种 ${library.currency}` : ''}
               {library.updatedAt ? ` · 更新于 ${new Date(library.updatedAt).toLocaleString()}` : ''}
-              {library.note ? <div className="text-zinc-500 mt-0.5">备注：{library.note}</div> : null}
+              {library.note ? <div className="text-subtle-ink mt-0.5">备注：{library.note}</div> : null}
             </>
           ) : (
             <>尚未导入单价表。支持直接导入 Excel（.xlsx，含「名称 + 单价」列）或 JSON 单价表。</>
           )}
         </div>
-        {importMsg && <div className="text-[11px] text-blue-700">{importMsg}</div>}
+        {importMsg && <div className="text-[11px] text-brand">{importMsg}</div>}
       </div>
     </div>
   )

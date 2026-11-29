@@ -24,17 +24,17 @@ export const InterruptCard: React.FC<InterruptCardProps> = ({
         <div className="flex items-center gap-2 mb-2">
           <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
           <ShieldAlert className="w-4 h-4 text-amber-600" />
-          <span className="text-xs font-semibold text-zinc-900">允许智能体执行？</span>
+          <span className="text-xs font-semibold text-ink">允许智能体执行？</span>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
-            className="min-w-0 flex-1 flex items-center gap-2 text-xs bg-white/90 border border-amber-200/80 rounded-lg px-3 py-2"
+            className="min-w-0 flex-1 flex items-center gap-2 text-xs bg-surface/90 border border-amber-200/80 rounded-lg px-3 py-2"
             title={delta ? `${label} ${delta}` : label}
           >
-            <span className="font-semibold text-zinc-800 shrink-0">{label}</span>
+            <span className="font-semibold text-secondary-ink shrink-0">{label}</span>
             {delta && (
-              <span className="font-mono text-zinc-600 truncate">{delta}</span>
+              <span className="font-mono text-muted-ink truncate">{delta}</span>
             )}
           </div>
 
@@ -42,21 +42,21 @@ export const InterruptCard: React.FC<InterruptCardProps> = ({
             <button
               type="button"
               onClick={() => onDecide({ type: 'reject', message: '用户拒绝了该操作' })}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 cursor-pointer transition-colors"
+              className="px-3 py-1.5 rounded-lg text-xs font-medium border border-line-strong bg-surface text-secondary-ink hover:bg-surface-hover cursor-pointer transition-colors"
             >
               拒绝
             </button>
             <button
               type="button"
               onClick={() => onDecide({ type: 'approve', scope: 'once' })}
-              className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer transition-colors"
+              className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-shade-strong text-white hover:opacity-85 cursor-pointer transition-colors"
             >
               允许
             </button>
             <button
               type="button"
               onClick={() => onDecide({ type: 'approve', scope: 'all' })}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 cursor-pointer transition-colors"
+              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-brand text-white hover:bg-brand-hover cursor-pointer transition-colors"
               title="批准本次操作并将全局权限切换为自动允许"
             >
               始终允许

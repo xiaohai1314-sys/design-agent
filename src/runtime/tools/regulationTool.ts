@@ -343,7 +343,7 @@ export function createLocalRegulationTools(params: {
           if (standard && !`${c.standardName} ${c.standardNo} ${c.cite}`.toLowerCase().includes(standard.toLowerCase())) {
             return false
           }
-          if (current_only && c.validityStatus.includes('废止')) return false
+          if (current_only && (c.validityStatus.includes('废止') || c.validityStatus.includes('旧版本'))) return false
           if (mandatory_only && !c.isMandatory) return false
           return true
         })

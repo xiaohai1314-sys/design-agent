@@ -209,16 +209,16 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
 
   if (!beforePath) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 p-6 text-center space-y-2">
-        <History className="w-6 h-6 text-zinc-300" />
-        <div className="text-xs font-medium text-zinc-700">当前文件暂无可对比的历史快照</div>
-        <p className="text-[11px] text-zinc-400">
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center rounded-xl border border-line bg-surface-muted p-6 text-center space-y-2">
+        <History className="w-6 h-6 text-line-strong" />
+        <div className="text-xs font-medium text-secondary-ink">当前文件暂无可对比的历史快照</div>
+        <p className="text-[11px] text-subtle-ink">
           当 Agent 修改代码、文本或执行图生图重绘时，系统会自动留存 Before 快照。
         </p>
         <button
           type="button"
           onClick={onClose}
-          className="px-3 py-1 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+          className="px-3 py-1 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
         >
           返回正常预览
         </button>
@@ -229,13 +229,13 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2">
       {/* 顶部版本选择 & 一键回滚条 */}
-      <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-2 space-y-2 shrink-0">
+      <div className="rounded-xl border border-line bg-surface-muted/80 p-2 space-y-2 shrink-0">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-700">
-            <History className="w-3.5 h-3.5 text-blue-600" />
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-secondary-ink">
+            <History className="w-3.5 h-3.5 text-brand" />
             <span>版本对比（Before / After）</span>
             {snapshots.length > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-white border border-zinc-200 text-[10px] text-zinc-500">
+              <span className="px-1.5 py-0.5 rounded bg-surface border border-line text-[10px] text-subtle-ink">
                 共 {snapshots.length} 个历史快照
               </span>
             )}
@@ -243,13 +243,13 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
 
           <div className="flex items-center gap-1.5">
             {currentKind === 'image' && (
-              <div className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5 text-[10px]">
+              <div className="inline-flex rounded-lg border border-line bg-surface p-0.5 text-[10px]">
                 <button
                   type="button"
                   onClick={() => setImageLayout('slider')}
                   className={clsx(
                     'inline-flex items-center gap-1 px-2 py-0.5 rounded-md cursor-pointer transition-colors',
-                    imageLayout === 'slider' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+                    imageLayout === 'slider' ? 'bg-shade-strong text-white' : 'text-muted-ink hover:bg-surface-hover'
                   )}
                 >
                   <SplitSquareHorizontal className="w-3 h-3" />
@@ -260,7 +260,7 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
                   onClick={() => setImageLayout('side')}
                   className={clsx(
                     'inline-flex items-center gap-1 px-2 py-0.5 rounded-md cursor-pointer transition-colors',
-                    imageLayout === 'side' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+                    imageLayout === 'side' ? 'bg-shade-strong text-white' : 'text-muted-ink hover:bg-surface-hover'
                   )}
                 >
                   <Columns2 className="w-3 h-3" />
@@ -285,7 +285,7 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-2 py-1 rounded-lg border border-zinc-200 bg-white text-[11px] text-zinc-600 hover:bg-zinc-100 cursor-pointer"
+              className="px-2 py-1 rounded-lg border border-line bg-surface text-[11px] text-muted-ink hover:bg-surface-hover cursor-pointer"
             >
               退出对比
             </button>
@@ -306,8 +306,8 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
                   className={clsx(
                     'inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] whitespace-nowrap cursor-pointer transition-colors shrink-0',
                     active
-                      ? 'bg-blue-600 border-blue-600 text-white font-medium'
-                      : 'bg-white border-zinc-200 text-zinc-600 hover:border-zinc-300'
+                      ? 'bg-brand border-brand text-white font-medium'
+                      : 'bg-surface border-line text-muted-ink hover:border-line-strong'
                   )}
                 >
                   <span className="font-mono">{formatTime(snap.createdAt)}</span>
@@ -328,9 +328,9 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
       </div>
 
       {/* 主体对比画布 */}
-      <div className="flex-1 min-h-0 rounded-xl border border-zinc-200 bg-zinc-50/50 overflow-auto p-3 flex flex-col">
+      <div className="flex-1 min-h-0 rounded-xl border border-line bg-surface-muted/50 overflow-auto p-3 flex flex-col">
         {beforeState.loading ? (
-          <div className="py-12 text-center text-xs text-zinc-400">正在加载历史版本…</div>
+          <div className="py-12 text-center text-xs text-subtle-ink">正在加载历史版本…</div>
         ) : beforeState.error ? (
           <div className="py-12 text-center text-xs text-rose-600">{beforeState.error}</div>
         ) : currentKind === 'image' && beforeState.kind === 'image' && beforeState.content && currentContent ? (
@@ -352,7 +352,7 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
                     e.currentTarget.releasePointerCapture(e.pointerId)
                   }
                 }}
-                className="relative w-full max-w-full overflow-hidden rounded-lg border border-zinc-200 bg-zinc-900/5 select-none cursor-col-resize"
+                className="relative w-full max-w-full overflow-hidden rounded-lg border border-line bg-shade-strong/5 select-none cursor-col-resize"
               >
                 {/* 底层：After 当前成图 */}
                 <img
@@ -375,40 +375,40 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
                 </div>
                 {/* 垂直分割线与拖动手柄 */}
                 <div
-                  className="absolute inset-y-0 w-0.5 bg-white shadow-[0_0_8px_rgba(0,0,0,0.45)] pointer-events-none"
+                  className="absolute inset-y-0 w-0.5 bg-surface shadow-[0_0_8px_rgba(0,0,0,0.45)] pointer-events-none"
                   style={{ left: `${splitPct}%` }}
                 >
-                  <div className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white text-zinc-800 shadow-md border border-zinc-200 flex items-center justify-center">
+                  <div className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-surface text-secondary-ink shadow-md border border-line flex items-center justify-center">
                     <MoveHorizontal className="w-3.5 h-3.5" />
                   </div>
                 </div>
                 <span className="absolute left-2.5 top-2.5 px-2 py-0.5 rounded bg-black/60 text-white text-[10px] font-medium pointer-events-none">
                   Before（原版本）
                 </span>
-                <span className="absolute right-2.5 top-2.5 px-2 py-0.5 rounded bg-blue-600/85 text-white text-[10px] font-medium pointer-events-none">
+                <span className="absolute right-2.5 top-2.5 px-2 py-0.5 rounded bg-brand/85 text-white text-[10px] font-medium pointer-events-none">
                   After（当前）
                 </span>
               </div>
-              <div className="text-[11px] text-zinc-400">
+              <div className="text-[11px] text-subtle-ink">
                 左右拖动画面中线对比细节变化（当前分割 {Math.round(splitPct)}%）
               </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <div className="text-[11px] font-medium text-zinc-600">Before（原版本）</div>
+                <div className="text-[11px] font-medium text-muted-ink">Before（原版本）</div>
                 <img
                   src={beforeState.content}
                   alt="Before"
-                  className="w-full h-auto rounded-lg border border-zinc-200 bg-white"
+                  className="w-full h-auto rounded-lg border border-line bg-surface"
                 />
               </div>
               <div className="space-y-1">
-                <div className="text-[11px] font-medium text-blue-700">After（当前版本）</div>
+                <div className="text-[11px] font-medium text-brand">After（当前版本）</div>
                 <img
                   src={currentContent}
                   alt="After"
-                  className="w-full h-auto rounded-lg border border-blue-200 bg-white"
+                  className="w-full h-auto rounded-lg border border-brand-border bg-surface"
                 />
               </div>
             </div>
@@ -427,12 +427,12 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
               <button
                 type="button"
                 onClick={() => setOnlyChanged((v) => !v)}
-                className="px-2 py-0.5 rounded border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 cursor-pointer"
+                className="px-2 py-0.5 rounded border border-line bg-surface text-muted-ink hover:bg-surface-hover cursor-pointer"
               >
                 {onlyChanged ? '显示全部行' : '只看变更行'}
               </button>
             </div>
-            <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-zinc-200 bg-white font-mono text-[11px] leading-relaxed">
+            <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-line bg-surface font-mono text-[11px] leading-relaxed">
               {diffResult.lines
                 .filter((l) => !onlyChanged || l.type !== 'same')
                 .map((line, idx) => (
@@ -444,10 +444,10 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
                         ? 'bg-emerald-50/90 text-emerald-900'
                         : line.type === 'del'
                           ? 'bg-rose-50/90 text-rose-900 line-through decoration-rose-400/70'
-                          : 'text-zinc-600'
+                          : 'text-muted-ink'
                     )}
                   >
-                    <span className="w-8 shrink-0 text-right text-zinc-400 select-none">
+                    <span className="w-8 shrink-0 text-right text-subtle-ink select-none">
                       {line.type === 'del' ? line.beforeLine : line.afterLine}
                     </span>
                     <span className="w-3 shrink-0 font-bold select-none">
@@ -459,15 +459,15 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
             </div>
           </div>
         ) : (
-          <div className="py-10 text-center space-y-2 text-xs text-zinc-600">
+          <div className="py-10 text-center space-y-2 text-xs text-muted-ink">
             <div>
               选中快照：{selectedSnapshot ? `${formatTime(selectedSnapshot.createdAt)} · ${TOOL_LABELS[selectedSnapshot.sourceTool] ?? selectedSnapshot.sourceTool}` : '参考原版本'}
             </div>
-            <div className="text-[11px] text-zinc-400">
+            <div className="text-[11px] text-subtle-ink">
               快照大小：{selectedSnapshot ? `${Math.round(selectedSnapshot.size / 1024)} KB` : ''} · 当前大小：
               {currentSize ? `${Math.round(currentSize / 1024)} KB` : ''}
             </div>
-            <div className="text-[11px] text-zinc-400">
+            <div className="text-[11px] text-subtle-ink">
               该格式为二进制工程文件，可点击右上角「一键回滚」恢复到该版本。
             </div>
           </div>

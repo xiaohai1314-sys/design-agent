@@ -629,7 +629,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
   if (loading) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-zinc-500">
-        <LoaderCircle className="w-5 h-5 animate-spin text-blue-600" />
+        <LoaderCircle className="w-5 h-5 animate-spin text-brand" />
         <span>正在转换并解析 CAD 图纸几何与图层…</span>
       </div>
     )
@@ -666,7 +666,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
             onClick={() => setToolMode('pan')}
             className={clsx(
               'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              toolMode === 'pan' ? 'bg-blue-600 text-white' : 'hover:bg-zinc-800'
+              toolMode === 'pan' ? 'bg-brand text-white' : 'hover:bg-zinc-800'
             )}
           >
             <MousePointer className="w-3.5 h-3.5" />
@@ -691,7 +691,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
             onClick={() => setToolMode('annotate')}
             className={clsx(
               'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              toolMode === 'annotate' ? 'bg-blue-600 text-white' : 'hover:bg-zinc-800'
+              toolMode === 'annotate' ? 'bg-brand text-white' : 'hover:bg-zinc-800'
             )}
           >
             <SquarePen className="w-3.5 h-3.5" />
@@ -822,8 +822,8 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
 
         {/* 待确认框选批注输入浮层 */}
         {pendingBox && (
-          <div className="absolute inset-x-3 bottom-9 rounded-xl bg-zinc-900/95 border border-blue-500/60 p-2.5 shadow-xl space-y-2">
-            <div className="text-[11px] text-blue-300 font-medium">
+          <div className="absolute inset-x-3 bottom-9 rounded-xl bg-zinc-900/95 border border-teal-500/60 p-2.5 shadow-xl space-y-2">
+            <div className="text-[11px] text-teal-300 font-medium">
               输入该框选图纸区域的修改或审查要求：
             </div>
             <div className="flex items-center gap-1.5">
@@ -836,7 +836,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
                   if (e.key === 'Enter') addBoxAnnotation()
                 }}
                 placeholder="例如：把这面非承重墙拆改后与客厅打通…"
-                className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700 text-xs text-white outline-none focus:border-blue-400"
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700 text-xs text-white outline-none focus:border-teal-400"
               />
               <button
                 type="button"
@@ -848,7 +848,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
               <button
                 type="button"
                 onClick={addBoxAnnotation}
-                className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-brand text-white text-xs font-medium hover:bg-brand-hover cursor-pointer"
               >
                 添加
               </button>
@@ -869,7 +869,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
                     for (const l of data.layers ?? []) next[l.name] = true
                     setLayerVis(next)
                   }}
-                  className="text-blue-400 hover:underline cursor-pointer"
+                  className="text-teal-400 hover:underline cursor-pointer"
                 >
                   全部显示
                 </button>
@@ -893,7 +893,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
                 value={layerSearch}
                 onChange={(e) => setLayerSearch(e.target.value)}
                 placeholder="搜索图层…"
-                className="w-full pl-6 pr-2 py-1 rounded bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-blue-500"
+                className="w-full pl-6 pr-2 py-1 rounded bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-teal-400"
               />
             </div>
             <div className="flex-1 overflow-y-auto space-y-1">
@@ -932,7 +932,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
                         setLayerVis(next)
                       }}
                       title="仅显示此图层"
-                      className="opacity-0 group-hover:opacity-100 text-[10px] text-blue-400 hover:underline cursor-pointer shrink-0"
+                      className="opacity-0 group-hover:opacity-100 text-[10px] text-teal-400 hover:underline cursor-pointer shrink-0"
                     >
                       单显
                     </button>
@@ -946,15 +946,15 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
 
       {/* 底部已添加的图纸批注条与“加入对话”按钮 */}
       {annotations.length > 0 && (
-        <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-2.5 space-y-1.5">
+        <div className="rounded-xl border border-brand-border bg-brand-soft p-2.5 space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-blue-900">
+            <span className="text-xs font-semibold text-brand-deep">
               已标记 {annotations.length} 处图纸批注
             </span>
             <button
               type="button"
               onClick={sendAnnotationsToChat}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand text-white text-xs font-medium hover:bg-brand-hover cursor-pointer"
             >
               <MessageSquarePlus className="w-3.5 h-3.5" />
               <span>加入对话</span>
@@ -964,7 +964,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
             {annotations.map((a, idx) => (
               <div key={a.id} className="flex items-center justify-between gap-2 text-[11px] text-zinc-700">
                 <span className="truncate">
-                  <strong className="text-blue-700">#{idx + 1}</strong> {a.note}
+                  <strong className="text-brand">#{idx + 1}</strong> {a.note}
                 </span>
                 <button
                   type="button"

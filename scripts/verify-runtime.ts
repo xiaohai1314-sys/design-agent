@@ -2887,7 +2887,43 @@ async function verifyDocuments(tempRoot: string): Promise<void> {
   const emptyMsg = (await emptyTool.invoke({ query: '任意' })) as string
   if (!emptyMsg.includes('尚未配置')) throw new Error(`Unexpected empty-folder reply: ${emptyMsg}`)
 
-  console.log('✅ [Documents] index + search + list + missing-folder hint passed')
+  // 规范库同标准号按年份自动判新旧 + 删文件后 FTS5 清理与状态恢复
+  const regDir = join(tempRoot, 'reg-versions')
+  mkdirSync(regDir, { recursive: true })
+  const oldFile = join(regDir, 'GB 50016-2014 建筑设计防火规范.md')
+  const newFile = join(regDir, 'GB 50016-2014（2018年版）建筑设计防火规范.md')
+  writeFileSync(oldFile, '### 5.5.17\n公共建筑安全出口距离不应大于40m。\n', 'utf8')
+  writeFileSync(newFile, '### 5.5.17\n公共建筑安全出口距离不应大于40m，老年人照料设施有更严要求。\n', 'utf8')
+  const regTool = createLocalRegulationTools({
+    regulationFolder: regDir,
+    pythonExe: 'python',
+    recordToolData: () => {}
+  }).find((t) => t.name === TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS)!
+  const allParsed = JSON.parse((await regTool.invoke({ query: '公共建筑安全出口距离' })) as string) as {
+    chunks: Array<{ standardName: string; validityStatus: string; supersededBy?: string }>
+  }
+  if (
+    allParsed.chunks.length < 2 ||
+    !allParsed.chunks[0].standardName.includes('2018年版') ||
+    !allParsed.chunks[1].validityStatus.includes('旧版本')
+  ) {
+    throw new Error(`规范同标准号新旧版本判别异常：${JSON.stringify(allParsed.chunks)}`)
+  }
+  const currentParsed = JSON.parse(
+    (await regTool.invoke({ query: '公共建筑安全出口距离', current_only: true })) as string
+  ) as { chunks: Array<{ standardName: string }> }
+  if (currentParsed.chunks.length !== 1 || !currentParsed.chunks[0].standardName.includes('2018年版')) {
+    throw new Error(`current_only 未过滤同标准号旧版本：${JSON.stringify(currentParsed.chunks)}`)
+  }
+  rmSync(newFile, { force: true })
+  const afterDelete = JSON.parse(
+    (await regTool.invoke({ query: '公共建筑安全出口距离', current_only: true })) as string
+  ) as { chunks: Array<{ standardName: string; validityStatus: string }> }
+  if (afterDelete.chunks.length !== 1 || afterDelete.chunks[0].validityStatus.includes('旧版本')) {
+    throw new Error(`删除新版规范后旧版未自动恢复状态：${JSON.stringify(afterDelete.chunks)}`)
+  }
+
+  console.log('✅ [Documents] index + search + list + missing-folder + reg-version supersede/delete passed')
 }
 
 async function verifySkillAuthoring(tempRoot: string): Promise<void> {

@@ -160,8 +160,8 @@ export function ImageGenTab({
 
       {(draft.profiles.some((p) => Boolean(p.apiKey.trim())) ||
         filterActiveRecognizedCandidates(recognizedCandidates, draft.profiles).length > 0) && (
-        <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 space-y-2">
-          <div className="text-[11px] font-medium text-zinc-700">
+        <div className="rounded-xl border border-line bg-surface-muted/70 p-3 space-y-2">
+          <div className="text-[11px] font-medium text-secondary-ink">
             从已配置渠道 / 当前激活模型一键填入（仅显示已激活或同渠道模型）
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -190,10 +190,10 @@ export function ImageGenTab({
                     className={clsx(
                       'px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer transition-colors inline-flex items-center gap-1',
                       isSameImg
-                        ? 'bg-blue-600 text-white border-blue-600'
+                        ? 'bg-brand text-white border-brand'
                         : isCurrentSelected
-                          ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
-                          : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                          ? 'bg-brand-soft text-brand border-brand-border hover:bg-brand-soft-hover'
+                          : 'bg-surface text-secondary-ink border-line hover:bg-surface-hover'
                     )}
                   >
                     <span className="font-mono">{p.model}</span>
@@ -227,8 +227,8 @@ export function ImageGenTab({
                   className={clsx(
                     'px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer transition-colors inline-flex items-center gap-1',
                     isSameImg
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-white text-zinc-700 border-zinc-200 hover:bg-blue-50 hover:border-blue-200'
+                      ? 'bg-brand text-white border-brand'
+                      : 'bg-surface text-secondary-ink border-line hover:bg-brand-soft hover:border-brand-border'
                   )}
                 >
                   <span className="font-mono">{c.model}</span>
@@ -246,9 +246,9 @@ export function ImageGenTab({
             type="checkbox"
             checked={draft.imageGen.enabled}
             onChange={(e) => onUpdateImageGen({ enabled: e.target.checked })}
-            className="w-4 h-4 rounded accent-blue-600"
+            className="w-4 h-4 rounded accent-[#1F4E5F]"
           />
-          <span className="font-semibold text-zinc-900">启用独立的生图 / 图生图 API</span>
+          <span className="font-semibold text-ink">启用独立的生图 / 图生图 API</span>
         </label>
 
         <div className="flex items-center gap-1.5">
@@ -262,7 +262,7 @@ export function ImageGenTab({
                 editModel: ''
               })
             }
-            className="px-2 py-1 rounded-md border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-[11px] text-zinc-700 cursor-pointer"
+            className="px-2 py-1 rounded-md border border-line bg-surface-muted hover:bg-surface-hover text-[11px] text-secondary-ink cursor-pointer"
           >
             硅基流动 Kolors
           </button>
@@ -276,7 +276,7 @@ export function ImageGenTab({
                 editModel: 'gpt-image-1'
               })
             }
-            className="px-2 py-1 rounded-md border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-[11px] text-zinc-700 cursor-pointer"
+            className="px-2 py-1 rounded-md border border-line bg-surface-muted hover:bg-surface-hover text-[11px] text-secondary-ink cursor-pointer"
           >
             OpenAI gpt-image-1
           </button>
@@ -285,7 +285,7 @@ export function ImageGenTab({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div className="sm:col-span-2">
-          <label className="block font-medium text-zinc-700 mb-1">
+          <label className="block font-medium text-secondary-ink mb-1">
             生图接口 Base URL (OpenAI 兼容)
           </label>
           <input
@@ -293,24 +293,24 @@ export function ImageGenTab({
             value={draft.imageGen.baseUrl}
             onChange={(e) => onUpdateImageGen({ baseUrl: e.target.value })}
             placeholder="https://api.siliconflow.cn/v1 或 https://api.openai.com/v1"
-            className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono outline-none focus:border-blue-500"
+            className="w-full px-3 py-2 rounded-lg border border-line font-mono outline-none focus:border-brand"
           />
         </div>
 
         <div className="sm:col-span-2">
-          <label className="block font-medium text-zinc-700 mb-1">API Key</label>
+          <label className="block font-medium text-secondary-ink mb-1">API Key</label>
           <div className="relative">
             <input
               type={showImgKey ? 'text' : 'password'}
               value={draft.imageGen.apiKey}
               onChange={(e) => onUpdateImageGen({ apiKey: e.target.value })}
               placeholder="sk-..."
-              className="w-full pl-3 pr-9 py-2 rounded-lg border border-zinc-200 font-mono outline-none focus:border-blue-500"
+              className="w-full pl-3 pr-9 py-2 rounded-lg border border-line font-mono outline-none focus:border-brand"
             />
             <button
               type="button"
               onClick={onToggleShowImgKey}
-              className="absolute right-2.5 top-2.5 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              className="absolute right-2.5 top-2.5 text-subtle-ink hover:text-secondary-ink cursor-pointer"
             >
               {showImgKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
@@ -318,7 +318,7 @@ export function ImageGenTab({
         </div>
 
         <div>
-          <label className="block font-medium text-zinc-700 mb-1">
+          <label className="block font-medium text-secondary-ink mb-1">
             文生图模型 (generate_image)
             {primaryState.models.length > 0 && (
               <span className="ml-1.5 text-[11px] font-normal text-emerald-600">
@@ -339,7 +339,7 @@ export function ImageGenTab({
         </div>
 
         <div>
-          <label className="block font-medium text-zinc-700 mb-1">图生图 / 改图模型 (可选)</label>
+          <label className="block font-medium text-secondary-ink mb-1">图生图 / 改图模型 (可选)</label>
           <ModelComboInput
             value={draft.imageGen.editModel ?? ''}
             onChange={(val) => onUpdateImageGen({ editModel: val })}
@@ -352,11 +352,11 @@ export function ImageGenTab({
         </div>
 
         <div>
-          <label className="block font-medium text-zinc-700 mb-1">默认出图分辨率</label>
+          <label className="block font-medium text-secondary-ink mb-1">默认出图分辨率</label>
           <select
             value={draft.imageGen.defaultSize ?? '1024x1024'}
             onChange={(e) => onUpdateImageGen({ defaultSize: e.target.value })}
-            className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white font-mono outline-none focus:border-blue-500"
+            className="w-full px-3 py-2 rounded-lg border border-line bg-surface font-mono outline-none focus:border-brand"
           >
             <option value="1024x1024">1024x1024（方图）</option>
             <option value="1536x1024">1536x1024（横幅 3:2）</option>
@@ -366,7 +366,7 @@ export function ImageGenTab({
         </div>
 
         <div>
-          <label className="block font-medium text-zinc-700 mb-1">协议偏好（主渠道）</label>
+          <label className="block font-medium text-secondary-ink mb-1">协议偏好（主渠道）</label>
           <select
             value={imageChannelsOf(draft.imageGen)[0]?.protocol ?? 'auto'}
             onChange={(e) =>
@@ -374,7 +374,7 @@ export function ImageGenTab({
                 protocol: e.target.value as ImageChannelProtocol
               })
             }
-            className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white outline-none focus:border-blue-500"
+            className="w-full px-3 py-2 rounded-lg border border-line bg-surface outline-none focus:border-brand"
           >
             <option value="auto">自动（按模型名判断）</option>
             <option value="chat-first">对话接口优先（Nano/Gemini 类中转）</option>
@@ -383,7 +383,7 @@ export function ImageGenTab({
         </div>
 
         <div>
-          <label className="block font-medium text-zinc-700 mb-1">
+          <label className="block font-medium text-secondary-ink mb-1">
             主渠道擅长方向（任务路由）
           </label>
           <div className="flex items-center gap-4 px-1 py-2">
@@ -401,7 +401,7 @@ export function ImageGenTab({
                     type="checkbox"
                     checked={checked}
                     onChange={() => primary && onToggleChannelRole(primary, role)}
-                    className="w-4 h-4 rounded accent-blue-600"
+                    className="w-4 h-4 rounded accent-[#1F4E5F]"
                   />
                   <span>{label}</span>
                 </label>
@@ -422,18 +422,18 @@ export function ImageGenTab({
         )
       })()}
 
-      <div className="rounded-xl border border-zinc-200 p-3.5 space-y-3">
+      <div className="rounded-xl border border-line p-3.5 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <div className="font-semibold text-zinc-900">备用生图渠道（自动降级）</div>
-            <div className="text-[11px] text-zinc-500 mt-0.5">
+            <div className="font-semibold text-ink">备用生图渠道（自动降级）</div>
+            <div className="text-[11px] text-subtle-ink mt-0.5">
               出图时按顺序尝试：主渠道失败（超时 / 报错 / 无图）自动换下一个；任务会优先用标注了对应擅长方向的渠道。
             </div>
           </div>
           <button
             type="button"
             onClick={onAddChannel}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-secondary-ink hover:bg-surface-hover cursor-pointer shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>新增渠道</span>
@@ -441,7 +441,7 @@ export function ImageGenTab({
         </div>
 
         {imageChannelsOf(draft.imageGen).length <= 1 && (
-          <div className="text-[11px] text-zinc-400">
+          <div className="text-[11px] text-subtle-ink">
             暂无备用渠道：目前只使用上方主渠道，行为与单渠道配置一致。
           </div>
         )}
@@ -451,44 +451,44 @@ export function ImageGenTab({
           .map((channel, i) => (
             <div
               key={channel.id}
-              className="rounded-lg border border-zinc-200 bg-zinc-50/60 p-3 space-y-2.5"
+              className="rounded-lg border border-line bg-surface-muted/60 p-3 space-y-2.5"
             >
               <div className="flex items-center gap-2">
-                <span className="text-zinc-400 font-mono">#{i + 2}</span>
+                <span className="text-subtle-ink font-mono">#{i + 2}</span>
                 <input
                   type="text"
                   value={channel.name}
                   onChange={(e) => onUpdateChannel(channel.id, { name: e.target.value })}
                   placeholder="渠道名称"
-                  className="flex-1 px-2.5 py-1.5 rounded-md border border-zinc-200 bg-white outline-none focus:border-blue-500"
+                  className="flex-1 px-2.5 py-1.5 rounded-md border border-line bg-surface outline-none focus:border-brand"
                 />
                 <label className="inline-flex items-center gap-1.5 cursor-pointer shrink-0">
                   <input
                     type="checkbox"
                     checked={channel.enabled}
                     onChange={(e) => onUpdateChannel(channel.id, { enabled: e.target.checked })}
-                    className="w-4 h-4 rounded accent-blue-600"
+                    className="w-4 h-4 rounded accent-[#1F4E5F]"
                   />
                   <span>启用</span>
                 </label>
                 <button
                   type="button"
                   onClick={() => onMoveChannel(channel.id, -1)}
-                  className="px-2 py-1 rounded-md border border-zinc-200 bg-white hover:bg-zinc-100 cursor-pointer"
+                  className="px-2 py-1 rounded-md border border-line bg-surface hover:bg-surface-hover cursor-pointer"
                 >
                   上移
                 </button>
                 <button
                   type="button"
                   onClick={() => onMoveChannel(channel.id, 1)}
-                  className="px-2 py-1 rounded-md border border-zinc-200 bg-white hover:bg-zinc-100 cursor-pointer"
+                  className="px-2 py-1 rounded-md border border-line bg-surface hover:bg-surface-hover cursor-pointer"
                 >
                   下移
                 </button>
                 <button
                   type="button"
                   onClick={() => onRemoveChannel(channel.id)}
-                  className="inline-flex items-center px-2 py-1 rounded-md border border-red-200 bg-white text-red-600 hover:bg-red-50 cursor-pointer"
+                  className="inline-flex items-center px-2 py-1 rounded-md border border-red-200 bg-surface text-red-600 hover:bg-red-50 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -501,7 +501,7 @@ export function ImageGenTab({
                     value={channel.baseUrl}
                     onChange={(e) => onUpdateChannel(channel.id, { baseUrl: e.target.value })}
                     placeholder="Base URL（OpenAI 兼容），如 https://xxx/v1"
-                    className="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 bg-white font-mono outline-none focus:border-blue-500"
+                    className="w-full px-2.5 py-1.5 rounded-md border border-line bg-surface font-mono outline-none focus:border-brand"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -510,7 +510,7 @@ export function ImageGenTab({
                     value={channel.apiKey}
                     onChange={(e) => onUpdateChannel(channel.id, { apiKey: e.target.value })}
                     placeholder="API Key（sk-...）"
-                    className="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 bg-white font-mono outline-none focus:border-blue-500"
+                    className="w-full px-2.5 py-1.5 rounded-md border border-line bg-surface font-mono outline-none focus:border-brand"
                   />
                 </div>
                 <ModelComboInput
@@ -552,7 +552,7 @@ export function ImageGenTab({
                       protocol: e.target.value as ImageChannelProtocol
                     })
                   }
-                  className="px-2.5 py-1.5 rounded-md border border-zinc-200 bg-white outline-none focus:border-blue-500"
+                  className="px-2.5 py-1.5 rounded-md border border-line bg-surface outline-none focus:border-brand"
                 >
                   <option value="auto">协议：自动判断</option>
                   <option value="chat-first">协议：对话接口优先</option>
@@ -570,7 +570,7 @@ export function ImageGenTab({
                         type="checkbox"
                         checked={Boolean(channel.roles?.includes(role))}
                         onChange={() => onToggleChannelRole(channel, role)}
-                        className="w-4 h-4 rounded accent-blue-600"
+                        className="w-4 h-4 rounded accent-[#1F4E5F]"
                       />
                       <span>{label}</span>
                     </label>

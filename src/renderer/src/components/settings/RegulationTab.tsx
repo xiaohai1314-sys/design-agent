@@ -49,18 +49,18 @@ export function RegulationTab({
       </div>
 
       <div>
-        <label className="block font-medium text-zinc-700 mb-1.5">本地建筑规范库目录</label>
+        <label className="block font-medium text-secondary-ink mb-1.5">本地建筑规范库目录</label>
         <div className="flex items-center gap-2">
           <input
             type="text"
             value={draft.regulation?.folderPath ?? ''}
             onChange={(e) => setDraft({ ...draft, regulation: { folderPath: e.target.value } })}
-            className="flex-1 px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:border-blue-500 outline-none"
+            className="flex-1 px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
           />
           <button
             type="button"
             onClick={onPickRegulationFolder}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-secondary-ink cursor-pointer"
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span>浏览文件夹</span>
@@ -77,18 +77,18 @@ export function RegulationTab({
       </div>
 
       <div>
-        <label className="block font-medium text-zinc-700 mb-1.5">本地文档知识库目录</label>
+        <label className="block font-medium text-secondary-ink mb-1.5">本地文档知识库目录</label>
         <div className="flex items-center gap-2">
           <input
             type="text"
             value={draft.documents?.folderPath ?? ''}
             onChange={(e) => setDraft({ ...draft, documents: { folderPath: e.target.value } })}
-            className="flex-1 px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:border-blue-500 outline-none"
+            className="flex-1 px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
           />
           <button
             type="button"
             onClick={onPickDocumentsFolder}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-secondary-ink cursor-pointer"
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span>浏览文件夹</span>
@@ -103,7 +103,7 @@ export function RegulationTab({
       </div>
 
       <div>
-        <label className="block font-medium text-zinc-700 mb-1.5">本地灵感 / 素材库目录</label>
+        <label className="block font-medium text-secondary-ink mb-1.5">本地灵感 / 素材库目录</label>
         <div className="flex items-center gap-2">
           <input
             type="text"
@@ -114,12 +114,12 @@ export function RegulationTab({
                 inspiration: { ...draft.inspiration, folderPath: e.target.value }
               })
             }
-            className="flex-1 px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:border-blue-500 outline-none"
+            className="flex-1 px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
           />
           <button
             type="button"
             onClick={onPickInspirationFolder}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-secondary-ink cursor-pointer"
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span>浏览文件夹</span>
@@ -127,10 +127,10 @@ export function RegulationTab({
         </div>
       </div>
 
-      <div className="p-3.5 rounded-xl border border-zinc-200 space-y-3">
+      <div className="p-3.5 rounded-xl border border-line space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold text-zinc-900">本地向量模型（语义检索 / 以图搜图）</span>
-          <span className="text-zinc-500">
+          <span className="font-semibold text-ink">本地向量模型（语义检索 / 以图搜图）</span>
+          <span className="text-subtle-ink">
             {clipDownloading
               ? `下载中 ${clipDownloadPct}%`
               : clipStatus?.state === 'ready'
@@ -140,14 +140,14 @@ export function RegulationTab({
                   : '未下载'}
           </span>
         </div>
-        <p className="text-zinc-500 leading-relaxed">
+        <p className="text-subtle-ink leading-relaxed">
           Chinese-CLIP ViT-B/16（约 377 MB，MIT 许可）不随安装包分发：首次使用时从 HuggingFace
           下载到下方目录，之后完全离线。模型就绪后「重建索引」会把图文向量写入索引，
           <code className="font-mono">search_inspiration</code>{' '}
           即可换说法语义召回、按参考图找相近图；未下载时检索自动退化为纯关键词，不影响使用。
         </p>
         <div>
-          <label className="block font-medium text-zinc-700 mb-1.5">向量模型目录</label>
+          <label className="block font-medium text-secondary-ink mb-1.5">向量模型目录</label>
           <div className="flex items-center gap-2">
             <input
               type="text"
@@ -158,12 +158,12 @@ export function RegulationTab({
                   inspiration: { ...draft.inspiration, clipModelDir: e.target.value }
                 })
               }
-              className="flex-1 px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:border-blue-500 outline-none"
+              className="flex-1 px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
             />
             <button
               type="button"
               onClick={onPickClipModelDir}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-secondary-ink cursor-pointer"
             >
               <FolderOpen className="w-3.5 h-3.5" />
               <span>浏览文件夹</span>
@@ -171,7 +171,7 @@ export function RegulationTab({
           </div>
         </div>
         {clipDownloading && (
-          <div className="h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+          <div className="h-1.5 rounded-full bg-surface-hover overflow-hidden">
             <div
               className="h-full bg-violet-500 transition-all"
               style={{ width: `${clipDownloadPct}%` }}
@@ -188,7 +188,7 @@ export function RegulationTab({
             type="button"
             disabled={clipDownloading || clipStatus?.state === 'ready'}
             onClick={onDownloadClipModel}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-secondary-ink disabled:opacity-50 cursor-pointer"
           >
             {clipDownloading ? (
               <LoaderCircle className="w-3.5 h-3.5 animate-spin text-violet-600" />
@@ -201,7 +201,7 @@ export function RegulationTab({
             type="button"
             disabled={rebuilding || !draft.inspiration?.folderPath?.trim()}
             onClick={onRebuildIndex}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-secondary-ink disabled:opacity-50 cursor-pointer"
           >
             {rebuilding ? (
               <LoaderCircle className="w-3.5 h-3.5 animate-spin text-violet-600" />
@@ -211,7 +211,7 @@ export function RegulationTab({
             <span>{rebuilding ? '重建中…' : '重建索引'}</span>
           </button>
           {rebuilding && rebuildProgress && (
-            <span className="text-zinc-500">{rebuildProgress}</span>
+            <span className="text-subtle-ink">{rebuildProgress}</span>
           )}
         </div>
         {rebuildResult && (

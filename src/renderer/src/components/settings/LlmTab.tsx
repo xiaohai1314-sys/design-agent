@@ -108,7 +108,7 @@ export function LlmTab({
 
   return (
     <div className="flex flex-1 min-h-0">
-      <div className="w-56 border-r border-zinc-200 bg-zinc-50/70 p-3 flex flex-col gap-1.5 overflow-y-auto">
+      <div className="w-56 border-r border-line bg-surface-muted/70 p-3 flex flex-col gap-1.5 overflow-y-auto">
         {draft.profiles.map((p) => {
           const isSelected = p.id === current?.id
           const isActive = p.id === draft.activeProfileId
@@ -120,13 +120,13 @@ export function LlmTab({
               className={clsx(
                 'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer',
                 isSelected
-                  ? 'bg-white border border-zinc-200/90 shadow-2xs font-medium text-zinc-900'
-                  : 'text-zinc-600 hover:bg-zinc-100'
+                  ? 'bg-surface border border-line/90 shadow-2xs font-medium text-ink'
+                  : 'text-muted-ink hover:bg-surface-hover'
               )}
             >
               <div className="min-w-0">
                 <div className="truncate">{p.label}</div>
-                <div className="text-[11px] text-zinc-400 font-mono truncate">{p.model}</div>
+                <div className="text-[11px] text-subtle-ink font-mono truncate">{p.model}</div>
               </div>
               {isActive && (
                 <span
@@ -143,7 +143,7 @@ export function LlmTab({
         <button
           type="button"
           onClick={onAddProfile}
-          className="mt-2 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-zinc-300 text-xs text-zinc-600 hover:border-zinc-400 hover:text-zinc-900 cursor-pointer"
+          className="mt-2 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-line-strong text-xs text-muted-ink hover:border-line-strong hover:text-ink cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>新增 API 渠道</span>
@@ -152,7 +152,7 @@ export function LlmTab({
         <button
           type="button"
           onClick={onOpenCcSwitchPicker}
-          className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-blue-200 bg-blue-50/60 text-xs font-medium text-blue-700 hover:bg-blue-100/80 cursor-pointer transition-colors"
+          className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-brand-border bg-brand-soft text-xs font-medium text-brand hover:bg-brand-soft-hover cursor-pointer transition-colors"
           title="扫描本机 CC Switch / Claude Code / Codex 配置并自选节点导入"
         >
           <Import className="w-3.5 h-3.5" />
@@ -168,9 +168,9 @@ export function LlmTab({
                 type="checkbox"
                 checked={draft.activeProfileId === current.id}
                 onChange={() => setDraft({ ...draft, activeProfileId: current.id })}
-                className="rounded border-zinc-300 text-blue-600"
+                className="rounded border-line-strong text-brand"
               />
-              <span className="font-medium text-zinc-800">设为当前默认激活渠道</span>
+              <span className="font-medium text-secondary-ink">设为当前默认激活渠道</span>
             </label>
 
             <div className="flex items-center gap-3">
@@ -178,12 +178,12 @@ export function LlmTab({
                 type="button"
                 disabled={profileProbe?.status === 'testing'}
                 onClick={onTestProfile}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line-strong bg-surface text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
               >
                 {profileProbe?.status === 'testing' ? (
-                  <LoaderCircle className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                  <LoaderCircle className="w-3.5 h-3.5 animate-spin text-brand" />
                 ) : (
-                  <Activity className="w-3.5 h-3.5 text-blue-600" />
+                  <Activity className="w-3.5 h-3.5 text-brand" />
                 )}
                 <span>{profileProbe?.status === 'testing' ? '测试中…' : '测试连接'}</span>
               </button>
@@ -215,22 +215,22 @@ export function LlmTab({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-zinc-700 mb-1">渠道显示名称</label>
+              <label className="block font-medium text-secondary-ink mb-1">渠道显示名称</label>
               <input
                 type="text"
                 value={current.label}
                 onChange={(e) => onUpdateProfile({ label: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-zinc-200 focus:border-blue-500 outline-none"
+                className="w-full px-3 py-2 rounded-lg border border-line focus:border-brand outline-none"
               />
             </div>
             <div>
-              <label className="block font-medium text-zinc-700 mb-1">接口协议类型</label>
+              <label className="block font-medium text-secondary-ink mb-1">接口协议类型</label>
               <select
                 value={current.protocol}
                 onChange={(e) =>
                   onUpdateProfile({ protocol: e.target.value as 'openai' | 'anthropic' })
                 }
-                className="w-full px-3 py-2 rounded-lg border border-zinc-200 focus:border-blue-500 outline-none bg-white"
+                className="w-full px-3 py-2 rounded-lg border border-line focus:border-brand outline-none bg-surface"
               >
                 <option value="openai">
                   OpenAI 兼容 (DeepSeek / Qwen / GPT / 中转 / Ollama)
@@ -241,7 +241,7 @@ export function LlmTab({
           </div>
 
           <div>
-            <label className="block font-medium text-zinc-700 mb-1">Base URL</label>
+            <label className="block font-medium text-secondary-ink mb-1">Base URL</label>
             <input
               type="text"
               value={current.baseUrl}
@@ -251,29 +251,29 @@ export function LlmTab({
                   ? 'https://api.anthropic.com'
                   : 'https://api.openai.com/v1'
               }
-              className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:border-blue-500 outline-none"
+              className="w-full px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
             />
             {current.protocol === 'anthropic' && (
-              <div className="mt-1 text-[11px] text-zinc-400">
+              <div className="mt-1 text-[11px] text-subtle-ink">
                 提示：Anthropic 协议会自动去除末尾 /v1，避免中转拼出 /v1/v1/messages。
               </div>
             )}
           </div>
 
           <div>
-            <label className="block font-medium text-zinc-700 mb-1">API Key</label>
+            <label className="block font-medium text-secondary-ink mb-1">API Key</label>
             <div className="relative flex items-center">
               <input
                 type={showKey ? 'text' : 'password'}
                 value={current.apiKey}
                 onChange={(e) => onUpdateProfile({ apiKey: e.target.value })}
                 placeholder="sk-..."
-                className="w-full pl-3 pr-9 py-2 rounded-lg border border-zinc-200 font-mono focus:border-blue-500 outline-none"
+                className="w-full pl-3 pr-9 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
               />
               <button
                 type="button"
                 onClick={onToggleShowKey}
-                className="absolute right-2.5 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                className="absolute right-2.5 text-subtle-ink hover:text-secondary-ink cursor-pointer"
               >
                 {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -282,7 +282,7 @@ export function LlmTab({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-zinc-700 mb-1">
+              <label className="block font-medium text-secondary-ink mb-1">
                 主控模型名 (Model ID)
                 {currentModels.length > 0 && (
                   <span className="ml-1.5 text-[11px] font-normal text-emerald-600">
@@ -302,8 +302,8 @@ export function LlmTab({
               />
             </div>
             <div>
-              <label className="block font-medium text-zinc-700 mb-1">
-                子任务 / 记忆蒸馏模型 <span className="text-zinc-400 font-normal">(可选)</span>
+              <label className="block font-medium text-secondary-ink mb-1">
+                子任务 / 记忆蒸馏模型 <span className="text-subtle-ink font-normal">(可选)</span>
               </label>
               <ModelComboInput
                 value={current.subagentModel ?? ''}
@@ -319,7 +319,7 @@ export function LlmTab({
 
           <div className="grid grid-cols-2 gap-3 items-center pt-1">
             <div>
-              <label className="block font-medium text-zinc-700 mb-1">最大输出 Tokens</label>
+              <label className="block font-medium text-secondary-ink mb-1">最大输出 Tokens</label>
               <input
                 type="number"
                 min={1024}
@@ -328,11 +328,11 @@ export function LlmTab({
                 onChange={(e) =>
                   onUpdateProfile({ maxOutputTokens: Number(e.target.value) || 16384 })
                 }
-                className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:border-blue-500 outline-none"
+                className="w-full px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
               />
             </div>
             <div>
-              <label className="block font-medium text-zinc-700 mb-1">上下文窗口上限</label>
+              <label className="block font-medium text-secondary-ink mb-1">上下文窗口上限</label>
               <input
                 type="number"
                 min={8192}
@@ -341,14 +341,14 @@ export function LlmTab({
                 onChange={(e) =>
                   onUpdateProfile({ contextWindowTokens: Number(e.target.value) || 64000 })
                 }
-                className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:border-blue-500 outline-none"
+                className="w-full px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
               />
             </div>
           </div>
 
-          <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3 space-y-2">
+          <div className="rounded-xl border border-line bg-surface-muted/60 p-3 space-y-2">
             <div className="flex flex-wrap items-center gap-3">
-              <span className="font-medium text-zinc-700">看图能力</span>
+              <span className="font-medium text-secondary-ink">看图能力</span>
               <select
                 value={current.supportsVision === undefined ? 'auto' : current.supportsVision ? 'yes' : 'no'}
                 onChange={(e) =>
@@ -356,7 +356,7 @@ export function LlmTab({
                     supportsVision: e.target.value === 'auto' ? undefined : e.target.value === 'yes'
                   })
                 }
-                className="px-2 py-1 rounded-md border border-zinc-200 bg-white text-zinc-700 outline-none focus:border-blue-500"
+                className="px-2 py-1 rounded-md border border-line bg-surface text-secondary-ink outline-none focus:border-brand"
               >
                 <option value="auto">自动（按模型名猜）</option>
                 <option value="yes">能看图</option>
@@ -366,7 +366,7 @@ export function LlmTab({
                 type="button"
                 disabled={visionProbe?.status === 'testing'}
                 onClick={onTestVision}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line bg-surface text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
               >
                 {visionProbe?.status === 'testing' ? (
                   <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
@@ -377,7 +377,7 @@ export function LlmTab({
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              <span className="font-medium text-zinc-700">生图能力</span>
+              <span className="font-medium text-secondary-ink">生图能力</span>
               <select
                 value={current.supportsImageGen === undefined ? 'auto' : current.supportsImageGen ? 'yes' : 'no'}
                 onChange={(e) =>
@@ -385,13 +385,13 @@ export function LlmTab({
                     supportsImageGen: e.target.value === 'auto' ? undefined : e.target.value === 'yes'
                   })
                 }
-                className="px-2 py-1 rounded-md border border-zinc-200 bg-white text-zinc-700 outline-none focus:border-blue-500"
+                className="px-2 py-1 rounded-md border border-line bg-surface text-secondary-ink outline-none focus:border-brand"
               >
                 <option value="auto">自动（按模型名猜）</option>
                 <option value="yes">能出图</option>
                 <option value="no">不能出图</option>
               </select>
-              <span className="text-[11px] text-zinc-500">
+              <span className="text-[11px] text-subtle-ink">
                 只在没有配置「效果图 / 图生图 API」渠道时，才用这个模型直接出图
               </span>
             </div>
@@ -401,7 +401,7 @@ export function LlmTab({
                 {visionProbe.latencyMs !== undefined ? `（${visionProbe.latencyMs}ms）` : ''}
               </p>
             ) : null}
-            <p className="text-[11px] leading-relaxed text-zinc-500">
+            <p className="text-[11px] leading-relaxed text-subtle-ink">
               自己加载的模型名字猜不准时，点一次「测试看图」：会发一红一蓝两张测试图，两张都认对才算能看图，结果自动写进上面的选项。
               能看图时，读图纸截图、参考图、建模截图都直接交给它；不能看图时，交给「视觉模型」页配置的模型转述。
               生图能力没有探活（要真出一张图才准），按实际情况手选即可。
@@ -414,9 +414,9 @@ export function LlmTab({
                 type="checkbox"
                 checked={Boolean(current.supportsThinking)}
                 onChange={(e) => onUpdateProfile({ supportsThinking: e.target.checked })}
-                className="rounded border-zinc-300 text-blue-600"
+                className="rounded border-line-strong text-brand"
               />
-              <span className="text-zinc-700">支持深度思考 / Reasoning 分流</span>
+              <span className="text-secondary-ink">支持深度思考 / Reasoning 分流</span>
             </label>
             {current.protocol === 'anthropic' ? (
               <>
@@ -428,12 +428,12 @@ export function LlmTab({
                     type="checkbox"
                     checked={current.enablePromptCache !== false}
                     onChange={(e) => onUpdateProfile({ enablePromptCache: e.target.checked })}
-                    className="rounded border-zinc-300 text-blue-600"
+                    className="rounded border-line-strong text-brand"
                   />
-                  <span className="text-zinc-700">启用 Prompt Caching (cache_control)</span>
+                  <span className="text-secondary-ink">启用 Prompt Caching (cache_control)</span>
                 </label>
                 <label className="inline-flex items-center gap-2">
-                  <span className="text-zinc-600">鉴权请求头:</span>
+                  <span className="text-muted-ink">鉴权请求头:</span>
                   <select
                     value={current.authStyle ?? 'auto'}
                     onChange={(e) =>
@@ -441,7 +441,7 @@ export function LlmTab({
                         authStyle: e.target.value as 'auto' | 'bearer' | 'x-api-key'
                       })
                     }
-                    className="px-2 py-1 rounded-md border border-zinc-200 bg-white text-zinc-700 outline-none focus:border-blue-500"
+                    className="px-2 py-1 rounded-md border border-line bg-surface text-secondary-ink outline-none focus:border-brand"
                   >
                     <option value="auto">自动兼容 (Bearer + x-api-key)</option>
                     <option value="bearer">Authorization: Bearer</option>
@@ -458,21 +458,21 @@ export function LlmTab({
                   type="checkbox"
                   checked={Boolean(current.useResponsesApi)}
                   onChange={(e) => onUpdateProfile({ useResponsesApi: e.target.checked })}
-                  className="rounded border-zinc-300 text-blue-600"
+                  className="rounded border-line-strong text-brand"
                 />
-                <span className="text-zinc-700">Codex Responses API</span>
+                <span className="text-secondary-ink">Codex Responses API</span>
               </label>
             )}
           </div>
         </div>
       ) : (
-        <div className="flex-1 p-6 flex flex-col items-center justify-center text-center space-y-4 text-xs text-zinc-600">
+        <div className="flex-1 p-6 flex flex-col items-center justify-center text-center space-y-4 text-xs text-muted-ink">
           <div className="w-11 h-11 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
             <KeyRound className="w-5 h-5" />
           </div>
           <div className="space-y-1.5 max-w-md">
-            <div className="text-sm font-semibold text-zinc-900">请配置模型 API 渠道</div>
-            <p className="text-zinc-500 leading-relaxed">
+            <div className="text-sm font-semibold text-ink">请配置模型 API 渠道</div>
+            <p className="text-subtle-ink leading-relaxed">
               启动时不预置空白模板。你可以一键从本机 CC Switch / Claude Code / Codex
               导入已有配置，或手动新增任意 OpenAI / Anthropic 兼容渠道。
             </p>
@@ -481,7 +481,7 @@ export function LlmTab({
             <button
               type="button"
               onClick={onOpenCcSwitchPicker}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white font-medium hover:bg-blue-700 cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand text-white font-medium hover:bg-brand-hover cursor-pointer transition-colors"
             >
               <Import className="w-3.5 h-3.5" />
               <span>从 CC Switch 选择导入</span>
@@ -489,7 +489,7 @@ export function LlmTab({
             <button
               type="button"
               onClick={onAddProfile}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200 bg-white text-zinc-800 font-medium hover:bg-zinc-50 cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-line bg-surface text-secondary-ink font-medium hover:bg-surface-hover cursor-pointer transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>手动新增渠道</span>

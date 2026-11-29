@@ -37,6 +37,10 @@ import { LAYER_ROLES } from './planReviewModel'
 import { PlanReviewModal } from './PlanReviewModal'
 import { ModelViewerPanel } from './ModelViewerPanel'
 
+/** 2D 叠图配色：基准层 / 对比层。图例色块与 SVG 描边共用，避免两处各写一个色值后漂移。 */
+const OVERLAY_BASE_COLOR = '#2563eb'
+const OVERLAY_CMP_COLOR = '#f97316'
+
 export interface CalibrationWorkbenchProps {
   rootDir?: string
   onBackToChat: () => void
@@ -632,32 +636,32 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   }
 
   return (
-    <div className="flex-1 min-w-0 h-full flex flex-col bg-[#f6f7f9] text-zinc-900 overflow-hidden select-none">
+    <div className="flex-1 min-w-0 h-full flex flex-col bg-[#f6f7f9] text-ink overflow-hidden select-none">
       {/* 顶部全屏工作台导航条 */}
-      <header className="h-13 shrink-0 px-4 bg-white border-b border-zinc-200 flex items-center justify-between gap-3">
+      <header className="h-13 shrink-0 px-4 bg-surface border-b border-line flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={onBackToChat}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>返回对话</span>
           </button>
-          <div className="h-4 w-px bg-zinc-200 shrink-0" />
+          <div className="h-4 w-px bg-line shrink-0" />
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-brand text-white flex items-center justify-center shrink-0">
               <Compass className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-zinc-900 truncate">图纸校准台 · AI 建模前处理</div>
-              <div className="text-[10px] text-zinc-500 truncate">把原始 CAD 洗成毫米级精准数据包，再交由 AI / SketchUp 一键建模</div>
+              <div className="text-xs font-semibold text-ink truncate">图纸校准台 · AI 建模前处理</div>
+              <div className="text-[10px] text-subtle-ink truncate">把原始 CAD 洗成毫米级精准数据包，再交由 AI / SketchUp 一键建模</div>
             </div>
           </div>
         </div>
 
         {/* 4 步进度条 */}
-        <nav className="hidden lg:flex items-center gap-1 bg-zinc-100/90 p-1 rounded-xl">
+        <nav className="hidden lg:flex items-center gap-1 bg-surface-hover/90 p-1 rounded-xl">
           {STEPS.map((s) => {
             const enabled =
               s.id === 1 ||
@@ -677,10 +681,10 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                 className={clsx(
                   'px-3 py-1.5 rounded-lg text-xs transition-all flex items-center gap-1.5',
                   active
-                    ? 'bg-white text-blue-700 font-semibold shadow-2xs'
+                    ? 'bg-surface text-brand font-semibold shadow-2xs'
                     : enabled
-                      ? 'text-zinc-700 hover:bg-white/70 cursor-pointer'
-                      : 'text-zinc-400 cursor-not-allowed'
+                      ? 'text-secondary-ink hover:bg-surface/70 cursor-pointer'
+                      : 'text-subtle-ink cursor-not-allowed'
                 )}
               >
                 {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />}
@@ -698,7 +702,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                 type="button"
                 onClick={() => void window.designAgent.shell.showItemInFolder(buildResult.outputPath)}
                 title={buildResult.outputPath}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
                 <span>定位标准包</span>
@@ -707,7 +711,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                 type="button"
                 onClick={() => void handleExportDxf()}
                 title="按 1F-WALL / 2F-DOOR 这样的标准图层导出 DXF，方便给其他软件接手"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
               >
                 <FileDown className="w-3.5 h-3.5" />
                 <span>导出 DXF</span>
@@ -716,7 +720,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                 type="button"
                 onClick={() => void handleExportGlb()}
                 title="无需安装 SketchUp，生成标准 glTF 2.0 (.glb) 三维白模并在内置 3D 预览器中 360° 旋转、剖切检查"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
               >
                 <Building2 className="w-3.5 h-3.5" />
                 <span>3D 预览 / GLB</span>
@@ -724,7 +728,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
               <button
                 type="button"
                 onClick={handleSendToAI}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 shadow-2xs cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-brand text-white text-xs font-medium hover:bg-brand-hover shadow-2xs cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>发送到 AI 建模</span>
@@ -744,12 +748,12 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
         </div>
       )}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 px-3.5 py-2 rounded-xl bg-zinc-900 text-white text-xs shadow-lg">
+        <div className="fixed bottom-5 right-5 z-50 px-3.5 py-2 rounded-xl bg-shade-strong text-white text-xs shadow-lg">
           {toast}
         </div>
       )}
       {busyText && (
-        <div className="px-4 py-1.5 bg-blue-50 border-b border-blue-200 text-xs text-blue-700 flex items-center gap-2 shrink-0">
+        <div className="px-4 py-1.5 bg-brand-soft border-b border-brand-border text-xs text-brand flex items-center gap-2 shrink-0">
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
           <span>{busyText}</span>
         </div>
@@ -770,19 +774,19 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
             {/* 导入区 */}
             <div
               className={clsx(
-                'rounded-2xl border-2 border-dashed p-6 transition-all bg-white flex flex-col sm:flex-row items-center justify-between gap-4',
-                dragOver ? 'border-blue-500 bg-blue-50/40' : 'border-zinc-300'
+                'rounded-2xl border-2 border-dashed p-6 transition-all bg-surface flex flex-col sm:flex-row items-center justify-between gap-4',
+                dragOver ? 'border-brand bg-brand-soft/60' : 'border-line-strong'
               )}
             >
               <div className="flex items-center gap-3.5">
-                <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                <div className="w-11 h-11 rounded-xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
                   <Upload className="w-5 h-5" />
                 </div>
                 <div>
-                  <div className="text-sm font-semibold text-zinc-900">
+                  <div className="text-sm font-semibold text-ink">
                     拖入或选择 DWG / DXF 施工图（支持单文件多图幅，或一次选入多层 + 立面/剖面）
                   </div>
-                  <div className="text-xs text-zinc-500 mt-0.5">
+                  <div className="text-xs text-subtle-ink mt-0.5">
                     自动完成天正对象排雷、单位换算、图幅缩略图切分与平立剖分类；天正原图请先导出 T3 版本。
                   </div>
                 </div>
@@ -791,7 +795,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                 type="button"
                 disabled={Boolean(busyText)}
                 onClick={() => void handlePickFiles()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 text-white text-xs font-medium hover:bg-zinc-800 disabled:opacity-40 cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-shade-strong text-white text-xs font-medium hover:bg-shade-raised disabled:opacity-40 cursor-pointer shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span>添加 CAD 图纸</span>
@@ -801,26 +805,26 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
             {/* 体检诊断报告 */}
             {inspectedFiles.length > 0 && (
               <section className="space-y-2.5">
-                <div className="text-xs font-semibold text-zinc-700 flex items-center gap-2">
+                <div className="text-xs font-semibold text-secondary-ink flex items-center gap-2">
                   <span>图纸体检报告</span>
-                  <span className="text-zinc-400 font-normal">已导入 {inspectedFiles.length} 份文件</span>
+                  <span className="text-subtle-ink font-normal">已导入 {inspectedFiles.length} 份文件</span>
                 </div>
                 <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
                   {inspectedFiles.map((file) => (
-                    <div key={file.file} className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-2">
+                    <div key={file.file} className="rounded-xl border border-line bg-surface p-3.5 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold text-zinc-900 truncate" title={file.file}>
+                          <div className="text-xs font-semibold text-ink truncate" title={file.file}>
                             {file.name}
                           </div>
-                          <div className="text-[11px] text-zinc-500">
+                          <div className="text-[11px] text-subtle-ink">
                             单位：{file.units} · 图幅 {file.frames.length} 个
                           </div>
                         </div>
                         <button
                           type="button"
                           onClick={() => removeFile(file.file)}
-                          className="p-1 rounded-md text-zinc-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          className="p-1 rounded-md text-subtle-ink hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                           title="移除该图纸"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -867,7 +871,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
             {frames.length > 0 && (
               <section className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <div className="text-xs font-semibold text-zinc-700">
+                  <div className="text-xs font-semibold text-secondary-ink">
                     候选图幅与角色分配（共 {frames.length} 幅 · 已选平面 {selectedPlans.length} 幅 · 立面/剖面 {selectedElevs.length} 幅）
                   </div>
                 </div>
@@ -876,19 +880,19 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                     <div
                       key={item.key}
                       className={clsx(
-                        'rounded-xl border bg-white overflow-hidden transition-all flex flex-col',
+                        'rounded-xl border bg-surface overflow-hidden transition-all flex flex-col',
                         item.selected && item.kind !== 'ignore'
-                          ? 'border-blue-400 ring-1 ring-blue-100 shadow-2xs'
-                          : 'border-zinc-200 opacity-70'
+                          ? 'border-brand ring-1 ring-brand-border shadow-2xs'
+                          : 'border-line opacity-70'
                       )}
                     >
-                      <div className="h-36 bg-zinc-50 border-b border-zinc-100 flex items-center justify-center relative overflow-hidden p-2">
+                      <div className="h-36 bg-surface-muted border-b border-line flex items-center justify-center relative overflow-hidden p-2">
                         {thumbs[item.key] ? (
                           <img src={thumbs[item.key]} alt={item.info.label} className="max-w-full max-h-full object-contain" />
                         ) : (
-                          <span className="text-[11px] text-zinc-400">正在生成缩略图…</span>
+                          <span className="text-[11px] text-subtle-ink">正在生成缩略图…</span>
                         )}
-                        <label className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/95 border border-zinc-200 text-[11px] font-medium cursor-pointer shadow-2xs">
+                        <label className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface/95 border border-line text-[11px] font-medium cursor-pointer shadow-2xs">
                           <input
                             type="checkbox"
                             checked={item.selected}
@@ -905,16 +909,16 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                           />
                           <span>{item.info.frame === '__full__' ? '整图' : item.info.frame}</span>
                         </label>
-                        <span className="absolute bottom-1.5 right-2 px-1.5 py-0.5 rounded bg-zinc-900/75 text-white text-[10px]">
+                        <span className="absolute bottom-1.5 right-2 px-1.5 py-0.5 rounded bg-shade-strong/75 text-white text-[10px]">
                           {(item.info.size_mm[0] / 1000).toFixed(1)}×{(item.info.size_mm[1] / 1000).toFixed(1)}m
                         </span>
                       </div>
                       <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
                         <div>
-                          <div className="text-xs font-semibold text-zinc-900 truncate" title={item.info.label}>
+                          <div className="text-xs font-semibold text-ink truncate" title={item.info.label}>
                             {item.info.label}
                           </div>
-                          <div className="text-[10px] text-zinc-400 truncate mt-0.5">
+                          <div className="text-[10px] text-subtle-ink truncate mt-0.5">
                             {item.fileName} · 图元 {item.info.entities} · 文字 {item.info.texts}
                           </div>
                         </div>
@@ -929,7 +933,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                                 )
                               )
                             }}
-                            className="flex-1 px-2 py-1 rounded-lg border border-zinc-300 text-[11px] bg-white"
+                            className="flex-1 px-2 py-1 rounded-lg border border-line-strong text-[11px] bg-surface"
                           >
                             <option value="plan">楼层平面</option>
                             <option value="elevation">立面图（校准）</option>
@@ -944,7 +948,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                                 const lv: number | 'roof' = v === 'roof' ? 'roof' : Number(v)
                                 setFrames((prev) => prev.map((x) => (x.key === item.key ? { ...x, level: lv } : x)))
                               }}
-                              className="w-20 px-1.5 py-1 rounded-lg border border-blue-300 bg-blue-50 text-[11px] text-blue-800 font-medium"
+                              className="w-20 px-1.5 py-1 rounded-lg border border-brand-border bg-brand-soft text-[11px] text-brand-deep font-medium"
                             >
                               {[-2, -1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
                                 <option key={n} value={String(n)}>
@@ -963,8 +967,8 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
             )}
           </div>
 
-          <footer className="h-13 shrink-0 px-5 bg-white border-t border-zinc-200 flex items-center justify-between text-xs">
-            <div className="text-zinc-500">
+          <footer className="h-13 shrink-0 px-5 bg-surface border-t border-line flex items-center justify-between text-xs">
+            <div className="text-subtle-ink">
               {frames.length === 0
                 ? '请先拖入或选择 DWG / DXF 图纸'
                 : `已选 ${selectedPlans.length} 个楼层平面 + ${selectedElevs.length} 张立面/剖面校准图`}
@@ -973,7 +977,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
               type="button"
               disabled={selectedPlans.length === 0 || Boolean(busyText)}
               onClick={() => void goToStep2()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand text-white font-medium hover:bg-brand-hover disabled:opacity-40 cursor-pointer"
             >
               <span>下一步：图层映射与悬停高亮</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -987,17 +991,17 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <div className="flex-1 min-h-0 flex overflow-hidden">
             {/* 左侧画布：PNG 底图 + 60fps 单层红线悬停高亮 */}
-            <div className="flex-1 min-w-0 flex flex-col bg-zinc-100 relative overflow-hidden">
-              <div className="h-10 shrink-0 px-3 bg-white border-b border-zinc-200 flex items-center justify-between gap-2 text-xs">
+            <div className="flex-1 min-w-0 flex flex-col bg-surface-hover relative overflow-hidden">
+              <div className="h-10 shrink-0 px-3 bg-surface border-b border-line flex items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-zinc-500 shrink-0">预览图幅</span>
+                  <span className="text-subtle-ink shrink-0">预览图幅</span>
                   <select
                     value={previewFrameKey ?? ''}
                     onChange={(e) => {
                       const hit = selectedPlans.find((p) => p.key === e.target.value)
                       if (hit) void loadLayerPreviewFor(hit)
                     }}
-                    className="px-2 py-1 rounded-lg border border-zinc-300 bg-white text-xs max-w-60 truncate"
+                    className="px-2 py-1 rounded-lg border border-line-strong bg-surface text-xs max-w-60 truncate"
                   >
                     {selectedPlans.map((p) => (
                       <option key={p.key} value={p.key}>
@@ -1038,7 +1042,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                   )}
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
-                  <label className="flex items-center gap-1.5 text-zinc-600">
+                  <label className="flex items-center gap-1.5 text-muted-ink">
                     <span>底图</span>
                     <input
                       type="range"
@@ -1054,7 +1058,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                     type="button"
                     onClick={fitPreviewView}
                     title="适配全图"
-                    className="p-1.5 rounded-lg hover:bg-zinc-100 text-zinc-600 cursor-pointer"
+                    className="p-1.5 rounded-lg hover:bg-surface-hover text-muted-ink cursor-pointer"
                   >
                     <Maximize className="w-3.5 h-3.5" />
                   </button>
@@ -1152,7 +1156,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                     )}
                   </svg>
                 ) : (
-                  <div className="w-full h-full flex items-center justify-center text-xs text-zinc-500">
+                  <div className="w-full h-full flex items-center justify-center text-xs text-subtle-ink">
                     正在准备图层底图…
                   </div>
                 )}
@@ -1160,11 +1164,11 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
             </div>
 
             {/* 右侧：图层模板 + 悬停图层映射清单 */}
-            <aside className="w-[360px] shrink-0 bg-white border-l border-zinc-200 flex flex-col overflow-hidden">
-              <div className="p-3.5 border-b border-zinc-200 space-y-2.5 bg-zinc-50/70">
+            <aside className="w-[360px] shrink-0 bg-surface border-l border-line flex flex-col overflow-hidden">
+              <div className="p-3.5 border-b border-line space-y-2.5 bg-surface-muted/70">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-zinc-800 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-blue-600" />
+                  <span className="text-xs font-semibold text-secondary-ink flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-brand" />
                     设计院图层映射模板
                   </span>
                 </div>
@@ -1172,13 +1176,13 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                   {templates.map((tpl) => (
                     <div
                       key={tpl.id}
-                      className="inline-flex items-center rounded-lg border border-zinc-200 bg-white overflow-hidden text-[11px]"
+                      className="inline-flex items-center rounded-lg border border-line bg-surface overflow-hidden text-[11px]"
                     >
                       <button
                         type="button"
                         onClick={() => applyTemplateToRoles(tpl)}
                         title={tpl.description || tpl.name}
-                        className="px-2 py-1 hover:bg-blue-50 hover:text-blue-700 cursor-pointer"
+                        className="px-2 py-1 hover:bg-brand-soft hover:text-brand cursor-pointer"
                       >
                         {tpl.name}
                       </button>
@@ -1187,7 +1191,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                           type="button"
                           onClick={() => void handleDeleteTemplate(tpl.id)}
                           title="删除模板"
-                          className="px-1.5 py-1 text-zinc-400 hover:text-rose-600 hover:bg-rose-50 border-l border-zinc-100 cursor-pointer"
+                          className="px-1.5 py-1 text-subtle-ink hover:text-rose-600 hover:bg-rose-50 border-l border-line cursor-pointer"
                         >
                           ×
                         </button>
@@ -1200,7 +1204,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                     value={newTplName}
                     onChange={(e) => setNewTplName(e.target.value)}
                     placeholder="将当前图层映射保存为模板（如 XX设计院）"
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-zinc-300 bg-white text-[11px]"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-line-strong bg-surface text-[11px]"
                   />
                   <button
                     type="button"
@@ -1210,7 +1214,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                       if (!n) return
                       void handleSaveTemplate(n, layerRoles).then(() => setNewTplName(''))
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 text-white text-[11px] disabled:opacity-40 cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-shade-strong text-white text-[11px] disabled:opacity-40 cursor-pointer shrink-0"
                   >
                     <BookmarkPlus className="w-3 h-3" />
                     <span>保存</span>
@@ -1218,7 +1222,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                 </div>
               </div>
 
-              <div className="px-3.5 py-2 border-b border-zinc-100 text-[11px] text-zinc-500 flex items-center justify-between">
+              <div className="px-3.5 py-2 border-b border-line text-[11px] text-subtle-ink flex items-center justify-between">
                 <span>划过即时高亮；点击锁定并自动拉取全量线段</span>
                 <span>共 {layerPreview?.layers.length ?? 0} 层</span>
               </div>
@@ -1237,7 +1241,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                       onMouseLeave={() => setHoveredLayer((cur) => (cur === layer.name ? null : cur))}
                       className={clsx(
                         'flex items-center gap-2 px-2 py-1.5 rounded-lg transition-colors',
-                        isHi ? 'bg-rose-50 ring-1 ring-rose-300' : 'hover:bg-zinc-50'
+                        isHi ? 'bg-rose-50 ring-1 ring-rose-300' : 'hover:bg-surface-hover'
                       )}
                     >
                       <button
@@ -1250,7 +1254,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                         }}
                         className={clsx(
                           'flex-1 min-w-0 text-left truncate text-xs cursor-pointer',
-                          isHi ? 'text-rose-700 font-semibold' : 'text-zinc-800'
+                          isHi ? 'text-rose-700 font-semibold' : 'text-secondary-ink'
                         )}
                         title={
                           isSampled
@@ -1264,13 +1268,13 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                       {isSampled && (
                         <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] shrink-0">示意</span>
                       )}
-                      <span className="text-[11px] text-zinc-400 w-10 text-right shrink-0">{layer.count}</span>
+                      <span className="text-[11px] text-subtle-ink w-10 text-right shrink-0">{layer.count}</span>
                       <select
                         value={role}
                         onChange={(e) => setLayerRoles((prev) => ({ ...prev, [layer.name]: e.target.value }))}
                         className={clsx(
                           'w-28 px-1.5 py-1 rounded-md border text-[11px]',
-                          role ? 'border-blue-300 bg-blue-50 text-blue-900 font-medium' : 'border-zinc-200 text-zinc-500'
+                          role ? 'border-brand-border bg-brand-soft text-brand-deep font-medium' : 'border-line text-subtle-ink'
                         )}
                       >
                         {LAYER_ROLES.map((r) => (
@@ -1285,22 +1289,22 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
               </div>
 
               {/* 提取默认参数 */}
-              <div className="p-3 border-t border-zinc-200 bg-zinc-50/70 grid grid-cols-2 gap-2 text-xs">
+              <div className="p-3 border-t border-line bg-surface-muted/70 grid grid-cols-2 gap-2 text-xs">
                 <label className="space-y-1">
-                  <span className="text-[11px] text-zinc-500">默认层高 (mm)</span>
+                  <span className="text-[11px] text-subtle-ink">默认层高 (mm)</span>
                   <input
                     type="number"
                     value={defaultHeight}
                     onChange={(e) => setDefaultHeight(Number(e.target.value) || 2800)}
-                    className="w-full px-2 py-1 rounded-lg border border-zinc-300 bg-white text-xs"
+                    className="w-full px-2 py-1 rounded-lg border border-line-strong bg-surface text-xs"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[11px] text-zinc-500">建筑类型</span>
+                  <span className="text-[11px] text-subtle-ink">建筑类型</span>
                   <select
                     value={buildingType}
                     onChange={(e) => setBuildingType(e.target.value)}
-                    className="w-full px-2 py-1 rounded-lg border border-zinc-300 bg-white text-xs"
+                    className="w-full px-2 py-1 rounded-lg border border-line-strong bg-surface text-xs"
                   >
                     {BUILDING_TYPES.map((bt) => (
                       <option key={bt.value} value={bt.value}>
@@ -1313,11 +1317,11 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
             </aside>
           </div>
 
-          <footer className="h-13 shrink-0 px-5 bg-white border-t border-zinc-200 flex items-center justify-between text-xs">
+          <footer className="h-13 shrink-0 px-5 bg-surface border-t border-line flex items-center justify-between text-xs">
             <button
               type="button"
               onClick={() => setStep(1)}
-              className="px-3.5 py-1.5 rounded-lg border border-zinc-200 text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              className="px-3.5 py-1.5 rounded-lg border border-line text-secondary-ink hover:bg-surface-hover cursor-pointer"
             >
               ← 返回选图幅
             </button>
@@ -1325,7 +1329,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
               type="button"
               disabled={Boolean(busyText)}
               onClick={() => void runBuildAndDiagnose()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand text-white font-medium hover:bg-brand-hover disabled:opacity-40 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>提取全部楼层并执行平立剖校准 →</span>
@@ -1341,20 +1345,20 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
             {/* 左侧：上 2D 多层半透明叠图 + 下层高与对齐偏移表 */}
             <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
               {/* 2D 多层半透明叠图区 */}
-              <div className="flex-1 min-h-[260px] flex flex-col bg-zinc-100 border-b border-zinc-200 overflow-hidden">
-                <div className="h-10 shrink-0 px-4 bg-white border-b border-zinc-200 flex items-center justify-between gap-2 text-xs">
+              <div className="flex-1 min-h-[260px] flex flex-col bg-surface-hover border-b border-line overflow-hidden">
+                <div className="h-10 shrink-0 px-4 bg-surface border-b border-line flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2">
-                    <Building2 className="w-3.5 h-3.5 text-blue-600" />
-                    <span className="font-semibold text-zinc-800">2D 多层半透明叠图检查（一眼查轴网错位）</span>
+                    <Building2 className="w-3.5 h-3.5 text-brand" />
+                    <span className="font-semibold text-secondary-ink">2D 多层半透明叠图检查（一眼查轴网错位）</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1 text-[11px] text-blue-700">
-                      <span className="w-2.5 h-0.5 bg-blue-600 inline-block" /> 基准层
+                    <span className="inline-flex items-center gap-1 text-[11px] text-brand">
+                      <span className="w-2.5 h-0.5 inline-block" style={{ backgroundColor: OVERLAY_BASE_COLOR }} /> 基准层
                     </span>
                     <select
                       value={overlayBaseLevel ?? ''}
                       onChange={(e) => setOverlayBaseLevel(Number(e.target.value))}
-                      className="px-2 py-0.5 rounded border border-blue-300 bg-blue-50 text-[11px]"
+                      className="px-2 py-0.5 rounded border border-brand-border bg-brand-soft text-[11px]"
                     >
                       {report.floors.map((fl) => (
                         <option key={fl.level} value={fl.level}>
@@ -1381,11 +1385,11 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                 </div>
                 <div className="flex-1 min-h-0 p-3 flex items-center justify-center">
                   {overlaySvgData ? (
-                    <svg className="w-full h-full bg-white rounded-xl border border-zinc-200" viewBox={overlaySvgData.viewBox} preserveAspectRatio="xMidYMid meet">
+                    <svg className="w-full h-full bg-surface rounded-xl border border-line" viewBox={overlaySvgData.viewBox} preserveAspectRatio="xMidYMid meet">
                       <path
                         d={overlaySvgData.basePath}
                         fill="none"
-                        stroke="#2563eb"
+                        stroke={OVERLAY_BASE_COLOR}
                         strokeWidth={overlaySvgData.strokeW}
                         strokeLinecap="round"
                       />
@@ -1393,7 +1397,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                         <path
                           d={overlaySvgData.cmpPath}
                           fill="none"
-                          stroke="#f97316"
+                          stroke={OVERLAY_CMP_COLOR}
                           strokeWidth={overlaySvgData.strokeW * 1.05}
                           strokeOpacity={0.72}
                           strokeDasharray={`${overlaySvgData.strokeW * 4} ${overlaySvgData.strokeW * 2.5}`}
@@ -1402,35 +1406,35 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                       )}
                     </svg>
                   ) : (
-                    <div className="text-xs text-zinc-400">暂无墙体数据</div>
+                    <div className="text-xs text-subtle-ink">暂无墙体数据</div>
                   )}
                 </div>
               </div>
 
               {/* 楼层层高链 + 对齐偏移微调表 */}
-              <div className="h-[260px] shrink-0 overflow-y-auto bg-white p-4 space-y-3">
+              <div className="h-[260px] shrink-0 overflow-y-auto bg-surface p-4 space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="text-xs font-semibold text-zinc-800 flex items-center gap-1.5">
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
+                  <div className="text-xs font-semibold text-secondary-ink flex items-center gap-1.5">
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-brand" />
                     <span>各层标高链与对齐偏移微调</span>
                   </div>
                   <div className="flex items-center gap-3 text-[11px]">
                     <label className="flex items-center gap-1.5">
-                      <span className="text-zinc-500">屋面女儿墙 (mm)</span>
+                      <span className="text-subtle-ink">屋面女儿墙 (mm)</span>
                       <input
                         value={draftParapet}
                         onChange={(e) => setDraftParapet(e.target.value)}
                         placeholder="自动"
-                        className="w-20 px-2 py-0.5 rounded border border-zinc-300 text-right"
+                        className="w-20 px-2 py-0.5 rounded border border-line-strong text-right"
                       />
                     </label>
                     <label className="flex items-center gap-1.5">
-                      <span className="text-zinc-500">室外地坪标高 (mm)</span>
+                      <span className="text-subtle-ink">室外地坪标高 (mm)</span>
                       <input
                         value={draftGroundElev}
                         onChange={(e) => setDraftGroundElev(e.target.value)}
                         placeholder="无/0"
-                        className="w-20 px-2 py-0.5 rounded border border-zinc-300 text-right"
+                        className="w-20 px-2 py-0.5 rounded border border-line-strong text-right"
                       />
                     </label>
                   </div>
@@ -1438,7 +1442,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
 
                 <table className="w-full text-xs border-collapse">
                   <thead>
-                    <tr className="border-b border-zinc-200 text-[11px] text-zinc-500 text-left">
+                    <tr className="border-b border-line text-[11px] text-subtle-ink text-left">
                       <th className="py-1.5 pr-2">楼层</th>
                       <th className="py-1.5 pr-2">楼面标高</th>
                       <th className="py-1.5 pr-2">本层层高 (mm)</th>
@@ -1452,17 +1456,17 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                       const lk = String(fl.level)
                       const off = draftOffsets[lk] ?? ['0', '0']
                       return (
-                        <tr key={fl.level} className="border-b border-zinc-100">
-                          <td className="py-2 pr-2 font-medium text-zinc-900">
-                            {fl.name} <span className="text-[10px] text-zinc-400">({fl.level}F)</span>
+                        <tr key={fl.level} className="border-b border-line">
+                          <td className="py-2 pr-2 font-medium text-ink">
+                            {fl.name} <span className="text-[10px] text-subtle-ink">({fl.level}F)</span>
                           </td>
-                          <td className="py-2 pr-2 font-mono text-zinc-600">{(fl.elevation / 1000).toFixed(3)} m</td>
+                          <td className="py-2 pr-2 font-mono text-muted-ink">{(fl.elevation / 1000).toFixed(3)} m</td>
                           <td className="py-2 pr-2">
                             <input
                               type="number"
                               value={draftHeights[lk] ?? String(fl.height)}
                               onChange={(e) => setDraftHeights((p) => ({ ...p, [lk]: e.target.value }))}
-                              className="w-24 px-2 py-0.5 rounded border border-zinc-300 text-right"
+                              className="w-24 px-2 py-0.5 rounded border border-line-strong text-right"
                             />
                           </td>
                           <td className="py-2 pr-2">
@@ -1471,19 +1475,19 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                                 type="number"
                                 value={off[0]}
                                 onChange={(e) => setDraftOffsets((p) => ({ ...p, [lk]: [e.target.value, off[1]] }))}
-                                className="w-16 px-1.5 py-0.5 rounded border border-zinc-300 text-right"
+                                className="w-16 px-1.5 py-0.5 rounded border border-line-strong text-right"
                                 title="向右平移毫米"
                               />
                               <input
                                 type="number"
                                 value={off[1]}
                                 onChange={(e) => setDraftOffsets((p) => ({ ...p, [lk]: [off[0], e.target.value] }))}
-                                className="w-16 px-1.5 py-0.5 rounded border border-zinc-300 text-right"
+                                className="w-16 px-1.5 py-0.5 rounded border border-line-strong text-right"
                                 title="向上平移毫米"
                               />
                             </div>
                           </td>
-                          <td className="py-2 pr-2 text-zinc-600">
+                          <td className="py-2 pr-2 text-muted-ink">
                             墙 {fl.wall_count} · 洞 {fl.opening_count} · 房 {fl.room_count}
                             {fl.has_site && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px]">含室外场地</span>}
                           </td>
@@ -1505,11 +1509,11 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
             </div>
 
             {/* 右侧：平立剖冲突与差异报告 + 一键裁决 */}
-            <aside className="w-[390px] shrink-0 bg-white border-l border-zinc-200 flex flex-col overflow-hidden">
-              <div className="p-3.5 border-b border-zinc-200 bg-zinc-50/70 flex items-center justify-between">
+            <aside className="w-[390px] shrink-0 bg-surface border-l border-line flex flex-col overflow-hidden">
+              <div className="p-3.5 border-b border-line bg-surface-muted/70 flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-semibold text-zinc-900">平立剖体检与冲突裁决</div>
-                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                  <div className="text-xs font-semibold text-ink">平立剖体检与冲突裁决</div>
+                  <div className="text-[11px] text-subtle-ink mt-0.5">
                     共 {report.conflicts.length} 条记录 · 外立面腰线 {report.facade.cornice_count} 道
                   </div>
                 </div>
@@ -1517,7 +1521,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                   type="button"
                   disabled={Boolean(busyText)}
                   onClick={() => void handleApplyDecisions(false)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-300 bg-white text-[11px] hover:bg-zinc-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line-strong bg-surface text-[11px] hover:bg-surface-hover cursor-pointer"
                 >
                   <RefreshCw className="w-3 h-3" />
                   <span>刷新应用</span>
@@ -1544,23 +1548,23 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                       key={c.id}
                       className={clsx(
                         'rounded-xl border p-3 space-y-2 text-xs',
-                        c.severity === 'warn' ? 'border-amber-200 bg-amber-50/40' : 'border-zinc-200 bg-white'
+                        c.severity === 'warn' ? 'border-amber-200 bg-amber-50/40' : 'border-line bg-surface'
                       )}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="font-semibold text-zinc-900 leading-snug">{c.title}</div>
+                        <div className="font-semibold text-ink leading-snug">{c.title}</div>
                         <span
                           className={clsx(
                             'px-1.5 py-0.5 rounded text-[10px] shrink-0 font-medium',
-                            c.severity === 'warn' ? 'bg-amber-100 text-amber-800' : 'bg-blue-50 text-blue-700'
+                            c.severity === 'warn' ? 'bg-amber-100 text-amber-800' : 'bg-brand-soft text-brand'
                           )}
                         >
                           {c.severity === 'warn' ? '需确认' : '已校准'}
                         </span>
                       </div>
-                      <div className="text-[11px] text-zinc-600 leading-relaxed">{c.detail}</div>
+                      <div className="text-[11px] text-muted-ink leading-relaxed">{c.detail}</div>
                       {(c.plan_value || c.elev_value) && (
-                        <div className="flex items-center gap-2 text-[11px] text-zinc-500">
+                        <div className="flex items-center gap-2 text-[11px] text-subtle-ink">
                           {c.plan_value && <span>平面：{c.plan_value}</span>}
                           {c.elev_value && <span>立面：{c.elev_value}</span>}
                         </div>
@@ -1573,8 +1577,8 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                             className={clsx(
                               'flex-1 py-1 rounded-lg border text-[11px] cursor-pointer',
                               chosen === 'plan'
-                                ? 'border-blue-500 bg-blue-50 text-blue-800 font-semibold'
-                                : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                                ? 'border-brand bg-brand-soft text-brand-deep font-semibold'
+                                : 'border-line text-muted-ink hover:bg-surface-hover'
                             )}
                           >
                             采纳平面值
@@ -1585,8 +1589,8 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                             className={clsx(
                               'flex-1 py-1 rounded-lg border text-[11px] cursor-pointer',
                               chosen === 'elev'
-                                ? 'border-blue-500 bg-blue-50 text-blue-800 font-semibold'
-                                : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                                ? 'border-brand bg-brand-soft text-brand-deep font-semibold'
+                                : 'border-line text-muted-ink hover:bg-surface-hover'
                             )}
                           >
                             采纳立面实测
@@ -1600,7 +1604,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                             setActiveReviewLevel(c.level!)
                             setStep(4)
                           }}
-                          className="text-[11px] text-blue-600 hover:underline cursor-pointer"
+                          className="text-[11px] text-brand hover:underline cursor-pointer"
                         >
                           去第 4 步定位精修该层 →
                         </button>
@@ -1612,11 +1616,11 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
             </aside>
           </div>
 
-          <footer className="h-13 shrink-0 px-5 bg-white border-t border-zinc-200 flex items-center justify-between text-xs">
+          <footer className="h-13 shrink-0 px-5 bg-surface border-t border-line flex items-center justify-between text-xs">
             <button
               type="button"
               onClick={() => setStep(2)}
-              className="px-3.5 py-1.5 rounded-lg border border-zinc-200 text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              className="px-3.5 py-1.5 rounded-lg border border-line text-secondary-ink hover:bg-surface-hover cursor-pointer"
             >
               ← 返回图层映射
             </button>
@@ -1624,7 +1628,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
               type="button"
               disabled={Boolean(busyText)}
               onClick={() => void handleApplyDecisions(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand text-white font-medium hover:bg-brand-hover disabled:opacity-40 cursor-pointer"
             >
               <Check className="w-3.5 h-3.5" />
               <span>保存平立剖校准，进入第 4 步异常精修 →</span>
@@ -1637,9 +1641,9 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
       {step === 4 && buildResult && activeReviewFloor && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* 楼层切换与相邻层叠看条 */}
-          <div className="h-10 shrink-0 px-4 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between gap-3 text-xs">
+          <div className="h-10 shrink-0 px-4 bg-surface-muted border-b border-line flex items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-1.5 overflow-x-auto">
-              <span className="text-zinc-500 mr-1 shrink-0">精修楼层：</span>
+              <span className="text-subtle-ink mr-1 shrink-0">精修楼层：</span>
               {buildResult.floorPlans.map((fp) => {
                 const flMeta = report?.floors.find((f) => f.level === fp.level)
                 const warnCnt = (flMeta?.low_conf_rooms ?? 0) + (flMeta?.warnings_count ?? 0)
@@ -1652,13 +1656,13 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                     className={clsx(
                       'px-2.5 py-1 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors',
                       active
-                        ? 'bg-zinc-900 text-white font-medium'
-                        : 'bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-100'
+                        ? 'bg-shade-strong text-white font-medium'
+                        : 'bg-surface border border-line text-secondary-ink hover:bg-surface-hover'
                     )}
                   >
                     <span>{fp.name}</span>
                     {warnCnt > 0 && (
-                      <span className={clsx('px-1.5 rounded-full text-[10px]', active ? 'bg-amber-400 text-zinc-900' : 'bg-amber-100 text-amber-800')}>
+                      <span className={clsx('px-1.5 rounded-full text-[10px]', active ? 'bg-amber-400 text-ink' : 'bg-amber-100 text-amber-800')}>
                         {warnCnt}
                       </span>
                     )}
@@ -1667,12 +1671,12 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
               })}
             </div>
             {report && report.floors.length > 1 && (
-              <label className="flex items-center gap-1.5 shrink-0 text-[11px] text-zinc-600">
+              <label className="flex items-center gap-1.5 shrink-0 text-[11px] text-muted-ink">
                 <span>半透明叠看参考层</span>
                 <select
                   value={String(reviewOverlayLevel)}
                   onChange={(e) => setReviewOverlayLevel(e.target.value === 'none' ? 'none' : Number(e.target.value))}
-                  className="px-2 py-0.5 rounded border border-zinc-300 bg-white text-[11px]"
+                  className="px-2 py-0.5 rounded border border-line-strong bg-surface text-[11px]"
                 >
                   <option value="none">关闭</option>
                   {report.floors
@@ -1763,12 +1767,12 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
       {/* 内置 3D 白模预览弹窗（复用 ModelViewerPanel：旋转/剖切/线框/测距/目录树） */}
       {glbPreview && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-6">
-          <div className="w-full h-full max-w-[1280px] max-h-[860px] bg-white rounded-2xl shadow-2xl border border-zinc-200 flex flex-col overflow-hidden">
-            <div className="h-12 shrink-0 px-4 border-b border-zinc-200 flex items-center justify-between gap-3 bg-white">
+          <div className="w-full h-full max-w-[1280px] max-h-[860px] bg-surface rounded-modal shadow-modal border border-line flex flex-col overflow-hidden">
+            <div className="h-12 shrink-0 px-4 border-b border-line flex items-center justify-between gap-3 bg-surface">
               <div className="flex items-center gap-2 min-w-0">
-                <Building2 className="w-4 h-4 text-blue-600 shrink-0" />
-                <span className="text-sm font-semibold text-zinc-900 truncate">{glbPreview.name}</span>
-                <span className="text-xs text-zinc-500 shrink-0">
+                <Building2 className="w-4 h-4 text-brand shrink-0" />
+                <span className="text-sm font-semibold text-ink truncate">{glbPreview.name}</span>
+                <span className="text-xs text-subtle-ink shrink-0">
                   {glbPreview.triangles.toLocaleString()} 三角面 · {(glbPreview.bytes / 1024).toFixed(0)} KB
                 </span>
               </div>
@@ -1776,7 +1780,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                 <button
                   type="button"
                   onClick={() => void window.designAgent.shell.showItemInFolder(glbPreview.path)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
                   <span>在文件夹中定位</span>
@@ -1784,7 +1788,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
                 <button
                   type="button"
                   onClick={() => setGlbPreview(null)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 text-xs text-zinc-700 hover:bg-zinc-200 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-surface-hover text-xs text-secondary-ink hover:bg-line cursor-pointer"
                 >
                   <XCircle className="w-3.5 h-3.5" />
                   <span>关闭</span>

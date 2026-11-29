@@ -162,16 +162,16 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-      <div className="rounded-2xl bg-white border border-zinc-200 shadow-2xl overflow-hidden flex flex-col max-w-4xl w-full max-h-[90vh]">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-200 bg-zinc-50">
+      <div className="da-modal-enter rounded-modal bg-surface border border-line shadow-modal overflow-hidden flex flex-col max-w-4xl w-full max-h-[90vh]">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-line bg-surface-muted/70">
           <div>
-            <div className="text-xs font-semibold text-blue-600">图片局部涂抹 / 框选标注</div>
-            <div className="text-sm font-semibold text-zinc-900 mt-0.5">{hint}</div>
+            <div className="text-xs font-semibold text-brand">图片局部涂抹 / 框选标注</div>
+            <div className="text-sm font-semibold text-ink mt-0.5">{hint}</div>
           </div>
           <button
             type="button"
             onClick={() => void onCancel()}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-800 hover:bg-zinc-200/60 cursor-pointer"
+            className="p-1.5 rounded-lg text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -256,7 +256,7 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
             type="button"
             disabled={submitting || Boolean(error)}
             onClick={() => void handleConfirm()}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-medium bg-brand text-white hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
           >
             <Check className="w-3.5 h-3.5" />
             <span>{submitting ? '正在提交…' : '确认提交标注'}</span>

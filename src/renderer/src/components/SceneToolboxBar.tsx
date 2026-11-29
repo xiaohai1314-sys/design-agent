@@ -27,6 +27,8 @@ import {
   type FeatureFormDraft,
   type FeatureSubmission
 } from '../features/taskForm/compose'
+import { FeatureCover } from './ui/FeatureCover'
+import { EmptyState } from './ui/EmptyState'
 
 export interface ScenePresetParamDef {
   name: string
@@ -65,14 +67,14 @@ export const FunctionToolChips: React.FC<{
   const [openKey, setOpenKey] = useState<string | null>(null)
 
   return (
-    <div className="flex items-center gap-1 flex-wrap py-1">
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-600 text-white text-[11px] font-medium">
+    <div className="flex items-center gap-1.5 flex-wrap py-1">
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-brand text-white text-[11px] font-medium">
         <span>{preset.title}</span>
         <button
           type="button"
           onClick={onClear}
           title="退出场景工具"
-          className="hover:text-blue-200 cursor-pointer"
+          className="hover:text-white/75 cursor-pointer"
         >
           <X className="w-3 h-3" />
         </button>
@@ -86,17 +88,17 @@ export const FunctionToolChips: React.FC<{
             <button
               type="button"
               onClick={() => setOpenKey(isOpen ? null : p.name)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-blue-200 bg-blue-50/70 text-[11px] text-blue-900 hover:bg-blue-100 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-brand-border bg-brand-soft text-[11px] text-brand-deep hover:bg-brand-soft-hover cursor-pointer transition-colors"
             >
-              <span className="text-blue-500">{p.name}:</span>
+              <span className="text-brand/80">{p.name}:</span>
               <span className="font-medium">{cur}</span>
-              <ChevronDown className="w-3 h-3 text-blue-400" />
+              <ChevronDown className="w-3 h-3 text-brand/70" />
             </button>
 
             {isOpen && (
               <>
                 <div className="fixed inset-0 z-30" onClick={() => setOpenKey(null)} />
-                <div className="absolute left-0 bottom-7 z-40 min-w-32 rounded-xl border border-zinc-200 bg-white shadow-xl p-1 space-y-0.5">
+                <div className="absolute left-0 bottom-7 z-40 min-w-32 rounded-xl border border-line bg-surface shadow-xl p-1 space-y-0.5">
                   {p.options.map((opt) => (
                     <button
                       key={opt}
@@ -106,10 +108,10 @@ export const FunctionToolChips: React.FC<{
                         setOpenKey(null)
                       }}
                       className={clsx(
-                        'w-full px-2.5 py-1 rounded-lg text-left text-[11px] cursor-pointer',
+                        'w-full px-2.5 py-1 rounded-lg text-left text-[11px] cursor-pointer transition-colors',
                         cur === opt
-                          ? 'bg-blue-50 text-blue-700 font-semibold'
-                          : 'text-zinc-700 hover:bg-zinc-100'
+                          ? 'bg-brand-soft text-brand font-semibold'
+                          : 'text-secondary-ink hover:bg-surface-hover'
                       )}
                     >
                       {opt}
@@ -257,7 +259,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
     }
 
     return (
-      <div className="flex-1 overflow-y-auto px-6 py-6 bg-white">
+      <div className="flex-1 overflow-y-auto px-6 py-6 bg-canvas">
         <div className="max-w-3xl mx-auto space-y-5">
           <button
             type="button"
@@ -270,27 +272,27 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                 setSelectedFeature(null)
               }
             }}
-            className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-xs text-muted-ink hover:text-ink cursor-pointer transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>{openedDirectly && onBack ? '返回' : '返回 43 项任务目录'}</span>
           </button>
 
-          <div className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 flex items-start justify-between gap-4">
+          <div className="rounded-card border border-line bg-surface p-4 flex items-start justify-between gap-4 shadow-2xs">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2">
                 <span className={clsx('px-2 py-0.5 rounded-md border text-[11px] font-medium', style.badge)}>
                   {selectedFeature.category}
                 </span>
-                <span className="text-[11px] font-mono text-zinc-400">
+                <span className="text-[11px] font-mono text-muted-ink">
                   {selectedFeature.featureCode}
                 </span>
               </div>
-              <h2 className="text-base font-semibold text-zinc-900">{selectedFeature.title}</h2>
-              <p className="text-xs text-zinc-600 leading-relaxed">{selectedFeature.description}</p>
+              <h2 className="text-base font-semibold text-ink">{selectedFeature.title}</h2>
+              <p className="text-xs text-secondary-ink leading-relaxed">{selectedFeature.description}</p>
             </div>
-            <div className="w-10 h-10 rounded-xl bg-white border border-zinc-200 flex items-center justify-center shrink-0">
-              <Icon className="w-5 h-5 text-blue-600" />
+            <div className="w-10 h-10 rounded-xl bg-brand-soft border border-brand-border flex items-center justify-center shrink-0">
+              <Icon className="w-5 h-5 text-brand" />
             </div>
           </div>
 
@@ -302,20 +304,20 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                 <div
                   key={field.code}
                   className={clsx(
-                    'rounded-2xl border p-4 space-y-2.5 transition-colors bg-white',
-                    isMissing ? 'border-rose-400 bg-rose-50/20' : 'border-zinc-200'
+                    'rounded-card border p-4 space-y-2.5 transition-colors bg-surface',
+                    isMissing ? 'border-rose-400 bg-rose-50/20' : 'border-line'
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-zinc-900 flex items-center gap-1.5">
+                    <label className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
                       <span>{field.label}</span>
                       {field.required ? (
-                        <span className="text-rose-500 font-normal text-[11px]">* 必填</span>
+                        <span className="text-rose-500 font-normal text-xs">* 必填</span>
                       ) : (
-                        <span className="text-zinc-400 font-normal text-[11px]">(选填)</span>
+                        <span className="text-muted-ink font-normal text-xs">(选填)</span>
                       )}
                     </label>
-                    <span className="text-[10px] text-zinc-400">
+                    <span className="text-[11px] text-muted-ink">
                       {field.widget === 'file'
                         ? '上传图纸/图片/文档'
                         : field.widget === 'textFile'
@@ -330,7 +332,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                       value={fd.text}
                       onChange={(e) => updateFieldText(field.code, e.target.value)}
                       placeholder={field.placeholder || `请输入${field.label}…`}
-                      className="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:border-blue-500 outline-none resize-y leading-relaxed"
+                      className="w-full rounded-xl border border-line bg-surface-muted/70 px-3 py-2 text-[13px] text-ink placeholder:text-subtle-ink focus:bg-surface focus:border-brand outline-none resize-y leading-relaxed transition-colors"
                     />
                   )}
 
@@ -339,9 +341,9 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => void pickFieldFiles(field.code)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-zinc-300 bg-zinc-50 hover:bg-zinc-100 hover:border-zinc-400 text-xs text-zinc-700 cursor-pointer transition-colors"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-line-strong bg-surface-muted hover:bg-brand-soft hover:border-brand text-xs text-secondary-ink hover:text-brand cursor-pointer transition-colors"
                       >
-                        <Upload className="w-3.5 h-3.5 text-blue-600" />
+                        <Upload className="w-3.5 h-3.5 text-brand" />
                         <span>选择本机文件 / 图纸 / 图片…</span>
                       </button>
 
@@ -350,14 +352,14 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                           {fd.attachments.map((att) => (
                             <span
                               key={att.path}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-200 bg-zinc-50 text-[11px] text-zinc-800"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-line bg-surface-muted text-xs text-ink"
                             >
-                              <Paperclip className="w-3 h-3 text-zinc-400" />
+                              <Paperclip className="w-3 h-3 text-muted-ink" />
                               <span className="max-w-52 truncate">{att.name}</span>
                               <button
                                 type="button"
                                 onClick={() => removeFieldFile(field.code, att.path)}
-                                className="text-zinc-400 hover:text-rose-600 cursor-pointer"
+                                className="text-muted-ink hover:text-rose-600 cursor-pointer"
                               >
                                 <X className="w-3 h-3" />
                               </button>
@@ -369,7 +371,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                   )}
 
                   {isMissing && (
-                    <div className="text-[11px] text-rose-600">
+                    <div className="text-xs text-rose-600">
                       {field.widget === 'file'
                         ? `请先上传「${field.label}」相关文件`
                         : field.widget === 'textFile'
@@ -387,7 +389,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
               type="button"
               disabled={submitting}
               onClick={() => void handleFormAction('fill')}
-              className="px-4 py-2 rounded-xl border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+              className="px-4 py-2 rounded-xl border border-line bg-surface text-xs font-medium text-secondary-ink hover:bg-surface-hover hover:text-ink disabled:opacity-50 cursor-pointer transition-colors"
             >
               填入对话输入框微调
             </button>
@@ -395,7 +397,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
               type="button"
               disabled={submitting}
               onClick={() => void handleFormAction('submit')}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-zinc-900 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-brand text-xs font-medium text-white hover:bg-brand-hover disabled:opacity-50 cursor-pointer transition-colors shadow-2xs"
             >
               <Send className="w-3.5 h-3.5" />
               <span>{submitting ? '创建并发送中…' : '创建新任务并立即执行'}</span>
@@ -407,32 +409,32 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-6 py-6 bg-white">
+    <div className="flex-1 overflow-y-auto px-6 py-6 bg-canvas">
       <div className="max-w-5xl mx-auto space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h1 className="text-lg font-semibold text-zinc-900">
+            <h1 className="text-lg font-semibold text-ink">
               AI 空间设计任务目录（{FEATURE_CATALOG.length} 项专业工作流）
             </h1>
-            <p className="text-xs text-zinc-500 mt-0.5">
+            <p className="text-xs text-muted-ink mt-0.5">
               按建筑/室内/景观全阶段划分 8 大品类，选中任务卡片后填写结构化表单即可一键发起分析、出图、建模或汇报
             </p>
           </div>
 
           <div className="relative w-full sm:w-72 shrink-0">
-            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-2.5" />
+            <Search className="w-3.5 h-3.5 text-muted-ink absolute left-3 top-2.5" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="搜索任务或别名（如：白模、CAD、规范）"
-              className="w-full pl-8 pr-7 py-2 rounded-xl border border-zinc-200 bg-zinc-50/70 focus:bg-white focus:border-blue-500 text-xs outline-none"
+              className="w-full pl-8 pr-7 py-2 rounded-xl border border-line bg-surface focus:border-brand text-xs text-ink placeholder:text-subtle-ink outline-none transition-colors"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-2.5 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                className="absolute right-2.5 top-2.5 text-muted-ink hover:text-ink cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -452,15 +454,15 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                 className={clsx(
                   'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer border',
                   active
-                    ? 'bg-zinc-900 text-white border-zinc-900'
-                    : 'bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300 hover:text-zinc-900'
+                    ? 'bg-brand text-white border-brand shadow-2xs'
+                    : 'bg-surface text-secondary-ink border-line hover:border-brand-border hover:text-brand'
                 )}
               >
                 <span>{cat}</span>
                 <span
                   className={clsx(
                     'text-[10px] tabular-nums',
-                    active ? 'text-zinc-300' : 'text-zinc-400'
+                    active ? 'text-white/80' : 'text-muted-ink'
                   )}
                 >
                   {categoryCounts[cat] ?? 0}
@@ -472,9 +474,23 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
 
         {/* 43 任务卡片网格 */}
         {filtered.length === 0 ? (
-          <div className="py-16 text-center text-xs text-zinc-400 border border-dashed border-zinc-200 rounded-2xl">
-            未找到匹配「{searchQuery}」的任务卡片，请尝试更换关键词或切换到「全部」。
-          </div>
+          <EmptyState
+            icon={<Search className="w-5 h-5" />}
+            title={`未找到匹配「${searchQuery}」的任务卡片`}
+            description="请尝试更换关键词，或切换回「全部」分类浏览完整工作流目录。"
+            action={
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('')
+                  setCategory('全部')
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-brand text-white text-xs font-medium hover:bg-brand-hover cursor-pointer transition-colors"
+              >
+                查看全部任务
+              </button>
+            }
+          />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pb-6">
             {filtered.map((item) => {
@@ -488,46 +504,47 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                   key={item.featureCode}
                   type="button"
                   onClick={() => openFeatureForm(item)}
-                  className="group p-4 rounded-2xl border border-zinc-200/90 bg-white text-left hover:border-blue-400 hover:shadow-md transition-all cursor-pointer flex flex-col gap-2"
+                  className="group p-4 rounded-card da-card-surface text-left cursor-pointer flex flex-col gap-2"
                 >
+                  <FeatureCover cover={item.cover} alt={item.title} />
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <span
                         className={clsx(
-                          'px-2 py-0.5 rounded-md border text-[10px] font-medium',
+                          'px-2 py-0.5 rounded-md border text-[11px] font-medium',
                           style.badge
                         )}
                       >
                         {item.category}
                       </span>
-                      <span className="text-[10px] font-mono text-zinc-400">
+                      <span className="text-[11px] font-mono text-muted-ink">
                         {item.featureCode}
                       </span>
                     </div>
                     <div className="flex items-center gap-1">
-                      <Icon className="w-4 h-4 text-zinc-400 group-hover:text-blue-600 transition-colors" />
+                      <Icon className="w-4 h-4 text-muted-ink group-hover:text-brand transition-colors" />
                     </div>
                   </div>
 
-                  <div className="text-[13px] font-semibold text-zinc-900 group-hover:text-blue-600 transition-colors">
+                  <div className="text-[13.5px] font-semibold text-ink group-hover:text-brand transition-colors">
                     {item.title}
                   </div>
-                  <p className="text-[11px] text-zinc-500 leading-relaxed flex-1 line-clamp-2">
+                  <p className="text-xs text-muted-ink leading-relaxed flex-1 line-clamp-2">
                     {item.description}
                   </p>
 
-                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-zinc-100">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-line/70">
                     <div className="flex flex-wrap gap-1 min-w-0">
                       {item.searchAlias.slice(0, 2).map((alias) => (
                         <span
                           key={alias}
-                          className="px-1.5 py-0.5 rounded bg-zinc-100 text-[10px] text-zinc-500 truncate max-w-24"
+                          className="px-1.5 py-0.5 rounded bg-surface-muted text-[11px] text-secondary-ink truncate max-w-24"
                         >
                           {alias}
                         </span>
                       ))}
                     </div>
-                    <span className="text-[10px] text-zinc-400 shrink-0">
+                    <span className="text-[11px] text-muted-ink shrink-0">
                       {reqCount}/{fieldCount} 项必填
                     </span>
                   </div>
