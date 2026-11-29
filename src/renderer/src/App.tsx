@@ -5,6 +5,7 @@ import {
   FileSpreadsheet,
   FileText,
   FolderPlus,
+  MessageSquare,
   PanelRight,
   ShieldCheck,
   Sparkles,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import { Button } from './components/ui/Button'
-import type { AgentAttachment, SceneParam } from '@shared/protocol'
+import type { AgentAttachment, Deliverable, SceneParam } from '@shared/protocol'
 import type { CalibrationLayerTemplate, ProjectSummary } from '@shared/ipc'
 import type { FeatureSubmission } from './features/taskForm/compose'
 import {
@@ -24,6 +25,7 @@ import {
 import { TodoBar } from './components/TodoBar'
 import { ComposerCard } from './components/chat/ComposerCard'
 import { WindowTitleBar } from './components/layout/WindowTitleBar'
+import { nextThemeMode } from './lib/theme'
 import { UpdateBanner } from './components/UpdateBanner'
 import { WorkspaceSidebar } from './components/layout/WorkspaceSidebar'
 import { ProjectMetaModal } from './components/modals/ProjectMetaModal'
@@ -130,6 +132,7 @@ export const App: React.FC = () => {
     refreshRecentFiles,
     refreshRegulationStats,
     saveGeneralSettings,
+    setThemeMode,
     refreshMcpConnectors,
     toggleMcpConnector,
     attachAnnotationRef,
@@ -184,6 +187,24 @@ export const App: React.FC = () => {
   const [initialToolboxCode, setInitialToolboxCode] = useState<string | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('design-agent:sidebar-collapsed') === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleSidebarCollapsed = (): void => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem('design-agent:sidebar-collapsed', next ? '1' : '0')
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+  }
   const [layerTemplates, setLayerTemplates] = useState<CalibrationLayerTemplate[]>([])
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const scrollBottomRef = useRef<HTMLDivElement | null>(null)
@@ -207,6 +228,24 @@ export const App: React.FC = () => {
   const activeTask = tasks.find((t) => t.id === activeTaskId) ?? null
   const activeSlice = activeTaskId ? slices[activeTaskId] : undefined
   const turns = activeSlice?.turns ?? []
+  // 交付物汇总：按助手轮次编号，同一路径只保留最近一次交付
+  const deliverables = (() => {
+    const all: Array<Deliverable & { turnNumber: number }> = []
+    let turnNo = 0
+    for (const t of turns) {
+      if (t.role !== 'assistant') continue
+      turnNo += 1
+      for (const d of t.deliverables ?? []) all.push({ ...d, turnNumber: turnNo })
+    }
+    const seen = new Set<string>()
+    return all
+      .reverse()
+      .filter((d) => {
+        if (seen.has(d.path)) return false
+        seen.add(d.path)
+        return true
+      })
+  })()
   const running = activeSlice?.running ?? false
   const pendingInterrupt = activeSlice?.pendingInterrupt ?? null
   const pendingAskUser = activeSlice?.pendingAskUser ?? null
@@ -538,6 +577,8 @@ export const App: React.FC = () => {
         onCloseTab={closeTab}
         onCreateTask={() => void createNewTask()}
         onFocusSearch={() => taskSearchInputRef.current?.focus()}
+        themeMode={generalSettings?.themeMode ?? 'light'}
+        onCycleTheme={() => void setThemeMode(nextThemeMode(generalSettings?.themeMode ?? 'light'))}
         onOpenSettings={() => openSettingsAt('llm')}
         isMaximized={isMaximized}
       />
@@ -560,6 +601,8 @@ export const App: React.FC = () => {
       <WorkspaceSidebar
         activeView={activeView}
         composerMode={composerMode}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={toggleSidebarCollapsed}
         onNewTask={() => {
           setComposerMode('general')
           setActiveView('chat')
@@ -625,7 +668,7 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={() => void window.designAgent.shell.openPath(activeTask.rootDir)}
                 title={`点击打开工作目录：${activeTask.rootDir}`}
-                className="hidden sm:inline-block max-w-64 truncate px-2 py-0.5 rounded-chip bg-surface-hover border border-line/70 text-[11px] font-mono text-muted-ink hover:text-ink cursor-pointer transition-colors"
+                className="hidden sm:inline-block max-w-64 truncate px-2 py-0.5 rounded-chip bg-surface-hover border border-line/70 text-xs font-mono text-muted-ink hover:text-ink cursor-pointer transition-colors"
               >
                 {activeTask.rootDir}
               </button>
@@ -636,7 +679,7 @@ export const App: React.FC = () => {
             <McpConnectorPopover
               connectors={mcpConnectors}
               onToggle={toggleMcpConnector}
-              onRefresh={refreshMcpConnectors}
+              onRefresh={() => refreshMcpConnectors(true)}
               placement="down"
             />
             <DeliveryPopover
@@ -736,7 +779,7 @@ export const App: React.FC = () => {
                     <h1 className="text-[26px] font-semibold tracking-tight text-ink leading-snug">
                       {headline.title}
                     </h1>
-                    <p className="text-[13px] text-muted-ink">{headline.subtitle}</p>
+                    <p className="text-[14px] text-muted-ink">{headline.subtitle}</p>
                   </div>
 
                   {/* 顶部 5 大模式切换胶囊（通用 / 生图 / 建模 / 汇报 / 查规范） */}
@@ -750,13 +793,13 @@ export const App: React.FC = () => {
                           type="button"
                           onClick={() => setComposerMode(m.id)}
                           className={clsx(
-                            'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs border transition-all cursor-pointer',
+                            'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] border transition-all cursor-pointer',
                             active
                               ? 'bg-surface border-brand-border text-brand font-semibold shadow-2xs'
                               : 'bg-transparent border-transparent text-secondary-ink hover:text-ink hover:bg-surface-hover/80'
                           )}
                         >
-                          <Icon className="w-3.5 h-3.5" />
+                          <Icon className="w-4 h-4" />
                           <span>{m.label}</span>
                         </button>
                       )
@@ -765,9 +808,9 @@ export const App: React.FC = () => {
                       type="button"
                       onClick={() => setActiveView('calibration')}
                       title="进入独立全屏图纸校准台（体检分幅、图层悬停映射、平立剖校准、精修与导出分层 DXF）"
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs border border-brand-border bg-brand-soft text-brand font-semibold hover:bg-brand hover:text-white hover:border-brand transition-all cursor-pointer shadow-2xs"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] border border-brand-border bg-brand-soft text-brand font-semibold hover:bg-brand hover:text-white hover:border-brand transition-all cursor-pointer shadow-2xs"
                     >
-                      <Compass className="w-3.5 h-3.5" />
+                      <Compass className="w-4 h-4" />
                       <span>图纸校准台</span>
                     </button>
                   </div>
@@ -838,6 +881,61 @@ export const App: React.FC = () => {
                       </button>
                     </div>
                   </div>
+
+                  {(tasks.length > 0 || projects.length > 0) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {tasks.length > 0 && (
+                        <section className="da-card-surface rounded-card p-3 space-y-1">
+                          <div className="flex items-center justify-between px-1 pb-0.5">
+                            <span className="text-xs font-semibold text-muted-ink">最近任务</span>
+                            <span className="text-[11px] text-subtle-ink tabular-nums">{tasks.length} 条</span>
+                          </div>
+                          {tasks.slice(0, 5).map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveView('chat')
+                                void selectTask(t.id)
+                              }}
+                              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-control text-left text-[13px] text-secondary-ink hover:bg-surface hover:text-ink transition-colors cursor-pointer"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5 text-muted-ink shrink-0" />
+                              <span className="truncate flex-1">{t.title}</span>
+                            </button>
+                          ))}
+                        </section>
+                      )}
+                      {projects.length > 0 && (
+                        <section className="da-card-surface rounded-card p-3 space-y-1">
+                          <div className="flex items-center justify-between px-1 pb-0.5">
+                            <span className="text-xs font-semibold text-muted-ink">项目空间</span>
+                            <span className="text-[11px] text-subtle-ink tabular-nums">{projects.length} 个</span>
+                          </div>
+                          {projects.slice(0, 5).map((proj) => (
+                            <button
+                              key={proj.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveView('chat')
+                                setActiveProjectId(proj.id)
+                              }}
+                              title={proj.folderPath}
+                              className={clsx(
+                                'w-full flex items-center gap-2 px-2 py-1.5 rounded-control text-left text-[13px] transition-colors cursor-pointer',
+                                activeProjectId === proj.id
+                                  ? 'text-brand font-medium bg-surface'
+                                  : 'text-secondary-ink hover:bg-surface hover:text-ink'
+                              )}
+                            >
+                              <FolderPlus className="w-3.5 h-3.5 text-muted-ink shrink-0" />
+                              <span className="truncate flex-1">{proj.name}</span>
+                            </button>
+                          ))}
+                        </section>
+                      )}
+                    </div>
+                  )}
 
                   <div className="pt-2">
                     <ModeEcosystemPanel
@@ -914,7 +1012,7 @@ export const App: React.FC = () => {
                               {item.mcp?.map((m, i) => (
                                 <span
                                   key={`m_${i}`}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800"
                                 >
                                   🔌 {m.label}
                                 </span>
@@ -922,7 +1020,7 @@ export const App: React.FC = () => {
                               {item.conversationRefs?.map((c, i) => (
                                 <span
                                   key={`c_${i}`}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-[11px] text-indigo-800"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-800"
                                 >
                                   💬 引用：{c.title}
                                 </span>
@@ -930,7 +1028,7 @@ export const App: React.FC = () => {
                               {item.annotations?.map((ann, i) => (
                                 <span
                                   key={`ann_${i}`}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-soft border border-brand-border text-[11px] text-brand-deep"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-soft border border-brand-border text-xs text-brand-deep"
                                 >
                                   📍 {ann.title} · {ann.count} 条批注
                                 </span>
@@ -940,7 +1038,7 @@ export const App: React.FC = () => {
                                   key={`att_${i}`}
                                   type="button"
                                   onClick={() => openFilePreview(att.path, att.name)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface border border-line text-[11px] text-secondary-ink hover:border-brand-border hover:text-brand cursor-pointer transition-colors"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface border border-line text-xs text-secondary-ink hover:border-brand-border hover:text-brand cursor-pointer transition-colors"
                                 >
                                   📎 {att.name}
                                 </button>
@@ -957,6 +1055,7 @@ export const App: React.FC = () => {
                         <AssistantTurnView
                           key={item.id}
                           turn={item}
+                          turnNumber={turns.slice(0, idx + 1).filter((t) => t.role === 'assistant').length}
                           isLastTurn={idx === turns.length - 1}
                           onPreviewDeliverable={(path, title, opts) => openFilePreview(path, title, opts)}
                           onPickSuggestion={(sugText) => setInputText(sugText)}
@@ -1067,6 +1166,7 @@ export const App: React.FC = () => {
           projectId={activeTask?.projectId ?? activeProjectId}
           skills={skills}
           activeTab={workbenchTab}
+          deliverables={deliverables}
           previewTarget={previewTarget}
           pptSelection={pptSelection}
           pendingPptProposals={pendingPptProposals}

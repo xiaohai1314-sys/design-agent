@@ -53,7 +53,7 @@ const MermaidDiagram: React.FC<{ chart: string }> = ({ chart }) => {
 
   return (
     <div
-      className="my-2 p-3 rounded-xl border border-zinc-200 bg-white overflow-x-auto flex justify-center"
+      className="my-2 p-3 rounded-card border border-line bg-surface overflow-x-auto flex justify-center"
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   )
@@ -75,7 +75,7 @@ const CodeBlockWithCopy: React.FC<{ className?: string; children: React.ReactNod
   const isInline = !className && !rawText.includes('\n')
   if (isInline) {
     return (
-      <code className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-800 font-mono text-[0.9em]">
+      <code className="px-1.5 py-0.5 rounded-chip bg-surface-hover text-secondary-ink font-mono text-[0.9em]">
         {children}
       </code>
     )
@@ -83,7 +83,7 @@ const CodeBlockWithCopy: React.FC<{ className?: string; children: React.ReactNod
 
   return (
     <div className="relative group my-2 rounded-xl overflow-hidden border border-zinc-800 bg-zinc-950">
-      <div className="flex items-center justify-between px-3 py-1.5 bg-zinc-900 border-b border-zinc-800 text-[11px] text-zinc-400">
+      <div className="flex items-center justify-between px-3 py-1.5 bg-zinc-900 border-b border-zinc-800 text-xs text-zinc-400">
         <span className="font-mono">{lang || 'text'}</span>
         <button
           type="button"

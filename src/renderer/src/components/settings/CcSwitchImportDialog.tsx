@@ -4,6 +4,7 @@ import clsx from 'clsx'
 import type { CcSwitchCandidate } from '@shared/ipc'
 import type { ModelProviderProfile } from '@shared/protocol'
 import type { ProbeResultState } from './types'
+import { Button } from '../ui/Button'
 
 export interface CcSwitchImportDialogProps {
   candidates: CcSwitchCandidate[]
@@ -176,33 +177,33 @@ export function CcSwitchImportDialog({
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-semibold text-ink">{c.name}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-surface-hover text-[10px] text-muted-ink font-mono">
+                        <span className="px-1.5 py-0.5 rounded bg-surface-hover text-xs text-muted-ink font-mono">
                           {c.appType}
                         </span>
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] text-slate-700">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-xs text-slate-700">
                           {c.protocol === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容'}
                         </span>
                         {c.isCurrent && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-[10px] font-medium text-emerald-700">
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-xs font-medium text-emerald-700">
                             当前正在用
                           </span>
                         )}
                         {c.isHealthy === false && (
                           <span
-                            className="px-1.5 py-0.5 rounded bg-rose-100 text-[10px] text-rose-700"
+                            className="px-1.5 py-0.5 rounded bg-rose-100 text-xs text-rose-700"
                             title={c.lastError || 'CC Switch 记录近期存在失败'}
                           >
                             历史失败
                           </span>
                         )}
                         {alreadyAdded && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-[10px] text-amber-800">
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-xs text-amber-800">
                             列表已有
                           </span>
                         )}
                       </div>
                       <div
-                        className="text-[11px] font-mono text-subtle-ink truncate"
+                        className="text-xs font-mono text-subtle-ink truncate"
                         title={c.baseUrl}
                       >
                         {c.baseUrl} · {c.model} · Key: {c.maskedKey}
@@ -210,7 +211,7 @@ export function CcSwitchImportDialog({
                       {probe && probe.status !== 'testing' && (
                         <div
                           className={clsx(
-                            'text-[11px]',
+                            'text-xs',
                             probe.status === 'ok' ? 'text-emerald-700' : 'text-rose-600'
                           )}
                         >
@@ -224,7 +225,7 @@ export function CcSwitchImportDialog({
                       type="button"
                       disabled={probe?.status === 'testing'}
                       onClick={() => onProbeCandidate(c)}
-                      className="shrink-0 px-2.5 py-1 rounded-lg border border-line bg-surface text-[11px] text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
+                      className="shrink-0 px-2.5 py-1 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
                     >
                       {probe?.status === 'testing' ? '测活中…' : '测活'}
                     </button>
@@ -241,21 +242,12 @@ export function CcSwitchImportDialog({
             ，已勾选 <strong className="text-ink">{checkedCount}</strong> 个
           </span>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3.5 py-1.5 rounded-lg border border-line bg-surface text-secondary-ink hover:bg-surface-hover cursor-pointer transition-colors"
-            >
+            <Button variant="secondary" size="sm" onClick={onClose}>
               取消
-            </button>
-            <button
-              type="button"
-              disabled={checkedCount === 0}
-              onClick={onConfirm}
-              className="px-4 py-1.5 rounded-lg bg-brand text-white font-medium hover:bg-brand-hover disabled:opacity-40 cursor-pointer transition-colors shadow-2xs"
-            >
+            </Button>
+            <Button variant="primary" size="sm" disabled={checkedCount === 0} onClick={onConfirm}>
               确认导入所选 ({checkedCount})
-            </button>
+            </Button>
           </div>
         </div>
       </div>

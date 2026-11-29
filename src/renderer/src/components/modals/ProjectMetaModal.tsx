@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Columns2, FileCode2, ImagePlus, LoaderCircle, Plus, Trash2, X } from 'lucide-react'
 import type { ProjectMeta } from '@shared/ipc'
+import { Button } from '../ui/Button'
 import {
   applyMetaToProfile,
   applySchemeSnapshot,
@@ -256,7 +257,7 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px] p-4">
       <div className="da-modal-enter w-full max-w-3xl rounded-modal bg-surface border border-line shadow-modal overflow-hidden flex flex-col max-h-[88vh]">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-line bg-surface-muted/60">
-          <div className="text-[13px] font-semibold text-ink">
+          <div className="text-[15px] font-semibold text-ink">
             项目档案：{target.name}（自动注入本项目所有对话）
           </div>
           <button
@@ -268,7 +269,7 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-[13px]">
           <div className="rounded-xl bg-brand-soft border border-brand-border px-3.5 py-2.5 text-xs text-brand-deep leading-relaxed">
             这份档案就是 AI 维护的 <code className="font-mono">project.json</code>：这里改过的内容会同步给后续对话，
             建模、出图与规范核查都以它为准。已确认决策、平面数据文件等由 AI 维护的字段不会在这里被改动。
@@ -283,17 +284,17 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                     <button
                       type="button"
                       onClick={() => setShowCompare((v) => !v)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line bg-surface text-[10.5px] text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
                     >
                       <Columns2 className="w-3 h-3" />
                       <span>{showCompare ? '收起对比表' : '并排对比'}</span>
                     </button>
                   )}
-                  <span className="text-[10px] text-subtle-ink">同一项目下的多个候选方案，共享项目决策</span>
+                  <span className="text-xs text-subtle-ink">同一项目下的多个候选方案，共享项目决策</span>
                 </div>
               </div>
               {schemes.length === 0 && (
-                <div className="text-[11px] text-subtle-ink">
+                <div className="text-xs text-subtle-ink">
                   还没有方案。把当前档案存成一个命名方案，改完再存一个，就能在方案之间切换和对比。
                 </div>
               )}
@@ -305,11 +306,11 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-[11px] font-medium text-ink truncate">
+                        <div className="text-xs font-medium text-ink truncate">
                           {activeScheme === scheme.id && <span className="text-emerald-600 mr-1">●</span>}
                           {scheme.id} {scheme.name}
                         </div>
-                        <div className="text-[10px] text-subtle-ink truncate">
+                        <div className="text-xs text-subtle-ink truncate">
                           {scheme.profile.total_area_m2 !== undefined
                             ? `${scheme.profile.total_area_m2}㎡`
                             : scheme.profile.area_text || ''}
@@ -323,7 +324,7 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                           type="button"
                           onClick={() => void pickSchemeRenders(scheme)}
                           title="为此方案绑定效果图用于并排对比"
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-[10.5px] text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
                         >
                           <ImagePlus className="w-3 h-3" />
                           <span>附图</span>
@@ -332,14 +333,14 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                           type="button"
                           disabled={activeScheme === scheme.id}
                           onClick={() => void switchScheme(scheme)}
-                          className="px-2 py-1 rounded-md border border-line bg-surface text-[10.5px] text-secondary-ink hover:bg-surface-hover disabled:opacity-40 cursor-pointer"
+                          className="px-2 py-1 rounded-md border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover disabled:opacity-40 cursor-pointer"
                         >
                           切换
                         </button>
                         <button
                           type="button"
                           onClick={() => void deleteScheme(scheme)}
-                          className="px-2 py-1 rounded-md border border-rose-200 bg-surface text-[10.5px] text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          className="px-2 py-1 rounded-md border border-rose-200 bg-surface text-xs text-rose-600 hover:bg-rose-50 cursor-pointer"
                         >
                           删除
                         </button>
@@ -377,7 +378,7 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
               </div>
               {schemes.length >= 2 && showCompare && (
                 <div className="overflow-x-auto rounded-lg border border-line bg-surface-muted/50">
-                  <table className="w-full text-[11px] border-collapse">
+                  <table className="w-full text-xs border-collapse">
                     <thead>
                       <tr className="border-b border-line bg-surface-hover/70 text-muted-ink">
                         <th className="text-left px-2.5 py-1.5 font-medium w-20">对比项</th>
@@ -406,7 +407,7 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                                         className="w-24 h-16 object-cover rounded border border-line"
                                       />
                                     ) : (
-                                      <span key={p} className="text-[10px] text-subtle-ink">
+                                      <span key={p} className="text-xs text-subtle-ink">
                                         {p.split(/[\\/]/).pop()}
                                       </span>
                                     )
@@ -475,12 +476,12 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                 <button
                   type="button"
                   onClick={() => void saveAsScheme()}
-                  className="px-2.5 py-1.5 rounded-lg bg-shade-strong text-white text-[11px] hover:opacity-85 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-shade-strong text-white text-xs hover:opacity-85 cursor-pointer"
                 >
                   保存当前为方案
                 </button>
               </div>
-              {schemeMsg && <div className="text-[11px] text-brand">{schemeMsg}</div>}
+              {schemeMsg && <div className="text-xs text-brand">{schemeMsg}</div>}
             </section>
           )}
 
@@ -601,14 +602,14 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                   <button
                     type="button"
                     onClick={() => setRooms([...rooms, { name: '' }])}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-[11px] text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
                   >
                     <Plus className="w-3 h-3" />
                     <span>添加房间</span>
                   </button>
                 </div>
                 {rooms.length === 0 && (
-                  <div className="text-[11px] text-subtle-ink">
+                  <div className="text-xs text-subtle-ink">
                     还没有房间数据。可用 AI 的 plan_extract 识别平面后自动同步，也可以在这里手动添加。
                   </div>
                 )}
@@ -667,13 +668,13 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                   <button
                     type="button"
                     onClick={() => setMaterials([...materials, { item: '', spec: '' }])}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-[11px] text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
                   >
                     <Plus className="w-3 h-3" />
                     <span>添加主材</span>
                   </button>
                 </div>
-                {materials.length === 0 && <div className="text-[11px] text-subtle-ink">还没有记录主材。</div>}
+                {materials.length === 0 && <div className="text-xs text-subtle-ink">还没有记录主材。</div>}
                 <div className="space-y-1.5">
                   {materials.map((material, index) => (
                     <div key={index} className="grid grid-cols-[1fr_1.4fr_auto] gap-1.5 items-center">
@@ -738,10 +739,10 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                 <section className="space-y-2 rounded-xl border border-line bg-surface-muted/60 p-3">
                   <div className="flex items-center justify-between">
                     <div className="font-semibold text-ink">AI 维护记录（只读查看，可删除过时决策）</div>
-                    <span className="text-[10px] text-subtle-ink">由对话过程自动同步</span>
+                    <span className="text-xs text-subtle-ink">由对话过程自动同步</span>
                   </div>
                   {profile?.plan_file && (
-                    <div className="flex items-center gap-1.5 text-[11px] text-secondary-ink bg-surface border border-line rounded-lg px-2.5 py-1.5">
+                    <div className="flex items-center gap-1.5 text-xs text-secondary-ink bg-surface border border-line rounded-lg px-2.5 py-1.5">
                       <FileCode2 className="w-3.5 h-3.5 text-brand shrink-0" />
                       <span className="text-subtle-ink shrink-0">关联平面数据：</span>
                       <span className="font-mono truncate" title={profile.plan_file}>
@@ -751,16 +752,16 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
                   )}
                   {decisions.length > 0 && (
                     <div className="space-y-1">
-                      <div className="text-[11px] font-medium text-muted-ink">已确认决策（{decisions.length} 条）</div>
+                      <div className="text-xs font-medium text-muted-ink">已确认决策（{decisions.length} 条）</div>
                       {decisions.map((d, idx) => (
                         <div
                           key={`${idx}-${d.text.slice(0, 20)}`}
                           className="flex items-start justify-between gap-2 bg-surface border border-line rounded-lg px-2.5 py-1.5"
                         >
-                          <div className="min-w-0 text-[11px] text-secondary-ink leading-relaxed">
+                          <div className="min-w-0 text-xs text-secondary-ink leading-relaxed">
                             <span>{d.text}</span>
                             {(d.date || d.source) && (
-                              <span className="ml-1.5 text-[10px] text-subtle-ink">
+                              <span className="ml-1.5 text-xs text-subtle-ink">
                                 {[d.date, d.source].filter(Boolean).join(' · ')}
                               </span>
                             )}
@@ -782,25 +783,16 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
             </>
           )}
 
-          {error && <div className="text-[11px] text-rose-600">保存失败：{error}</div>}
+          {error && <div className="text-xs text-rose-600">保存失败：{error}</div>}
         </div>
 
         <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-surface-muted/60">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3.5 py-1.5 rounded-lg text-xs border border-line bg-surface text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
-          >
+          <Button variant="secondary" size="sm" onClick={onClose}>
             取消
-          </button>
-          <button
-            type="button"
-            disabled={loading || saving}
-            onClick={() => void save()}
-            className="px-4 py-1.5 rounded-lg text-xs font-medium bg-brand text-white hover:bg-brand-hover disabled:opacity-50 cursor-pointer transition-colors shadow-2xs"
-          >
+          </Button>
+          <Button variant="primary" size="sm" disabled={loading || saving} onClick={() => void save()}>
             {saving ? '保存中…' : '保存项目档案'}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

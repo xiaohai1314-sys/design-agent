@@ -104,7 +104,7 @@ export function ModelComboInput({
               setOpen(true)
             }}
             title="从中转站拉取最新模型列表"
-            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-line bg-surface text-[11px] text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
+            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={clsx('w-3 h-3 text-brand', loading && 'animate-spin')} />
             <span>{loading ? '拉取中' : '拉取模型'}</span>
@@ -114,7 +114,7 @@ export function ModelComboInput({
 
       {open && (
         <div className="absolute left-0 right-0 mt-1 z-30 rounded-xl border border-line bg-surface shadow-lg overflow-hidden">
-          <div className="px-2.5 py-1.5 bg-surface-muted border-b border-line flex items-center justify-between text-[11px] text-subtle-ink">
+          <div className="px-2.5 py-1.5 bg-surface-muted border-b border-line flex items-center justify-between text-xs text-subtle-ink">
             <span>
               {loading
                 ? '正在从中转站拉取可用模型…'

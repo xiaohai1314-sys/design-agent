@@ -3,6 +3,7 @@ import {
   AtSign,
   Brain,
   ChevronDown,
+  ChevronRight,
   Compass,
   Eye,
   History,
@@ -31,6 +32,7 @@ import {
   RegulationScopeStrip,
   ReportTemplateSlot
 } from '../WorkspaceModeHome'
+import { McpConnectorTogglePanel, McpToastPortal } from '../McpConnectorMenu'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 
 export type RegulationScope = 'comprehensive' | 'retrieve' | 'qa'
@@ -168,6 +170,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDropFiles}
     >
+      <McpToastPortal />
       <div
         className={clsx(
           'border bg-surface transition-all px-4 pt-3.5 pb-2.5',
@@ -201,7 +204,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
               thinkingEnabled) && (
               <div className="flex flex-wrap gap-1.5 mb-2 pb-2 border-b border-line">
                 {thinkingEnabled && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-purple-50 border border-purple-200 text-[11px] text-purple-800 font-medium">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-purple-50 border border-purple-200 text-xs text-purple-800 font-medium">
                     <Brain className="w-3 h-3" />
                     <span>深度思考</span>
                     <button
@@ -216,7 +219,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                 {enabledConnectors.map((conn) => (
                   <span
                     key={conn.name}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 font-medium"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-medium"
                   >
                     <span>🔌 {conn.label}</span>
                     <button
@@ -362,7 +365,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                     type="button"
                     onClick={() => {
                       void refreshRecentFiles()
-                      void refreshMcpConnectors()
+                      void refreshMcpConnectors(true)
                       setPlusSubmenu('none')
                       setPlusMenuOpen((v) => !v)
                     }}
@@ -426,7 +429,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                         {plusSubmenu === 'recent' && (
                           <div className="mx-1.5 my-1 p-1 rounded-xl bg-surface-muted border border-line max-h-36 overflow-y-auto space-y-0.5">
                             {recentFiles.length === 0 ? (
-                              <div className="px-2 py-1.5 text-[11px] text-subtle-ink">
+                              <div className="px-2 py-1.5 text-xs text-subtle-ink">
                                 暂无近期文件记录
                               </div>
                             ) : (
@@ -446,7 +449,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                                     setPlusMenuOpen(false)
                                   }}
                                   title={rf.path}
-                                  className="w-full px-2 py-1 rounded-lg text-left text-[11px] text-secondary-ink hover:bg-line/60 truncate cursor-pointer"
+                                  className="w-full px-2 py-1 rounded-lg text-left text-xs text-secondary-ink hover:bg-line/60 truncate cursor-pointer"
                                 >
                                   📎 {rf.name}
                                 </button>
@@ -476,7 +479,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                         {plusSubmenu === 'conv' && (
                           <div className="mx-1.5 my-1 p-1 rounded-xl bg-surface-muted border border-line max-h-36 overflow-y-auto space-y-0.5">
                             {refableTasks.length === 0 ? (
-                              <div className="px-2 py-1.5 text-[11px] text-subtle-ink">
+                              <div className="px-2 py-1.5 text-xs text-subtle-ink">
                                 暂无其他历史对话
                               </div>
                             ) : (
@@ -493,7 +496,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                                     }
                                     setPlusMenuOpen(false)
                                   }}
-                                  className="w-full px-2 py-1 rounded-lg text-left text-[11px] text-secondary-ink hover:bg-line/60 truncate cursor-pointer"
+                                  className="w-full px-2 py-1 rounded-lg text-left text-xs text-secondary-ink hover:bg-line/60 truncate cursor-pointer"
                                 >
                                   💬 {t.title}
                                 </button>
@@ -502,52 +505,38 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                           </div>
                         )}
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPlusSubmenu((s) => (s === 'mcp' ? 'none' : 'mcp'))
-                          }
-                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                        <div
+                          className="relative"
+                          onMouseEnter={() => setPlusSubmenu('mcp')}
                         >
-                          <span className="flex items-center gap-2.5">
-                            <Plug className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>
-                              软件连接器{enabledConnectors.length > 0 ? ` (${enabledConnectors.length})` : ''}
-                            </span>
-                          </span>
-                          <ChevronDown
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPlusSubmenu((s) => (s === 'mcp' ? 'none' : 'mcp'))
+                            }
                             className={clsx(
-                              'w-3.5 h-3.5 text-subtle-ink transition-transform',
-                              plusSubmenu === 'mcp' && 'rotate-180'
+                              'w-full flex items-center justify-between px-3 py-2 rounded-xl text-secondary-ink hover:bg-surface-hover cursor-pointer transition-colors',
+                              plusSubmenu === 'mcp' && 'bg-surface-hover text-ink'
                             )}
-                          />
-                        </button>
-                        {plusSubmenu === 'mcp' && (
-                          <div className="mx-1.5 my-1 p-1.5 rounded-xl bg-surface-muted border border-line max-h-44 overflow-y-auto space-y-1">
-                            {mcpConnectors.map((c) => (
-                              <div
-                                key={c.name}
-                                className="flex items-center justify-between gap-2 px-1.5 py-1 rounded-lg hover:bg-surface"
-                              >
-                                <span className="text-[11px] text-secondary-ink truncate">
-                                  {c.label}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => void toggleMcpConnector(c.name, !c.enabled)}
-                                  className={clsx(
-                                    'px-2 py-0.5 rounded-full text-[10px] font-medium cursor-pointer shrink-0',
-                                    c.enabled
-                                      ? 'bg-emerald-600 text-white'
-                                      : 'bg-line text-secondary-ink hover:bg-line-strong'
-                                  )}
-                                >
-                                  {c.enabled ? '已开启' : '启用'}
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        )}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Plug className="w-3.5 h-3.5 text-brand" />
+                              <span>
+                                连接器{enabledConnectors.length > 0 ? ` (${enabledConnectors.length})` : ''}
+                              </span>
+                            </span>
+                            <ChevronRight className="w-3.5 h-3.5 text-subtle-ink" />
+                          </button>
+                          {plusSubmenu === 'mcp' && (
+                            <div className="absolute left-full bottom-[-44px] pl-2 z-50">
+                              <McpConnectorTogglePanel
+                                connectors={mcpConnectors}
+                                onToggle={(name, en) => toggleMcpConnector(name, en)}
+                                onRefresh={refreshMcpConnectors}
+                              />
+                            </div>
+                          )}
+                        </div>
 
                         <div className="my-1 border-t border-line" />
                         <button
@@ -561,7 +550,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                           </span>
                           <span
                             className={clsx(
-                              'text-[11px] font-medium',
+                              'text-xs font-medium',
                               thinkingEnabled ? 'text-purple-600' : 'text-subtle-ink'
                             )}
                           >
@@ -595,6 +584,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                   <ModelingMcpStrip
                     connectors={mcpConnectors}
                     onToggle={(name, en) => void toggleMcpConnector(name, en)}
+                    onRefresh={refreshMcpConnectors}
                   />
                 ) : isHomeEmpty && composerMode === 'regulation' ? (
                   <RegulationScopeStrip scope={regScope} onChange={setRegScope} />
@@ -622,7 +612,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                         onClick={() => setPermMenuOpen(false)}
                       />
                       <div className="absolute left-0 bottom-10 z-40 w-64 rounded-2xl border border-line bg-surface shadow-xl p-1.5 space-y-1 text-xs">
-                        <div className="px-2.5 py-1.5 text-[11px] font-medium text-subtle-ink">
+                        <div className="px-2.5 py-1.5 text-xs font-medium text-subtle-ink">
                           应如何批准智能体操作？
                         </div>
                         <button
@@ -637,7 +627,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                           )}
                         >
                           <div className="font-medium text-ink">默认权限</div>
-                          <div className="text-[11px] text-subtle-ink mt-0.5">
+                          <div className="text-xs text-subtle-ink mt-0.5">
                             编辑外部文件或执行系统命令时询问确认
                           </div>
                         </button>
@@ -653,7 +643,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                           )}
                         >
                           <div className="font-medium text-amber-700">完全访问</div>
-                          <div className="text-[11px] text-subtle-ink mt-0.5">
+                          <div className="text-xs text-subtle-ink mt-0.5">
                             可不受限制地读写工作区文件与执行命令
                           </div>
                         </button>
@@ -698,7 +688,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                           <div className="max-h-64 overflow-y-auto space-y-0.5">
                             {configuredProfiles.length > 0 && (
                               <>
-                                <div className="px-2.5 py-1 text-[11px] font-medium text-subtle-ink">
+                                <div className="px-2.5 py-1 text-xs font-medium text-subtle-ink">
                                   已配置模型渠道
                                 </div>
                                 {configuredProfiles.map((p) => {
@@ -719,7 +709,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                                       )}
                                     >
                                       <span className="truncate">{p.model}</span>
-                                      <span className="text-[10px] text-subtle-ink truncate">
+                                      <span className="text-xs text-subtle-ink truncate">
                                         {p.label}
                                       </span>
                                     </button>
@@ -735,10 +725,10 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                                     'border-t border-line pt-1 mt-1'
                                 )}
                               >
-                                <div className="px-2.5 py-1 text-[11px] font-medium text-muted-ink flex items-center justify-between">
+                                <div className="px-2.5 py-1 text-xs font-medium text-muted-ink flex items-center justify-between">
                                   <span>当前激活的本机模型</span>
                                   {ccSwitchLoading && (
-                                    <span className="text-[11px] text-brand">扫描中…</span>
+                                    <span className="text-xs text-brand">扫描中…</span>
                                   )}
                                 </div>
                                 {recognizedCandidates.map((c) => (
@@ -754,12 +744,12 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                                     <div className="flex items-center justify-between gap-1.5">
                                       <span className="truncate font-medium text-ink">{c.model}</span>
                                       {c.isCurrent && (
-                                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 shrink-0">
+                                        <span className="text-xs px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 shrink-0">
                                           当前激活
                                         </span>
                                       )}
                                     </div>
-                                    <span className="text-[11px] text-muted-ink truncate">
+                                    <span className="text-xs text-muted-ink truncate">
                                       {c.name} · {c.appType}
                                     </span>
                                   </button>

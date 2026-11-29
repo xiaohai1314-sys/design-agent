@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --shell-sidebar-width: 232px;
@@ -38,9 +39,235 @@
   --primary-foreground: #ffffff;
   --accent: var(--brand);
 
-  /* 卡片分层阴影（.da-card-surface 直接引用） */
-  --shadow-card: 0 1px 2px rgb(24 24 27 / 0.04), 0 1px 1px rgb(24 24 27 / 0.02);
-  --shadow-card-hover: 0 8px 20px rgb(31 78 95 / 0.09), 0 1px 3px rgb(24 24 27 / 0.05);
+}
+
+/* 暗夜石墨青主题（.dark 类挂载于 <html>） */
+.dark {
+  --bg-canvas: #12171a;
+  --bg-titlebar: #0e1316;
+  --bg-sidebar: #161c20;
+  --bg-surface: #1b2227;
+  --bg-surface-muted: #20292f;
+  --bg-surface-hover: #273239;
+
+  --text-ink: #eef2f4;
+  --text-secondary: #c5d0d6;
+  --text-muted: #98a8b2;
+  --text-subtle: #8295a1;
+
+  --border-line: #2a363e;
+  --border-strong: #394852;
+  --shade-raised: #33424c;
+  --shade-strong: #26333b;
+
+  /* 暗底主色：按钮底色保 WCAG AA 白字对比度（hover 4.58），文本/图标用亮青色提亮 */
+  --brand: #2b7a8e;
+  --brand-hover: #327f92;
+  --brand-deep: #d4eef5;
+  --brand-soft: rgb(79 163 184 / 0.15);
+  --brand-soft-hover: rgb(79 163 184 / 0.24);
+  --brand-border: rgb(94 184 205 / 0.34);
+
+  --shadow-card: 0 1px 3px rgb(0 0 0 / 0.32), 0 1px 1px rgb(0 0 0 / 0.22);
+  --shadow-card-hover: 0 10px 24px rgb(0 0 0 / 0.42), 0 0 0 1px rgb(94 184 205 / 0.24);
+}
+
+/* 暗色下文本与状态浅底统一适配（避免浅色 Tailwind -50/-100 刺眼泛白） */
+.dark .text-brand {
+  color: #6bc6da;
+}
+.dark .hover\:text-brand:hover,
+.dark .group:hover .group-hover\:text-brand {
+  color: #84d3e3;
+}
+.dark .bg-emerald-50,
+.dark .bg-emerald-50\/30,
+.dark .bg-emerald-50\/60,
+.dark .bg-emerald-100 {
+  background-color: rgb(16 185 129 / 0.14);
+}
+.dark .text-emerald-700,
+.dark .text-emerald-800,
+.dark .text-emerald-900 {
+  color: #6ee7b7;
+}
+.dark .border-emerald-200,
+.dark .border-emerald-200\/70,
+.dark .border-emerald-200\/80 {
+  border-color: rgb(16 185 129 / 0.32);
+}
+.dark .bg-amber-50,
+.dark .bg-amber-50\/70,
+.dark .bg-amber-50\/80,
+.dark .bg-amber-50\/90,
+.dark .bg-amber-100 {
+  background-color: rgb(245 158 11 / 0.14);
+}
+.dark .text-amber-600,
+.dark .text-amber-700,
+.dark .text-amber-800,
+.dark .text-amber-900 {
+  color: #fcd34d;
+}
+.dark .border-amber-200,
+.dark .border-amber-200\/80 {
+  border-color: rgb(245 158 11 / 0.32);
+}
+.dark .bg-rose-50,
+.dark .bg-rose-50\/20,
+.dark .bg-rose-100 {
+  background-color: rgb(244 63 94 / 0.14);
+}
+.dark .text-rose-600,
+.dark .text-rose-700,
+.dark .text-rose-800 {
+  color: #fda4af;
+}
+.dark .border-rose-200,
+.dark .border-rose-200\/80 {
+  border-color: rgb(244 63 94 / 0.32);
+}
+.dark .bg-indigo-50,
+.dark .bg-indigo-50\/70,
+.dark .bg-purple-50,
+.dark .bg-violet-50 {
+  background-color: rgb(129 140 248 / 0.15);
+}
+.dark .text-indigo-700,
+.dark .text-indigo-800,
+.dark .text-indigo-900,
+.dark .text-purple-600,
+.dark .text-purple-800,
+.dark .text-violet-700 {
+  color: #c7d2fe;
+}
+.dark .border-indigo-100,
+.dark .border-indigo-200,
+.dark .border-indigo-200\/70,
+.dark .border-purple-200,
+.dark .border-violet-200\/70 {
+  border-color: rgb(129 140 248 / 0.32);
+}
+.dark .bg-sky-50,
+.dark .bg-teal-50 {
+  background-color: rgb(56 189 248 / 0.14);
+}
+.dark .text-sky-700,
+.dark .text-teal-700 {
+  color: #7dd3fc;
+}
+.dark .border-sky-200\/70,
+.dark .border-teal-200\/70 {
+  border-color: rgb(56 189 248 / 0.3);
+}
+.dark .bg-orange-50 {
+  background-color: rgb(249 115 22 / 0.14);
+}
+.dark .text-orange-700,
+.dark .text-orange-900 {
+  color: #fdba74;
+}
+.dark .border-orange-200,
+.dark .border-orange-200\/70 {
+  border-color: rgb(249 115 22 / 0.32);
+}
+
+/* 补充：带透明度修饰的浅色底（设置页提示框等） */
+.dark .bg-emerald-50\/50,
+.dark .bg-emerald-50\/70,
+.dark .bg-emerald-50\/90,
+.dark .bg-emerald-100\/80 {
+  background-color: rgb(16 185 129 / 0.14);
+}
+.dark .bg-amber-50\/30,
+.dark .bg-amber-50\/40 {
+  background-color: rgb(245 158 11 / 0.14);
+}
+.dark .bg-rose-50\/40,
+.dark .bg-rose-50\/70,
+.dark .bg-rose-50\/90 {
+  background-color: rgb(244 63 94 / 0.14);
+}
+.dark .bg-indigo-50\/50,
+.dark .bg-indigo-100 {
+  background-color: rgb(129 140 248 / 0.15);
+}
+.dark .bg-violet-50\/50,
+.dark .bg-violet-50\/70 {
+  background-color: rgb(129 140 248 / 0.15);
+}
+.dark .bg-sky-50\/50,
+.dark .bg-sky-50\/70 {
+  background-color: rgb(56 189 248 / 0.14);
+}
+.dark .bg-red-50 {
+  background-color: rgb(239 68 68 / 0.14);
+}
+
+/* 补充：深色底上过暗或只在浅底成立的状态文字 */
+.dark .text-emerald-600 {
+  color: #6ee7b7;
+}
+.dark .text-rose-500,
+.dark .text-rose-900 {
+  color: #fda4af;
+}
+.dark .text-violet-600,
+.dark .text-violet-900 {
+  color: #c7d2fe;
+}
+.dark .text-indigo-600 {
+  color: #c7d2fe;
+}
+.dark .text-sky-600,
+.dark .text-sky-800,
+.dark .text-sky-900 {
+  color: #7dd3fc;
+}
+.dark .text-orange-600,
+.dark .text-orange-800 {
+  color: #fdba74;
+}
+.dark .text-amber-950 {
+  color: #fcd34d;
+}
+.dark .text-red-600 {
+  color: #fda4af;
+}
+
+/* 补充：浅色边框 */
+.dark .border-emerald-100 {
+  border-color: rgb(16 185 129 / 0.2);
+}
+.dark .border-emerald-300 {
+  border-color: rgb(16 185 129 / 0.38);
+}
+.dark .border-sky-100 {
+  border-color: rgb(56 189 248 / 0.22);
+}
+.dark .border-sky-200 {
+  border-color: rgb(56 189 248 / 0.3);
+}
+.dark .border-violet-100 {
+  border-color: rgb(129 140 248 / 0.22);
+}
+.dark .border-amber-300 {
+  border-color: rgb(245 158 11 / 0.38);
+}
+.dark .border-amber-200\/70 {
+  border-color: rgb(245 158 11 / 0.3);
+}
+.dark .border-rose-300 {
+  border-color: rgb(244 63 94 / 0.38);
+}
+.dark .border-rose-200\/70 {
+  border-color: rgb(244 63 94 / 0.3);
+}
+.dark .border-orange-300 {
+  border-color: rgb(249 115 22 / 0.38);
+}
+.dark .border-red-200 {
+  border-color: rgb(239 68 68 / 0.32);
 }
 
 @theme {
@@ -96,8 +323,8 @@ body,
 
 /* 细窄温润滚动条 */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 4px;
 }
 
 ::-webkit-scrollbar-track {
@@ -128,23 +355,29 @@ body,
   animation: daModalEnter 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.da-card-surface {
+/* 扁平卡片：与知末一致的「灰底 + 发丝边框」，靠底色而不是投影分层 */
+/* 标签页激活态：内描边 + 轻投影（浏览器式标签） */
+.da-tab-active {
   background: var(--bg-surface);
+  box-shadow: inset 0 0 0 1px var(--border-line), 0 1px 3px rgb(0 0 0 / 0.07);
+}
+
+.da-card-surface {
+  background: var(--bg-surface-muted);
   border: 1px solid var(--border-line);
-  box-shadow: var(--shadow-card);
-  transition: border-color 150ms ease, box-shadow 180ms ease, transform 180ms ease;
+  transition: border-color 150ms ease, background-color 180ms ease;
 }
 
 .da-card-surface:hover {
+  background: var(--bg-surface);
   border-color: var(--brand-border);
-  box-shadow: var(--shadow-card-hover);
 }
 
 /* Markdown 专业排版样式 */
 .design-agent-markdown {
   font-size: 14px;
   line-height: 1.74;
-  color: #1f2329;
+  color: var(--text-ink);
   word-break: break-word;
 }
 
@@ -161,7 +394,7 @@ body,
 .design-agent-markdown h3,
 .design-agent-markdown h4 {
   font-weight: 600;
-  color: #142126;
+  color: var(--text-ink);
   margin: 1.1em 0 0.5em;
   line-height: 1.35;
 }

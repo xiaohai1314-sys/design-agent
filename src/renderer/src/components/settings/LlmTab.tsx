@@ -126,7 +126,7 @@ export function LlmTab({
             >
               <div className="min-w-0">
                 <div className="truncate">{p.label}</div>
-                <div className="text-[11px] text-subtle-ink font-mono truncate">{p.model}</div>
+                <div className="text-xs text-subtle-ink font-mono truncate">{p.model}</div>
               </div>
               {isActive && (
                 <span
@@ -161,7 +161,7 @@ export function LlmTab({
       </div>
 
       {current ? (
-        <div className="flex-1 p-5 space-y-4 overflow-y-auto text-xs">
+        <div className="flex-1 p-5 space-y-4 overflow-y-auto text-[13px]">
           <div className="flex items-center justify-between gap-2">
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
@@ -201,7 +201,7 @@ export function LlmTab({
           {profileProbe && profileProbe.status !== 'testing' && (
             <div
               className={clsx(
-                'rounded-lg px-3 py-2 text-[11px] border',
+                'rounded-lg px-3 py-2 text-xs border',
                 profileProbe.status === 'ok'
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                   : 'bg-rose-50 border-rose-200 text-rose-800'
@@ -254,7 +254,7 @@ export function LlmTab({
               className="w-full px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
             />
             {current.protocol === 'anthropic' && (
-              <div className="mt-1 text-[11px] text-subtle-ink">
+              <div className="mt-1 text-xs text-subtle-ink">
                 提示：Anthropic 协议会自动去除末尾 /v1，避免中转拼出 /v1/v1/messages。
               </div>
             )}
@@ -285,7 +285,7 @@ export function LlmTab({
               <label className="block font-medium text-secondary-ink mb-1">
                 主控模型名 (Model ID)
                 {currentModels.length > 0 && (
-                  <span className="ml-1.5 text-[11px] font-normal text-emerald-600">
+                  <span className="ml-1.5 text-xs font-normal text-emerald-600">
                     已拉取 {currentModels.length} 个模型
                   </span>
                 )}
@@ -391,17 +391,17 @@ export function LlmTab({
                 <option value="yes">能出图</option>
                 <option value="no">不能出图</option>
               </select>
-              <span className="text-[11px] text-subtle-ink">
+              <span className="text-xs text-subtle-ink">
                 只在没有配置「效果图 / 图生图 API」渠道时，才用这个模型直接出图
               </span>
             </div>
             {visionProbe && visionProbe.status !== 'testing' ? (
-              <p className={clsx('text-[11px]', visionProbe.status === 'ok' ? 'text-emerald-700' : 'text-rose-600')}>
+              <p className={clsx('text-xs', visionProbe.status === 'ok' ? 'text-emerald-700' : 'text-rose-600')}>
                 {visionProbe.message}
                 {visionProbe.latencyMs !== undefined ? `（${visionProbe.latencyMs}ms）` : ''}
               </p>
             ) : null}
-            <p className="text-[11px] leading-relaxed text-subtle-ink">
+            <p className="text-xs leading-relaxed text-subtle-ink">
               自己加载的模型名字猜不准时，点一次「测试看图」：会发一红一蓝两张测试图，两张都认对才算能看图，结果自动写进上面的选项。
               能看图时，读图纸截图、参考图、建模截图都直接交给它；不能看图时，交给「视觉模型」页配置的模型转述。
               生图能力没有探活（要真出一张图才准），按实际情况手选即可。

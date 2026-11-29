@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Brush, Check, RotateCcw, Square, X } from 'lucide-react'
 import clsx from 'clsx'
+import { Button } from './ui/Button'
 
 interface ImageEditModalProps {
   hint: string
@@ -177,14 +178,14 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center justify-between px-4 py-2 border-b border-zinc-100 text-xs">
+        <div className="flex items-center justify-between px-4 py-2 border-b border-line text-xs">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setMode('brush')}
               className={clsx(
-                'inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-medium cursor-pointer',
-                mode === 'brush' ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700'
+                'inline-flex items-center gap-1.5 px-3 py-1 rounded-control font-medium cursor-pointer transition-colors',
+                mode === 'brush' ? 'bg-shade-strong text-white' : 'bg-surface-hover text-secondary-ink'
               )}
             >
               <Brush className="w-3.5 h-3.5" />
@@ -194,15 +195,15 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
               type="button"
               onClick={() => setMode('rect')}
               className={clsx(
-                'inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-medium cursor-pointer',
-                mode === 'rect' ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700'
+                'inline-flex items-center gap-1.5 px-3 py-1 rounded-control font-medium cursor-pointer transition-colors',
+                mode === 'rect' ? 'bg-shade-strong text-white' : 'bg-surface-hover text-secondary-ink'
               )}
             >
               <Square className="w-3.5 h-3.5" />
               <span>矩形框选</span>
             </button>
             {mode === 'brush' && (
-              <label className="flex items-center gap-2 ml-2 text-zinc-600">
+              <label className="flex items-center gap-2 ml-2 text-muted-ink">
                 <span>笔刷大小</span>
                 <input
                   type="range"
@@ -219,7 +220,7 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
           <button
             type="button"
             onClick={clearOverlay}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-zinc-600 hover:bg-zinc-100 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control text-muted-ink hover:bg-surface-hover cursor-pointer transition-colors"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>清空重画</span>
@@ -244,23 +245,19 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2.5 px-5 py-3 border-t border-zinc-200 bg-white">
-          <button
-            type="button"
-            onClick={() => void onCancel()}
-            className="px-4 py-1.5 rounded-lg text-xs font-medium border border-zinc-300 text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-          >
+        <div className="flex items-center justify-end gap-2.5 px-5 py-3 border-t border-line bg-surface-muted/70">
+          <Button variant="secondary" size="sm" onClick={() => void onCancel()}>
             取消标注
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
             disabled={submitting || Boolean(error)}
             onClick={() => void handleConfirm()}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-medium bg-brand text-white hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
           >
             <Check className="w-3.5 h-3.5" />
             <span>{submitting ? '正在提交…' : '确认提交标注'}</span>
-          </button>
+          </Button>
         </div>
       </div>
     </div>

@@ -40,7 +40,7 @@ export function RegulationTab({
   onRebuildIndex
 }: RegulationTabProps): React.JSX.Element {
   return (
-    <div className="flex-1 p-6 space-y-4 overflow-y-auto text-xs">
+    <div className="flex-1 p-6 space-y-4 overflow-y-auto text-[13px]">
       <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-100 text-emerald-900 leading-relaxed">
         内置 <code className="font-mono">retrieve_regulation_chunks</code> 工具会检索您本机目录中的规范文档（支持{' '}
         <code className="font-mono">.pdf</code>、<code className="font-mono">.md</code>、

@@ -135,7 +135,7 @@ export function ImageGenTab({
   }, [primaryId, draft.imageGen.ccUid, draft.imageGen.baseUrl, draft.imageGen.apiKey])
 
   return (
-    <div className="flex-1 p-6 space-y-4 overflow-y-auto text-xs">
+    <div className="flex-1 p-6 space-y-4 overflow-y-auto text-[13px]">
       <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200/80 text-amber-950 leading-relaxed">
         如果你当前的主对话模型（例如 <strong>DeepSeek / Claude / gemini-4-hydrogen</strong>
         ）本身不出图，可直接复用你已选择的模型渠道，或从下方 CC Switch 识别到的生图模型（如{' '}
@@ -151,7 +151,7 @@ export function ImageGenTab({
               <li key={i}>{w}</li>
             ))}
           </ul>
-          <div className="text-[11px] text-amber-700">
+          <div className="text-xs text-amber-700">
             探活只检查渠道的 /models
             接口，中转未开放该接口时也会未通过、不代表出图不可用；可用各渠道下方的「真实出图测试」确认。
           </div>
@@ -161,7 +161,7 @@ export function ImageGenTab({
       {(draft.profiles.some((p) => Boolean(p.apiKey.trim())) ||
         filterActiveRecognizedCandidates(recognizedCandidates, draft.profiles).length > 0) && (
         <div className="rounded-xl border border-line bg-surface-muted/70 p-3 space-y-2">
-          <div className="text-[11px] font-medium text-secondary-ink">
+          <div className="text-xs font-medium text-secondary-ink">
             从已配置渠道 / 当前激活模型一键填入（仅显示已激活或同渠道模型）
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -188,7 +188,7 @@ export function ImageGenTab({
                       })
                     }
                     className={clsx(
-                      'px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer transition-colors inline-flex items-center gap-1',
+                      'px-2.5 py-1 rounded-lg border text-xs cursor-pointer transition-colors inline-flex items-center gap-1',
                       isSameImg
                         ? 'bg-brand text-white border-brand'
                         : isCurrentSelected
@@ -199,7 +199,7 @@ export function ImageGenTab({
                     <span className="font-mono">{p.model}</span>
                     <span className="opacity-75">· {p.label}</span>
                     {isCurrentSelected && !isSameImg && (
-                      <span className="text-[10px] opacity-80">(当前选中)</span>
+                      <span className="text-xs opacity-80">(当前选中)</span>
                     )}
                   </button>
                 )
@@ -225,7 +225,7 @@ export function ImageGenTab({
                     })
                   }
                   className={clsx(
-                    'px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer transition-colors inline-flex items-center gap-1',
+                    'px-2.5 py-1 rounded-lg border text-xs cursor-pointer transition-colors inline-flex items-center gap-1',
                     isSameImg
                       ? 'bg-brand text-white border-brand'
                       : 'bg-surface text-secondary-ink border-line hover:bg-brand-soft hover:border-brand-border'
@@ -262,7 +262,7 @@ export function ImageGenTab({
                 editModel: ''
               })
             }
-            className="px-2 py-1 rounded-md border border-line bg-surface-muted hover:bg-surface-hover text-[11px] text-secondary-ink cursor-pointer"
+            className="px-2 py-1 rounded-md border border-line bg-surface-muted hover:bg-surface-hover text-xs text-secondary-ink cursor-pointer"
           >
             硅基流动 Kolors
           </button>
@@ -276,7 +276,7 @@ export function ImageGenTab({
                 editModel: 'gpt-image-1'
               })
             }
-            className="px-2 py-1 rounded-md border border-line bg-surface-muted hover:bg-surface-hover text-[11px] text-secondary-ink cursor-pointer"
+            className="px-2 py-1 rounded-md border border-line bg-surface-muted hover:bg-surface-hover text-xs text-secondary-ink cursor-pointer"
           >
             OpenAI gpt-image-1
           </button>
@@ -321,7 +321,7 @@ export function ImageGenTab({
           <label className="block font-medium text-secondary-ink mb-1">
             文生图模型 (generate_image)
             {primaryState.models.length > 0 && (
-              <span className="ml-1.5 text-[11px] font-normal text-emerald-600">
+              <span className="ml-1.5 text-xs font-normal text-emerald-600">
                 已拉取 {primaryState.models.length} 个模型
               </span>
             )}
@@ -426,7 +426,7 @@ export function ImageGenTab({
         <div className="flex items-center justify-between gap-3">
           <div>
             <div className="font-semibold text-ink">备用生图渠道（自动降级）</div>
-            <div className="text-[11px] text-subtle-ink mt-0.5">
+            <div className="text-xs text-subtle-ink mt-0.5">
               出图时按顺序尝试：主渠道失败（超时 / 报错 / 无图）自动换下一个；任务会优先用标注了对应擅长方向的渠道。
             </div>
           </div>
@@ -441,7 +441,7 @@ export function ImageGenTab({
         </div>
 
         {imageChannelsOf(draft.imageGen).length <= 1 && (
-          <div className="text-[11px] text-subtle-ink">
+          <div className="text-xs text-subtle-ink">
             暂无备用渠道：目前只使用上方主渠道，行为与单渠道配置一致。
           </div>
         )}

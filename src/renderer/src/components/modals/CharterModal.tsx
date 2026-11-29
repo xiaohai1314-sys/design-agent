@@ -1,4 +1,5 @@
 import { X } from 'lucide-react'
+import { Button } from '../ui/Button'
 
 export interface CharterModalProps {
   draft: string
@@ -18,7 +19,7 @@ export function CharterModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px] p-4">
       <div className="da-modal-enter w-full max-w-xl rounded-modal bg-surface border border-line shadow-modal overflow-hidden flex flex-col">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-line bg-surface-muted/60">
-          <div className="text-[13px] font-semibold text-ink">
+          <div className="text-[15px] font-semibold text-ink">
             项目宪章 (DESIGN-AGENT.md) · 自动注入到本工作区所有智能体对话
           </div>
           <button
@@ -35,24 +36,16 @@ export function CharterModal({
             value={draft}
             onChange={(e) => onChange(e.target.value)}
             placeholder="可填写项目硬约束、品牌调性、面积指标、出图规范等（Markdown 格式）…"
-            className="w-full p-3 rounded-xl border border-line bg-surface-muted/50 text-xs font-mono text-ink outline-none focus:bg-surface focus:border-brand resize-y transition-colors"
+            className="w-full p-3 rounded-xl border border-line bg-surface-muted/50 text-[13px] font-mono text-ink outline-none focus:bg-surface focus:border-brand resize-y transition-colors"
           />
         </div>
         <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-surface-muted/60">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3.5 py-1.5 rounded-lg text-xs border border-line bg-surface text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
-          >
+          <Button variant="secondary" size="sm" onClick={onClose}>
             取消
-          </button>
-          <button
-            type="button"
-            onClick={() => void onSave()}
-            className="px-4 py-1.5 rounded-lg text-xs font-medium bg-brand text-white hover:bg-brand-hover cursor-pointer transition-colors shadow-2xs"
-          >
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => void onSave()}>
             保存 DESIGN-AGENT.md
-          </button>
+          </Button>
         </div>
       </div>
     </div>

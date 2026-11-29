@@ -18,7 +18,7 @@ export const Badge: React.FC<{
 }> = ({ tone = 'neutral', className, children }) => (
   <span
     className={cn(
-      'inline-flex items-center gap-1 px-2 py-0.5 rounded-chip border text-[11px] font-medium leading-tight',
+      'inline-flex items-center gap-1 px-2 py-0.5 rounded-chip border text-xs font-medium leading-tight',
       TONE_CLASSES[tone],
       className
     )}

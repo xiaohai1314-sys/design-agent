@@ -122,7 +122,7 @@ export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =>
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
           const footer = document.createElement('div')
-          footer.className = 'px-2 py-1 text-[10px] text-subtle-ink bg-surface-muted border-t border-line text-center'
+          footer.className = 'px-2 py-1 text-xs text-subtle-ink bg-surface-muted border-t border-line text-center'
           footer.textContent = `第 ${pageNo} / ${pdf.numPages} 页`
 
           wrap.appendChild(canvas)
@@ -168,7 +168,7 @@ export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =>
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
-          <span className="w-12 text-center font-mono text-[11px]">{Math.round(scale * 100)}%</span>
+          <span className="w-12 text-center font-mono text-xs">{Math.round(scale * 100)}%</span>
           <button
             type="button"
             onClick={() => setScale((s) => Math.min(2.5, Number((s + 0.15).toFixed(2))))}
@@ -363,7 +363,7 @@ export const SheetPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) 
         {cur.cells.length === 0 ? (
           <div className="py-12 text-center text-xs text-subtle-ink">当前工作表为空</div>
         ) : (
-          <table className="border-collapse text-[11px] w-max min-w-full">
+          <table className="border-collapse text-xs w-max min-w-full">
             <thead className="sticky top-0 z-10 bg-surface-hover text-subtle-ink">
               <tr>
                 <th className="border border-line px-2 py-1 bg-surface-hover w-9 text-center">#</th>
@@ -557,7 +557,7 @@ export const PptxPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =
             key={sl.index}
             className="rounded-xl bg-surface border border-line shadow-xs overflow-hidden"
           >
-            <div className="px-3.5 py-2 bg-surface-muted border-b border-line flex items-center justify-between text-[11px] text-subtle-ink">
+            <div className="px-3.5 py-2 bg-surface-muted border-b border-line flex items-center justify-between text-xs text-subtle-ink">
               <span className="font-semibold text-secondary-ink">第 {sl.index} 页</span>
               <span>{sl.texts.length} 段文字 · {sl.images.length} 张配图</span>
             </div>

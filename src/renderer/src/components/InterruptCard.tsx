@@ -1,6 +1,7 @@
 import React from 'react'
 import { ShieldAlert } from 'lucide-react'
 import type { AgentDecision, AgentToolAction } from '@shared/protocol'
+import { Button } from './ui/Button'
 
 interface InterruptCardProps {
   message: string
@@ -39,28 +40,28 @@ export const InterruptCard: React.FC<InterruptCardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={() => onDecide({ type: 'reject', message: '用户拒绝了该操作' })}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium border border-line-strong bg-surface text-secondary-ink hover:bg-surface-hover cursor-pointer transition-colors"
             >
               拒绝
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="dark"
+              size="sm"
               onClick={() => onDecide({ type: 'approve', scope: 'once' })}
-              className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-shade-strong text-white hover:opacity-85 cursor-pointer transition-colors"
             >
               允许
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
               onClick={() => onDecide({ type: 'approve', scope: 'all' })}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-brand text-white hover:bg-brand-hover cursor-pointer transition-colors"
               title="批准本次操作并将全局权限切换为自动允许"
             >
               始终允许
-            </button>
+            </Button>
           </div>
         </div>
       </div>

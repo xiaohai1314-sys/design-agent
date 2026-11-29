@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Quote,
   FileSpreadsheet,
   FileText,
   Globe,
@@ -284,7 +285,7 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
               }
             }}
             title="在工作台打开 Before / After 滑块对比"
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-brand-soft border border-brand-border text-brand hover:bg-brand-soft-hover text-[10px] font-medium shrink-0"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-brand-soft border border-brand-border text-brand hover:bg-brand-soft-hover text-xs font-medium shrink-0"
           >
             <SplitSquareHorizontal className="w-3 h-3" />
             <span>滑块对比</span>
@@ -299,7 +300,7 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
       </button>
 
       {expanded && (
-        <div className="px-3 py-2 border-t border-line/60 bg-surface text-[11px] space-y-2">
+        <div className="px-3 py-2 border-t border-line/60 bg-surface text-xs space-y-2">
           {regData && regData.retrievedChunks.length > 0 && (
             <div className="space-y-1.5">
               <div className="text-emerald-700 font-medium">检索命中的规范依据：</div>
@@ -310,7 +311,7 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                       {ch.standardNo}《{ch.standardName}》
                       {ch.clauseId ? ` 第 ${ch.clauseId} 条` : ''}
                     </div>
-                    <div className="flex items-center gap-1 shrink-0 text-[10px]">
+                    <div className="flex items-center gap-1 shrink-0 text-xs">
                       {typeof ch.pageNo === 'number' && ch.pageNo > 0 && (
                         <span className="px-1.5 py-0.5 rounded bg-surface border border-line text-muted-ink font-mono">
                           P.{ch.pageNo}
@@ -331,7 +332,7 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                     </div>
                   </div>
                   {(ch.supersededBy || ch.warningText) && (
-                    <div className="text-[10px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-1.5 py-0.5">
+                    <div className="text-xs text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-1.5 py-0.5">
                       {ch.warningText || `部分强条已由 ${ch.supersededBy} 替代`}
                     </div>
                   )}
@@ -347,7 +348,7 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
               {webSearchData.results.map((r, idx) => (
                 <div key={idx} className="p-2 rounded bg-sky-50/50 border border-sky-100 space-y-0.5">
                   <div className="font-semibold text-ink truncate">{r.title}</div>
-                  <div className="text-[10px] text-sky-700 font-mono truncate">{r.url}</div>
+                  <div className="text-xs text-sky-700 font-mono truncate">{r.url}</div>
                   {r.snippet && <div className="text-muted-ink line-clamp-2">{r.snippet}</div>}
                 </div>
               ))}
@@ -366,17 +367,17 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                     {h.kind === 'recipe' ? '参考图' : '素材'} · {h.title}
                   </div>
                   {(h.style || h.buildingType) && (
-                    <div className="text-[10px] text-violet-700">
+                    <div className="text-xs text-violet-700">
                       {[h.style, h.buildingType].filter(Boolean).join(' / ')}
                     </div>
                   )}
                   {h.filePath && (
-                    <div className="text-[10px] text-subtle-ink font-mono truncate">{h.filePath}</div>
+                    <div className="text-xs text-subtle-ink font-mono truncate">{h.filePath}</div>
                   )}
                   {!h.filePath && h.sourceUrl && (
-                    <div className="text-[10px] text-violet-700 font-mono truncate">{h.sourceUrl}</div>
+                    <div className="text-xs text-violet-700 font-mono truncate">{h.sourceUrl}</div>
                   )}
-                  <div className="text-[10px] text-subtle-ink">来源：{h.source}</div>
+                  <div className="text-xs text-subtle-ink">来源：{h.source}</div>
                 </div>
               ))}
             </div>
@@ -388,7 +389,7 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                 {tc.name === 'execute' ? '执行脚本 / 命令：' : '调用参数：'}
               </div>
               {tc.name === 'execute' && typeof tc.args.command === 'string' ? (
-                <div className="rounded-lg border border-line bg-surface-muted p-2.5 text-[11px] text-secondary-ink space-y-1.5">
+                <div className="rounded-lg border border-line bg-surface-muted p-2.5 text-xs text-secondary-ink space-y-1.5">
                   {typeof tc.args.description === 'string' && tc.args.description.trim() && (
                     <div className="text-muted-ink font-medium">{tc.args.description}</div>
                   )}
@@ -444,7 +445,7 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) =>
   return (
     <div
       onClick={() => onPreview(item.path, item.title)}
-      className="relative group flex items-center gap-2.5 rounded-xl bg-[#f5f5f5] hover:bg-[#eeeeee] p-3 transition-colors cursor-pointer min-w-0"
+      className="relative group flex items-center gap-2.5 rounded-xl bg-surface-muted hover:bg-surface-hover p-3 transition-colors cursor-pointer min-w-0"
     >
       {item.kind === 'image' ? (
         <ImageThumbPreview path={item.path} title={item.title} />
@@ -463,7 +464,7 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) =>
           {ext && <span className="shrink-0 font-semibold">{ext}</span>}
         </div>
         {metaText && (
-          <div className="text-[11px] text-subtle-ink mt-0.5 tabular-nums">{metaText}</div>
+          <div className="text-xs text-subtle-ink mt-0.5 tabular-nums">{metaText}</div>
         )}
       </div>
 
@@ -471,7 +472,7 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) =>
         <button
           type="button"
           onClick={() => setMenuOpen(!menuOpen)}
-          className="inline-flex items-center gap-1.5 rounded-full border border-[#efefef] bg-surface px-4 py-1.5 text-xs text-secondary-ink hover:text-black hover:bg-surface-hover transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-4 py-1.5 text-xs text-secondary-ink hover:text-ink hover:bg-surface-hover transition-colors cursor-pointer"
         >
           <span>打开</span>
           <ChevronDown className="w-3.5 h-3.5 text-subtle-ink" />
@@ -573,6 +574,8 @@ function writeTurnFeedback(turnId: string, value: 'up' | 'down' | null): void {
 
 interface AssistantTurnViewProps {
   turn: Extract<PersistedTurnItem, { role: 'assistant' }>
+  /** 这是第几轮助手回复（从 1 开始），用于轮次标识与引用 */
+  turnNumber?: number
   isLastTurn: boolean
   onPreviewDeliverable: PreviewDeliverableFn
   onPickSuggestion: (text: string) => void
@@ -584,6 +587,7 @@ interface AssistantTurnViewProps {
 
 export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
   turn,
+  turnNumber,
   isLastTurn,
   onPreviewDeliverable,
   onPickSuggestion,
@@ -595,6 +599,7 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
   const [reasoningOpen, setReasoningOpen] = useState(false)
   const [copiedAnswer, setCopiedAnswer] = useState(false)
   const [feedback, setFeedback] = useState<'up' | 'down' | null>(() => readTurnFeedback(turn.id))
+  const [copiedRef, setCopiedRef] = useState(false)
   const [nowTs, setNowTs] = useState(() => Date.now())
 
   const toggleFeedback = (next: 'up' | 'down'): void => {
@@ -638,6 +643,18 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
   const imageDeliverables = (turn.deliverables ?? []).filter((d) => d.kind === 'image')
   const docDeliverables = (turn.deliverables ?? []).filter((d) => d.kind !== 'image')
 
+  const copyTurnRef = async (): Promise<void> => {
+    const firstLine = turn.content.trim().split(/\r?\n/)[0] ?? ''
+    const ref = `第 ${turnNumber ?? '?'} 轮${firstLine ? `：${firstLine.slice(0, 40)}` : ''}`
+    try {
+      await navigator.clipboard.writeText(ref)
+      setCopiedRef(true)
+      setTimeout(() => setCopiedRef(false), 1500)
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
   const copyAnswer = async (): Promise<void> => {
     const text = turn.content.trim()
     if (!text) return
@@ -661,6 +678,9 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
               !isStreaming && 'cursor-pointer hover:opacity-80'
             )}
           >
+            {turnNumber ? (
+              <span className="text-[11px] font-medium text-subtle-ink tabular-nums">#{turnNumber}</span>
+            ) : null}
             <span className="font-semibold text-ink">{statusLabel}</span>
             {statusMeta && <span className="text-subtle-ink tabular-nums">{statusMeta}</span>}
             {!isStreaming && (
@@ -827,6 +847,17 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
               <Copy className="w-4 h-4" />
             )}
           </button>
+          {turnNumber ? (
+            <button
+              type="button"
+              onClick={() => void copyTurnRef()}
+              title={`复制第 ${turnNumber} 轮的引用`}
+              aria-label="复制轮次引用"
+              className="p-1.5 rounded-lg hover:bg-surface-hover hover:text-secondary-ink cursor-pointer transition-colors"
+            >
+              {copiedRef ? <Check className="w-4 h-4 text-emerald-600" /> : <Quote className="w-4 h-4" />}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => toggleFeedback('up')}
@@ -860,7 +891,7 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
                 : 0
             return (
               <span
-                className="ml-2 text-[11px] text-subtle-ink hover:text-muted-ink transition-colors"
+                className="ml-2 text-xs text-subtle-ink hover:text-muted-ink transition-colors"
                 title={`本轮 ${turn.usage.modelCalls} 次模型调用 · 总输入 ${turn.usage.inputTokens.toLocaleString()}（缓存命中 ${turn.usage.cacheReadTokens.toLocaleString()}，省 ${cachePct}%）· 输出 ${turn.usage.outputTokens.toLocaleString()}`}
               >
                 实耗 {fmtTok(netTokens)} tok{cachePct > 0 ? ` · 缓存 ${cachePct}%` : ''}

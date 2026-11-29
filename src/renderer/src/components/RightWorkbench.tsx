@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import type { FileSnapshotEntry, SkillInfo, SkillSyncStateInfo, WorkspaceEntry } from '@shared/ipc'
-import type { AgentAttachment, ModelAnnotationRef, PptProposal, PptWorkbenchSelection } from '@shared/protocol'
+import type { AgentAttachment, Deliverable, ModelAnnotationRef, PptProposal, PptWorkbenchSelection } from '@shared/protocol'
 import { BeforeAfterDiffView } from './BeforeAfterDiffView'
 import { CadViewerPanel } from './CadViewerPanel'
 import { ModelViewerPanel } from './ModelViewerPanel'
@@ -48,6 +48,13 @@ const MODEL_3D_EXTS = new Set([
   'blend'
 ])
 
+function formatBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
 function extOf(p: string): string {
   const m = /\.([a-z0-9]+)$/i.exec(p.trim())
   return m ? m[1].toLowerCase() : ''
@@ -65,7 +72,7 @@ interface RightWorkbenchProps {
   rootDir?: string
   projectId?: string | null
   skills: SkillInfo[]
-  activeTab: 'files' | 'preview' | 'skills' | 'memory'
+  activeTab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory'
   previewTarget: {
     path: string
     title: string
@@ -74,7 +81,9 @@ interface RightWorkbenchProps {
   } | null
   pptSelection: PptWorkbenchSelection | null
   pendingPptProposals: Record<string, PptProposal>
-  onTabChange: (tab: 'files' | 'preview' | 'skills' | 'memory') => void
+  onTabChange: (tab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory') => void
+  /** 本任务已交付的成品（按轮次汇总） */
+  deliverables: Array<Deliverable & { turnNumber?: number }>
   /** 重新扫描本地技能目录（模型自建 / 远端热更新后刷新列表） */
   onRefreshSkills: () => Promise<void>
   onSelectPreview: (path: string, title: string) => void
@@ -90,6 +99,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   projectId,
   skills,
   activeTab,
+  deliverables,
   previewTarget,
   pptSelection,
   pendingPptProposals,
@@ -290,6 +300,18 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => onTabChange('deliverables')}
+            className={clsx(
+              'px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
+              activeTab === 'deliverables'
+                ? 'bg-brand text-white shadow-2xs'
+                : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
+            )}
+          >
+            交付物 ({deliverables.length})
+          </button>
+          <button
+            type="button"
             onClick={() => onTabChange('preview')}
             className={clsx(
               'px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
@@ -339,11 +361,66 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
+        {activeTab === 'deliverables' && (
+          <div className="p-3 space-y-3">
+            <div className="da-card-surface rounded-card px-3 py-2.5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-ink">本任务交付物</div>
+                <div className="text-[11px] text-muted-ink mt-0.5">
+                  {deliverables.length} 个文件
+                  {deliverables.some((d) => d.size) ? ` · 共 ${formatBytes(deliverables.reduce((sum, d) => sum + (d.size ?? 0), 0))}` : ''}
+                </div>
+              </div>
+              <span className="text-[11px] text-subtle-ink shrink-0">按轮次倒序</span>
+            </div>
+            {deliverables.length === 0 ? (
+              <EmptyState
+                compact
+                icon={<File className="w-4 h-4" />}
+                title="还没有交付物"
+                description="智能体调用 deliver 交付成品后，会在这里按轮次汇总。"
+              />
+            ) : (
+              <div className="space-y-1">
+                {deliverables.map((d) => (
+                  <div
+                    key={`${d.turnNumber ?? 0}:${d.path}`}
+                    className="group flex items-center gap-2 rounded-control border border-line bg-surface-muted/60 px-2.5 py-2"
+                  >
+                    <span className="w-7 h-7 rounded-control bg-surface border border-line flex items-center justify-center text-muted-ink shrink-0">
+                      <File className="w-3.5 h-3.5" />
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onSelectPreview(d.path, d.title)}
+                      className="min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <div className="text-[13px] text-ink truncate">{d.title}</div>
+                      <div className="text-[11px] text-subtle-ink truncate">
+                        {d.turnNumber ? `第 ${d.turnNumber} 轮 · ` : ''}
+                        {d.path}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void window.designAgent.shell.showItemInFolder(d.path)}
+                      title="在文件夹中显示"
+                      className="p-1.5 rounded-control text-subtle-ink hover:text-ink hover:bg-surface cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {activeTab === 'files' && (
           <div className="p-3 space-y-2">
             {currentDir ? (
               <>
-                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-muted border border-line text-[11px] text-secondary-ink">
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-muted border border-line text-xs text-secondary-ink">
                   <button
                     type="button"
                     onClick={goParentDir}
@@ -402,7 +479,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                         )}
                         <span className="truncate flex-1 text-ink">{item.name}</span>
                         {!item.isDirectory && (
-                          <span className="text-[11px] text-muted-ink tabular-nums shrink-0">
+                          <span className="text-xs text-muted-ink tabular-nums shrink-0">
                             {item.size < 1024
                               ? `${item.size} B`
                               : `${Math.round(item.size / 1024)} KB`}
@@ -439,7 +516,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                     <div className="text-xs font-semibold text-ink truncate">
                       {previewTarget.title}
                     </div>
-                    <div className="text-[11px] text-muted-ink font-mono truncate">
+                    <div className="text-xs text-muted-ink font-mono truncate">
                       {previewTarget.path}
                     </div>
                   </div>
@@ -450,7 +527,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                         onClick={() => setDiffMode((v) => !v)}
                         title="查看 Before / After 对比与一键回滚"
                         className={clsx(
-                          'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors',
+                          'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors',
                           diffMode
                             ? 'bg-brand text-white'
                             : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
@@ -479,7 +556,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                           })
                         }}
                         title="将此文件加入左侧对话附件"
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-brand-soft text-brand hover:bg-brand-soft-hover text-[11px] font-medium cursor-pointer transition-colors"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-brand-soft text-brand hover:bg-brand-soft-hover text-xs font-medium cursor-pointer transition-colors"
                       >
                         <MessageSquarePlus className="w-3.5 h-3.5" />
                         <span>加入对话</span>
@@ -492,7 +569,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                           onClick={() => setEditingTextMode(!editingTextMode)}
                           title={editingTextMode ? '切换只读预览' : '在线编辑文本/代码'}
                           className={clsx(
-                            'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] cursor-pointer',
+                            'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs cursor-pointer',
                             editingTextMode
                               ? 'bg-shade-strong text-white'
                               : 'text-muted-ink hover:bg-line/70'
@@ -592,7 +669,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                     ) : previewState.kind === 'text' && previewState.content !== undefined ? (
                       editingTextMode ? (
                         <div className="h-full flex flex-col gap-2">
-                          <div className="flex items-center justify-between text-[11px] text-subtle-ink">
+                          <div className="flex items-center justify-between text-xs text-subtle-ink">
                             <span>文件编辑器（直接保存回工作区磁盘）</span>
                             <button
                               type="button"
@@ -716,7 +793,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                 </div>
               </div>
               {skillSync && (
-                <div className="text-[11px] text-brand-deep/80 leading-relaxed">
+                <div className="text-xs text-brand-deep/80 leading-relaxed">
                   {skillSync.status === 'disabled' && '未配置远端技能源（可选），本地技能已直接生效。'}
                   {skillSync.status === 'idle' && '尚未检查过远端更新。'}
                   {skillSync.status === 'syncing' && '正在检查更新…'}
@@ -757,7 +834,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
 
         {activeTab === 'memory' && projectId && (
           <div className="p-3 space-y-3">
-            <div className="flex items-center justify-between px-2.5 py-2 rounded-xl bg-indigo-50/70 border border-indigo-100 text-[11px] text-indigo-900">
+            <div className="flex items-center justify-between px-2.5 py-2 rounded-xl bg-indigo-50/70 border border-indigo-100 text-xs text-indigo-900">
               <span className="flex items-center gap-1.5">
                 <BrainCircuit className="w-3.5 h-3.5 text-indigo-600" />
                 <span>项目记忆由自动蒸馏器在每轮结束后沉淀，跨会话自动生效</span>

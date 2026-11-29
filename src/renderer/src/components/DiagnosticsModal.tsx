@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react'
 import { RefreshCw, Stethoscope, X } from 'lucide-react'
 import type { DiagnosticEntry } from '@shared/ipc'
 import { EmptyState, SkeletonLines } from './ui/EmptyState'
+import { Button } from './ui/Button'
+import { Badge } from './ui/Badge'
 
 interface DiagnosticsModalProps {
   rootDir?: string
@@ -34,7 +36,7 @@ export function DiagnosticsModal({ rootDir, onClose }: DiagnosticsModalProps): R
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px] p-4">
       <div className="da-modal-enter w-full max-w-2xl rounded-modal bg-surface border border-line shadow-modal overflow-hidden flex flex-col max-h-[82vh]">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-line bg-surface-muted/60">
-          <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+          <div className="flex items-center gap-2 text-[15px] font-semibold text-ink">
             <Stethoscope className="w-4 h-4 text-rose-500" />
             <span>错误诊断</span>
             <span className="text-xs font-normal text-muted-ink">
@@ -60,7 +62,7 @@ export function DiagnosticsModal({ rootDir, onClose }: DiagnosticsModalProps): R
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-2.5 text-xs bg-canvas/40">
+        <div className="flex-1 overflow-y-auto p-4 space-y-2.5 text-[13px] bg-canvas/40">
           {error && (
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700">
               读取失败：{error}
@@ -83,12 +85,12 @@ export function DiagnosticsModal({ rootDir, onClose }: DiagnosticsModalProps): R
             <div key={`${entry.at}-${i}`} className="rounded-xl border border-line bg-surface p-3.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-mono text-[11px] shrink-0">
+                  <Badge tone="danger" className="font-mono shrink-0">
                     {entry.code}
-                  </span>
+                  </Badge>
                   <span className="font-semibold text-ink truncate">{entry.title}</span>
                 </div>
-                <span className="text-[11px] text-muted-ink shrink-0">
+                <span className="text-xs text-muted-ink shrink-0">
                   {new Date(entry.at).toLocaleString()}
                 </span>
               </div>
@@ -97,20 +99,16 @@ export function DiagnosticsModal({ rootDir, onClose }: DiagnosticsModalProps): R
               </div>
               <div className="text-xs text-emerald-700 leading-relaxed">建议：{entry.hint}</div>
               {entry.tool && (
-                <div className="text-[11px] text-muted-ink font-mono">工具：{entry.tool}</div>
+                <div className="text-xs text-muted-ink font-mono">工具：{entry.tool}</div>
               )}
             </div>
           ))}
         </div>
 
         <div className="px-5 py-3 border-t border-line bg-surface-muted/60 flex justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-1.5 rounded-lg text-xs font-medium border border-line bg-surface text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
-          >
+          <Button variant="secondary" size="sm" onClick={onClose}>
             关闭
-          </button>
+          </Button>
         </div>
       </div>
     </div>

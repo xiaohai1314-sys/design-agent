@@ -161,7 +161,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
           <span className="font-semibold text-secondary-ink">
             PPT 工作台 ({deck.slides.length} 页)
           </span>
-          <span className="text-[11px] text-subtle-ink truncate">
+          <span className="text-xs text-subtle-ink truncate">
             点击画布内文本框或元素可选中作为 AI 局改范围
           </span>
         </div>
@@ -170,7 +170,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
             type="button"
             onClick={selectWholeSlide}
             className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors shrink-0',
+              'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors shrink-0',
               isSelectedRef({ kind: 'slide', slideId: activeSlide.slideId })
                 ? 'bg-brand text-white'
                 : 'bg-surface border border-line text-secondary-ink hover:bg-surface-hover'
@@ -191,7 +191,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                 <Sparkles className="w-3.5 h-3.5 text-amber-600" />
                 <span>AI 局改提案待确认 ({pendingProposal.operations.length} 处改动)</span>
               </div>
-              <p className="text-[11px] text-amber-800 mt-0.5">{pendingProposal.summary}</p>
+              <p className="text-xs text-amber-800 mt-0.5">{pendingProposal.summary}</p>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -203,7 +203,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                   setResolving(false)
                   setReloadNonce((n) => n + 1)
                 }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-medium hover:bg-emerald-700 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 cursor-pointer"
               >
                 <Check className="w-3 h-3" />
                 <span>接受并写回 PPTX</span>
@@ -212,7 +212,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                 type="button"
                 disabled={resolving}
                 onClick={() => void onResolveProposal(filePath, false)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface border border-line-strong text-secondary-ink text-[11px] hover:bg-surface-hover cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface border border-line-strong text-secondary-ink text-xs hover:bg-surface-hover cursor-pointer"
               >
                 <X className="w-3 h-3" />
                 <span>拒绝</span>
@@ -240,11 +240,11 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                     : 'border-line bg-surface hover:border-line-strong'
                 )}
               >
-                <div className="flex items-center justify-between text-[10px] font-semibold text-secondary-ink">
+                <div className="flex items-center justify-between text-xs font-semibold text-secondary-ink">
                   <span>第 {sl.index} 页</span>
                   {hasProposal && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
                 </div>
-                <div className="text-[10px] text-subtle-ink truncate mt-0.5">
+                <div className="text-xs text-subtle-ink truncate mt-0.5">
                   {sl.elements.find((e) => e.text)?.text.slice(0, 18) || `${sl.elements.length} 元素`}
                 </div>
               </button>
@@ -320,7 +320,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                       ) : (
                         <div className="w-full h-full overflow-hidden">
                           {proposedText ? (
-                            <div className="text-[10px] leading-snug text-amber-950 font-medium whitespace-pre-wrap">
+                            <div className="text-xs leading-snug text-amber-950 font-medium whitespace-pre-wrap">
                               <span className="inline-block px-1 rounded bg-amber-200 text-[9px] mr-1">
                                 提案
                               </span>
@@ -358,7 +358,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
               </div>
 
               {activeSlide.noteText && (
-                <div className="w-full rounded-lg bg-surface border border-line px-3 py-2 text-[11px] text-muted-ink">
+                <div className="w-full rounded-lg bg-surface border border-line px-3 py-2 text-xs text-muted-ink">
                   <span className="font-semibold text-secondary-ink">演讲者备注：</span>
                   {activeSlide.noteText}
                 </div>

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { MCP_CONNECTOR_LABELS, MCP_CONNECTOR_REQUIREMENTS } from '@shared/mcp'
-import type { McpConnectorInfo } from '@shared/ipc'
+import type { McpConnectorInfo, McpUpdateCheckResult, McpUpdateEntry } from '@shared/ipc'
 import type { RuntimeMcpServerSpec } from '@shared/protocol'
 
 const HOST_PROCESS_NAMES: Record<string, string[]> = {
@@ -14,6 +14,36 @@ const HOST_PROCESS_NAMES: Record<string, string[]> = {
   revit: ['Revit.exe'],
   photoshop: ['Photoshop.exe'],
   'computer-use': []
+}
+
+/** 宿主最低支持版本：低于该版本时连接器保持关闭（SketchUp 2022 / 3ds Max 2023 / Rhino 8 / Blender 3.0） */
+const HOST_MIN_VERSION: Record<string, { value: number; label: string }> = {
+  sketchup: { value: 2022, label: '2022' },
+  '3dsmax': { value: 2023, label: '2023' },
+  rhino: { value: 8, label: '8' },
+  blender: { value: 3000, label: '3.0' }
+}
+
+/** 从安装路径解析宿主版本；解析不出返回 null（按支持处理，避免误伤绿色版/非标准安装） */
+export function parseHostVersion(name: string, hostPath?: string): { value: number; label: string } | null {
+  if (!hostPath) return null
+  if (name === 'sketchup') {
+    const m = /SketchUp[ _-]?(\d{4})/i.exec(hostPath)
+    return m ? { value: Number(m[1]), label: m[1] } : null
+  }
+  if (name === '3dsmax') {
+    const m = /3ds ?Max[ _-]?(\d{4})/i.exec(hostPath)
+    return m ? { value: Number(m[1]), label: m[1] } : null
+  }
+  if (name === 'rhino') {
+    const m = /Rhino[ _-]?(\d+)/i.exec(hostPath)
+    return m ? { value: Number(m[1]), label: m[1] } : null
+  }
+  if (name === 'blender') {
+    const m = /Blender[ _-]?(\d+)\.(\d+)/i.exec(hostPath)
+    return m ? { value: Number(m[1]) * 1000 + Number(m[2]), label: `${m[1]}.${m[2]}` } : null
+  }
+  return null
 }
 
 interface RawMcpManifestServer {
@@ -30,6 +60,14 @@ export class McpConnectorManager {
   private readonly localMcpRoot: string | null
   private readonly pythonExe: string
   private readonly nodeExe: string
+
+  /** 宿主软件探测缓存：注册表/进程扫描较重，5 分钟内复用；手动「重新检测」传 force 绕过 */
+  private static readonly HOST_PROBE_TTL_MS = 5 * 60 * 1000
+  private static readonly RUNNING_PROBE_TTL_MS = 3000
+  private installScanCache: { at: number; dirs: string[] } | null = null
+  private runningScanCache: { at: number; set: Set<string> } | null = null
+  private readonly hostDetectCache = new Map<string, { at: number; installed: boolean; hostPath?: string }>()
+  private updateCheckCache: { at: number; result: McpUpdateCheckResult } | null = null
 
   constructor(userDataDir: string, bundledResourcesDir: string) {
     this.prefsPath = join(userDataDir, 'mcp-preferences.json')
@@ -85,9 +123,17 @@ export class McpConnectorManager {
     }
   }
 
-  private async queryRunningProcesses(): Promise<Set<string>> {
+  private async queryRunningProcesses(force = false): Promise<Set<string>> {
     if (process.platform !== 'win32') return new Set()
-    return await new Promise<Set<string>>((resolveSet) => {
+    const now = Date.now()
+    if (
+      !force &&
+      this.runningScanCache &&
+      now - this.runningScanCache.at < McpConnectorManager.RUNNING_PROBE_TTL_MS
+    ) {
+      return this.runningScanCache.set
+    }
+    const set = await new Promise<Set<string>>((resolveSet) => {
       execFile(
         'tasklist.exe',
         ['/NH', '/FO', 'CSV'],
@@ -106,6 +152,8 @@ export class McpConnectorManager {
         }
       )
     })
+    this.runningScanCache = { at: Date.now(), set }
+    return set
   }
 
   /** 对齐原版 agent-runtime npt()：探测本机 Rhino Yak 包里的 rhino-mcp-router.exe */
@@ -241,6 +289,37 @@ export class McpConnectorManager {
     return candidates.find((p) => existsSync(p)) ?? null
   }
 
+  /** SketchUp 各年份版本的插件目录（%APPDATA%\SketchUp\SketchUp 20xx\SketchUp\Plugins） */
+  private getSketchUpPluginDirs(): string[] {
+    const appData = process.env.APPDATA ?? ''
+    const base = join(appData, 'SketchUp')
+    const dirs: string[] = []
+    if (!existsSync(base)) return dirs
+    try {
+      for (const d of readdirSync(base)) {
+        if (!/^SketchUp \d{4}$/i.test(d)) continue
+        const plugins = join(base, d, 'SketchUp', 'Plugins')
+        if (existsSync(plugins)) dirs.push(plugins)
+      }
+    } catch {
+      // ignore
+    }
+    return dirs
+  }
+
+  /** 读取内置连接器包版本（pack-resources 写入的 .design-agent-mcp.json） */
+  private readPackageVersion(name: string): string | undefined {
+    if (!this.localMcpRoot) return undefined
+    const file = join(this.localMcpRoot, name, '.design-agent-mcp.json')
+    if (!existsSync(file)) return undefined
+    try {
+      const raw = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown }
+      return typeof raw.version === 'string' ? raw.version : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   private checkPluginInstalled(name: string): { canInstall: boolean; installed: boolean } {
     if (name === 'blender') {
       const dirs = this.getBlenderAddonDirs()
@@ -271,21 +350,14 @@ export class McpConnectorManager {
       }
     }
     if (name === 'sketchup') {
-      const appData = process.env.APPDATA ?? ''
-      const suBase = join(appData, 'SketchUp')
-      let found = false
-      if (existsSync(suBase)) {
-        try {
-          for (const d of readdirSync(suBase)) {
-            if (existsSync(join(suBase, d, 'SketchUp', 'Plugins', 'su_mcp.rb'))) {
-              found = true
-            }
-          }
-        } catch {
-          // ignore
-        }
-      }
-      return { canInstall: false, installed: found }
+      const dirs = this.getSketchUpPluginDirs()
+      const hasSource = Boolean(
+        this.localMcpRoot && existsSync(join(this.localMcpRoot, 'sketchup', 'extension', 'su_mcp.rb'))
+      )
+      const installed = dirs.some(
+        (d) => existsSync(join(d, 'su_mcp.rb')) || existsSync(join(d, 'su_mcp', 'main.rb'))
+      )
+      return { canInstall: hasSource && dirs.length > 0, installed }
     }
     return { canInstall: false, installed: true }
   }
@@ -367,53 +439,413 @@ export class McpConnectorManager {
         return { ok: true, message: '已通过 Rhino Yak 安装 Rhino-MCP-Platform 插件。' }
       }
 
+      if (name === 'sketchup') {
+        if (!this.localMcpRoot) return { ok: false, message: '缺少内置 sketchup 连接器文件' }
+        const srcDir = join(this.localMcpRoot, 'sketchup', 'extension')
+        const srcMain = join(srcDir, 'su_mcp.rb')
+        if (!existsSync(srcMain)) {
+          const targets = this.getSketchUpPluginDirs()
+          const hint = targets[0] ? `目标目录：${targets[0]}` : '尚未检测到 SketchUp 插件目录'
+          return {
+            ok: false,
+            message: `内置 SketchUp 扩展包缺失。请把上游 su_mcp.rb（及 su_mcp/ 目录）放入 ${srcDir}，或在 SketchUp「扩展程序管理器」中手动安装 .rbz。${hint}`
+          }
+        }
+        const dirs = this.getSketchUpPluginDirs()
+        if (dirs.length === 0) {
+          return { ok: false, message: '未检测到 SketchUp 插件目录（请先安装并至少启动过一次 SketchUp）' }
+        }
+        for (const d of dirs) {
+          cpSync(srcMain, join(d, 'su_mcp.rb'), { force: true })
+          const sub = join(srcDir, 'su_mcp')
+          if (existsSync(sub)) cpSync(sub, join(d, 'su_mcp'), { recursive: true, force: true })
+          // 端口对齐：内置 Python 服务连 9877，上游扩展默认 9876，复制后统一改写
+          const copied = [join(d, 'su_mcp.rb')]
+          const subDest = join(d, 'su_mcp')
+          if (existsSync(subDest)) {
+            try {
+              for (const f of readdirSync(subDest)) {
+                if (f.toLowerCase().endsWith('.rb')) copied.push(join(subDest, f))
+              }
+            } catch {
+              // ignore
+            }
+          }
+          for (const f of copied) {
+            try {
+              const text = readFileSync(f, 'utf8')
+              if (text.includes('9876')) writeFileSync(f, text.split('9876').join('9877'), 'utf8')
+            } catch {
+              // ignore
+            }
+          }
+        }
+        return {
+          ok: true,
+          message: `已将 su_mcp 扩展复制到 ${dirs.length} 个 SketchUp 插件目录（端口对齐 9877），重启 SketchUp 后生效。`
+        }
+      }
+
       return { ok: false, message: `${MCP_CONNECTOR_LABELS[name] ?? name} 当前无需自动安装或需在宿主内手动启用扩展` }
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : String(err) }
     }
   }
 
-  async listConnectors(): Promise<McpConnectorInfo[]> {
+  /** 版本号比较：按数字段比较，缺段按 0 处理；返回 >0 表示 a 比 b 新 */
+  private static compareVersion(a: string, b: string): number {
+    const pa = a.split(/[^0-9]+/).filter(Boolean).map(Number)
+    const pb = b.split(/[^0-9]+/).filter(Boolean).map(Number)
+    const len = Math.max(pa.length, pb.length)
+    for (let i = 0; i < len; i++) {
+      const x = pa[i] ?? 0
+      const y = pb[i] ?? 0
+      if (x !== y) return x - y
+    }
+    return 0
+  }
+
+  /**
+   * 只读检查连接器包是否有新版本：读取 DESIGN_AGENT_MCP_INDEX_URL 指向的索引 JSON，
+   * 与本地 .design-agent-mcp.json 的版本比较。不下载、不覆盖任何文件。
+   */
+  async checkPackageUpdates(force = false): Promise<McpUpdateCheckResult> {
+    const indexUrl = (process.env.DESIGN_AGENT_MCP_INDEX_URL ?? '').trim()
+    if (!indexUrl) return { configured: false, updates: [] }
+    const now = Date.now()
+    if (!force && this.updateCheckCache && now - this.updateCheckCache.at < 10 * 60 * 1000) {
+      return this.updateCheckCache.result
+    }
+    try {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 5000)
+      try {
+        const res = await fetch(indexUrl, { signal: controller.signal })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const data = (await res.json()) as {
+          servers?: Record<string, { version?: unknown; notes?: unknown }>
+        }
+        const updates: McpUpdateEntry[] = []
+        for (const [name, info] of Object.entries(data.servers ?? {})) {
+          const latest = typeof info?.version === 'string' ? info.version.trim() : ''
+          if (!latest) continue
+          const current = this.readPackageVersion(name)
+          if (!current || McpConnectorManager.compareVersion(latest, current) > 0) {
+            updates.push({
+              name,
+              label: MCP_CONNECTOR_LABELS[name] ?? name,
+              ...(current ? { current } : {}),
+              latest,
+              ...(typeof info?.notes === 'string' && info.notes.trim() ? { notes: info.notes.trim() } : {})
+            })
+          }
+        }
+        const result: McpUpdateCheckResult = {
+          configured: true,
+          indexUrl,
+          checkedAt: new Date().toISOString(),
+          updates
+        }
+        this.updateCheckCache = { at: Date.now(), result }
+        return result
+      } finally {
+        clearTimeout(timer)
+      }
+    } catch (err) {
+      return {
+        configured: true,
+        indexUrl,
+        updates: [],
+        error: err instanceof Error ? err.message : String(err)
+      }
+    }
+  }
+
+  private decodeWinOutput(buf: Buffer | string): string[] {
+    if (typeof buf === 'string') return [buf]
+    const out = [buf.toString('utf8')]
+    try {
+      const gbk = new TextDecoder('gb18030').decode(buf)
+      if (gbk !== out[0]) out.push(gbk)
+    } catch {
+      // ignore if ICU lacks gb18030
+    }
+    return out
+  }
+
+  private async queryUninstallInstallLocations(force = false): Promise<string[]> {
+    if (process.platform !== 'win32') return []
+    const now = Date.now()
+    if (
+      !force &&
+      this.installScanCache &&
+      now - this.installScanCache.at < McpConnectorManager.HOST_PROBE_TTL_MS
+    ) {
+      return this.installScanCache.dirs
+    }
+    const roots = [
+      'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+      'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+      'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
+    ]
+    const chunks = await Promise.all(
+      roots.map(
+        (key) =>
+          new Promise<string[]>((resolveDirs) => {
+            execFile(
+              'reg.exe',
+              ['query', key, '/s', '/v', 'InstallLocation'],
+              { timeout: 2500, windowsHide: true, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 },
+              (err, stdout) => {
+                if (err || !stdout) {
+                  resolveDirs([])
+                  return
+                }
+                const found: string[] = []
+                for (const text of this.decodeWinOutput(stdout)) {
+                  for (const line of text.split(/\r?\n/)) {
+                    const m = /InstallLocation\s+REG_(?:SZ|EXPAND_SZ)\s+(.+)$/i.exec(line.trim())
+                    if (!m) continue
+                    const dir = m[1].trim().replace(/^"|"$/g, '')
+                    if (dir && existsSync(dir)) found.push(dir)
+                  }
+                }
+                resolveDirs(found)
+              }
+            )
+          })
+      )
+    )
+    const dirs = Array.from(new Set(chunks.flat()))
+    this.installScanCache = { at: Date.now(), dirs }
+    return dirs
+  }
+
+  private async queryAppPathFromRegistry(exeName: string): Promise<string | null> {
+    if (process.platform !== 'win32') return null
+    const roots = [
+      `HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exeName}`,
+      `HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exeName}`,
+      `HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exeName}`
+    ]
+    for (const key of roots) {
+      const found = await new Promise<string | null>((resolvePath) => {
+        execFile(
+          'reg.exe',
+          ['query', key, '/ve'],
+          { timeout: 1500, windowsHide: true, encoding: 'buffer' },
+          (err, stdout) => {
+            if (err || !stdout) {
+              resolvePath(null)
+              return
+            }
+            for (const text of this.decodeWinOutput(stdout)) {
+              const m = /REG_(?:SZ|EXPAND_SZ)\s+(.+)$/im.exec(text)
+              if (!m) continue
+              const raw = m[1].trim().replace(/^"|"$/g, '')
+              if (raw && existsSync(raw)) {
+                resolvePath(raw)
+                return
+              }
+            }
+            resolvePath(null)
+          }
+        )
+      })
+      if (found) return found
+    }
+    return null
+  }
+
+  private findExeInSubdirs(baseDir: string, prefix: string, relativeExe: string): string | null {
+    if (!existsSync(baseDir)) return null
+    try {
+      const entries = readdirSync(baseDir, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && d.name.toLowerCase().startsWith(prefix.toLowerCase()))
+        .map((d) => d.name)
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      for (const dir of entries) {
+        const exe = join(baseDir, dir, relativeExe)
+        if (existsSync(exe)) return exe
+      }
+    } catch {
+      // ignore
+    }
+    return null
+  }
+
+  /** 探测本机是否安装了对应宿主软件（运行进程 → 常见安装目录 → 注册表 Uninstall InstallLocation → App Paths） */
+  private async detectHostInstalled(
+    name: string,
+    hostRunning: boolean,
+    uninstallDirs: string[],
+    force = false
+  ): Promise<{ installed: boolean; hostPath?: string }> {
+    const now = Date.now()
+    const cached = this.hostDetectCache.get(name)
+    if (!force && cached && now - cached.at < McpConnectorManager.HOST_PROBE_TTL_MS) {
+      return hostRunning ? { installed: true, hostPath: cached.hostPath } : cached
+    }
+    // 宿主正在运行也照样探测安装路径：版本门槛要用 hostPath 判断，不能因为进程在跑就跳过
+    const result = await this.probeHostInstalled(name, uninstallDirs)
+    this.hostDetectCache.set(name, { at: Date.now(), ...result })
+    return hostRunning ? { installed: true, hostPath: result.hostPath } : result
+  }
+
+  private async probeHostInstalled(
+    name: string,
+    uninstallDirs: string[]
+  ): Promise<{ installed: boolean; hostPath?: string }> {
+    if (name === 'computer-use') {
+      return { installed: Boolean(this.findComputerUseExe()) }
+    }
+
+    const pf = process.env.ProgramFiles ?? 'C:\\Program Files'
+    const pf86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'
+    const localAppData = process.env.LOCALAPPDATA ?? ''
+    const appData = process.env.APPDATA ?? ''
+
+    const hitOnDisk = (): string | null => {
+      if (name === 'sketchup') {
+        return (
+          this.findExeInSubdirs(join(pf, 'SketchUp'), 'SketchUp', 'SketchUp.exe') ??
+          this.findExeInSubdirs(join(pf, 'Trimble'), 'SketchUp', 'SketchUp.exe') ??
+          this.findExeInSubdirs(join(pf86, 'SketchUp'), 'SketchUp', 'SketchUp.exe')
+        )
+      }
+      if (name === 'multicad') {
+        return (
+          this.findExeInSubdirs(join(pf, 'Autodesk'), 'AutoCAD', 'acad.exe') ??
+          this.findExeInSubdirs(join(pf, 'ZWSOFT'), 'ZWCAD', 'ZWCAD.exe') ??
+          this.findExeInSubdirs(join(pf, 'Gstarsoft'), 'GstarCAD', 'gcad.exe') ??
+          this.findExeInSubdirs(join(pf, 'Bricsys'), 'BricsCAD', 'bricscad.exe')
+        )
+      }
+      if (name === 'blender') {
+        return (
+          this.findExeInSubdirs(join(pf, 'Blender Foundation'), 'Blender', 'blender.exe') ??
+          this.findExeInSubdirs(join(localAppData, 'Programs', 'Blender Foundation'), 'Blender', 'blender.exe')
+        )
+      }
+      if (name === '3dsmax') {
+        return this.findExeInSubdirs(join(pf, 'Autodesk'), '3ds Max', '3dsmax.exe')
+      }
+      if (name === 'rhino') {
+        return (
+          this.findExeInSubdirs(pf, 'Rhino', join('System', 'Rhino.exe')) ??
+          this.findRhinoYakExe()
+        )
+      }
+      if (name === 'photoshop') {
+        return this.findExeInSubdirs(join(pf, 'Adobe'), 'Adobe Photoshop', 'Photoshop.exe')
+      }
+      return null
+    }
+
+    const diskPath = hitOnDisk()
+    if (diskPath) return { installed: true, hostPath: diskPath }
+
+    const exes = HOST_PROCESS_NAMES[name] ?? []
+    for (const dir of uninstallDirs) {
+      for (const exe of exes) {
+        const direct = join(dir, exe)
+        if (existsSync(direct)) return { installed: true, hostPath: direct }
+        if (name === 'rhino') {
+          const sysRhino = join(dir, 'System', exe)
+          if (existsSync(sysRhino)) return { installed: true, hostPath: sysRhino }
+        }
+      }
+    }
+
+    for (const exe of exes) {
+      const regPath = await this.queryAppPathFromRegistry(exe)
+      if (regPath) return { installed: true, hostPath: regPath }
+    }
+
+    // 兜底：部分绿色版/非标准安装目录可能只在 %APPDATA% 留有插件目录（如 SketchUp/Blender）
+    if (name === 'blender' && this.getBlenderAddonDirs().length > 0) {
+      return { installed: true, hostPath: join(appData, 'Blender Foundation', 'Blender') }
+    }
+    return { installed: false }
+  }
+
+  async listConnectors(force = false): Promise<McpConnectorInfo[]> {
     const prefs = this.loadUserPrefs()
     const manifest = this.loadManifestServers()
-    const runningSet = await this.queryRunningProcesses()
+    const [runningSet, uninstallDirs] = await Promise.all([
+      this.queryRunningProcesses(force),
+      this.queryUninstallInstallLocations(force)
+    ])
     const orderedKeys = ['sketchup', 'multicad', 'blender', '3dsmax', 'rhino', 'photoshop', 'computer-use']
 
-    return orderedKeys.map((name) => {
-      const label = MCP_CONNECTOR_LABELS[name] ?? name
-      const requirement = MCP_CONNECTOR_REQUIREMENTS[name] ?? ''
-      const spec = this.resolveServerSpec(name)
-      const raw = manifest[name]
-      const available = Boolean(spec)
-      const pluginState = this.checkPluginInstalled(name)
+    return await Promise.all(
+      orderedKeys.map(async (name) => {
+        const label = MCP_CONNECTOR_LABELS[name] ?? name
+        const requirement = MCP_CONNECTOR_REQUIREMENTS[name] ?? ''
+        const spec = this.resolveServerSpec(name)
+        const raw = manifest[name]
+        const available = Boolean(spec)
+        const pluginState = this.checkPluginInstalled(name)
 
-      const hostExes = HOST_PROCESS_NAMES[name] ?? []
-      const hostRunning =
-        hostExes.length === 0 ? available : hostExes.some((exe) => runningSet.has(exe.toLowerCase()))
+        const hostExes = HOST_PROCESS_NAMES[name] ?? []
+        const hostRunning =
+          hostExes.length === 0 ? available : hostExes.some((exe) => runningSet.has(exe.toLowerCase()))
+        const hostDetect = await this.detectHostInstalled(name, hostRunning, uninstallDirs, force)
+        const hostInstalled = hostDetect.installed
+        const hostVersion = hostInstalled ? parseHostVersion(name, hostDetect.hostPath) : null
+        const minVersion = HOST_MIN_VERSION[name]
+        const hostOutdated = Boolean(hostVersion && minVersion && hostVersion.value < minVersion.value)
 
-      const enabled = prefs[name] ?? false
-      let statusText = '连接器未就绪'
-      if (available) {
-        if (hostExes.length === 0) statusText = '桌面无障碍驱动已就绪'
-        else if (hostRunning) statusText = `${label} 正在运行`
-        else statusText = `${label} 未启动（调用时自动连接或拉起）`
-      } else if (name === 'rhino') {
-        statusText = '未检测到 Rhino-MCP-Platform（可点右侧安装）'
-      }
+        const enabled = prefs[name] ?? false
+        let statusText = '连接器未就绪'
+        if (hostExes.length === 0) {
+          statusText = available ? '桌面无障碍驱动已就绪' : '桌面驱动未就绪'
+        } else if (!hostInstalled) {
+          statusText = `本机未安装 ${label}${requirement ? `（${requirement}）` : ''}`
+        } else if (hostOutdated && hostVersion && minVersion) {
+          statusText = `已安装 ${label} ${hostVersion.label}，低于支持的 ${minVersion.label}，请升级后使用`
+        } else if (!available) {
+          statusText =
+            name === 'rhino'
+              ? `已安装 ${label}，未安装 Rhino-MCP-Platform 插件（可点右侧安装）`
+              : `已安装 ${label}，连接器服务包未就绪`
+        } else if (!pluginState.installed) {
+          statusText = pluginState.canInstall
+            ? `已安装 ${label}，宿主插件未安装（可点右侧一键安装）`
+            : `已安装 ${label}，请在宿主软件中安装或启用 MCP 插件`
+        } else if (hostRunning) {
+          statusText = `已安装 · ${label} 正在运行`
+        } else {
+          statusText = `已安装 ${label}（未启动，调用时自动连接或拉起）`
+        }
 
-      return {
-        name,
-        label,
-        requirement,
-        description: raw?.description ?? `${label} 本地建模与设计软件连接器`,
-        enabled: available && enabled,
-        available,
-        hostRunning,
-        canInstallPlugin: pluginState.canInstall,
-        pluginInstalled: pluginState.installed,
-        statusText
-      }
-    })
+        return {
+          name,
+          label,
+          requirement,
+          description: raw?.description ?? `${label} 本地建模与设计软件连接器`,
+          enabled: hostInstalled && !hostOutdated && available && enabled,
+          available,
+          hostInstalled,
+          hostPath: hostDetect.hostPath,
+          ...(hostVersion ? { hostVersion: hostVersion.label } : {}),
+          hostOutdated,
+          ...(minVersion ? { hostMinVersion: minVersion.label } : {}),
+          hostRunning,
+          canInstallPlugin: hostInstalled && !hostOutdated && pluginState.canInstall,
+          pluginInstalled: pluginState.installed,
+          ...(name === 'sketchup'
+            ? { pluginTargetDir: this.getSketchUpPluginDirs()[0] }
+            : name === 'blender'
+              ? { pluginTargetDir: this.getBlenderAddonDirs()[0] }
+              : name === '3dsmax'
+                ? { pluginTargetDir: this.get3dsMaxPluginTarget() ?? undefined }
+                : {}),
+          packageVersion: this.readPackageVersion(name),
+          statusText
+        }
+      })
+    )
   }
 
   async setEnabled(name: string, enabled: boolean): Promise<McpConnectorInfo[]> {
@@ -436,7 +868,10 @@ export class McpConnectorManager {
 
   async getEnabledSpecsWithHostState(): Promise<RuntimeMcpServerSpec[]> {
     const prefs = this.loadUserPrefs()
-    const runningSet = await this.queryRunningProcesses()
+    const [runningSet, uninstallDirs] = await Promise.all([
+      this.queryRunningProcesses(),
+      this.queryUninstallInstallLocations()
+    ])
     const specs: RuntimeMcpServerSpec[] = []
     for (const [name, on] of Object.entries(prefs)) {
       if (!on) continue
@@ -447,6 +882,13 @@ export class McpConnectorManager {
       const hostExes = HOST_PROCESS_NAMES[name] ?? []
       const hostRunning =
         hostExes.length === 0 ? true : hostExes.some((exe) => runningSet.has(exe.toLowerCase()))
+      // 与界面 enabled 口径一致：宿主软件没装就不注入，避免「界面显示关闭、运行时仍在用」
+      const hostDetect = await this.detectHostInstalled(name, hostRunning, uninstallDirs)
+      if (!hostDetect.installed) continue
+      // 宿主版本过低同样保持关闭，避免对着不兼容的软件反复连接失败
+      const hostVersion = parseHostVersion(name, hostDetect.hostPath)
+      const minVersion = HOST_MIN_VERSION[name]
+      if (hostVersion && minVersion && hostVersion.value < minVersion.value) continue
 
       let hostState: RuntimeMcpServerSpec['hostState']
       if (!pluginState.installed) {

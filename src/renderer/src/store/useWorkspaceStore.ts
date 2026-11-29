@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type {
   AppGeneralSettings,
+  AppThemeMode,
   CcSwitchCandidate,
   McpConnectorInfo,
   ModelSettingsState,
@@ -11,6 +12,7 @@ import type {
   SkillInfo,
   TaskSummary
 } from '@shared/ipc'
+import { applyThemeMode } from '../lib/theme'
 import type {
   AgentAttachment,
   AgentDecision,
@@ -216,7 +218,7 @@ interface WorkspaceState {
   ccSwitchLoading: boolean
   settingsModalOpen: boolean
   workbenchOpen: boolean
-  workbenchTab: 'files' | 'preview' | 'skills' | 'memory'
+  workbenchTab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory'
   previewTarget: PreviewTarget | null
 
   init: () => Promise<void>
@@ -238,8 +240,9 @@ interface WorkspaceState {
   refreshRecentFiles: () => Promise<void>
   refreshRegulationStats: () => Promise<void>
   saveGeneralSettings: (next: AppGeneralSettings) => Promise<void>
+  setThemeMode: (mode: AppThemeMode) => Promise<void>
 
-  refreshMcpConnectors: () => Promise<void>
+  refreshMcpConnectors: (force?: boolean) => Promise<void>
   toggleMcpConnector: (name: string, enabled: boolean) => Promise<void>
 
   attachAnnotationRef: (ref: ModelAnnotationRef) => void
@@ -276,7 +279,7 @@ interface WorkspaceState {
   importAndActivateCandidate: (candidate: CcSwitchCandidate) => Promise<void>
 
   setWorkbenchOpen: (open: boolean) => void
-  setWorkbenchTab: (tab: 'files' | 'preview' | 'skills' | 'memory') => void
+  setWorkbenchTab: (tab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory') => void
   /** 重新扫描技能目录（模型自建技能、远端热更新后无需重启即可看到） */
   refreshSkills: () => Promise<void>
   openFilePreview: (
@@ -432,6 +435,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       offNotificationOpen = window.designAgent.taskNotifications.onOpenRequested((tid) => {
         void get().selectTask(tid)
       })
+
+      applyThemeMode(generalSettings.themeMode ?? 'light')
 
       set({
         initialized: true,
@@ -599,12 +604,24 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   saveGeneralSettings: async (next) => {
+    applyThemeMode(next.themeMode)
     const saved = await window.designAgent.settings.saveGeneral(next)
     set({ generalSettings: saved })
   },
 
-  refreshMcpConnectors: async () => {
-    const mcpConnectors = await window.designAgent.mcp.listConnectors()
+  setThemeMode: async (mode) => {
+    applyThemeMode(mode)
+    const cur = get().generalSettings ?? {
+      closeToTray: false,
+      desktopNotifications: true,
+      themeMode: 'light' as AppThemeMode
+    }
+    const saved = await window.designAgent.settings.saveGeneral({ ...cur, themeMode: mode })
+    set({ generalSettings: saved })
+  },
+
+  refreshMcpConnectors: async (force = false) => {
+    const mcpConnectors = await window.designAgent.mcp.listConnectors(force)
     set({ mcpConnectors })
   },
 

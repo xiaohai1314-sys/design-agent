@@ -3360,7 +3360,63 @@ async function verifyMcpConnectionPool(tempRoot: string): Promise<void> {
     resetMcpPoolIdleTtlMs()
   }
 
-  console.log('✅ [McpPool] 连接复用(同 PID) + 按轮绑定审批 + 崩溃自愈重连 + 空闲 TTL 自动回收全部通过')
+  // 6. 连接器包只读更新检查：未配置更新源 / 本地 HTTP 索引 / 版本比较
+  {
+    const resRoot = mkdtempSync(join(tmpdir(), 'design-agent-mcp-index-'))
+    let server: ReturnType<typeof createServer> | null = null
+    try {
+      mkdirSync(join(resRoot, 'mcp', 'sketchup'), { recursive: true })
+      writeFileSync(
+        join(resRoot, 'mcp', 'sketchup', '.design-agent-mcp.json'),
+        JSON.stringify({ version: '1.0.0' }),
+        'utf8'
+      )
+      const mgr = new McpConnectorManager(join(resRoot, 'userdata'), resRoot)
+      const prevEnv = process.env.DESIGN_AGENT_MCP_INDEX_URL
+      try {
+        delete process.env.DESIGN_AGENT_MCP_INDEX_URL
+        const unconfigured = await mgr.checkPackageUpdates(true)
+        if (unconfigured.configured || unconfigured.updates.length !== 0) {
+          throw new Error(`未配置更新源时应返回 configured=false：${JSON.stringify(unconfigured)}`)
+        }
+
+        server = createServer((_req, res) => {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(
+            JSON.stringify({
+              schema: 1,
+              servers: { sketchup: { version: '1.2.0', notes: 'new' }, blender: { version: '2.0.0' } }
+            })
+          )
+        })
+        await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
+        const addr = server.address()
+        const port = typeof addr === 'object' && addr ? addr.port : 0
+        process.env.DESIGN_AGENT_MCP_INDEX_URL = `http://127.0.0.1:${port}/index.json`
+
+        const checked = await mgr.checkPackageUpdates(true)
+        if (!checked.configured || checked.error) {
+          throw new Error(`更新检查失败：${JSON.stringify(checked)}`)
+        }
+        const sk = checked.updates.find((u) => u.name === 'sketchup')
+        const bl = checked.updates.find((u) => u.name === 'blender')
+        if (!sk || sk.current !== '1.0.0' || sk.latest !== '1.2.0') {
+          throw new Error(`sketchup 版本比较异常：${JSON.stringify(checked.updates)}`)
+        }
+        if (!bl || bl.current !== undefined) {
+          throw new Error(`本地没有的包应标记为无 current：${JSON.stringify(checked.updates)}`)
+        }
+      } finally {
+        if (prevEnv === undefined) delete process.env.DESIGN_AGENT_MCP_INDEX_URL
+        else process.env.DESIGN_AGENT_MCP_INDEX_URL = prevEnv
+      }
+    } finally {
+      if (server) await new Promise<void>((resolve) => server!.close(() => resolve()))
+      rmSync(resRoot, { recursive: true, force: true })
+    }
+  }
+
+  console.log('✅ [McpPool] 连接复用(同 PID) + 按轮绑定审批 + 崩溃自愈重连 + 空闲 TTL 自动回收 + 包版本只读检查全部通过')
 }
 
 async function verifyProjectProfileMerge(): Promise<void> {

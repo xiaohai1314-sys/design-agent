@@ -8,7 +8,7 @@ export interface WebSearchTabProps {
 /** 设置 → 联网搜索通道 */
 export function WebSearchTab({ draft, setDraft }: WebSearchTabProps): React.JSX.Element {
   return (
-    <div className="flex-1 p-6 space-y-4 overflow-y-auto text-xs">
+    <div className="flex-1 p-6 space-y-4 overflow-y-auto text-[13px]">
       <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-100 text-sky-900 leading-relaxed">
         挂载 <code className="font-mono">web_search</code>{' '}
         工具后，即使使用普通自定义大模型 API，智能体（及子任务）也可实时搜索最新材料工艺参数、设计案例或公开条文。默认使用免

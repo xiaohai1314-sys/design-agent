@@ -68,7 +68,7 @@ export function VisionTab({ draft, setDraft }: VisionTabProps): React.JSX.Elemen
   }
 
   return (
-    <div className="flex-1 p-6 space-y-4 overflow-y-auto text-xs">
+    <div className="flex-1 p-6 space-y-4 overflow-y-auto text-[13px]">
       <div className="p-3.5 rounded-xl bg-violet-50/70 border border-violet-100 text-violet-900 leading-relaxed">
         <p className="font-semibold mb-1">「能生图」和「能看图」是两件事</p>
         <p>
@@ -88,7 +88,7 @@ export function VisionTab({ draft, setDraft }: VisionTabProps): React.JSX.Elemen
         <span className="font-semibold text-ink">启用独立视觉模型</span>
       </label>
       {!vision.enabled && (
-        <p className="text-[11px] text-subtle-ink leading-relaxed">
+        <p className="text-xs text-subtle-ink leading-relaxed">
           未启用时，只有主对话模型本身支持看图才能审图；纯文本主模型下出图后无法自动审查，
           智能体会如实告知「这张图未经自动审查」而不会假装检查过。
         </p>
@@ -160,7 +160,7 @@ export function VisionTab({ draft, setDraft }: VisionTabProps): React.JSX.Elemen
         )}
       </div>
 
-      <p className="text-[11px] leading-relaxed text-subtle-ink">
+      <p className="text-xs leading-relaxed text-subtle-ink">
         {vision.supportsVision === false
           ? '上次测试没认出测试图，判定这个模型看不了图：审图与读图会退回主模型（主模型能看图时），否则不提供。换个支持视觉的模型再测一次。'
           : ready

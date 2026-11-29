@@ -7,6 +7,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   Notification,
   shell,
   Tray
@@ -71,6 +72,7 @@ import {
 import { isPathWithinRoot, resolvePathWithinRoot, samePath } from '@shared/workspacePaths'
 
 let mainWindow: BrowserWindow | null = null
+let nativeThemeListenerAttached = false
 let tray: Tray | null = null
 let isQuitting = false
 let store: LocalAppStore
@@ -405,7 +407,22 @@ function assertAuthorizedReadPath(targetPath: string): string {
   throw new Error(`文件未获授权访问：${candidate}`)
 }
 
+function resolveWindowBg(themeMode: AppGeneralSettings['themeMode']): string {
+  nativeTheme.themeSource = themeMode
+  return nativeTheme.shouldUseDarkColors ? '#12171a' : '#F6F5F2'
+}
+
 function createMainWindow(): void {
+  const initialBg = resolveWindowBg(store.getGeneralSettings().themeMode)
+  // system 模式下跟随 OS 深浅色：原生主题变化时同步窗口底色，避免缩放/重绘时露出旧底色
+  if (!nativeThemeListenerAttached) {
+    nativeThemeListenerAttached = true
+    nativeTheme.on('updated', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#12171a' : '#F6F5F2')
+      }
+    })
+  }
   mainWindow = new BrowserWindow({
     width: 1420,
     height: 880,
@@ -414,7 +431,7 @@ function createMainWindow(): void {
     frame: false,
     title: '空间设计智能体工作台',
     icon: buildAppIcon(),
-    backgroundColor: '#F6F5F2',
+    backgroundColor: initialBg,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       // S4：preload 只用到 contextBridge / ipcRenderer / webUtils，可以在沙箱中运行
@@ -665,9 +682,14 @@ function registerIpcHandlers(): void {
     }
   )
   ipcMain.handle(IPC_CHANNELS.SettingsGetGeneral, () => store.getGeneralSettings())
-  ipcMain.handle(IPC_CHANNELS.SettingsSaveGeneral, (_e, next: AppGeneralSettings) =>
-    store.saveGeneralSettings(next)
-  )
+  ipcMain.handle(IPC_CHANNELS.SettingsSaveGeneral, (_e, next: AppGeneralSettings) => {
+    const saved = store.saveGeneralSettings(next)
+    const bg = resolveWindowBg(saved.themeMode)
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setBackgroundColor(bg)
+    }
+    return saved
+  })
   ipcMain.handle(IPC_CHANNELS.RecentFilesList, () => store.listRecentFiles())
   ipcMain.handle(IPC_CHANNELS.RecentFilesRemove, (_e, targetPath: string) =>
     store.removeRecentFile(targetPath)
@@ -760,7 +782,7 @@ function registerIpcHandlers(): void {
     await shell.openPath(app.getPath('userData'))
   })
 
-  ipcMain.handle(IPC_CHANNELS.McpListConnectors, () => mcpManager.listConnectors())
+  ipcMain.handle(IPC_CHANNELS.McpListConnectors, (_e, force?: boolean) => mcpManager.listConnectors(Boolean(force)))
   ipcMain.handle(
     IPC_CHANNELS.McpSetEnabled,
     (_e, payload: { name: string; enabled: boolean }) =>
@@ -774,6 +796,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.McpInstallPlugin, (_e, name: string) =>
     mcpManager.installPlugin(name)
   )
+  ipcMain.handle(IPC_CHANNELS.McpCheckUpdates, () => mcpManager.checkPackageUpdates())
 
   ipcMain.handle(IPC_CHANNELS.CadPreviewPrepare, (_e, filePath: string) =>
     cadService.prepare(assertAuthorizedReadPath(filePath))

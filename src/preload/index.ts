@@ -130,10 +130,11 @@ const api: DesignAgentBridgeApi = {
     }
   },
   mcp: {
-    listConnectors: () => ipcRenderer.invoke(IPC_CHANNELS.McpListConnectors),
+    listConnectors: (force?: boolean) => ipcRenderer.invoke(IPC_CHANNELS.McpListConnectors, force),
     setEnabled: (payload) => ipcRenderer.invoke(IPC_CHANNELS.McpSetEnabled, payload),
     checkConnection: (name) => ipcRenderer.invoke(IPC_CHANNELS.McpCheckConnection, name),
-    installPlugin: (name) => ipcRenderer.invoke(IPC_CHANNELS.McpInstallPlugin, name)
+    installPlugin: (name) => ipcRenderer.invoke(IPC_CHANNELS.McpInstallPlugin, name),
+    checkUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.McpCheckUpdates)
   },
   cadPreview: {
     prepare: (filePath) => ipcRenderer.invoke(IPC_CHANNELS.CadPreviewPrepare, filePath)

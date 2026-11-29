@@ -29,6 +29,7 @@ import {
 } from '../features/taskForm/compose'
 import { FeatureCover } from './ui/FeatureCover'
 import { EmptyState } from './ui/EmptyState'
+import { Button } from './ui/Button'
 
 export interface ScenePresetParamDef {
   name: string
@@ -68,7 +69,7 @@ export const FunctionToolChips: React.FC<{
 
   return (
     <div className="flex items-center gap-1.5 flex-wrap py-1">
-      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-brand text-white text-[11px] font-medium">
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-brand text-white text-xs font-medium">
         <span>{preset.title}</span>
         <button
           type="button"
@@ -88,7 +89,7 @@ export const FunctionToolChips: React.FC<{
             <button
               type="button"
               onClick={() => setOpenKey(isOpen ? null : p.name)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-brand-border bg-brand-soft text-[11px] text-brand-deep hover:bg-brand-soft-hover cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-brand-border bg-brand-soft text-xs text-brand-deep hover:bg-brand-soft-hover cursor-pointer transition-colors"
             >
               <span className="text-brand/80">{p.name}:</span>
               <span className="font-medium">{cur}</span>
@@ -108,7 +109,7 @@ export const FunctionToolChips: React.FC<{
                         setOpenKey(null)
                       }}
                       className={clsx(
-                        'w-full px-2.5 py-1 rounded-lg text-left text-[11px] cursor-pointer transition-colors',
+                        'w-full px-2.5 py-1 rounded-lg text-left text-xs cursor-pointer transition-colors',
                         cur === opt
                           ? 'bg-brand-soft text-brand font-semibold'
                           : 'text-secondary-ink hover:bg-surface-hover'
@@ -281,10 +282,10 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
           <div className="rounded-card border border-line bg-surface p-4 flex items-start justify-between gap-4 shadow-2xs">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2">
-                <span className={clsx('px-2 py-0.5 rounded-md border text-[11px] font-medium', style.badge)}>
+                <span className={clsx('px-2 py-0.5 rounded-md border text-xs font-medium', style.badge)}>
                   {selectedFeature.category}
                 </span>
-                <span className="text-[11px] font-mono text-muted-ink">
+                <span className="text-xs font-mono text-muted-ink">
                   {selectedFeature.featureCode}
                 </span>
               </div>
@@ -309,7 +310,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
+                    <label className="text-[14px] font-semibold text-ink flex items-center gap-1.5">
                       <span>{field.label}</span>
                       {field.required ? (
                         <span className="text-rose-500 font-normal text-xs">* 必填</span>
@@ -317,7 +318,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                         <span className="text-muted-ink font-normal text-xs">(选填)</span>
                       )}
                     </label>
-                    <span className="text-[11px] text-muted-ink">
+                    <span className="text-xs text-muted-ink">
                       {field.widget === 'file'
                         ? '上传图纸/图片/文档'
                         : field.widget === 'textFile'
@@ -385,23 +386,23 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-2 pb-6">
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="md"
               disabled={submitting}
               onClick={() => void handleFormAction('fill')}
-              className="px-4 py-2 rounded-xl border border-line bg-surface text-xs font-medium text-secondary-ink hover:bg-surface-hover hover:text-ink disabled:opacity-50 cursor-pointer transition-colors"
             >
               填入对话输入框微调
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
               disabled={submitting}
               onClick={() => void handleFormAction('submit')}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-brand text-xs font-medium text-white hover:bg-brand-hover disabled:opacity-50 cursor-pointer transition-colors shadow-2xs"
             >
               <Send className="w-3.5 h-3.5" />
               <span>{submitting ? '创建并发送中…' : '创建新任务并立即执行'}</span>
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -413,10 +414,10 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
       <div className="max-w-5xl mx-auto space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h1 className="text-lg font-semibold text-ink">
+            <h1 className="text-[20px] font-semibold tracking-tight text-ink">
               AI 空间设计任务目录（{FEATURE_CATALOG.length} 项专业工作流）
             </h1>
-            <p className="text-xs text-muted-ink mt-0.5">
+            <p className="text-[13px] text-muted-ink mt-1">
               按建筑/室内/景观全阶段划分 8 大品类，选中任务卡片后填写结构化表单即可一键发起分析、出图、建模或汇报
             </p>
           </div>
@@ -461,7 +462,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                 <span>{cat}</span>
                 <span
                   className={clsx(
-                    'text-[10px] tabular-nums',
+                    'text-xs tabular-nums',
                     active ? 'text-white/80' : 'text-muted-ink'
                   )}
                 >
@@ -511,13 +512,13 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                     <div className="flex items-center gap-1.5">
                       <span
                         className={clsx(
-                          'px-2 py-0.5 rounded-md border text-[11px] font-medium',
+                          'px-2 py-0.5 rounded-md border text-xs font-medium',
                           style.badge
                         )}
                       >
                         {item.category}
                       </span>
-                      <span className="text-[11px] font-mono text-muted-ink">
+                      <span className="text-xs font-mono text-muted-ink">
                         {item.featureCode}
                       </span>
                     </div>
@@ -526,10 +527,10 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                     </div>
                   </div>
 
-                  <div className="text-[13.5px] font-semibold text-ink group-hover:text-brand transition-colors">
+                  <div className="text-[14px] font-semibold text-ink group-hover:text-brand transition-colors">
                     {item.title}
                   </div>
-                  <p className="text-xs text-muted-ink leading-relaxed flex-1 line-clamp-2">
+                  <p className="text-[13px] text-muted-ink leading-relaxed flex-1 line-clamp-2">
                     {item.description}
                   </p>
 
@@ -538,13 +539,13 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
                       {item.searchAlias.slice(0, 2).map((alias) => (
                         <span
                           key={alias}
-                          className="px-1.5 py-0.5 rounded bg-surface-muted text-[11px] text-secondary-ink truncate max-w-24"
+                          className="px-1.5 py-0.5 rounded bg-surface-muted text-xs text-secondary-ink truncate max-w-24"
                         >
                           {alias}
                         </span>
                       ))}
                     </div>
-                    <span className="text-[11px] text-muted-ink shrink-0">
+                    <span className="text-xs text-muted-ink shrink-0">
                       {reqCount}/{fieldCount} 项必填
                     </span>
                   </div>

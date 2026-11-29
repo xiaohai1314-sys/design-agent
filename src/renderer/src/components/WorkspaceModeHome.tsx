@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react'
 import {
   BookOpenCheck,
   Box,
-  Check,
   ChevronDown,
   Compass,
   FolderOpen,
@@ -29,7 +28,13 @@ import {
 } from '../features/taskForm/compose'
 import type { ComposerMode } from '../store/useWorkspaceStore'
 import { FeatureCover } from './ui/FeatureCover'
+import { Button } from './ui/Button'
 import { Badge } from './ui/Badge'
+import {
+  MCP_APP_THEME,
+  McpConnectorTogglePanel,
+  probeAndToggleConnector
+} from './McpConnectorMenu'
 
 export const MODE_TABS: Array<{
   id: ComposerMode
@@ -115,79 +120,61 @@ export const ReportTemplateSlot: React.FC<{
   </div>
 )
 
-const MCP_BADGE_THEME: Record<
-  string,
-  { bg: string; short: string; fg: string }
-> = {
-  sketchup: {
-    bg: 'bg-gradient-to-br from-rose-500 to-red-600',
-    short: 'SU',
-    fg: 'text-white'
-  },
-  multicad: {
-    bg: 'bg-gradient-to-br from-red-500 to-rose-700',
-    short: 'CAD',
-    fg: 'text-white'
-  },
-  blender: {
-    bg: 'bg-gradient-to-br from-orange-400 to-amber-600',
-    short: 'BL',
-    fg: 'text-white'
-  },
-  '3dsmax': {
-    bg: 'bg-gradient-to-br from-teal-500 to-cyan-700',
-    short: '3D',
-    fg: 'text-white'
-  },
-  rhino: {
-    bg: 'bg-gradient-to-br from-shade-raised to-shade-strong',
-    short: 'RH',
-    fg: 'text-white'
-  },
-  photoshop: {
-    bg: 'bg-[#001e36]',
-    short: 'Ps',
-    fg: 'text-[#31a8ff]'
-  }
-}
-
 export const ModelingMcpStrip: React.FC<{
   connectors: McpConnectorInfo[]
   onToggle: (name: string, enabled: boolean) => void
-}> = ({ connectors, onToggle }) => {
+  onRefresh?: (force?: boolean) => Promise<void>
+}> = ({ connectors, onToggle, onRefresh }) => {
   const [menuOpen, setMenuOpen] = useState(false)
+
   const modelingConns = connectors.filter((c) => c.name !== 'computer-use')
   if (modelingConns.length === 0) return null
   const enabledConns = modelingConns.filter((c) => c.enabled)
 
+  const handleCircleClick = async (conn: McpConnectorInfo): Promise<void> => {
+    const outcome = await probeAndToggleConnector(conn, onToggle, onRefresh)
+    if (outcome === 'plugin-missing') {
+      setMenuOpen(true)
+    }
+  }
+
   return (
     <div className="relative flex items-center gap-1.5 shrink-0 flex-nowrap">
-      {/* 重叠横排圆标栈（单行视觉，悬停微展便于直点切换） */}
+      {/* 重叠横排圆标栈（点击即时检测：未安装弹顶部「未检测到 xxx」轻提示，已安装直接切换） */}
       <div className="group/mcp flex items-center -space-x-1.5 hover:space-x-1 transition-all duration-150 shrink-0 flex-nowrap py-0.5">
         {modelingConns.map((conn) => {
-          const theme = MCP_BADGE_THEME[conn.name] ?? {
+          const theme = MCP_APP_THEME[conn.name] ?? {
             bg: 'bg-shade-raised',
             short: conn.label.slice(0, 2).toUpperCase(),
             fg: 'text-white'
           }
+          const stateLabel = conn.hostRunning
+            ? '运行中 · 点击切换'
+            : conn.hostInstalled
+              ? conn.enabled
+                ? '已安装 · 已启用'
+                : '已安装 · 点击启用'
+              : '未检测到此软件'
           return (
             <button
               key={conn.name}
               type="button"
-              onClick={() => onToggle(conn.name, !conn.enabled)}
-              title={`${conn.label}（${conn.enabled ? '已连接，点击关闭' : '未启用，点击开启'}）`}
+              onClick={() => void handleCircleClick(conn)}
+              title={`${conn.label}（${stateLabel}）`}
               className={clsx(
                 'relative w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-bold tracking-tight transition-all cursor-pointer shrink-0 select-none',
                 theme.bg,
                 theme.fg,
                 conn.enabled
                   ? 'ring-2 ring-emerald-500 ring-offset-1 opacity-100 z-10 scale-105 shadow-xs'
-                  : 'ring-2 ring-white opacity-60 grayscale-[35%] hover:opacity-100 hover:grayscale-0 hover:scale-110 hover:z-20'
+                  : conn.hostInstalled
+                    ? 'ring-2 ring-surface opacity-85 hover:opacity-100 hover:scale-110 hover:z-20'
+                    : 'ring-2 ring-surface opacity-45 grayscale-[60%] hover:opacity-90 hover:grayscale-0 hover:scale-110 hover:z-20'
               )}
             >
               <span>{theme.short}</span>
               {conn.enabled && (
-                <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-1 ring-white" />
+                <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-1 ring-surface" />
               )}
             </button>
           )
@@ -196,13 +183,17 @@ export const ModelingMcpStrip: React.FC<{
 
       <button
         type="button"
-        onClick={() => setMenuOpen((v) => !v)}
+        onClick={() => {
+          const next = !menuOpen
+          setMenuOpen(next)
+          if (next) void Promise.resolve(onRefresh?.(true)).catch(() => {})
+        }}
         title="查看或切换三维建模 / CAD 连接器"
         className={clsx(
-          'inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] transition-colors cursor-pointer whitespace-nowrap shrink-0',
+          'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0',
           enabledConns.length > 0
             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium hover:bg-emerald-100/80'
-            : 'text-subtle-ink hover:bg-surface-hover hover:text-secondary-ink'
+            : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
         )}
       >
         <span>
@@ -218,49 +209,13 @@ export const ModelingMcpStrip: React.FC<{
       {menuOpen && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
-          <div className="absolute left-0 bottom-9 z-40 w-60 rounded-2xl border border-line bg-surface shadow-xl p-1.5 space-y-0.5 text-xs">
-            <div className="px-2.5 py-1 text-[10px] font-medium text-subtle-ink">
-              本机建模 / CAD 软件连接器（点击开关）
-            </div>
-            {modelingConns.map((conn) => {
-              const theme = MCP_BADGE_THEME[conn.name] ?? {
-                bg: 'bg-shade-raised',
-                short: conn.label.slice(0, 2).toUpperCase(),
-                fg: 'text-white'
-              }
-              return (
-                <button
-                  key={conn.name}
-                  type="button"
-                  onClick={() => onToggle(conn.name, !conn.enabled)}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl hover:bg-surface-hover cursor-pointer transition-colors"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={clsx(
-                        'w-5 h-5 rounded-full flex items-center justify-center text-[8px] font-bold shrink-0',
-                        theme.bg,
-                        theme.fg
-                      )}
-                    >
-                      {theme.short}
-                    </span>
-                    <span className="truncate text-secondary-ink">{conn.label}</span>
-                  </span>
-                  <span
-                    className={clsx(
-                      'inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full shrink-0',
-                      conn.enabled
-                        ? 'bg-emerald-50 text-emerald-700 font-medium'
-                        : 'text-subtle-ink'
-                    )}
-                  >
-                    {conn.enabled && <Check className="w-2.5 h-2.5" />}
-                    <span>{conn.enabled ? '已启用' : '关闭'}</span>
-                  </span>
-                </button>
-              )
-            })}
+          <div className="absolute left-0 bottom-10 z-40">
+            <McpConnectorTogglePanel
+              connectors={connectors}
+              onToggle={onToggle}
+              onRefresh={onRefresh}
+              title="连接器"
+            />
           </div>
         </>
       )}
@@ -475,16 +430,16 @@ export const ModeEcosystemPanel: React.FC<{
               }
               className="group p-4 rounded-card da-card-surface text-left cursor-pointer space-y-1.5"
             >
-              <div className="flex items-center justify-between text-[13px] font-semibold text-ink group-hover:text-brand transition-colors">
+              <div className="flex items-center justify-between text-[14px] font-semibold text-ink group-hover:text-brand transition-colors">
                 <span className="inline-flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-brand" />
                   <span>{sc.title}</span>
                 </span>
-                <span className="text-[11px] text-muted-ink group-hover:text-brand font-normal transition-colors">
+                <span className="text-xs text-muted-ink group-hover:text-brand font-normal transition-colors">
                   打开表单 →
                 </span>
               </div>
-              <p className="text-xs text-muted-ink leading-relaxed">{sc.desc}</p>
+              <p className="text-[13px] text-muted-ink leading-relaxed">{sc.desc}</p>
             </button>
           ))}
         </div>
@@ -546,14 +501,14 @@ export const ModeEcosystemPanel: React.FC<{
                 className="group p-3.5 rounded-card da-card-surface text-left cursor-pointer flex flex-col gap-1.5"
               >
                 <FeatureCover cover={item.cover} alt={item.title} />
-                <div className="flex items-center justify-between text-[11px]">
+                <div className="flex items-center justify-between text-xs">
                   <Badge tone="brand">{item.category} · {item.featureCode}</Badge>
                   <span className="text-muted-ink">{reqCount} 项必填</span>
                 </div>
-                <div className="text-[13px] font-semibold text-ink group-hover:text-brand transition-colors">
+                <div className="text-[14px] font-semibold text-ink group-hover:text-brand transition-colors">
                   {item.title}
                 </div>
-                <p className="text-xs text-muted-ink leading-relaxed line-clamp-2">
+                <p className="text-[13px] text-muted-ink leading-relaxed line-clamp-2">
                   {item.description}
                 </p>
               </button>
@@ -589,7 +544,7 @@ export const ModeEcosystemPanel: React.FC<{
             <span className="text-xs font-medium text-secondary-ink">
               预置参数化建模包（极速直出 SketchUp · 确定性 Ruby 工程，无需现写几何代码）
             </span>
-            <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200/70 text-emerald-700 font-medium">
+            <span className="text-xs px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200/70 text-emerald-700 font-medium">
               已就绪 · living-room-modeling-v1
             </span>
           </div>
@@ -601,16 +556,16 @@ export const ModeEcosystemPanel: React.FC<{
                 onClick={() => onQuickPrompt(pack.prompt, '照图建模', false, pack.presetScene)}
                 className="group p-3.5 rounded-card border border-emerald-200/80 bg-surface text-left hover:border-emerald-400 hover:shadow-sm transition-all cursor-pointer space-y-1.5"
               >
-                <div className="flex items-center justify-between text-[11px]">
+                <div className="flex items-center justify-between text-xs">
                   <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-medium">
                     SketchUp · {pack.styleLabel}
                   </span>
-                  <span className="text-muted-ink font-mono text-[10px]">{pack.dimsLabel}</span>
+                  <span className="text-muted-ink font-mono text-xs">{pack.dimsLabel}</span>
                 </div>
-                <div className="text-[13px] font-semibold text-ink group-hover:text-emerald-700 transition-colors">
+                <div className="text-[14px] font-semibold text-ink group-hover:text-emerald-700 transition-colors">
                   {pack.title}
                 </div>
-                <p className="text-xs text-muted-ink line-clamp-2 leading-relaxed">{pack.desc}</p>
+                <p className="text-[13px] text-muted-ink line-clamp-2 leading-relaxed">{pack.desc}</p>
               </button>
             ))}
           </div>
@@ -628,16 +583,16 @@ export const ModeEcosystemPanel: React.FC<{
                 onClick={() => onOpenCatalogFeature(card.featureCode)}
                 className="group p-3.5 rounded-card da-card-surface text-left cursor-pointer space-y-1.5"
               >
-                <div className="flex items-center justify-between text-[11px]">
+                <div className="flex items-center justify-between text-xs">
                   <span className="px-1.5 py-0.5 rounded bg-brand-soft text-brand font-medium">
                     {card.featureCode === 'B3.1' ? '2D / CAD' : '3D / MCP'}
                   </span>
                   <Box className="w-3.5 h-3.5 text-muted-ink group-hover:text-brand transition-colors" />
                 </div>
-                <div className="text-[13px] font-semibold text-ink group-hover:text-brand transition-colors">
+                <div className="text-[14px] font-semibold text-ink group-hover:text-brand transition-colors">
                   {card.title}
                 </div>
-                <p className="text-xs text-muted-ink line-clamp-2 leading-relaxed">
+                <p className="text-[13px] text-muted-ink line-clamp-2 leading-relaxed">
                   {card.description}
                 </p>
               </button>
@@ -670,7 +625,7 @@ export const ModeEcosystemPanel: React.FC<{
           >
             <Upload className="w-4 h-4 text-brand" />
             <span className="text-xs font-medium text-ink">选择本机 PPTX / POTX 模板</span>
-            <span className="text-[11px] text-muted-ink">基于自有母版风格生成汇报文件</span>
+            <span className="text-xs text-muted-ink">基于自有母版风格生成汇报文件</span>
           </button>
 
           {localPptTemplates.slice(0, 2).map((tpl) => (
@@ -681,10 +636,10 @@ export const ModeEcosystemPanel: React.FC<{
               className="group p-3.5 rounded-card da-card-surface text-left flex flex-col justify-between gap-1.5 cursor-pointer min-h-24"
             >
               <Badge tone="success">最近使用模板</Badge>
-              <div className="text-[13px] font-semibold text-ink truncate group-hover:text-brand transition-colors">
+              <div className="text-[14px] font-semibold text-ink truncate group-hover:text-brand transition-colors">
                 {tpl.name}
               </div>
-              <div className="text-[11px] text-muted-ink truncate">{tpl.path}</div>
+              <div className="text-xs text-muted-ink truncate">{tpl.path}</div>
             </button>
           ))}
 
@@ -695,14 +650,14 @@ export const ModeEcosystemPanel: React.FC<{
               onClick={() => onOpenCatalogFeature(rf.featureCode)}
               className="group p-3.5 rounded-card da-card-surface text-left flex flex-col gap-1.5 cursor-pointer min-h-24"
             >
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between text-xs">
                 <Badge tone="brand">汇报工作流 · {rf.featureCode}</Badge>
                 <Presentation className="w-3.5 h-3.5 text-muted-ink group-hover:text-brand transition-colors" />
               </div>
-              <div className="text-[13px] font-semibold text-ink group-hover:text-brand transition-colors">
+              <div className="text-[14px] font-semibold text-ink group-hover:text-brand transition-colors">
                 {rf.title}
               </div>
-              <p className="text-xs text-muted-ink line-clamp-2 leading-relaxed">
+              <p className="text-[13px] text-muted-ink line-clamp-2 leading-relaxed">
                 {rf.description}
               </p>
             </button>
@@ -736,7 +691,7 @@ export const ModeEcosystemPanel: React.FC<{
               onClick={() => onQuickPrompt(rc.q, '建筑规范检索与合规核查', false)}
               className="group p-3.5 rounded-card da-card-surface text-left cursor-pointer space-y-1"
             >
-              <div className="text-[11px] text-muted-ink font-medium">{rc.mode}</div>
+              <div className="text-xs text-muted-ink font-medium">{rc.mode}</div>
               <div className="text-xs text-ink leading-relaxed line-clamp-2 group-hover:text-brand transition-colors">
                 {rc.q}
               </div>
@@ -748,63 +703,64 @@ export const ModeEcosystemPanel: React.FC<{
       {/* 真实本地规范知识库统计卡片（只展示本机实际存在的文件与索引条文数） */}
       <div className="rounded-card border border-line bg-surface p-4 space-y-3 shadow-2xs">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-ink">
             <Compass className="w-4 h-4 text-brand" />
             <span>本地规范知识库</span>
           </div>
           <div className="flex items-center gap-2">
             {regulationStats?.folderPath && (
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="xs"
                 onClick={() => void window.designAgent.shell.openPath(regulationStats.folderPath)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line bg-surface-muted text-xs text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
               >
                 <FolderOpen className="w-3 h-3" />
                 <span>打开规范目录</span>
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="xs"
               onClick={() => onRefreshRegulationStats()}
               title="重新统计规范库文件数、条文数与最后更新时间"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line bg-surface-muted text-xs text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
             >
               <RefreshCw className="w-3 h-3" />
               <span>重新扫描</span>
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="secondary"
+              size="xs"
               onClick={() => {
                 onOpenRegulationSettings()
                 onRefreshRegulationStats()
               }}
-              className="px-2.5 py-1 rounded-lg border border-brand-border bg-brand-soft text-xs text-brand font-medium hover:bg-brand-soft-hover cursor-pointer transition-colors"
+              className="border-brand-border bg-brand-soft text-brand hover:bg-brand-soft-hover"
             >
               设置目录
-            </button>
+            </Button>
           </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
           <div className="rounded-xl bg-surface-muted border border-line/80 px-3 py-2.5">
-            <div className="text-[11px] text-muted-ink">本地规范文件数</div>
+            <div className="text-xs text-muted-ink">本地规范文件数</div>
             <div className="text-base font-semibold text-ink tabular-nums mt-0.5">
               {regulationStats?.fileCount ?? 0} 份
             </div>
           </div>
           <div className="rounded-xl bg-surface-muted border border-line/80 px-3 py-2.5">
-            <div className="text-[11px] text-muted-ink">已收录 JSON 条文 / 文档</div>
+            <div className="text-xs text-muted-ink">已收录 JSON 条文 / 文档</div>
             <div className="text-base font-semibold text-ink tabular-nums mt-0.5">
               {regulationStats?.chunkCount ?? 0} 项
             </div>
           </div>
           <div className="rounded-xl bg-surface-muted border border-line/80 px-3 py-2.5 col-span-2 sm:col-span-1">
-            <div className="text-[11px] text-muted-ink">支持本地扩展格式</div>
+            <div className="text-xs text-muted-ink">支持本地扩展格式</div>
             <div className="text-xs text-secondary-ink font-mono mt-1">.json / .md / .txt / .pdf</div>
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-ink">
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-ink">
           <span>
             {regulationStats?.updatedAt
               ? `资料最后更新：${new Date(regulationStats.updatedAt).toLocaleString()}`
@@ -818,7 +774,7 @@ export const ModeEcosystemPanel: React.FC<{
             {regulationStats.sampleFiles.map((fname) => (
               <span
                 key={fname}
-                className="px-2 py-0.5 rounded-md bg-surface-muted border border-line text-[11px] text-secondary-ink"
+                className="px-2 py-0.5 rounded-md bg-surface-muted border border-line text-xs text-secondary-ink"
               >
                 {fname}
               </span>

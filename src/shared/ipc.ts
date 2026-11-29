@@ -105,6 +105,7 @@ export const IPC_CHANNELS = {
   McpSetEnabled: 'mcp:set-enabled',
   McpCheckConnection: 'mcp:check-connection',
   McpInstallPlugin: 'mcp:install-plugin',
+  McpCheckUpdates: 'mcp:check-updates',
 
   CadPreviewPrepare: 'cad-preview:prepare',
   ModelPreviewPrepare: 'model-preview:prepare',
@@ -190,9 +191,12 @@ export interface LocalLibrarySnapshot {
   defaultWorkspaceRoot: string
 }
 
+export type AppThemeMode = 'light' | 'dark' | 'system'
+
 export interface AppGeneralSettings {
   closeToTray: boolean
   desktopNotifications: boolean
+  themeMode: AppThemeMode
 }
 
 export interface RegulationStatsResult {
@@ -592,10 +596,38 @@ export interface McpConnectorInfo {
   description: string
   enabled: boolean
   available: boolean
+  hostInstalled: boolean
+  hostPath?: string
+  /** 从安装路径解析出的宿主版本（如 2024 / 8 / 4.2），解析不出时为空 */
+  hostVersion?: string
+  /** 宿主版本低于连接器支持的最低版本时为 true */
+  hostOutdated?: boolean
+  hostMinVersion?: string
   hostRunning: boolean
   canInstallPlugin: boolean
   pluginInstalled?: boolean
+  /** 宿主插件应放置的目录（有值时可在界面上一键打开） */
+  pluginTargetDir?: string
+  /** 内置连接器包版本（.design-agent-mcp.json） */
+  packageVersion?: string
   statusText: string
+}
+
+export interface McpUpdateEntry {
+  name: string
+  label: string
+  current?: string
+  latest: string
+  notes?: string
+}
+
+export interface McpUpdateCheckResult {
+  /** 是否配置了更新源（DESIGN_AGENT_MCP_INDEX_URL） */
+  configured: boolean
+  indexUrl?: string
+  checkedAt?: string
+  updates: McpUpdateEntry[]
+  error?: string
 }
 
 export interface SendMessagePayload {
@@ -741,10 +773,12 @@ export interface DesignAgentBridgeApi {
     onChanged: (cb: (state: UpdateState) => void) => () => void
   }
   mcp: {
-    listConnectors: () => Promise<McpConnectorInfo[]>
+    listConnectors: (force?: boolean) => Promise<McpConnectorInfo[]>
     setEnabled: (payload: { name: string; enabled: boolean }) => Promise<McpConnectorInfo[]>
     checkConnection: (name: string) => Promise<{ ok: boolean; toolCount?: number; reason?: string }>
     installPlugin: (name: string) => Promise<{ ok: boolean; message: string }>
+    /** 只读检查连接器包是否有新版本（不下载、不覆盖） */
+    checkUpdates: () => Promise<McpUpdateCheckResult>
   }
   cadPreview: {
     prepare: (filePath: string) => Promise<CadPreviewResult>

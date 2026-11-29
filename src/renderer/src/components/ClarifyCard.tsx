@@ -2,6 +2,8 @@ import React, { useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Pencil } from 'lucide-react'
 import clsx from 'clsx'
 import type { AskAnswer, AskQuestion } from '@shared/protocol'
+import { Button } from './ui/Button'
+import { Badge } from './ui/Badge'
 
 interface ClarifyCardProps {
   questions: AskQuestion[]
@@ -91,10 +93,10 @@ export const ClarifyCard: React.FC<ClarifyCardProps> = ({
       <div className="rounded-2xl border border-brand-border bg-surface shadow-md p-4">
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded-md bg-brand-soft text-brand text-[11px] font-semibold">
+            <Badge tone="brand">
               {q.type === 'multi_select' ? '多选澄清' : '需求澄清'}
-            </span>
-            <h4 className="text-sm font-semibold text-ink">{q.question}</h4>
+            </Badge>
+            <h4 className="text-[14px] font-semibold text-ink">{q.question}</h4>
           </div>
 
           {total > 1 && (
@@ -153,7 +155,7 @@ export const ClarifyCard: React.FC<ClarifyCardProps> = ({
                     {isSelected && <Check className="w-3 h-3" />}
                   </span>
                 ) : (
-                  <span className="w-5 h-5 rounded-md bg-surface border border-line text-[11px] text-subtle-ink flex items-center justify-center font-mono shrink-0">
+                  <span className="w-5 h-5 rounded-md bg-surface border border-line text-xs text-subtle-ink flex items-center justify-center font-mono shrink-0">
                     {idx + 1}
                   </span>
                 )}
@@ -185,23 +187,19 @@ export const ClarifyCard: React.FC<ClarifyCardProps> = ({
               />
             </div>
 
-            <button
-              type="button"
-              onClick={skip}
-              className="px-3 py-1.5 rounded-lg text-xs text-subtle-ink hover:bg-surface-hover hover:text-secondary-ink cursor-pointer transition-colors"
-            >
+            <Button variant="ghost" size="sm" onClick={skip}>
               跳过
-            </button>
+            </Button>
 
             {(q.type === 'multi_select' || hasCustom) && (
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                size="sm"
                 disabled={!canSubmit}
                 onClick={() => complete(buildAnswer(pageIndex))}
-                className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-shade-strong text-white hover:opacity-85 disabled:opacity-40 cursor-pointer transition-colors"
               >
                 {isLast ? '确认提交' : '下一题'}
-              </button>
+              </Button>
             )}
           </div>
         )}

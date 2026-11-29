@@ -1,5 +1,8 @@
-import { Compass, Maximize2, Minimize2, Plus, Search, Settings, X } from 'lucide-react'
+import React from 'react'
+import { Compass, Maximize2, Minimize2, Monitor, Moon, Plus, Search, Settings, Sun, X } from 'lucide-react'
 import clsx from 'clsx'
+import type { AppThemeMode } from '@shared/ipc'
+import { themeModeLabel } from '../../lib/theme'
 import { BrandMark } from '../ui/BrandMark'
 
 export interface WindowTitleBarTab {
@@ -17,6 +20,8 @@ export interface WindowTitleBarProps {
   onCloseTab: (id: string) => void
   onCreateTask: () => void
   onFocusSearch: () => void
+  themeMode: AppThemeMode
+  onCycleTheme: () => void
   onOpenSettings: () => void
   isMaximized: boolean
 }
@@ -30,19 +35,22 @@ export function WindowTitleBar({
   onCloseTab,
   onCreateTask,
   onFocusSearch,
+  themeMode,
+  onCycleTheme,
   onOpenSettings,
   isMaximized
 }: WindowTitleBarProps): React.JSX.Element {
+  const ThemeIcon = themeMode === 'dark' ? Moon : themeMode === 'system' ? Monitor : Sun
   return (
     <div className="h-10 shrink-0 bg-titlebar border-b border-line flex items-center px-2.5 select-none app-drag-region">
-      <div className="flex items-center gap-1.5 min-w-0 max-w-[calc(100%-250px)] overflow-x-auto">
+      <div className="flex items-center gap-1.5 min-w-0 max-w-[calc(100%-280px)] overflow-x-auto">
         <BrandMark className="w-6 h-6 shrink-0 mr-0.5 shadow-2xs rounded-chip" />
 
         <button
           type="button"
           onClick={onToggleCalibration}
           className={clsx(
-            'app-no-drag inline-flex items-center gap-1.5 px-2.5 py-1 rounded-control text-xs font-medium shrink-0 cursor-pointer transition-all',
+            'app-no-drag inline-flex items-center gap-1.5 px-2.5 py-1 rounded-control text-[13px] font-medium shrink-0 cursor-pointer transition-all',
             calibrationActive
               ? 'bg-brand text-white shadow-2xs'
               : 'text-secondary-ink hover:bg-surface/80 hover:text-ink'
@@ -54,15 +62,16 @@ export function WindowTitleBar({
 
         <div className="h-4 w-[1px] bg-line-strong mx-0.5 shrink-0" />
 
-        {tabs.map((tab) => (
+        {tabs.map((tab, idx) => (
+          <React.Fragment key={tab.id}>
+          {idx > 0 && !tab.active && <span className="w-px h-3.5 bg-line/70 shrink-0" aria-hidden />}
           <div
-            key={tab.id}
             onClick={() => onSelectTask(tab.id)}
             className={clsx(
-              'app-no-drag group flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-control text-xs max-w-48 cursor-pointer transition-all shrink-0',
+              'app-no-drag group flex items-center gap-1.5 h-7 min-w-[88px] max-w-[130px] px-2.5 rounded-control text-xs cursor-pointer transition-all shrink-0',
               tab.active
-                ? 'bg-surface text-ink font-medium shadow-2xs border border-line/80'
-                : 'text-muted-ink hover:bg-surface/65 hover:text-ink border border-transparent'
+                ? 'da-tab-active text-ink font-medium'
+                : 'text-muted-ink hover:bg-surface/70 hover:text-ink'
             )}
           >
             {tab.running && (
@@ -81,6 +90,7 @@ export function WindowTitleBar({
               <X className="w-3 h-3" />
             </button>
           </div>
+          </React.Fragment>
         ))}
 
         <button
@@ -108,6 +118,15 @@ export function WindowTitleBar({
           className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface/75 cursor-pointer transition-colors"
         >
           <Search className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onCycleTheme}
+          title={`切换外观主题（当前：${themeModeLabel(themeMode)}，点击轮切浅色 / 深色 / 跟随系统）`}
+          aria-label="切换外观主题"
+          className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface/75 cursor-pointer transition-colors"
+        >
+          <ThemeIcon className="w-3.5 h-3.5" />
         </button>
         <button
           type="button"

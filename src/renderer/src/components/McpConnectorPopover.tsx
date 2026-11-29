@@ -93,7 +93,7 @@ export const McpConnectorPopover: React.FC<McpConnectorPopoverProps> = ({
             <div className="flex items-center justify-between pb-2 border-b border-line">
               <div>
                 <div className="text-xs font-semibold text-ink">本机设计软件 MCP 连接器</div>
-                <div className="text-[11px] text-subtle-ink">
+                <div className="text-xs text-subtle-ink">
                   支持一键铺设宿主插件，启用后智能体可直接控制对应软件
                 </div>
               </div>
@@ -113,11 +113,31 @@ export const McpConnectorPopover: React.FC<McpConnectorPopoverProps> = ({
                 return (
                   <div key={c.name} className="py-2.5 flex items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-xs font-semibold text-ink">{c.label}</span>
-                        <span className="text-[10px] text-subtle-ink">{c.requirement}</span>
+                        <span
+                          className={clsx(
+                            'px-1.5 py-0.5 rounded-chip text-xs font-medium border',
+                            c.hostRunning && !c.hostOutdated
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                              : c.hostOutdated
+                                ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+                                : c.hostInstalled
+                                  ? 'bg-brand-soft text-brand border-brand-border'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200/80'
+                          )}
+                        >
+                          {c.hostOutdated
+                            ? `版本过低${c.hostVersion ? ` · ${c.hostVersion}` : ''}`
+                            : c.hostRunning
+                              ? '运行中'
+                              : c.hostInstalled
+                                ? '已安装'
+                                : '未安装此软件'}
+                        </span>
+                        <span className="text-xs text-subtle-ink">{c.requirement}</span>
                       </div>
-                      <div className="text-[11px] text-subtle-ink mt-0.5 flex items-center gap-1.5">
+                      <div className="text-xs text-subtle-ink mt-0.5 flex items-center gap-1.5">
                         <span
                           className={clsx(
                             'w-1.5 h-1.5 rounded-full shrink-0',
@@ -133,7 +153,7 @@ export const McpConnectorPopover: React.FC<McpConnectorPopoverProps> = ({
                       {msg && (
                         <div
                           className={clsx(
-                            'mt-1 flex items-start gap-1 text-[10px] leading-snug',
+                            'mt-1 flex items-start gap-1 text-xs leading-snug',
                             msg.ok ? 'text-emerald-600' : 'text-rose-600'
                           )}
                         >
@@ -154,7 +174,7 @@ export const McpConnectorPopover: React.FC<McpConnectorPopoverProps> = ({
                           disabled={installingName === c.name}
                           onClick={() => void handleInstall(c.name)}
                           className={clsx(
-                            'inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] cursor-pointer',
+                            'inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs cursor-pointer',
                             c.pluginInstalled
                               ? 'border-line text-muted-ink hover:bg-surface-hover'
                               : 'border-brand-border bg-brand-soft text-brand hover:bg-brand-soft-hover'
@@ -175,7 +195,7 @@ export const McpConnectorPopover: React.FC<McpConnectorPopoverProps> = ({
                           type="button"
                           disabled={checkingName === c.name}
                           onClick={() => void handleCheck(c.name)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line text-[11px] text-muted-ink hover:bg-surface-hover cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line text-xs text-muted-ink hover:bg-surface-hover cursor-pointer"
                         >
                           {checkingName === c.name ? (
                             <LoaderCircle className="w-3 h-3 animate-spin" />
@@ -188,7 +208,7 @@ export const McpConnectorPopover: React.FC<McpConnectorPopoverProps> = ({
 
                       <input
                         type="checkbox"
-                        disabled={!c.available}
+                        disabled={!c.available || !c.hostInstalled || Boolean(c.hostOutdated)}
                         checked={c.enabled}
                         onChange={(e) => void onToggle(c.name, e.target.checked)}
                         className="w-4 h-4 rounded accent-[#1F4E5F] cursor-pointer disabled:opacity-35"

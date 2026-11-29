@@ -7,6 +7,8 @@ import { WebSearchTab } from './settings/WebSearchTab'
 import { VisionTab } from './settings/VisionTab'
 import { MemoryTab } from './settings/MemoryTab'
 import { DesktopTab } from './settings/DesktopTab'
+import { applyThemeMode } from '../lib/theme'
+import { Button } from './ui/Button'
 import type { ImageProbeState, ProbeResultState } from './settings/types'
 import {
   Activity,
@@ -74,7 +76,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   const [draft, setDraft] = useState<ModelSettingsState | null>(null)
   const [genDraft, setGenDraft] = useState<AppGeneralSettings>({
     closeToTray: false,
-    desktopNotifications: true
+    desktopNotifications: true,
+    themeMode: 'light'
   })
   const [selectedId, setSelectedId] = useState<string>('')
   const [showKey, setShowKey] = useState(false)
@@ -392,7 +395,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
           )}
           <span>{testing && probe.level === 'generate' ? '出图测试中…' : '真实出图测试'}</span>
         </button>
-        <span className="text-[10px] text-subtle-ink">
+        <span className="text-xs text-subtle-ink">
           「测试」为免费探活；「真实出图测试」会实际生成一张图、消耗一次出图调用
         </span>
       </div>
@@ -406,7 +409,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     return (
       <div
         className={clsx(
-          'rounded-lg px-3 py-2 text-[11px] border leading-relaxed',
+          'rounded-lg px-3 py-2 text-xs border leading-relaxed',
           probe.status === 'ok'
             ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
             : probe.status === 'warn'
@@ -646,6 +649,13 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     }
   }
 
+  const handleCancelClose = (): void => {
+    if (generalSettings?.themeMode) {
+      applyThemeMode(generalSettings.themeMode, false)
+    }
+    onClose()
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px] p-4">
       <div className="da-modal-enter w-full max-w-3xl rounded-modal bg-surface border border-line shadow-modal overflow-hidden flex flex-col max-h-[88vh]">
@@ -727,7 +737,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
               )}
             >
               <Settings2 className="w-3.5 h-3.5" />
-              <span>桌面与通知</span>
+              <span>外观与桌面</span>
             </button>
             <button
               type="button"
@@ -745,7 +755,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCancelClose}
             className="p-1.5 rounded-lg text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer shrink-0 transition-colors"
           >
             <X className="w-4 h-4" />
@@ -820,21 +830,12 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
               保存失败：{saveError}
             </div>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-1.5 rounded-lg text-xs font-medium border border-line bg-surface text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
-          >
+          <Button variant="secondary" size="sm" onClick={handleCancelClose}>
             取消
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void handleSave()}
-            className="px-4 py-1.5 rounded-lg text-xs font-medium bg-brand text-white hover:bg-brand-hover disabled:opacity-50 cursor-pointer transition-colors shadow-2xs"
-          >
+          </Button>
+          <Button variant="primary" size="sm" disabled={saving} onClick={() => void handleSave()}>
             {saving ? '保存中…' : '保存并应用'}
-          </button>
+          </Button>
         </div>
 
         {ccPickerOpen && (

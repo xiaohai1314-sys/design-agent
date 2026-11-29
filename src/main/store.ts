@@ -201,17 +201,25 @@ export class LocalAppStore {
 
   getGeneralSettings(): AppGeneralSettings {
     const cur = readJsonSafe<{ general?: Partial<AppGeneralSettings> }>(this.settingsPath(), {})
+    const rawTheme = cur.general?.themeMode
+    const themeMode =
+      rawTheme === 'dark' || rawTheme === 'system' || rawTheme === 'light' ? rawTheme : 'light'
     return {
       closeToTray: cur.general?.closeToTray ?? false,
-      desktopNotifications: cur.general?.desktopNotifications ?? true
+      desktopNotifications: cur.general?.desktopNotifications ?? true,
+      themeMode
     }
   }
 
   saveGeneralSettings(next: AppGeneralSettings): AppGeneralSettings {
     const cur = readJsonSafe<Record<string, unknown>>(this.settingsPath(), {})
+    const rawTheme = next.themeMode
+    const themeMode =
+      rawTheme === 'dark' || rawTheme === 'system' || rawTheme === 'light' ? rawTheme : 'light'
     const normalized: AppGeneralSettings = {
       closeToTray: Boolean(next.closeToTray),
-      desktopNotifications: Boolean(next.desktopNotifications)
+      desktopNotifications: Boolean(next.desktopNotifications),
+      themeMode
     }
     writeJsonAtomic(this.settingsPath(), { ...cur, general: normalized })
     return normalized
