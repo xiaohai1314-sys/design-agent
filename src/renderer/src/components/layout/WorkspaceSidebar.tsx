@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   BookOpenCheck,
   Box,
+  ChevronDown,
   Compass,
   FolderPlus,
   Image as ImageIcon,
@@ -9,6 +10,7 @@ import {
   LayoutGrid,
   Library,
   MessageSquarePlus,
+  MoreHorizontal,
   Pencil,
   Presentation,
   Search,
@@ -102,6 +104,44 @@ export function WorkspaceSidebar({
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
   const [taskSearch, setTaskSearch] = useState('')
+  const [moreOpen, setMoreOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem('design-agent:more-open') === '1'
+    } catch {
+      return false
+    }
+  })
+  const moreActive = activeView === 'toolbox' || activeView === 'canvas'
+  const moreRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (moreActive && !collapsed) setMoreOpen(true)
+  }, [moreActive, collapsed])
+
+  useEffect(() => {
+    if (collapsed) setMoreOpen(false)
+  }, [collapsed])
+
+  useEffect(() => {
+    if (!moreOpen || !collapsed) return
+    const onDown = (event: MouseEvent): void => {
+      if (moreRef.current && !moreRef.current.contains(event.target as Node)) setMoreOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [moreOpen, collapsed])
+
+  const toggleMore = (): void => {
+    setMoreOpen((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem('design-agent:more-open', next ? '1' : '0')
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+  }
 
   const filteredTasks = tasks
     .filter((t) => (activeProjectId ? t.projectId === activeProjectId : true))
@@ -164,32 +204,60 @@ export function WorkspaceSidebar({
         >
           <Library className="w-4 h-4" />
         </button>
-        <button
-          type="button"
-          onClick={onOpenToolbox}
-          title="工具箱"
-          className={clsx(
-            'w-8 h-8 rounded-control flex items-center justify-center cursor-pointer transition-colors',
-            activeView === 'toolbox'
-              ? 'bg-surface text-brand shadow-2xs border border-brand-border/80'
-              : 'text-muted-ink hover:bg-surface/70 hover:text-ink'
+        <div ref={moreRef} className="relative">
+          <button
+            type="button"
+            onClick={toggleMore}
+            title="更多"
+            className={clsx(
+              'w-8 h-8 rounded-control flex items-center justify-center cursor-pointer transition-colors relative',
+              moreActive
+                ? 'bg-surface text-brand shadow-2xs border border-brand-border/80'
+                : 'text-muted-ink hover:bg-surface/70 hover:text-ink'
+            )}
+          >
+            <MoreHorizontal className="w-4 h-4" />
+            {moreActive && !moreOpen && (
+              <span className="absolute right-1 top-1 w-1.5 h-1.5 rounded-full bg-brand" />
+            )}
+          </button>
+          {moreOpen && (
+            <div className="absolute left-full top-0 ml-2 z-50 w-40 rounded-card border border-line bg-surface shadow-modal p-1 space-y-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false)
+                  onOpenToolbox()
+                }}
+                className={clsx(
+                  'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-control text-xs cursor-pointer',
+                  activeView === 'toolbox'
+                    ? 'bg-surface-hover text-brand font-medium'
+                    : 'text-secondary-ink hover:bg-surface-hover'
+                )}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                工具箱
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false)
+                  onOpenCanvas()
+                }}
+                className={clsx(
+                  'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-control text-xs cursor-pointer',
+                  activeView === 'canvas'
+                    ? 'bg-surface-hover text-brand font-medium'
+                    : 'text-secondary-ink hover:bg-surface-hover'
+                )}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                AI 画布
+              </button>
+            </div>
           )}
-        >
-          <Wrench className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={onOpenCanvas}
-          title="AI 画布"
-          className={clsx(
-            'w-8 h-8 rounded-control flex items-center justify-center cursor-pointer transition-colors',
-            activeView === 'canvas'
-              ? 'bg-surface text-brand shadow-2xs border border-brand-border/80'
-              : 'text-muted-ink hover:bg-surface/70 hover:text-ink'
-          )}
-        >
-          <LayoutGrid className="w-4 h-4" />
-        </button>
+        </div>
         <div className="flex-1" />
         <button
           type="button"
@@ -300,43 +368,76 @@ export function WorkspaceSidebar({
         </button>
 
         <div className="pt-2 mt-1 border-t border-line/70">
-          <div className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-subtle-ink">更多</div>
           <button
             type="button"
-            onClick={onOpenToolbox}
+            onClick={toggleMore}
+            aria-expanded={moreOpen}
             className={clsx(
               'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-control text-[14px] transition-all cursor-pointer',
-              activeView === 'toolbox'
-                ? 'bg-surface text-brand font-semibold shadow-2xs border border-brand-border/80'
+              moreActive
+                ? 'text-brand font-semibold'
                 : 'text-secondary-ink hover:bg-surface/75 hover:text-ink border border-transparent'
             )}
           >
             <span className="flex items-center gap-2 min-w-0">
-              <Wrench
-                className={clsx('w-4 h-4 shrink-0', activeView === 'toolbox' ? 'text-brand' : 'text-muted-ink')}
+              <MoreHorizontal
+                className={clsx('w-4 h-4 shrink-0', moreActive ? 'text-brand' : 'text-muted-ink')}
               />
-              <span>工具箱</span>
+              <span>更多</span>
             </span>
-            <span className="text-xs text-subtle-ink">{FEATURE_CATALOG.length} 项</span>
+            <ChevronDown
+              className={clsx(
+                'w-3.5 h-3.5 text-subtle-ink transition-transform',
+                moreOpen && 'rotate-180'
+              )}
+            />
           </button>
-          <button
-            type="button"
-            onClick={onOpenCanvas}
-            className={clsx(
-              'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-control text-[14px] transition-all cursor-pointer',
-              activeView === 'canvas'
-                ? 'bg-surface text-brand font-semibold shadow-2xs border border-brand-border/80'
-                : 'text-secondary-ink hover:bg-surface/75 hover:text-ink border border-transparent'
-            )}
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <LayoutGrid
-                className={clsx('w-4 h-4 shrink-0', activeView === 'canvas' ? 'text-brand' : 'text-muted-ink')}
-              />
-              <span>AI 画布</span>
-            </span>
-            <span className="text-xs text-subtle-ink">整理产物</span>
-          </button>
+          {moreOpen && (
+            <div className="mt-0.5 space-y-0.5 pl-3">
+              <button
+                type="button"
+                onClick={onOpenToolbox}
+                className={clsx(
+                  'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-control text-[13px] transition-all cursor-pointer',
+                  activeView === 'toolbox'
+                    ? 'bg-surface text-brand font-semibold shadow-2xs border border-brand-border/80'
+                    : 'text-secondary-ink hover:bg-surface/75 hover:text-ink border border-transparent'
+                )}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Wrench
+                    className={clsx(
+                      'w-3.5 h-3.5 shrink-0',
+                      activeView === 'toolbox' ? 'text-brand' : 'text-muted-ink'
+                    )}
+                  />
+                  <span>工具箱</span>
+                </span>
+                <span className="text-xs text-subtle-ink">{FEATURE_CATALOG.length} 项</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenCanvas}
+                className={clsx(
+                  'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-control text-[13px] transition-all cursor-pointer',
+                  activeView === 'canvas'
+                    ? 'bg-surface text-brand font-semibold shadow-2xs border border-brand-border/80'
+                    : 'text-secondary-ink hover:bg-surface/75 hover:text-ink border border-transparent'
+                )}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <LayoutGrid
+                    className={clsx(
+                      'w-3.5 h-3.5 shrink-0',
+                      activeView === 'canvas' ? 'text-brand' : 'text-muted-ink'
+                    )}
+                  />
+                  <span>AI 画布</span>
+                </span>
+                <span className="text-xs text-subtle-ink">整理产物</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
