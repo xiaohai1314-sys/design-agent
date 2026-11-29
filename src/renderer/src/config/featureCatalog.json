@@ -1214,7 +1214,6 @@
     "recommendTab": false,
     "skills": [
       "cad",
-      "design-domain",
       "residential-2d-planlayout"
     ],
     "templates": [
@@ -1356,9 +1355,6 @@
     "skills": [
       "ppt-master",
       "pptx"
-    ],
-    "templates": [
-      "ppt-master/workflows/generate-pptx.md"
     ]
   },
   {
