@@ -10,6 +10,7 @@ import {
   saveProjectProfile,
   summarizeProfile
 } from '../projectProfile'
+import { TOOL_NAMES } from './toolNames'
 
 /**
  * project_profile：读取 / 更新结构化项目档案 project.json，或从 plan.json 同步房间。
@@ -17,7 +18,7 @@ import {
  */
 export function createProjectProfileTool(params: { profilePath: string; rootDir: string }): DynamicStructuredTool {
   return new DynamicStructuredTool({
-    name: 'project_profile',
+    name: TOOL_NAMES.PROJECT_PROFILE,
     description:
       '读取或更新本项目的结构化档案 project.json（项目类型、面积、层高、房间清单、风格方向与参考图、主材、预算、硬约束、否决项、已确认决策、平面数据文件）。' +
       '它是尺寸、风格、主材、约束的唯一权威来源：建模、出图提示词、规范核查、汇报文档都以它为准。' +

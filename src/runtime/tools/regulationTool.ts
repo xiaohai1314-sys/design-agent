@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { resolveToolCallId } from './callId'
 import { scoreText, tokenizeQuery } from './textSearch'
 import type { RegulationChunk, RegulationToolData } from '@shared/protocol'
+import { TOOL_NAMES } from './toolNames'
 
 function findRegIndexerExe(pythonExe: string): string | null {
   const candidates = [
@@ -254,7 +255,7 @@ export function createLocalRegulationTools(params: {
   }
 
   const retrieveTool = new DynamicStructuredTool({
-    name: 'retrieve_regulation_chunks',
+    name: TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS,
     description:
       '本地建筑规范知识库检索：检索本地规范库目录中存放的国标/行标/地标条文（JSON、Markdown、TXT 或 PDF），返回可核验的规范名称、编号、条号、正文及效力状态。查询规范限值或合规依据前必须先阅读 regulation-consultation 技能再调用本工具。',
     schema: z.object({
@@ -393,7 +394,7 @@ export function createLocalRegulationTools(params: {
   })
 
   const evidenceTool = new DynamicStructuredTool({
-    name: 'submit_regulation_evidence',
+    name: TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE,
     description:
       '规范问答的证据登记：把本轮实际检索到、并真正用于作答的条文登记给系统，逐个子问说明用了哪几条、缺证的原因是什么。' +
       '回答任何规范问题之前必须先调用本工具；只能登记本轮 retrieve_regulation_chunks 返回过的条文（用它的 cite）。' +

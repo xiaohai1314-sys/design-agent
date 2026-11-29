@@ -9,6 +9,7 @@ import { capturePreEditSnapshot } from '@shared/fileSnapshots'
 import { isPathWithinRoot, resolvePathWithinRoot, samePath } from '@shared/workspacePaths'
 import type { TodoItem, WriteTodosToolData } from '@shared/protocol'
 import { resolveToolCallId } from './callId'
+import { TOOL_NAMES } from './toolNames'
 
 function resolveTarget(
   rootDir: string,
@@ -126,7 +127,7 @@ export function createWorkspaceTools(params: {
     resolve(targetPath).toLowerCase() === resolve(rootDir, 'DESIGN-AGENT.md').toLowerCase()
 
   const lsTool = new DynamicStructuredTool({
-    name: 'ls',
+    name: TOOL_NAMES.LS,
     description: '浏览目录内容，列出子目录与文件（含大小）。',
     schema: z.object({
       path: z.string().optional().describe('目录路径（缺省为当前工作区根目录）')
@@ -154,7 +155,7 @@ export function createWorkspaceTools(params: {
   })
 
   const globTool = new DynamicStructuredTool({
-    name: 'glob',
+    name: TOOL_NAMES.GLOB,
     description: '按通配符模式（如 **/*.dwg、**/*.py、*.md）在工作区匹配文件路径。',
     schema: z.object({
       pattern: z.string().describe('通配符模式，如 **/*.dwg 或 docs/*.md'),
@@ -178,7 +179,7 @@ export function createWorkspaceTools(params: {
   })
 
   const grepTool = new DynamicStructuredTool({
-    name: 'grep',
+    name: TOOL_NAMES.GREP,
     description: '在目录或文件的文本内容中按关键词或正则表达式搜索匹配行。',
     schema: z.object({
       pattern: z.string().describe('要搜索的字符串或正则表达式'),
@@ -225,7 +226,7 @@ export function createWorkspaceTools(params: {
   })
 
   const readFileTool = new DynamicStructuredTool({
-    name: 'read_file',
+    name: TOOL_NAMES.READ_FILE,
     description:
       '读取本地文本文件（如 SKILL.md、Markdown、JSON、CSV、DXF 文本、代码脚本）或查看图片。读取图片时：主模型支持看图就直接返回图片，否则由「设置 → 视觉模型」里配置的模型转述成文字返回。对于二进制 Office/PDF/CAD 文件，请先阅读对应 Skill 使用专用脚本提取内容。',
     schema: z.object({
@@ -299,7 +300,7 @@ export function createWorkspaceTools(params: {
   })
 
   const writeFileTool = new DynamicStructuredTool({
-    name: 'write_file',
+    name: TOOL_NAMES.WRITE_FILE,
     description: '在工作区创建新文件或覆写已有文本文件（自动创建父目录）。',
     schema: z.object({
       file_path: z.string().describe('目标文件路径（相对工作区根或绝对路径）'),
@@ -318,7 +319,7 @@ export function createWorkspaceTools(params: {
           '该 PPT 交付物已在交互式 PPT 工作台打开，禁止使用 write_file 直接覆盖；请改用 ppt_workbench(action="suggest") 提交局改建议或 snapshot 获取副本。'
         )
       }
-      await requireApproval('write_file', { file_path: target, content }, toolCallId)
+      await requireApproval(TOOL_NAMES.WRITE_FILE, { file_path: target, content }, toolCallId)
       if (existsSync(target)) {
         capturePreEditSnapshot({
           targetPath: target,
@@ -334,7 +335,7 @@ export function createWorkspaceTools(params: {
   })
 
   const editFileTool = new DynamicStructuredTool({
-    name: 'edit_file',
+    name: TOOL_NAMES.EDIT_FILE,
     description: '精确替换已有文本文件中的指定片段（old_string 必须完全匹配文件中的原文）。',
     schema: z.object({
       file_path: z.string().describe('要编辑的文件路径'),
@@ -355,7 +356,7 @@ export function createWorkspaceTools(params: {
         )
       }
       if (!existsSync(target)) throw new Error(`文件不存在：${target}`)
-      await requireApproval('edit_file', { file_path: target }, toolCallId)
+      await requireApproval(TOOL_NAMES.EDIT_FILE, { file_path: target }, toolCallId)
       const current = readFileSync(target, 'utf8')
       if (!current.includes(old_string)) {
         throw new Error(`未在 ${target} 中找到完全匹配的 old_string，请先调用 read_file 核对原文与缩进。`)
@@ -379,7 +380,7 @@ export function createWorkspaceTools(params: {
   })
 
   const executeTool = new DynamicStructuredTool({
-    name: 'execute',
+    name: TOOL_NAMES.EXECUTE,
     description:
       '在工作区目录下执行本地命令或 Python / Node 脚本（例如运行 cad.py 解析图纸、运行 python-pptx / openpyxl 生成汇报文件、运行 ensure_sketchup.py 等）。',
     schema: z.object({
@@ -389,7 +390,7 @@ export function createWorkspaceTools(params: {
     }),
     func: async ({ command, description, timeout_ms }, runManager, config) => {
       const toolCallId = resolveToolCallId(runManager, config)
-      await requireApproval('execute', { command, description }, toolCallId)
+      await requireApproval(TOOL_NAMES.EXECUTE, { command, description }, toolCallId)
 
       mkdirSync(rootDir, { recursive: true })
       const timeout = timeout_ms ?? 120000
@@ -475,7 +476,7 @@ export function createWorkspaceTools(params: {
   })
 
   const writeTodosTool = new DynamicStructuredTool({
-    name: 'write_todos',
+    name: TOOL_NAMES.WRITE_TODOS,
     description:
       '制定或更新当前复杂任务的步骤计划清单（供前端进度条展示与自我追踪）。每完成一步请立即将该步标为 completed、下一步标为 in_progress。',
     schema: z.object({
@@ -500,14 +501,14 @@ export function createWorkspaceTools(params: {
   })
 
   const rememberTool = new DynamicStructuredTool({
-    name: 'remember',
+    name: TOOL_NAMES.REMEMBER,
     description: '将用户明确确认的项目长期约束、面积指标口径、风格偏好或关键设计决策追加记录到项目记忆（memory.md）。',
     schema: z.object({
       note: z.string().min(1).describe('要持久记住的精炼条目（一行或一小段事实/决策）')
     }),
     func: async ({ note }, runManager, config) => {
       // 是否需要审批由 runtime 的 gatedToolNames 决定（自用版本默认不审批）
-      await requireApproval('remember', { note }, resolveToolCallId(runManager, config))
+      await requireApproval(TOOL_NAMES.REMEMBER, { note }, resolveToolCallId(runManager, config))
       const memFile = params.projectMemoryPath
         ? resolvePathWithinRoot(dirname(params.projectMemoryPath), params.projectMemoryPath)
         : resolvePathWithinRoot(rootDir, join(rootDir, '.design-agent', 'memory.md'))

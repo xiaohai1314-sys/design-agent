@@ -2,6 +2,7 @@ import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import { resolveToolCallId } from './callId'
 import type { WebSearchConfig, WebSearchResultItem, WebSearchToolData } from '@shared/protocol'
+import { TOOL_NAMES } from './toolNames'
 
 function stripHtmlTags(s: string): string {
   return s
@@ -121,7 +122,7 @@ export function createWebSearchTool(params: {
   const provider = params.config?.provider ?? 'duckduckgo'
 
   return new DynamicStructuredTool({
-    name: 'web_search',
+    name: TOOL_NAMES.WEB_SEARCH,
     description:
       '互联网实时检索工具：查询公开设计规范更新、施工材料工艺参数、品牌尺寸或行业参考资料，返回可核验的网页标题、URL 与摘要。',
     schema: z.object({

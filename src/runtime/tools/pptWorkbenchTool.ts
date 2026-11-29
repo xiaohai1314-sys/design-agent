@@ -11,6 +11,7 @@ import type {
   PptWorkbenchSelection,
   PptWorkbenchToolData
 } from '@shared/protocol'
+import { TOOL_NAMES } from './toolNames'
 
 function findPptxInWorkspace(rootDir: string): string | null {
   if (!existsSync(rootDir)) return null
@@ -54,7 +55,7 @@ export function createPptWorkbenchTool(params: {
   }
 
   return new DynamicStructuredTool({
-    name: 'ppt_workbench',
+    name: TOOL_NAMES.PPT_WORKBENCH,
     description:
       '读取当前任务的 .pptx 可编辑演示文稿（outline 大纲或 elements 要素分页）、提交基于稳定 slideId/elementId 的局部修改提案（suggest），或生成整稿可编辑副本快照（snapshot）。用户选中特定页或元素时，仅能在授权范围内读改，suggest 会提交修改提案供用户在右侧工作台一键接受或拒绝，不会直接覆盖原稿。',
     schema: z.strictObject({

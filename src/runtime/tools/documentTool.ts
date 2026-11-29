@@ -5,6 +5,7 @@ import { extname, join, relative, sep } from 'node:path'
 import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import { scoreText, tokenizeQuery } from './textSearch'
+import { TOOL_NAMES } from './toolNames'
 
 const execFileAsync = promisify(execFile)
 
@@ -316,7 +317,7 @@ export function createDocumentTools(params: {
   pythonExe: string
 }): DynamicStructuredTool[] {
   const tool = new DynamicStructuredTool({
-    name: 'search_documents',
+    name: TOOL_NAMES.SEARCH_DOCUMENTS,
     description:
       '本地文档知识库检索：检索用户放在「文档知识库目录」里的 PDF / Word / Excel / Markdown / TXT 全文，返回命中的原文片段、所在文件与相关度。' +
       '用户问「我之前那份资料里怎么写的」「这几百页 PDF 里有没有提到 X」，或需要引用用户自有文档而不是公开规范时用它。' +

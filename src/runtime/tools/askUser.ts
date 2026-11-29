@@ -2,6 +2,7 @@ import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import { resolveToolCallId } from './callId'
 import type { AskAnswer, AskQuestion, AskUserToolData } from '@shared/protocol'
+import { TOOL_NAMES } from './toolNames'
 
 export function formatAnswersForModel(answers: AskAnswer[]): string {
   const answered = answers.filter((a) => a.selected.length > 0 || (a.text && a.text.trim().length > 0))
@@ -20,7 +21,7 @@ export function createAskUserTool(params: {
   recordToolData: (toolCallId: string, data: AskUserToolData) => void
 }): DynamicStructuredTool {
   return new DynamicStructuredTool({
-    name: 'ask_user',
+    name: TOOL_NAMES.ASK_USER,
     description:
       '需求澄清：信息不足时向用户发起一次选择式追问。调用前必须先说明你的理解与判断，再就歧义/决策点提问。仅用于：①澄清任务歧义点/决策点；②补充会影响核心结果或交付格式的缺失条件。单轮最多 1~3 个精炼问题，用户回答或跳过后不要重复追问。',
     schema: z.object({

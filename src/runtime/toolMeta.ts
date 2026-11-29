@@ -1,37 +1,38 @@
 import { basename } from 'node:path'
+import { TOOL_NAMES } from './tools/toolNames'
 
 /** 100% 对齐原版 agent-runtime U1s 工具中文名称对照表 */
 const TOOL_LABELS: Readonly<Record<string, string>> = {
-  ls: '浏览目录',
-  glob: '匹配文件',
-  grep: '搜索内容',
-  read_file: '读取文件',
-  write_file: '生成/写入文件',
-  edit_file: '编辑文件',
-  execute: '执行命令',
-  write_todos: '制定计划',
-  generate_image: '生成图片',
-  edit_image_with_ref: '图生图/参考改图',
-  retrieve_regulation_chunks: '规范检索',
-  search_documents: '文档检索',
-  save_skill: '沉淀技能',
-  submit_regulation_evidence: '规范证据登记',
-  search_inspiration: '灵感/素材搜索',
-  web_search: '联网检索',
-  ppt_workbench: 'PPT 工作台',
-  deliver: '交付成品',
-  ask_image_edit: '图片标注',
-  review_plan: '平面人工审核',
-  plan_revise: '合入审核修改',
-  ask_user: '需求澄清',
-  remember: '标记项目记忆',
-  project_profile: '项目档案',
-  review_image: '审查效果图',
-  task: '子任务',
-  start_async_task: '启动后台子任务',
-  check_async_task: '查询后台子任务',
-  list_async_tasks: '列出后台子任务',
-  cancel_async_task: '取消后台子任务'
+  [TOOL_NAMES.LS]: '浏览目录',
+  [TOOL_NAMES.GLOB]: '匹配文件',
+  [TOOL_NAMES.GREP]: '搜索内容',
+  [TOOL_NAMES.READ_FILE]: '读取文件',
+  [TOOL_NAMES.WRITE_FILE]: '生成/写入文件',
+  [TOOL_NAMES.EDIT_FILE]: '编辑文件',
+  [TOOL_NAMES.EXECUTE]: '执行命令',
+  [TOOL_NAMES.WRITE_TODOS]: '制定计划',
+  [TOOL_NAMES.GENERATE_IMAGE]: '生成图片',
+  [TOOL_NAMES.EDIT_IMAGE_WITH_REF]: '图生图/参考改图',
+  [TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS]: '规范检索',
+  [TOOL_NAMES.SEARCH_DOCUMENTS]: '文档检索',
+  [TOOL_NAMES.SAVE_SKILL]: '沉淀技能',
+  [TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE]: '规范证据登记',
+  [TOOL_NAMES.SEARCH_INSPIRATION]: '灵感/素材搜索',
+  [TOOL_NAMES.WEB_SEARCH]: '联网检索',
+  [TOOL_NAMES.PPT_WORKBENCH]: 'PPT 工作台',
+  [TOOL_NAMES.DELIVER]: '交付成品',
+  [TOOL_NAMES.ASK_IMAGE_EDIT]: '图片标注',
+  [TOOL_NAMES.REVIEW_PLAN]: '平面人工审核',
+  [TOOL_NAMES.PLAN_REVISE]: '合入审核修改',
+  [TOOL_NAMES.ASK_USER]: '需求澄清',
+  [TOOL_NAMES.REMEMBER]: '标记项目记忆',
+  [TOOL_NAMES.PROJECT_PROFILE]: '项目档案',
+  [TOOL_NAMES.REVIEW_IMAGE]: '审查效果图',
+  [TOOL_NAMES.TASK]: '子任务',
+  [TOOL_NAMES.START_ASYNC_TASK]: '启动后台子任务',
+  [TOOL_NAMES.CHECK_ASYNC_TASK]: '查询后台子任务',
+  [TOOL_NAMES.LIST_ASYNC_TASKS]: '列出后台子任务',
+  [TOOL_NAMES.CANCEL_ASYNC_TASK]: '取消后台子任务'
 }
 
 export function splitMcpToolName(name: string): { server: string; tool: string } | null {
@@ -41,8 +42,8 @@ export function splitMcpToolName(name: string): { server: string; tool: string }
 }
 
 export function toolLabel(name: string): string {
-  if (name === 'mcp_tools') return '检索连接器'
-  if (name === 'tool_search') return '加载工具'
+  if (name === TOOL_NAMES.MCP_TOOLS) return '检索连接器'
+  if (name === TOOL_NAMES.TOOL_SEARCH) return '加载工具'
   const mcp = splitMcpToolName(name)
   if (mcp) return `${mcp.server}#执行 ${mcp.tool}`
   return TOOL_LABELS[name] ?? name
@@ -65,55 +66,55 @@ function shortPathLabel(raw: string): string | undefined {
 
 export function toolDelta(name: string, args?: Record<string, unknown>): string | undefined {
   const a = args ?? {}
-  if (name === 'mcp_tools') return '检索中'
-  if (name === 'tool_search') return '加载中'
+  if (name === TOOL_NAMES.MCP_TOOLS) return '检索中'
+  if (name === TOOL_NAMES.TOOL_SEARCH) return '加载中'
   if (splitMcpToolName(name)) return '执行中'
 
   switch (name) {
-    case 'read_file':
-    case 'write_file':
-    case 'edit_file':
+    case TOOL_NAMES.READ_FILE:
+    case TOOL_NAMES.WRITE_FILE:
+    case TOOL_NAMES.EDIT_FILE:
       return shortPathLabel(strOf(a.file_path ?? a.path))
-    case 'ls':
+    case TOOL_NAMES.LS:
       return shortPathLabel(strOf(a.path)) || '当前工作区'
-    case 'glob':
+    case TOOL_NAMES.GLOB:
       return singleLine(a.pattern) || undefined
-    case 'grep':
+    case TOOL_NAMES.GREP:
       return singleLine(a.pattern ?? a.query) || undefined
-    case 'generate_image':
-    case 'edit_image_with_ref':
+    case TOOL_NAMES.GENERATE_IMAGE:
+    case TOOL_NAMES.EDIT_IMAGE_WITH_REF:
       return singleLine(a.image_name) || singleLine(a.prompt).slice(0, 30) || undefined
-    case 'retrieve_regulation_chunks':
+    case TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS:
       return singleLine(a.query) || undefined
-    case 'search_documents':
+    case TOOL_NAMES.SEARCH_DOCUMENTS:
       return singleLine(a.query) || singleLine(a.action) || undefined
-    case 'submit_regulation_evidence':
+    case TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE:
       return singleLine(a.question_type) || undefined
-    case 'review_plan':
-    case 'plan_revise':
+    case TOOL_NAMES.REVIEW_PLAN:
+    case TOOL_NAMES.PLAN_REVISE:
       return shortPathLabel(strOf(a.plan))
-    case 'search_inspiration':
+    case TOOL_NAMES.SEARCH_INSPIRATION:
       return singleLine(a.query) || undefined
-    case 'web_search':
+    case TOOL_NAMES.WEB_SEARCH:
       return singleLine(a.query) || undefined
-    case 'ppt_workbench':
+    case TOOL_NAMES.PPT_WORKBENCH:
       return singleLine(a.action) + (a.slideId ? ` · ${singleLine(a.slideId)}` : '')
-    case 'start_async_task':
+    case TOOL_NAMES.START_ASYNC_TASK:
       return singleLine(a.description) || undefined
-    case 'check_async_task':
-    case 'cancel_async_task':
+    case TOOL_NAMES.CHECK_ASYNC_TASK:
+    case TOOL_NAMES.CANCEL_ASYNC_TASK:
       return singleLine(a.task_id) || undefined
-    case 'execute':
+    case TOOL_NAMES.EXECUTE:
       return singleLine(a.description) || singleLine(a.command) || undefined
-    case 'deliver': {
+    case TOOL_NAMES.DELIVER: {
       const items = Array.isArray(a.items) ? a.items : []
       return items.length > 0 ? `共 ${items.length} 项成品` : undefined
     }
-    case 'write_todos': {
+    case TOOL_NAMES.WRITE_TODOS: {
       const todos = Array.isArray(a.todos) ? a.todos : []
       return todos.length > 0 ? `${todos.length} 个步骤` : undefined
     }
-    case 'task':
+    case TOOL_NAMES.TASK:
       return singleLine(a.description) || undefined
     default:
       return undefined
@@ -121,7 +122,7 @@ export function toolDelta(name: string, args?: Record<string, unknown>): string 
 }
 
 export function approvalDelta(name: string, args?: Record<string, unknown>): string | undefined {
-  if (name === 'execute') {
+  if (name === TOOL_NAMES.EXECUTE) {
     return singleLine(args?.command) || undefined
   }
   return toolDelta(name, args)

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
+import { TOOL_NAMES } from './toolNames'
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{1,48}$/
 const MAX_BODY = 64 * 1024
@@ -25,7 +26,7 @@ export function createSkillAuthoringTool(params: {
   bundledSkillsRoot?: string
 }): DynamicStructuredTool[] {
   const tool = new DynamicStructuredTool({
-    name: 'save_skill',
+    name: TOOL_NAMES.SAVE_SKILL,
     description:
       '把一套已经跑通、以后还会重复用的做法沉淀成新技能（写入用户技能目录的 SKILL.md，下一轮对话生效）。' +
       '只在用户明确说「把刚才这套存成技能」「以后都这么做」或你判断这条流程确实会重复时调用；一次性任务不要存。' +

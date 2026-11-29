@@ -54,9 +54,11 @@ import {
 } from './tools/asyncSubagents'
 import {
   checkSingleMcpServer,
+  closeAllPooledMcpServers,
   connectMcpServers,
   createDeferredMcpTools
 } from './tools/mcpBridge'
+import { TOOL_NAMES, APPROVAL_GATED_TOOL_NAMES } from './tools/toolNames'
 import {
   buildSystemMessage,
   compactHistoryIfNeeded,
@@ -1160,14 +1162,8 @@ async function executeTurn(
     return val ?? null
   }
 
-  const gatedToolNames = new Set([
-    'write_file',
-    'edit_file',
-    'execute',
-    'generate_image',
-    'edit_image_with_ref'
-    // 自用：remember（写项目记忆）不再弹审批。如需恢复，把 'remember' 加回这里即可
-  ])
+  // 需要审批的工具统一由 toolNames 常量定义，避免改名后审批静默失效
+  const gatedToolNames: ReadonlySet<string> = APPROVAL_GATED_TOOL_NAMES
 
   const requireApproval = async (
     toolName: string,
@@ -1626,10 +1622,10 @@ async function executeTurn(
     const subagentAllTools: DynamicStructuredTool[] = [
       ...subWorkspaceTools,
       // 平面审核要弹框等用户，子智能体在后台跑、没有界面可弹，只给主智能体
-      ...planTools.filter((tool) => tool.name !== 'review_plan'),
+      ...planTools.filter((tool) => tool.name !== TOOL_NAMES.REVIEW_PLAN),
       // 证据登记是主智能体作答前的门槛，子智能体不登记：两边共用同一个提交计数，
       // 子智能体先交一次就把主智能体唯一的补证机会用掉了。检索结果仍共享，主智能体可以引用子智能体查到的条
-      ...regulationTools.filter((tool) => tool.name !== 'submit_regulation_evidence'),
+      ...regulationTools.filter((tool) => tool.name !== TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE),
       ...documentTools,
       inspirationTool,
       ...(webSearchTool ? [webSearchTool] : []),
@@ -1648,7 +1644,7 @@ async function executeTurn(
     cancelAsyncJobs = asyncSub.cancelAll
 
     const taskSubagentTool = new DynamicStructuredTool({
-      name: 'task',
+      name: TOOL_NAMES.TASK,
       description:
         '委派一个独立子智能体执行专项子任务（例如：深度扫描大型图纸/文档、驱动已连接的 MCP 三维软件工具、或独立查规范并编写生成脚本），返回精炼结果摘要以节省主上下文。',
       schema: z.object({
@@ -2001,6 +1997,10 @@ onInbound((msg) => {
       }
       break
     }
+    case 'shutdown':
+      // 主进程退出前先通知这里：关闭池化的 MCP 子进程再退出（Windows 上 kill 不会触发 SIGTERM）
+      shutdownMcpPool(true)
+      break
     case 'mcp_check':
       void checkSingleMcpServer(msg.server)
         .then((res) => post({ type: 'mcp_check_done', requestId: msg.requestId, ...res }))
@@ -2043,5 +2043,18 @@ onInbound((msg) => {
       break
   }
 })
+
+let shuttingDownMcpPool = false
+function shutdownMcpPool(exitAfter: boolean): void {
+  if (shuttingDownMcpPool) return
+  shuttingDownMcpPool = true
+  void closeAllPooledMcpServers().finally(() => {
+    if (exitAfter) process.exit(0)
+  })
+}
+
+process.once('SIGTERM', () => shutdownMcpPool(true))
+process.once('SIGINT', () => shutdownMcpPool(true))
+process.once('beforeExit', () => shutdownMcpPool(false))
 
 post({ type: 'ready' })

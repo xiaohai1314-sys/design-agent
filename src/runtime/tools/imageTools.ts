@@ -18,6 +18,7 @@ import { resolveImageChannels, sortChannelsForRole } from '@shared/imageChannels
 import { resolveImageTaskRoute } from '../imageRouting'
 import { runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
 import type { ApprovalGate } from './workspaceTools'
+import { TOOL_NAMES } from './toolNames'
 
 function normalizeWinPath(raw: string): string {
   const t = raw.trim()
@@ -129,7 +130,7 @@ export function createImageTools(params: {
 
   // 1. ask_image_edit —— 前端局部涂抹/框选标注交互
   const askImageEditTool = new DynamicStructuredTool({
-    name: 'ask_image_edit',
+    name: TOOL_NAMES.ASK_IMAGE_EDIT,
     description:
       '图片局部标注交互：当用户希望修改某张效果图/平面图的特定局部、但文字未指明精确位置时，调用此工具弹出画笔/框选编辑器让用户在原图上圈出要修改的区域，返回标注后的图片路径。',
     schema: z.object({
@@ -240,7 +241,7 @@ export function createImageTools(params: {
     }
 
     const generateImageTool = new DynamicStructuredTool({
-      name: 'generate_image',
+      name: TOOL_NAMES.GENERATE_IMAGE,
       description:
         '文生图工具：直接通过生图渠道（多渠道自动降级）生成空间效果图、概念意向图或彩平图并保存到工作区。生成前请先阅读 image-prompt-rewrite 技能优化提示词。若返回全部渠道不支持生图，请直接如实告知用户检查或切换生图渠道，严禁改用 Python 编写三维模型或渲染脚本代替。',
       schema: z.object({
@@ -257,7 +258,7 @@ export function createImageTools(params: {
           .replace(/\.png$/i, '')
         const outPath = join(params.rootDir, 'renders', `${safeName}.png`)
 
-        await params.requireApproval('generate_image', { image_name: `${safeName}.png`, prompt }, callId)
+        await params.requireApproval(TOOL_NAMES.GENERATE_IMAGE, { image_name: `${safeName}.png`, prompt }, callId)
 
         const { buf: imgBuf, channel, model } = await runWithChannelChain({
           kind: 'generate',
@@ -288,7 +289,7 @@ export function createImageTools(params: {
     tools.push(generateImageTool)
 
     const editImageWithRefTool = new DynamicStructuredTool({
-      name: 'edit_image_with_ref',
+      name: TOOL_NAMES.EDIT_IMAGE_WITH_REF,
       description:
         '图生图 / 垫图出效果图工具：以本地参考底图（如 CAD 导出 PNG、白模截图、现场照或局部标注图）为基础，按提示词直接生成效果图。若全部生图渠道报错，请直接如实告知用户检查或切换生图渠道，严禁私自编写 Python 三维建模或渲染脚本代替。',
       schema: z.object({
@@ -311,7 +312,7 @@ export function createImageTools(params: {
         const outPath = join(params.rootDir, 'renders', `${safeName}.png`)
 
         await params.requireApproval(
-          'edit_image_with_ref',
+          TOOL_NAMES.EDIT_IMAGE_WITH_REF,
           { image_name: `${safeName}.png`, reference: basename(refPath), prompt },
           callId
         )

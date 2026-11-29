@@ -52,15 +52,27 @@ import {
 import { createLocalRegulationTools } from '../src/runtime/tools/regulationTool'
 import { createDocumentTools } from '../src/runtime/tools/documentTool'
 import { createSkillAuthoringTool } from '../src/runtime/tools/skillAuthoringTool'
+import { createPlanTools } from '../src/runtime/tools/planTools'
+import { createSearchInspirationTool } from '../src/runtime/tools/inspirationTool'
+import { createWebSearchTool } from '../src/runtime/tools/webSearchTool'
+import { ALL_BUILTIN_TOOL_NAMES, APPROVAL_GATED_TOOL_NAMES, TOOL_NAMES } from '../src/runtime/tools/toolNames'
 import { scoreText, tokenizeQuery } from '../src/runtime/tools/textSearch'
 import {
   buildModelingPresetDirective,
   discoverModelingPresets,
   matchModelingPreset
 } from '../src/runtime/presets'
-import { selectToolsForSubagentRole } from '../src/runtime/tools/asyncSubagents'
+import { ROLE_TOOL_ALLOWLISTS, selectToolsForSubagentRole } from '../src/runtime/tools/asyncSubagents'
 import { createImageTools } from '../src/runtime/tools/imageTools'
-import { createDeferredMcpTools, connectMcpServers } from '../src/runtime/tools/mcpBridge'
+import {
+  checkSingleMcpServer,
+  closeAllPooledMcpServers,
+  connectMcpServers,
+  createDeferredMcpTools,
+  getMcpPoolStats,
+  resetMcpPoolIdleTtlMs,
+  setMcpPoolIdleTtlMs
+} from '../src/runtime/tools/mcpBridge'
 import { createWorkspaceTools } from '../src/runtime/tools/workspaceTools'
 
 function sseChunk(obj: unknown): string {
@@ -3044,6 +3056,266 @@ async function verifyFeatureSkills(): Promise<void> {
   console.log('✅ [SkillDocs] 全部技能子文档都能从技能内部被找到，无孤儿文档')
 }
 
+async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
+  const signal = new AbortController().signal
+  const workspaceTools = createWorkspaceTools({
+    rootDir: tempRoot,
+    signal,
+    requireApproval: async () => {},
+    recordToolData: () => {},
+    onTodosChange: () => {}
+  })
+  const planTools = createPlanTools({
+    rootDir: tempRoot,
+    pythonExe: 'python',
+    skillsRoot: join(process.cwd(), 'resources', 'skills'),
+    signal
+  }).filter((t) => t.name !== TOOL_NAMES.REVIEW_PLAN)
+  const regTools = createLocalRegulationTools({
+    regulationFolder: join(process.cwd(), 'resources', 'regulations'),
+    pythonExe: 'python',
+    recordToolData: () => {}
+  }).filter((t) => t.name !== TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE)
+  const docTools = createDocumentTools({ documentFolder: tempRoot, pythonExe: 'python' })
+  const inspTool = createSearchInspirationTool({
+    inspirationFolder: tempRoot,
+    signal,
+    recordToolData: () => {}
+  })
+  const webTool = createWebSearchTool({
+    config: { enabled: true, provider: 'duckduckgo' },
+    signal,
+    recordToolData: () => {}
+  })
+  const imageTools = createImageTools({
+    rootDir: tempRoot,
+    imageGenConfig: {
+      enabled: true,
+      baseUrl: 'http://127.0.0.1:1/v1',
+      apiKey: 'test-key',
+      model: 'test-image-model'
+    },
+    signal,
+    requireApproval: async () => {},
+    waitForImageEdit: async () => ({ action: 'cancel' }),
+    recordToolData: () => {}
+  })
+  const allSubTools: DynamicStructuredTool[] = [
+    ...workspaceTools,
+    ...planTools,
+    ...regTools,
+    ...docTools,
+    inspTool,
+    ...imageTools,
+    ...(webTool ? [webTool] : [])
+  ]
+  const realNames = new Set(allSubTools.map((t) => t.name))
+
+  const missing: string[] = []
+  for (const [role, allow] of Object.entries(ROLE_TOOL_ALLOWLISTS)) {
+    for (const toolName of allow) {
+      if (!ALL_BUILTIN_TOOL_NAMES.has(toolName) || !realNames.has(toolName)) {
+        missing.push(`${role}:${toolName}`)
+      }
+    }
+  }
+  if (missing.length > 0) {
+    throw new Error(`子智能体白名单存在未注册工具名：${missing.join(', ')}`)
+  }
+
+  // 审批闸门必须全部来自常量表，且真实注册过
+  const gatedMissing = [...APPROVAL_GATED_TOOL_NAMES].filter(
+    (toolName) => !ALL_BUILTIN_TOOL_NAMES.has(toolName) || !realNames.has(toolName)
+  )
+  if (gatedMissing.length > 0) {
+    throw new Error(`审批闸门存在未注册工具名：${gatedMissing.join(', ')}`)
+  }
+
+  // 实际构造出来的工具必须全部登记在 TOOL_NAMES 里
+  const unregistered = [...realNames].filter((name) => !ALL_BUILTIN_TOOL_NAMES.has(name))
+  if (unregistered.length > 0) {
+    throw new Error(`工具定义未登记到 TOOL_NAMES：${unregistered.join(', ')}`)
+  }
+
+  // 源码里不允许再出现字面量工具名：工具定义与审批调用都必须引用 TOOL_NAMES
+  const toolsDir = join(process.cwd(), 'src', 'runtime', 'tools')
+  const scanTargets = [
+    ...readdirSync(toolsDir)
+      .filter((file) => file.endsWith('.ts'))
+      .map((file) => join(toolsDir, file)),
+    join(process.cwd(), 'src', 'runtime', 'index.ts')
+  ]
+  const literalDefs: string[] = []
+  const literalApprovals: string[] = []
+  for (const file of scanTargets) {
+    const content = readFileSync(file, 'utf8')
+    for (const match of content.matchAll(/new DynamicStructuredTool\(\{\s*name:\s*'([^']+)'/g)) {
+      literalDefs.push(`${basename(file)}:${match[1]}`)
+    }
+    for (const match of content.matchAll(/requireApproval\(\s*'([^']+)'/g)) {
+      literalApprovals.push(`${basename(file)}:${match[1]}`)
+    }
+  }
+  if (literalDefs.length > 0 || literalApprovals.length > 0) {
+    throw new Error(
+      `发现字面量工具名：定义[${literalDefs.join(', ')}] 审批[${literalApprovals.join(', ')}]`
+    )
+  }
+
+  const fakeMcpTools = Array.from({ length: 16 }, (_, idx) =>
+    new DynamicStructuredTool({
+      name: `sketchup__op_${idx}`,
+      description: `op ${idx}`,
+      schema: z.object({}),
+      func: async () => 'ok'
+    })
+  )
+  const deferred = createDeferredMcpTools(fakeMcpTools, [])
+  const poolWithMcp = [...allSubTools, fakeMcpTools[0], ...deferred.initialTools]
+
+  const researchNames = new Set(selectToolsForSubagentRole('research', poolWithMcp).tools.map((t) => t.name))
+  if (
+    !researchNames.has(TOOL_NAMES.SEARCH_DOCUMENTS) ||
+    !researchNames.has(TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS) ||
+    researchNames.has(TOOL_NAMES.WRITE_FILE) ||
+    researchNames.has(TOOL_NAMES.EXECUTE) ||
+    researchNames.has('sketchup__op_0')
+  ) {
+    throw new Error(`research 角色工具集合异常：${[...researchNames].join(', ')}`)
+  }
+
+  const cadNames = new Set(selectToolsForSubagentRole('cad-analyzer', poolWithMcp).tools.map((t) => t.name))
+  if (
+    !cadNames.has(TOOL_NAMES.PLAN_EXTRACT) ||
+    !cadNames.has(TOOL_NAMES.SEARCH_DOCUMENTS) ||
+    cadNames.has(TOOL_NAMES.WRITE_FILE)
+  ) {
+    throw new Error(`cad-analyzer 角色工具集合异常：${[...cadNames].join(', ')}`)
+  }
+
+  const modelerNames = new Set(selectToolsForSubagentRole('modeler', poolWithMcp).tools.map((t) => t.name))
+  if (
+    !modelerNames.has('sketchup__op_0') ||
+    !modelerNames.has(TOOL_NAMES.MCP_TOOLS) ||
+    !modelerNames.has(TOOL_NAMES.TOOL_SEARCH) ||
+    !modelerNames.has(TOOL_NAMES.WRITE_FILE)
+  ) {
+    throw new Error(`modeler 角色工具集合异常：${[...modelerNames].join(', ')}`)
+  }
+
+  console.log(
+    '✅ [SubagentTools] 白名单 / 审批闸门 / 工具定义全部对齐 TOOL_NAMES（含 search_documents / plan_* / MCP），无字面量工具名'
+  )
+}
+
+async function verifyMcpConnectionPool(tempRoot: string): Promise<void> {
+  const mockServerPath = join(tempRoot, 'mock-mcp-stdio.mjs')
+  writeFileSync(
+    mockServerPath,
+    [
+      "import readline from 'node:readline'",
+      'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })',
+      'const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n")',
+      'rl.on("line", (line) => {',
+      '  const text = line.trim()',
+      '  if (!text) return',
+      '  let msg',
+      '  try { msg = JSON.parse(text) } catch { return }',
+      '  if (msg.method === "initialize") {',
+      '    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: msg.params?.protocolVersion || "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "mock-mcp", version: "1.0.0" } } })',
+      '  } else if (msg.method === "tools/list") {',
+      '    send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "ping_pid", description: "return child pid", inputSchema: { type: "object", properties: { tag: { type: "string" } } } }] } })',
+      '  } else if (msg.method === "tools/call") {',
+      '    const tag = msg.params?.arguments?.tag ?? ""',
+      '    send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: `pid=${process.pid};tag=${tag}` }] } })',
+      '  } else if (msg.id !== undefined) {',
+      '    send({ jsonrpc: "2.0", id: msg.id, result: {} })',
+      '  }',
+      '})'
+    ].join('\n'),
+    'utf8'
+  )
+
+  const spec = {
+    name: 'mockcad',
+    label: 'MockCAD',
+    description: '测试用 MCP 连接器',
+    command: process.execPath,
+    args: [mockServerPath]
+  }
+
+  await closeAllPooledMcpServers()
+  setMcpPoolIdleTtlMs(10000)
+  try {
+    // 1. 首次建连 + 调用工具 + 归还租约
+    const approvals1: string[] = []
+    const bundle1 = await connectMcpServers([spec], async (name) => {
+      approvals1.push(name)
+    })
+    if (bundle1.failedServers.length !== 0 || bundle1.tools.length !== 1) {
+      throw new Error(`首次 MCP 建连失败：${JSON.stringify(bundle1.serverPrompts)}`)
+    }
+    const res1 = String(await bundle1.tools[0].invoke({ tag: 'turn1' }))
+    const pid1 = Number(/pid=(\d+)/.exec(res1)?.[1] ?? 0)
+    if (!pid1 || approvals1[0] !== 'mockcad__ping_pid') {
+      throw new Error(`首次调用结果异常：${res1}`)
+    }
+    const statsActive = getMcpPoolStats()
+    if (statsActive.length !== 1 || statsActive[0].refCount !== 1 || statsActive[0].pid !== pid1) {
+      throw new Error(`连接池活跃统计异常：${JSON.stringify(statsActive)}`)
+    }
+    await bundle1.closeAll()
+    const statsIdle = getMcpPoolStats()
+    if (statsIdle.length !== 1 || statsIdle[0].refCount !== 0) {
+      throw new Error(`归还租约后连接应保持池化：${JSON.stringify(statsIdle)}`)
+    }
+
+    // 2. 第二轮复用同一子进程 PID，并验证每轮独立绑定审批回调
+    const approvals2: string[] = []
+    const bundle2 = await connectMcpServers([spec], async (name) => {
+      approvals2.push(name)
+    })
+    const res2 = String(await bundle2.tools[0].invoke({ tag: 'turn2' }))
+    const pid2 = Number(/pid=(\d+)/.exec(res2)?.[1] ?? 0)
+    if (pid2 !== pid1) {
+      throw new Error(`第二轮未复用连接池：pid1=${pid1}, pid2=${pid2}`)
+    }
+    if (approvals2.length !== 1 || approvals1.length !== 1) {
+      throw new Error(`每轮审批回调隔离失败：a1=${approvals1.length}, a2=${approvals2.length}`)
+    }
+    await bundle2.closeAll()
+
+    // 3. checkSingleMcpServer 复用热连接且不重起进程
+    const probe = await checkSingleMcpServer(spec)
+    if (!probe.ok || probe.toolCount !== 1 || getMcpPoolStats()[0]?.pid !== pid1) {
+      throw new Error(`checkSingleMcpServer 复用验证失败：${JSON.stringify(probe)}`)
+    }
+
+    // 4. 子进程意外退出后自动淘汰并在下次获取时重建新进程
+    process.kill(pid1)
+    await new Promise((r) => setTimeout(r, 150))
+    const bundle3 = await connectMcpServers([spec], async () => {})
+    const res3 = String(await bundle3.tools[0].invoke({ tag: 'after-crash' }))
+    const pid3 = Number(/pid=(\d+)/.exec(res3)?.[1] ?? 0)
+    if (!pid3 || pid3 === pid1) {
+      throw new Error(`子进程崩溃后未自动重连：pid1=${pid1}, pid3=${pid3}`)
+    }
+
+    // 5. 空闲 TTL 到期后自动回收子进程
+    setMcpPoolIdleTtlMs(80)
+    await bundle3.closeAll()
+    await new Promise((r) => setTimeout(r, 240))
+    if (getMcpPoolStats().length !== 0) {
+      throw new Error(`空闲 TTL 到期后未回收连接：${JSON.stringify(getMcpPoolStats())}`)
+    }
+  } finally {
+    await closeAllPooledMcpServers()
+    resetMcpPoolIdleTtlMs()
+  }
+
+  console.log('✅ [McpPool] 连接复用(同 PID) + 按轮绑定审批 + 崩溃自愈重连 + 空闲 TTL 自动回收全部通过')
+}
+
 const run = process.argv.includes('--workspace-boundary-only')
   ? (async () => {
       const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-boundary-verify-'))
@@ -3092,6 +3364,24 @@ const run = process.argv.includes('--workspace-boundary-only')
     })()
   : process.argv.includes('--feature-skills-only')
   ? verifyFeatureSkills()
+  : process.argv.includes('--subagent-tools-only')
+  ? (async () => {
+      const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-subtools-verify-'))
+      try {
+        await verifySubagentToolRegistry(tempRoot)
+      } finally {
+        rmSync(tempRoot, { recursive: true, force: true })
+      }
+    })()
+  : process.argv.includes('--mcp-pool-only')
+  ? (async () => {
+      const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-mcppool-verify-'))
+      try {
+        await verifyMcpConnectionPool(tempRoot)
+      } finally {
+        rmSync(tempRoot, { recursive: true, force: true })
+      }
+    })()
   : main()
 
 run.catch((err) => {

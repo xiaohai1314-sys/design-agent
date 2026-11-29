@@ -611,6 +611,7 @@ export type RuntimeInbound =
   | { type: 'resume'; requestId: string; threadId: string; decision: AgentDecision }
   | { type: 'set_permission_mode'; permissionMode: PermissionMode }
   | { type: 'forget_thread'; threadId: string }
+  | { type: 'shutdown' }
   | { type: 'user_answer'; requestId: string; threadId: string; answers: AskAnswer[] }
   | {
       type: 'image_edit_answer'

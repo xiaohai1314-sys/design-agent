@@ -4,6 +4,7 @@ import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import { fileCategoryOf } from '@shared/fileCategory'
 import type { Deliverable } from '@shared/protocol'
+import { TOOL_NAMES } from './toolNames'
 
 function normalizeWinDrivePath(raw: string): string {
   // 修正类似 "/D:/foo/bar" 的路径写法 —— 对齐原版 Jue(t)
@@ -18,7 +19,7 @@ export function createDeliverTool(params: {
   onDeliver: (items: Deliverable[]) => void
 }): DynamicStructuredTool {
   return new DynamicStructuredTool({
-    name: 'deliver',
+    name: TOOL_NAMES.DELIVER,
     description:
       '把已落盘的正式成品交付给用户（文档/表格/PPT/PDF/图片/图纸/压缩包，含生成的图片）。保存到磁盘不等于交到用户手里——这一步才是交付本身，不调用户就收不到成品。改动已交付的文件后要重新交付；中间脚本、临时文件、过程产物不要交付；纯文本回答或只读分析不要调用。',
     schema: z.object({

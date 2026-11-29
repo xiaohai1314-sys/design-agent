@@ -8,6 +8,7 @@ import { resolvePathWithinRoot } from '@shared/workspacePaths'
 import { editedPlanPath, planStem } from '@shared/planPaths'
 import type { PlanReviewAnswer } from '@shared/protocol'
 import { resolveToolCallId } from './callId'
+import { TOOL_NAMES } from './toolNames'
 
 const execFileAsync = promisify(execFile)
 /** 内联进上下文的 JSON 上限，超过就只回路径，让模型自己 read_file */
@@ -152,7 +153,7 @@ export function createPlanTools(params: {
   const buildingTypes = ['residential', 'education', 'office', 'medical', 'commercial', 'industrial', 'unknown'] as const
 
   const extractTool = new DynamicStructuredTool({
-    name: 'plan_extract',
+    name: TOOL_NAMES.PLAN_EXTRACT,
     description:
       '把 DWG / DXF 平面图提取成结构化 plan.json（墙体、门窗洞口、柱、房间与面积），返回摘要与房间清单。' +
       '施工图里常并排画着各层平面、剖面、立面：先不传 frame 跑一次，脚本会拒绝并列出所有图幅，再用 frame 指定。' +
@@ -188,7 +189,7 @@ export function createPlanTools(params: {
   })
 
   const buildingTool = new DynamicStructuredTool({
-    name: 'plan_building',
+    name: TOOL_NAMES.PLAN_BUILDING,
     description:
       '把施工图里的各层平面合并成 building.json（逐层标高、层高、每层完整 plan 及外立面构造校准），供建模时按层堆叠。' +
       'auto=true 按图名认层号（一层 / 二层 / 负一层 / 十一层 / 屋顶层），并自动扫描同图里的立面图 / 剖面图校准真实层高、女儿墙高、外窗窗台高与腰线；' +
@@ -242,7 +243,7 @@ export function createPlanTools(params: {
   })
 
   const checkTool = new DynamicStructuredTool({
-    name: 'plan_check',
+    name: TOOL_NAMES.PLAN_CHECK,
     description:
       '按单层 plan.json 做规范初查（房间面积、门洞宽高、层高净高、外窗防护、直接采光），返回问题清单。' +
       '不接受 building.json：多层要对每层的 plan.json 分别调用。' +
@@ -271,7 +272,7 @@ export function createPlanTools(params: {
   })
 
   const quantityTool = new DynamicStructuredTool({
-    name: 'plan_quantity',
+    name: TOOL_NAMES.PLAN_QUANTITY,
     description:
       '按 plan.json 计算装修工程量（地面、墙面、顶棚、踢脚线、防水、门窗表、墙体体积），可套单价表出报价。' +
       '默认写 .xlsx（报价单 / 房间明细 / 工程量汇总三张表，金额是公式）；out 用 .quote.json 结尾时返回结构化工程量。' +
@@ -303,7 +304,7 @@ export function createPlanTools(params: {
   })
 
   const furnishTool = new DynamicStructuredTool({
-    name: 'plan_furnish',
+    name: TOOL_NAMES.PLAN_FURNISH,
     description:
       '按 plan.json 校验家具布置，输出 DXF 和问题清单：穿墙、出房间、家具重叠、挡门（洞口前 门宽×门宽 的通行区）、无效缝隙（离墙 500mm 以内又贴不上）。' +
       '只校验和出图，不生成布置方案——布置要先有家具清单（schema design-agent/furniture@1）。' +
@@ -330,7 +331,7 @@ export function createPlanTools(params: {
   })
 
   const reviseTool = new DynamicStructuredTool({
-    name: 'plan_revise',
+    name: TOOL_NAMES.PLAN_REVISE,
     description:
       '把人工审核改过的 plan.json 合进来：按改过的墙重算房间轮廓、柱区段、扣柱、楼梯踏步与洞口、屋面，输出修订记录（人改了什么、连带变了什么）。' +
       '通常 review_plan 确认后会自动调用；只有在提示「编辑后的平面保存在 …edited.json」时才需要手动调。',
@@ -347,7 +348,7 @@ export function createPlanTools(params: {
   if (waitForPlanReview) {
     tools.push(
       new DynamicStructuredTool({
-        name: 'review_plan',
+        name: TOOL_NAMES.REVIEW_PLAN,
         description:
           '弹出平面审核框，让用户在识别结果上直接改：删 / 加 / 拖墙、改墙厚，门窗互改、改尺寸、挪位置，加删柱，改房间名、拖房间轮廓，改楼梯单双跑和方向，或改图层用途后重新识别。' +
           '用户点确认后自动合入（重算房间、柱、楼梯洞、屋面），返回修订记录，再按修订后的 plan.json 继续算量、初查或建模。' +

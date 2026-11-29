@@ -8,12 +8,122 @@ import { z } from 'zod'
 import type { RuntimeMcpServerSpec } from '@shared/protocol'
 import type { ApprovalGate } from './workspaceTools'
 import { resolveToolCallId } from './callId'
+import { TOOL_NAMES } from './toolNames'
 
 export interface ConnectedMcpBundle {
   tools: DynamicStructuredTool[]
   serverPrompts: string[]
   failedServers: RuntimeMcpServerSpec[]
+  /** 释放本轮持有的连接租约（连接归还到进程级连接池复用，空闲超时后自动回收） */
   closeAll: () => Promise<void>
+}
+
+export interface McpPoolEntrySnapshot {
+  key: string
+  name: string
+  pid: number | null
+  refCount: number
+  dead: boolean
+  toolCount: number
+}
+
+interface PooledMcpEntry {
+  key: string
+  spec: RuntimeMcpServerSpec
+  client: Client
+  transport: StdioClientTransport
+  listedTools: Awaited<ReturnType<Client['listTools']>>['tools']
+  refCount: number
+  idleTimer: NodeJS.Timeout | null
+  dead: boolean
+  lastUsedAt: number
+}
+
+const DEFAULT_MCP_POOL_IDLE_TTL_MS = 5 * 60 * 1000
+let mcpPoolIdleTtlMs = DEFAULT_MCP_POOL_IDLE_TTL_MS
+
+const mcpPool = new Map<string, PooledMcpEntry>()
+const inflightConnects = new Map<string, Promise<PooledMcpEntry>>()
+
+/** 供测试调整空闲回收时间（生产默认 5 分钟） */
+export function setMcpPoolIdleTtlMs(ms: number): void {
+  mcpPoolIdleTtlMs = Math.max(10, Math.floor(ms))
+}
+
+export function resetMcpPoolIdleTtlMs(): void {
+  mcpPoolIdleTtlMs = DEFAULT_MCP_POOL_IDLE_TTL_MS
+}
+
+export function getMcpPoolStats(): McpPoolEntrySnapshot[] {
+  return [...mcpPool.values()].map((e) => ({
+    key: e.key,
+    name: e.spec.name,
+    pid: e.transport.pid,
+    refCount: e.refCount,
+    dead: e.dead,
+    toolCount: e.listedTools.length
+  }))
+}
+
+export function computeMcpSpecKey(spec: RuntimeMcpServerSpec): string {
+  const sortedEnv = Object.entries(spec.env ?? {})
+    .filter(([, v]) => typeof v === 'string')
+    .sort(([a], [b]) => a.localeCompare(b))
+  return JSON.stringify({
+    name: spec.name,
+    command: spec.command,
+    args: spec.args ?? [],
+    env: sortedEnv
+  })
+}
+
+function clearIdleTimer(entry: PooledMcpEntry): void {
+  if (entry.idleTimer) {
+    clearTimeout(entry.idleTimer)
+    entry.idleTimer = null
+  }
+}
+
+async function destroyPooledEntry(entry: PooledMcpEntry): Promise<void> {
+  entry.dead = true
+  clearIdleTimer(entry)
+  if (mcpPool.get(entry.key) === entry) {
+    mcpPool.delete(entry.key)
+  }
+  try {
+    await entry.client.close()
+  } catch {
+    try {
+      await entry.transport.close()
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function releasePooledEntry(entry: PooledMcpEntry): void {
+  entry.refCount = Math.max(0, entry.refCount - 1)
+  entry.lastUsedAt = Date.now()
+  if (entry.dead) {
+    void destroyPooledEntry(entry)
+    return
+  }
+  if (entry.refCount === 0 && mcpPool.get(entry.key) === entry) {
+    clearIdleTimer(entry)
+    entry.idleTimer = setTimeout(() => {
+      if (entry.refCount === 0) {
+        void destroyPooledEntry(entry)
+      }
+    }, mcpPoolIdleTtlMs)
+    entry.idleTimer.unref?.()
+  }
+}
+
+/** 进程退出前统一关闭所有池化 MCP 子进程，避免残留孤儿进程 */
+export async function closeAllPooledMcpServers(): Promise<void> {
+  const entries = [...mcpPool.values()]
+  mcpPool.clear()
+  await Promise.allSettled(entries.map((entry) => destroyPooledEntry(entry)))
 }
 
 /**
@@ -78,10 +188,22 @@ function buildCleanMcpEnv(extra?: Record<string, string>): Record<string, string
   return out
 }
 
-export async function checkSingleMcpServer(
-  spec: RuntimeMcpServerSpec
-): Promise<{ ok: boolean; toolCount?: number; reason?: string }> {
+const TRANSPORT_BROKEN_RE =
+  /(connection closed|not connected|epipe|broken pipe|err_stream_destroyed|eof|closed unexpectedly|transport closed)/i
+
+function isTransportBrokenError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err)
+  return TRANSPORT_BROKEN_RE.test(msg)
+}
+
+async function spawnAndHandshake(
+  key: string,
+  spec: RuntimeMcpServerSpec,
+  timeoutMs: number
+): Promise<PooledMcpEntry> {
   let transport: StdioClientTransport | null = null
+  let client: Client | null = null
+  let timer: NodeJS.Timeout | undefined
   try {
     transport = new StdioClientTransport({
       command: spec.command,
@@ -89,19 +211,132 @@ export async function checkSingleMcpServer(
       env: buildCleanMcpEnv(spec.env),
       stderr: 'pipe'
     })
-    const client = new Client({ name: 'design-agent-runtime', version: '1.0.0' })
+    client = new Client({ name: 'design-agent-runtime', version: '1.0.0' })
     await Promise.race([
       client.connect(transport),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('MCP 握手连接超时 (10s)')), 10000))
+      new Promise((_, rej) => {
+        timer = setTimeout(() => rej(new Error(`连接超时 (${Math.round(timeoutMs / 1000)}s)`)), timeoutMs)
+      })
     ])
-    const listed = await client.listTools()
-    await client.close().catch(() => {})
-    return { ok: true, toolCount: listed.tools.length }
+    clearTimeout(timer)
+    const listed = await Promise.race([
+      client.listTools(),
+      new Promise<never>((_, rej) => {
+        timer = setTimeout(() => rej(new Error('拉取 MCP 工具清单超时')), timeoutMs)
+      })
+    ])
+    clearTimeout(timer)
+
+    const entry: PooledMcpEntry = {
+      key,
+      spec,
+      client,
+      transport,
+      listedTools: listed.tools,
+      refCount: 0,
+      idleTimer: null,
+      dead: false,
+      lastUsedAt: Date.now()
+    }
+
+    const prevOnClose = client.onclose
+    client.onclose = () => {
+      entry.dead = true
+      clearIdleTimer(entry)
+      if (mcpPool.get(key) === entry) {
+        mcpPool.delete(key)
+      }
+      prevOnClose?.()
+    }
+
+    mcpPool.set(key, entry)
+    return entry
   } catch (err) {
+    clearTimeout(timer)
+    // 握手失败时立即关闭，不入池、不残留子进程
     try {
-      await transport?.close()
+      if (client) await client.close()
+      else await transport?.close()
     } catch {
       // ignore
+    }
+    throw err
+  }
+}
+
+async function acquirePooledConnection(
+  spec: RuntimeMcpServerSpec,
+  timeoutMs = 12000
+): Promise<{ entry: PooledMcpEntry; reused: boolean }> {
+  const key = computeMcpSpecKey(spec)
+
+  const existing = mcpPool.get(key)
+  if (existing) {
+    if (!existing.dead) {
+      clearIdleTimer(existing)
+      existing.refCount += 1
+      existing.lastUsedAt = Date.now()
+      return { entry: existing, reused: true }
+    }
+    mcpPool.delete(key)
+  }
+
+  const pending = inflightConnects.get(key)
+  if (pending) {
+    const entry = await pending
+    if (!entry.dead) {
+      clearIdleTimer(entry)
+      entry.refCount += 1
+      entry.lastUsedAt = Date.now()
+      return { entry, reused: true }
+    }
+  }
+
+  const connectPromise = spawnAndHandshake(key, spec, timeoutMs)
+  inflightConnects.set(key, connectPromise)
+  try {
+    const entry = await connectPromise
+    clearIdleTimer(entry)
+    entry.refCount += 1
+    entry.lastUsedAt = Date.now()
+    return { entry, reused: false }
+  } finally {
+    if (inflightConnects.get(key) === connectPromise) {
+      inflightConnects.delete(key)
+    }
+  }
+}
+
+export async function checkSingleMcpServer(
+  spec: RuntimeMcpServerSpec
+): Promise<{ ok: boolean; toolCount?: number; reason?: string }> {
+  let acquired: { entry: PooledMcpEntry; reused: boolean } | null = null
+  try {
+    acquired = await acquirePooledConnection(spec, 10000)
+    // 复用池化连接时，真实调用一次 listTools 确认子进程和宿主通道仍然存活；若已失活则淘汰并重连一次
+    if (acquired.reused) {
+      let timer: NodeJS.Timeout | undefined
+      try {
+        const listed = await Promise.race([
+          acquired.entry.client.listTools(),
+          new Promise<never>((_, rej) => {
+            timer = setTimeout(() => rej(new Error('MCP 存活探测超时')), 5000)
+          })
+        ])
+        clearTimeout(timer)
+        acquired.entry.listedTools = listed.tools
+      } catch {
+        clearTimeout(timer)
+        await destroyPooledEntry(acquired.entry)
+        acquired = await acquirePooledConnection(spec, 10000)
+      }
+    }
+    const toolCount = acquired.entry.listedTools.length
+    releasePooledEntry(acquired.entry)
+    return { ok: true, toolCount }
+  } catch (err) {
+    if (acquired) {
+      await destroyPooledEntry(acquired.entry)
     }
     return { ok: false, reason: err instanceof Error ? err.message : String(err) }
   }
@@ -122,7 +357,14 @@ function persistMcpImage(imageDir: string | undefined, data: string, mimeType?: 
 }
 
 type McpConnectResult =
-  | { ok: true; spec: RuntimeMcpServerSpec; client: Client; tools: DynamicStructuredTool[]; prompt: string }
+  | {
+      ok: true
+      spec: RuntimeMcpServerSpec
+      entry: PooledMcpEntry
+      reused: boolean
+      tools: DynamicStructuredTool[]
+      prompt: string
+    }
   | { ok: false; spec: RuntimeMcpServerSpec; reason: string }
 
 export async function connectMcpServers(
@@ -130,37 +372,19 @@ export async function connectMcpServers(
   requireApproval: ApprovalGate,
   options: { imageDir?: string } = {}
 ): Promise<ConnectedMcpBundle> {
-  const clients: Client[] = []
+  const leasedEntries: PooledMcpEntry[] = []
   const tools: DynamicStructuredTool[] = []
   const serverPrompts: string[] = []
   const failedLines: string[] = []
   const failedServers: RuntimeMcpServerSpec[] = []
 
-  // 各连接器并行握手（原先串行，每个最长 12 秒）
+  // 各连接器并行获取（已建连的直接复用进程级连接池，免去重复 spawn + 握手）
   const connectOne = async (spec: RuntimeMcpServerSpec): Promise<McpConnectResult> => {
-    let transport: StdioClientTransport | null = null
-    let client: Client | null = null
-    let timer: NodeJS.Timeout | undefined
     try {
-      transport = new StdioClientTransport({
-        command: spec.command,
-        args: spec.args,
-        env: buildCleanMcpEnv(spec.env),
-        stderr: 'pipe'
-      })
-      client = new Client({ name: 'design-agent-runtime', version: '1.0.0' })
-      await Promise.race([
-        client.connect(transport),
-        new Promise((_, rej) => {
-          timer = setTimeout(() => rej(new Error('连接超时')), 12000)
-        })
-      ])
-      clearTimeout(timer)
-      const listed = await client.listTools()
-      const connected = client
+      const { entry, reused } = await acquirePooledConnection(spec, 12000)
       const serverTools: DynamicStructuredTool[] = []
 
-      for (const mcpTool of listed.tools) {
+      for (const mcpTool of entry.listedTools) {
         // 严格采用原版命名规则：<server>__<tool>，例如 sketchup__eval_ruby / blender__execute_blender_code
         const fullToolName = `${spec.name}__${mcpTool.name}`
         const schema = jsonSchemaToZodObject(mcpTool.inputSchema as Record<string, unknown>)
@@ -173,10 +397,18 @@ export async function connectMcpServers(
             func: async (args, runManager, config) => {
               const callId = resolveToolCallId(runManager, config)
               await requireApproval(fullToolName, args as Record<string, unknown>, callId)
-              const result = await connected.callTool({
-                name: mcpTool.name,
-                arguments: args as Record<string, unknown>
-              })
+              let result: Awaited<ReturnType<Client['callTool']>>
+              try {
+                result = await entry.client.callTool({
+                  name: mcpTool.name,
+                  arguments: args as Record<string, unknown>
+                })
+              } catch (callErr) {
+                if (entry.dead || isTransportBrokenError(callErr)) {
+                  await destroyPooledEntry(entry)
+                }
+                throw callErr
+              }
               const contentArr = Array.isArray(result.content) ? result.content : []
               const texts = contentArr
                 .map((c: any) => {
@@ -201,19 +433,12 @@ export async function connectMcpServers(
       return {
         ok: true,
         spec,
-        client: connected,
+        entry,
+        reused,
         tools: serverTools,
-        prompt: `- **${spec.name}** (${spec.label})：${spec.description}（已就绪，共 ${listed.tools.length} 个工具）`
+        prompt: `- **${spec.name}** (${spec.label})：${spec.description}（已就绪，共 ${entry.listedTools.length} 个工具）`
       }
     } catch (err) {
-      clearTimeout(timer)
-      // 握手失败时关闭连接，避免残留 MCP 子进程
-      try {
-        if (client) await client.close()
-        else await transport?.close()
-      } catch {
-        // ignore
-      }
       return { ok: false, spec, reason: err instanceof Error ? err.message : String(err) }
     }
   }
@@ -222,7 +447,7 @@ export async function connectMcpServers(
 
   for (const res of results) {
     if (res.ok) {
-      clients.push(res.client)
+      leasedEntries.push(res.entry)
       tools.push(...res.tools)
       serverPrompts.push(res.prompt)
       continue
@@ -262,12 +487,17 @@ export async function connectMcpServers(
     promptSections.push(`<mcp-status>\n本轮未能启动的连接器：\n${failedLines.join('\n')}\n</mcp-status>`)
   }
 
+  let released = false
   return {
     tools,
     serverPrompts: promptSections,
     failedServers,
     closeAll: async () => {
-      await Promise.allSettled(clients.map((c) => c.close()))
+      if (released) return
+      released = true
+      for (const entry of leasedEntries) {
+        releasePooledEntry(entry)
+      }
     }
   }
 }
@@ -287,7 +517,7 @@ export function createDeferredMcpTools(
   const toolMap = new Map(mcpTools.map((t) => [t.name, t]))
 
   const listMcpTools = new DynamicStructuredTool({
-    name: 'mcp_tools',
+    name: TOOL_NAMES.MCP_TOOLS,
     description:
       '按连接器名或关键词检索当前已连接的本地软件 MCP 工具列表（返回 tool_name 与简短功能说明）。如需实际调用某工具，请再用 tool_search 将其加载激活。',
     schema: z.object({
@@ -308,7 +538,7 @@ export function createDeferredMcpTools(
   })
 
   const loadMcpTool = new DynamicStructuredTool({
-    name: 'tool_search',
+    name: TOOL_NAMES.TOOL_SEARCH,
     description:
       '按名称按需加载激活指定的 MCP 工具（支持一次加载 1~8 个），加载完成后下一轮即可直接调用这些工具。',
     schema: z.object({

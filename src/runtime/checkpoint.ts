@@ -12,6 +12,7 @@ import type { PersistedTurnItem } from '@shared/ipc'
 import type { ModelProviderProfile } from '@shared/protocol'
 import { createChatModel } from './modelFactory'
 import { SYSTEM_PROMPT_CACHE_BREAK } from './prompts'
+import { TOOL_NAMES } from './tools/toolNames'
 
 interface SerializedMsg {
   kind: 'human' | 'ai' | 'system' | 'tool'
@@ -251,7 +252,7 @@ export function offloadLargeToolOutput(params: {
   if (typeof params.output !== 'string') return params.output
   const raw = params.output
   if (raw.length <= LARGE_TOOL_OUTPUT_CHARS) return raw
-  if (params.toolName === 'read_file' && raw.includes('.design-agent/tool-results/')) {
+  if (params.toolName === TOOL_NAMES.READ_FILE && raw.includes('.design-agent/tool-results/')) {
     return raw
   }
 

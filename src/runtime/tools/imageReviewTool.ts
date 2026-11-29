@@ -7,6 +7,7 @@ import type { ModelProviderProfile } from '@shared/protocol'
 import { resolvePathWithinRoot } from '@shared/workspacePaths'
 import { createChatModel } from '../modelFactory'
 import { loadProjectProfile, summarizeProfile } from '../projectProfile'
+import { TOOL_NAMES } from './toolNames'
 
 const REVIEW_PROMPT = `你是室内 / 建筑效果图的审图员。对照「出图要求」和「项目档案」检查这张图，只看图上真实可见的内容，不要脑补。
 重点检查：
@@ -46,7 +47,7 @@ export function createImageReviewTool(params: {
   signal: AbortSignal
 }): DynamicStructuredTool {
   return new DynamicStructuredTool({
-    name: 'review_image',
+    name: TOOL_NAMES.REVIEW_IMAGE,
     description:
       '出图后的自动审查：把生成的效果图交给视觉模型，对照出图要求和项目档案（风格、主材、否决项）检查空间关系、风格材质、关键物件和画面质量，返回 {pass, score, issues, prompt_fix}。' +
       '每张准备交付的效果图都应先调用；pass=false 时按 prompt_fix 调整提示词重出一次再审，仍不通过就如实向用户说明问题，不要把不合格的图当成品交付。',

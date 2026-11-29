@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { ModelProviderProfile } from '@shared/protocol'
 import { createChatModel } from '../modelFactory'
 import { subagentModelProfile } from './imageTools'
+import { TOOL_NAMES, type BuiltinToolName } from './toolNames'
 // 仅类型引用：编译后擦除，运行期不会形成 index → asyncSubagents 的循环依赖
 import type { runAgentLoop } from '../index'
 
@@ -30,11 +31,45 @@ export interface UsageDelta {
   totalTokens: number
 }
 
-const ROLE_TOOL_ALLOWLISTS: Record<Exclude<SubagentRole, 'general'>, Set<string>> = {
-  // 工具名必须与实际注册名一致（规范检索为 retrieve_regulation_chunks）
-  research: new Set(['ls', 'glob', 'grep', 'read_file', 'retrieve_regulation_chunks', 'search_inspiration', 'web_search']),
-  'cad-analyzer': new Set(['ls', 'glob', 'grep', 'read_file', 'execute', 'plan_extract', 'plan_building', 'plan_check', 'plan_quantity', 'plan_furnish', 'retrieve_regulation_chunks', 'web_search']),
-  modeler: new Set(['ls', 'glob', 'grep', 'read_file', 'write_file', 'edit_file', 'execute'])
+export const ROLE_TOOL_ALLOWLISTS: Record<
+  Exclude<SubagentRole, 'general'>,
+  ReadonlySet<BuiltinToolName>
+> = {
+  // 统一引用 TOOL_NAMES 常量，杜绝裸字符串拼错或重命名漂移
+  research: new Set<BuiltinToolName>([
+    TOOL_NAMES.LS,
+    TOOL_NAMES.GLOB,
+    TOOL_NAMES.GREP,
+    TOOL_NAMES.READ_FILE,
+    TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS,
+    TOOL_NAMES.SEARCH_DOCUMENTS,
+    TOOL_NAMES.SEARCH_INSPIRATION,
+    TOOL_NAMES.WEB_SEARCH
+  ]),
+  'cad-analyzer': new Set<BuiltinToolName>([
+    TOOL_NAMES.LS,
+    TOOL_NAMES.GLOB,
+    TOOL_NAMES.GREP,
+    TOOL_NAMES.READ_FILE,
+    TOOL_NAMES.EXECUTE,
+    TOOL_NAMES.PLAN_EXTRACT,
+    TOOL_NAMES.PLAN_BUILDING,
+    TOOL_NAMES.PLAN_CHECK,
+    TOOL_NAMES.PLAN_QUANTITY,
+    TOOL_NAMES.PLAN_FURNISH,
+    TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS,
+    TOOL_NAMES.SEARCH_DOCUMENTS,
+    TOOL_NAMES.WEB_SEARCH
+  ]),
+  modeler: new Set<BuiltinToolName>([
+    TOOL_NAMES.LS,
+    TOOL_NAMES.GLOB,
+    TOOL_NAMES.GREP,
+    TOOL_NAMES.READ_FILE,
+    TOOL_NAMES.WRITE_FILE,
+    TOOL_NAMES.EDIT_FILE,
+    TOOL_NAMES.EXECUTE
+  ])
 }
 
 const ROLE_INSTRUCTIONS: Record<SubagentRole, string> = {
@@ -55,10 +90,15 @@ export function selectToolsForSubagentRole(
   if (effectiveRole === 'general') {
     return { tools: allSubTools, roleInstruction: ROLE_INSTRUCTIONS.general }
   }
-  const allow = ROLE_TOOL_ALLOWLISTS[effectiveRole]
+  const allow: ReadonlySet<string> = ROLE_TOOL_ALLOWLISTS[effectiveRole]
   const filtered = allSubTools.filter((t) => {
     if (allow.has(t.name)) return true
-    if (effectiveRole === 'modeler' && (t.name.includes('__') || t.name === 'mcp_tools' || t.name === 'tool_search')) {
+    if (
+      effectiveRole === 'modeler' &&
+      (t.name.includes('__') ||
+        t.name === TOOL_NAMES.MCP_TOOLS ||
+        t.name === TOOL_NAMES.TOOL_SEARCH)
+    ) {
       return true
     }
     return false
@@ -92,7 +132,7 @@ export function createAsyncSubagentTools(params: {
   }
 
   const startAsyncTask = new DynamicStructuredTool({
-    name: 'start_async_task',
+    name: TOOL_NAMES.START_ASYNC_TASK,
     description:
       '在本轮对话内启动一个后台子智能体并行执行耗时的专项研究或批处理，立即返回 task_id，可用 check_async_task 查询进度与结果。注意：后台任务只在当前这一轮有效，本轮回复结束时会被自动取消，下一轮无法再查询；需要它的结论时，请在结束本轮回复之前用 check_async_task 取回。',
     schema: z.object({
@@ -174,7 +214,7 @@ export function createAsyncSubagentTools(params: {
   })
 
   const checkAsyncTask = new DynamicStructuredTool({
-    name: 'check_async_task',
+    name: TOOL_NAMES.CHECK_ASYNC_TASK,
     description: '查询本轮内启动的后台子任务的当前状态、已执行步骤及最终结论（上一轮启动的任务已被取消，无法查询）。',
     schema: z.object({
       task_id: z.string().min(1)
@@ -198,7 +238,7 @@ export function createAsyncSubagentTools(params: {
   })
 
   const listAsyncTasks = new DynamicStructuredTool({
-    name: 'list_async_tasks',
+    name: TOOL_NAMES.LIST_ASYNC_TASKS,
     description: '列出本轮内启动的所有后台子任务及其状态。',
     schema: z.object({}),
     func: async () => {
@@ -212,7 +252,7 @@ export function createAsyncSubagentTools(params: {
   })
 
   const cancelAsyncTask = new DynamicStructuredTool({
-    name: 'cancel_async_task',
+    name: TOOL_NAMES.CANCEL_ASYNC_TASK,
     description: '终止正在运行的后台异步子任务。',
     schema: z.object({
       task_id: z.string().min(1)
