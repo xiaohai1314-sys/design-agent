@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import type { FeatureCatalogCover } from '../../features/taskForm/compose'
 
 // 只有真正放进 assets/covers/ 的图片才会被打包。缺图时不渲染封面，
-// 避免 43 张功能卡先撑出 16:10 再因为 404 塌陷。
+// 避免功能卡先撑出 16:10 再因为 404 塌陷。
 const COVER_URLS = import.meta.glob('../../assets/covers/*.{png,jpg,jpeg,webp,avif}', {
   eager: true,
   query: '?url',
@@ -15,7 +15,7 @@ function coverUrl(name?: string | null): string | null {
 }
 
 /**
- * 43 项功能卡片封面组件：
+ * 功能卡片封面组件：
  * - 支持单图（single）与前后对比（compare，悬停切换原图/成图）；
  * - 图片未放入 assets/covers/ 时整块不渲染，不占位也不显示裂图。
  */

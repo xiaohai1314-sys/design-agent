@@ -1,14 +1,14 @@
 ---
 name: cad
-description: CAD 读图解析与实时绘图工具箱：离线侧可解析 DWG/DXF 图幅、文字、尺寸、几何、提取结构化 plan.json/building.json、立面校准、算量报价与规范初查；实时侧通过 multicad MCP 连接本机 AutoCAD/中望CAD/浩辰CAD 直接新建图纸、批量绘制图元、管理图层/块、加标注与视觉验收。读图纸、按图建模、画图或改图时使用。
+description: CAD 读图解析与算量工具箱：解析 DWG/DXF 图幅、文字、尺寸、几何，提取结构化 plan.json/building.json，做立面校准、算量报价与规范初查。读图纸、按图建模、算量或规范初查时使用；要在实时 CAD 里画图、改图时用 multicad 技能。
 ---
 
-# CAD 解析与实时绘图工具箱
+# CAD 读图解析与算量工具箱
 
 ## 能力分流（先选对路径）
 
 - **读图解析 / 建模提取 / 算量 / 规范初查（离线，不改原图）**：使用下方 `cad.py`、`plan_extract.py`、`plan_building.py`、`plan_codecheck.py`、`plan_quantity.py`、`plan_furnish.py` 系列工具。
-- **新建 CAD 图纸 / 在实时 CAD 里画图、改图、加标注、插块**：使用 **`multicad` MCP 服务**（连接本机 AutoCAD 2018+ / 中望CAD / 浩辰CAD / BricsCAD）。**动手画图前必须先读 [references/multicad-drafting.md](references/multicad-drafting.md)**，严格遵循其中的 7 大工具速查、标准图层约定、落图前闸门与视口截图验收流程。
+- **新建 CAD 图纸 / 在实时 CAD 里画图、改图、加标注、插块**：用 **`multicad` 技能**（对应 `multicad` MCP，连接本机 AutoCAD 2018+ / 中望CAD / 浩辰CAD / BricsCAD）。先读该技能的 `SKILL.md`，按其中的任务模式、落图前闸门、分批落图与截图验收流程执行。
 - `cad.py export` 输出的 DXF 仅用于把已有几何平移到原点供 SU/Rhino 建模或叠合校核，不替代 `multicad` 正式制图。
 
 ```bash

@@ -331,6 +331,36 @@
     ]
   },
   {
+    "featureCode": "B2.9",
+    "title": "总图设计",
+    "category": "概念方案",
+    "description": "依据用地条件与建筑方案，完成总平面布置、场地要素组织与总图表达。",
+    "cover": {
+      "kind": "single",
+      "single": "B2.9_总图设计.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 13,
+    "searchAlias": [
+      "总图",
+      "总平面",
+      "总平",
+      "总平面图",
+      "场地总平面",
+      "总图深化",
+      "彩色总平面",
+      "总图布置"
+    ],
+    "recommendTab": false,
+    "skills": [
+      "site-planning-3d-web",
+      "image-prompt-rewrite",
+      "design-domain",
+      "cad"
+    ]
+  },
+  {
     "featureCode": "B3.1",
     "title": "图转CAD",
     "category": "深化建模",
@@ -341,7 +371,7 @@
       "input": "B3.1_图转CAD-输入图.jpg",
       "generated": "B3.1_图转CAD-生成图.jpg"
     },
-    "order": 13,
+    "order": 14,
     "searchAlias": [
       "图片转CAD",
       "照片转CAD",
@@ -351,11 +381,15 @@
     ],
     "recommendTab": true,
     "skills": [
-      "cad"
+      "cad",
+      "multicad"
+    ],
+    "skillsIfConnected": [
+      "multicad"
     ],
     "templates": [
-      "cad/references/multicad-drafting.md",
-      "cad/references/professional-drawing-rules.md"
+      "multicad/references/tool-contract.md",
+      "multicad/references/professional-drawing-rules.md"
     ]
   },
   {
@@ -369,7 +403,7 @@
       "input": null,
       "generated": null
     },
-    "order": 14,
+    "order": 15,
     "searchAlias": [
       "平面深化",
       "立面深化",
@@ -379,11 +413,15 @@
     ],
     "recommendTab": false,
     "skills": [
-      "cad"
+      "cad",
+      "multicad"
+    ],
+    "skillsIfConnected": [
+      "multicad"
     ],
     "templates": [
-      "cad/references/multicad-drafting.md",
-      "cad/references/professional-drawing-rules.md"
+      "multicad/references/tool-contract.md",
+      "multicad/references/professional-drawing-rules.md"
     ]
   },
   {
@@ -397,7 +435,7 @@
       "input": null,
       "generated": null
     },
-    "order": 15,
+    "order": 16,
     "searchAlias": [
       "图纸整理",
       "CAD清理",
@@ -407,11 +445,15 @@
     ],
     "recommendTab": false,
     "skills": [
-      "cad"
+      "cad",
+      "multicad"
+    ],
+    "skillsIfConnected": [
+      "multicad"
     ],
     "templates": [
-      "cad/references/multicad-drafting.md",
-      "cad/references/professional-drawing-rules.md"
+      "multicad/references/tool-contract.md",
+      "multicad/references/professional-drawing-rules.md"
     ]
   },
   {
@@ -425,7 +467,7 @@
       "input": null,
       "generated": null
     },
-    "order": 16,
+    "order": 17,
     "searchAlias": [
       "CAD构件绘制",
       "二维零件图",
@@ -434,11 +476,15 @@
     ],
     "recommendTab": false,
     "skills": [
-      "cad"
+      "cad",
+      "multicad"
+    ],
+    "skillsIfConnected": [
+      "multicad"
     ],
     "templates": [
-      "cad/references/multicad-drafting.md",
-      "cad/references/professional-drawing-rules.md"
+      "multicad/references/tool-contract.md",
+      "multicad/references/professional-drawing-rules.md"
     ]
   },
   {
@@ -452,7 +498,7 @@
       "input": "B3.5-参考还原建模-输入图.jpg",
       "generated": "B3.5-参考还原建模-生成图.jpg"
     },
-    "order": 17,
+    "order": 18,
     "searchAlias": [
       "参考图建模",
       "照片建模",
@@ -477,7 +523,7 @@
       "input": null,
       "generated": null
     },
-    "order": 18,
+    "order": 19,
     "searchAlias": [
       "组件建模",
       "家具建模",
@@ -502,7 +548,7 @@
       "input": "B3.7_图纸转三维模型-输入图.jpg",
       "generated": "B3.7_图纸转三维模型-生成图.jpg"
     },
-    "order": 19,
+    "order": 20,
     "searchAlias": [
       "CAD转3D",
       "CAD转SU",
@@ -527,7 +573,7 @@
       "input": null,
       "generated": null
     },
-    "order": 20,
+    "order": 21,
     "searchAlias": [
       "模型细化",
       "补模型细节",
@@ -552,7 +598,7 @@
       "input": null,
       "generated": null
     },
-    "order": 21,
+    "order": 22,
     "searchAlias": [
       "模型清理",
       "模型检查",
@@ -577,7 +623,7 @@
       "input": null,
       "generated": null
     },
-    "order": 22,
+    "order": 23,
     "searchAlias": [
       "模型渲染",
       "三维场景渲染",
@@ -603,7 +649,7 @@
       "input": null,
       "generated": null
     },
-    "order": 23,
+    "order": 24,
     "searchAlias": [
       "参数建模",
       "规则建模",
@@ -628,7 +674,7 @@
       "input": null,
       "generated": null
     },
-    "order": 24,
+    "order": 25,
     "searchAlias": [
       "PBR材质",
       "贴图制作",
@@ -654,7 +700,7 @@
       "input": null,
       "generated": null
     },
-    "order": 25,
+    "order": 26,
     "searchAlias": [
       "概念意向图",
       "概念视觉图",
@@ -681,7 +727,7 @@
       "input": null,
       "generated": null
     },
-    "order": 26,
+    "order": 27,
     "searchAlias": [
       "功能分析图",
       "流线分析图",
@@ -707,7 +753,7 @@
       "input": "B4.3_精模渲染-输入图.jpg",
       "generated": "B4.3_精模渲染-生成图.jpg"
     },
-    "order": 27,
+    "order": 28,
     "searchAlias": [
       "精模渲染",
       "模型截图渲染",
@@ -734,7 +780,7 @@
       "input": "B4.4_效果图美化-输入图.jpg",
       "generated": "B4.4_效果图美化-生成图.jpg"
     },
-    "order": 28,
+    "order": 29,
     "searchAlias": [
       "效果图润色",
       "效果图调色",
@@ -764,7 +810,7 @@
       "input": null,
       "generated": null
     },
-    "order": 29,
+    "order": 30,
     "searchAlias": [
       "局部改图",
       "去水印",
@@ -793,7 +839,7 @@
       "input": null,
       "generated": null
     },
-    "order": 30,
+    "order": 31,
     "searchAlias": [
       "换角度",
       "效果图换机位",
@@ -820,7 +866,7 @@
       "input": "B4.7_更换氛围-输入图.jpg",
       "generated": "B4.7_更换氛围-生成图.jpg"
     },
-    "order": 31,
+    "order": 32,
     "searchAlias": [
       "日景转夜景",
       "白天变夜景",
@@ -847,7 +893,7 @@
       "input": "B4.8_平立剖填彩-输入图.jpg",
       "generated": "B4.8_平立剖填彩-生成图.jpg"
     },
-    "order": 32,
+    "order": 33,
     "searchAlias": [
       "彩平",
       "彩色平面图",
@@ -874,7 +920,7 @@
       "input": null,
       "generated": null
     },
-    "order": 33,
+    "order": 34,
     "searchAlias": [
       "PPT大纲",
       "汇报提纲",
@@ -902,7 +948,7 @@
       "input": null,
       "generated": null
     },
-    "order": 34,
+    "order": 35,
     "searchAlias": [
       "PPT排版",
       "展板排版",
@@ -930,7 +976,7 @@
       "input": null,
       "generated": null
     },
-    "order": 35,
+    "order": 36,
     "searchAlias": [
       "Excel表格整理",
       "彩色表格",
@@ -955,7 +1001,7 @@
       "input": null,
       "generated": null
     },
-    "order": 36,
+    "order": 37,
     "searchAlias": [
       "汇报口播稿",
       "方案解说词",
@@ -980,7 +1026,7 @@
       "input": null,
       "generated": null
     },
-    "order": 37,
+    "order": 38,
     "searchAlias": [
       "PDF转Word",
       "Word转PDF",
@@ -1007,7 +1053,7 @@
       "input": null,
       "generated": null
     },
-    "order": 38,
+    "order": 39,
     "searchAlias": [
       "施工图深化",
       "施工详图",
@@ -1033,7 +1079,7 @@
       "input": null,
       "generated": null
     },
-    "order": 39,
+    "order": 40,
     "searchAlias": [
       "现场技术交底",
       "施工变更",
@@ -1059,7 +1105,7 @@
       "input": null,
       "generated": null
     },
-    "order": 40,
+    "order": 41,
     "searchAlias": [
       "方案评审",
       "设计方案对比",
@@ -1085,7 +1131,7 @@
       "input": null,
       "generated": null
     },
-    "order": 41,
+    "order": 42,
     "searchAlias": [
       "专项审查",
       "机电协调审查",
@@ -1111,7 +1157,7 @@
       "input": null,
       "generated": null
     },
-    "order": 42,
+    "order": 43,
     "searchAlias": [
       "素材搜索",
       "找素材",
@@ -1138,7 +1184,7 @@
       "input": null,
       "generated": null
     },
-    "order": 43,
+    "order": 44,
     "searchAlias": [
       "规范检索",
       "查标准",

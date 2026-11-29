@@ -1307,10 +1307,10 @@ experimental_bearer_token = "sk-test-token"
     throw new Error(`Continuation done should settle inherited todos: ${JSON.stringify(contAsstAfterDone)}`)
   }
 
-  // 10. 验证 43 任务目录 + 动态表单 + composeFeatureSubmission 拼装逻辑
-  if (FEATURE_CATALOG.length !== 43 || Object.keys(FEATURE_FORMS).length !== 43) {
+  // 10. 验证 44 任务目录 + 动态表单 + composeFeatureSubmission 拼装逻辑
+  if (FEATURE_CATALOG.length !== 44 || Object.keys(FEATURE_FORMS).length !== 44) {
     throw new Error(
-      `Expected 43 catalog items & forms, got catalog=${FEATURE_CATALOG.length}, forms=${Object.keys(FEATURE_FORMS).length}`
+      `Expected 44 catalog items & forms, got catalog=${FEATURE_CATALOG.length}, forms=${Object.keys(FEATURE_FORMS).length}`
     )
   }
   const aliasHits = filterFeatures(FEATURE_CATALOG, '生图', '白模')
@@ -1517,7 +1517,7 @@ experimental_bearer_token = "sk-test-token"
   if (imgSnaps.length !== 1 || !imgSnaps[0].beforeRefPath?.endsWith('before_render.png')) {
     throw new Error(`Image lineage snapshot failed: ${JSON.stringify(imgSnaps)}`)
   }
-  console.log('✅ [Hardening] DESIGN-AGENT.md protection + Tool Output Offload + Anthropic Cache + MCP hostState + Subagent Role Scoping + CC Switch Multi-Model / Unified Image + Empty Preset Stripping + Todo Settlement + 43-Task Forms + P1 SU Preset & Drag Fix + Regulation Search (native FTS5 when available) + P2 Before/After Diff & Rollback PASSED!')
+  console.log('✅ [Hardening] DESIGN-AGENT.md protection + Tool Output Offload + Anthropic Cache + MCP hostState + Subagent Role Scoping + CC Switch Multi-Model / Unified Image + Empty Preset Stripping + Todo Settlement + 44-Task Forms + P1 SU Preset & Drag Fix + Regulation Search (native FTS5 when available) + P2 Before/After Diff & Rollback PASSED!')
 }
 
 async function main(): Promise<void> {
@@ -3017,7 +3017,7 @@ async function verifyFeatureSkills(): Promise<void> {
     templates?: string[]
   }>
 
-  if (catalog.length !== 43) throw new Error(`目录应为 43 条，实际 ${catalog.length}`)
+  if (catalog.length !== 44) throw new Error(`目录应为 44 条，实际 ${catalog.length}`)
 
   const noSkills: string[] = []
   const badSkill: string[] = []
@@ -3074,7 +3074,7 @@ async function verifyFeatureSkills(): Promise<void> {
   }
 
   console.log(
-    `✅ [FeatureSkills] 43 项全部绑定技能，${withTemplates} 项带子模板；image-prompt-rewrite 路由 ${routed.size} 条，无孤儿模板`
+    `✅ [FeatureSkills] 44 项全部绑定技能，${withTemplates} 项带子模板；image-prompt-rewrite 路由 ${routed.size} 条，无孤儿模板`
   )
 
   // 全局子文档孤儿检查：技能目录里每个 .md 都必须被技能内某个文件提到。

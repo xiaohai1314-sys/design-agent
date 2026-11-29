@@ -1866,5 +1866,49 @@
         "order": 4
       }
     ]
+  },
+  "B2.9": {
+    "fields": [
+      {
+        "code": "B2.9.r0",
+        "label": "用地与建筑条件",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "上传总平面底图或用地红线，填写场地范围与建筑方案",
+        "order": 1
+      },
+      {
+        "code": "B2.9.r1",
+        "label": "总图目标",
+        "widget": "text",
+        "required": true,
+        "placeholder": "填写要完成的总图内容，如总平面布置、三维场地规划或彩色总平面",
+        "order": 2
+      },
+      {
+        "code": "B2.9.o0",
+        "label": "场地要素与风格",
+        "widget": "textFile",
+        "required": false,
+        "placeholder": "说明道路、绿地、水体、铺装、入口等要素，或上传参考图",
+        "order": 3
+      },
+      {
+        "code": "B2.9.o1",
+        "label": "指标与依据",
+        "widget": "text",
+        "required": false,
+        "placeholder": "填写容积率、密度、绿地率等控制指标或规范依据",
+        "order": 4
+      },
+      {
+        "code": "B2.9.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充保留条件、比例、图幅或交付格式",
+        "order": 5
+      }
+    ]
   }
 }

@@ -276,7 +276,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
             className="inline-flex items-center gap-1.5 text-xs text-muted-ink hover:text-ink cursor-pointer transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>{openedDirectly && onBack ? '返回' : '返回 43 项任务目录'}</span>
+            <span>{openedDirectly && onBack ? '返回' : `返回 ${FEATURE_CATALOG.length} 项任务目录`}</span>
           </button>
 
           <div className="rounded-card border border-line bg-surface p-4 flex items-start justify-between gap-4 shadow-2xs">
@@ -473,7 +473,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
           })}
         </div>
 
-        {/* 43 任务卡片网格 */}
+        {/* 任务卡片网格 */}
         {filtered.length === 0 ? (
           <EmptyState
             icon={<Search className="w-5 h-5" />}
