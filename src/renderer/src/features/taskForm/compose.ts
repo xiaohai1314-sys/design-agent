@@ -9,6 +9,13 @@ export interface FeatureCatalogItem {
   title: string
   category: string
   description: string
+  /** 预留的卡片封面图文件名（single / input / generated），当前界面尚未渲染，后续做封面图时直接使用 */
+  cover?: {
+    kind: string
+    single?: string | null
+    input?: string | null
+    generated?: string | null
+  }
   order: number
   searchAlias: string[]
   recommendTab?: boolean

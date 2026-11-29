@@ -125,6 +125,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
 
   useEffect(() => {
     if (activeTab !== 'skills') return
+    // 每次切到技能页都重新扫描一次目录：模型用 save_skill 自建的技能无需重启即可出现
+    void onRefreshSkills()
     let cancelled = false
     void window.designAgent.skills
       .syncState()
@@ -137,7 +139,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
     return () => {
       cancelled = true
     }
-  }, [activeTab])
+  }, [activeTab, onRefreshSkills])
 
   const runSkillSync = async (): Promise<void> => {
     setSkillSyncing(true)
