@@ -192,6 +192,8 @@ export interface RegulationStatsResult {
   fileCount: number
   chunkCount: number
   sampleFiles: string[]
+  /** 规范库里最新的文件修改时间（ISO），用于提示用户资料是否可能过期 */
+  updatedAt?: string
 }
 
 export interface TaskSummary {

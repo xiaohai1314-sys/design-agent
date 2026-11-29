@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import { resolvePathWithinRoot } from '@shared/workspacePaths'
+import { capturePreEditSnapshot } from '@shared/fileSnapshots'
 import {
   applyProfilePatch,
   emptyProfile,
@@ -31,6 +32,16 @@ export function createProjectProfileTool(params: { profilePath: string; rootDir:
     }),
     func: async ({ action, patch, plan_path }) => {
       const current = loadProjectProfile(params.profilePath) ?? emptyProfile()
+      // 写入前先拍快照：AI 改错档案也能在工作台「版本历史」里回滚
+      const snapshotBeforeWrite = (): void => {
+        if (!existsSync(params.profilePath)) return
+        capturePreEditSnapshot({
+          targetPath: params.profilePath,
+          rootDir: params.rootDir,
+          sourceTool: TOOL_NAMES.PROJECT_PROFILE,
+          summary: 'AI 更新项目档案'
+        })
+      }
       if (action === 'get') {
         return existsSync(params.profilePath)
           ? `项目档案（${params.profilePath.replace(/\\/g, '/')}）：\n${JSON.stringify(current, null, 2)}`
@@ -42,11 +53,13 @@ export function createProjectProfileTool(params: { profilePath: string; rootDir:
         const target = resolvePathWithinRoot(params.rootDir, plan_path)
         if (!existsSync(target)) throw new Error(`找不到 plan.json：${target}`)
         const { profile, summary } = importPlanIntoProfile(current, target)
+        snapshotBeforeWrite()
         saveProjectProfile(params.profilePath, profile)
         return `${summary}。\n当前档案摘要：\n${summarizeProfile(profile)}`
       }
       if (!patch || Object.keys(patch).length === 0) throw new Error('update 需要非空的 patch')
       const next = applyProfilePatch(current, patch)
+      snapshotBeforeWrite()
       saveProjectProfile(params.profilePath, next)
       return `已更新项目档案字段：${Object.keys(patch).filter((k) => k !== 'replace').join('、')}。\n当前档案摘要：\n${summarizeProfile(next)}`
     }

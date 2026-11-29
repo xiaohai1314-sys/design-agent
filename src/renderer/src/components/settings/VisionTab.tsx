@@ -87,6 +87,12 @@ export function VisionTab({ draft, setDraft }: VisionTabProps): React.JSX.Elemen
         />
         <span className="font-semibold text-zinc-900">启用独立视觉模型</span>
       </label>
+      {!vision.enabled && (
+        <p className="text-[11px] text-zinc-500 leading-relaxed">
+          未启用时，只有主对话模型本身支持看图才能审图；纯文本主模型下出图后无法自动审查，
+          智能体会如实告知「这张图未经自动审查」而不会假装检查过。
+        </p>
+      )}
 
       <div className="grid grid-cols-2 gap-3">
         <div>

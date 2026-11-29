@@ -1713,9 +1713,19 @@ app.on('window-all-closed', () => {
   }
 })
 
-app.on('before-quit', () => {
+let runtimeDisposedForQuit = false
+
+app.on('before-quit', (event) => {
   isQuitting = true
   store?.flushTranscripts()
-  runtimeHost?.dispose()
   updateService?.dispose()
+  if (!runtimeDisposedForQuit && runtimeHost?.running) {
+    event.preventDefault()
+    runtimeDisposedForQuit = true
+    void runtimeHost.dispose().finally(() => {
+      app.quit()
+    })
+    return
+  }
+  void runtimeHost?.dispose()
 })

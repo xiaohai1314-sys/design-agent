@@ -52,6 +52,12 @@ import {
 import { createLocalRegulationTools } from '../src/runtime/tools/regulationTool'
 import { createDocumentTools } from '../src/runtime/tools/documentTool'
 import { createSkillAuthoringTool } from '../src/runtime/tools/skillAuthoringTool'
+import {
+  applyMetaToProfile,
+  emptyProfile,
+  profileToMeta,
+  summarizeProfile
+} from '../src/runtime/projectProfile'
 import { createPlanTools } from '../src/runtime/tools/planTools'
 import { createSearchInspirationTool } from '../src/runtime/tools/inspirationTool'
 import { createWebSearchTool } from '../src/runtime/tools/webSearchTool'
@@ -3316,6 +3322,50 @@ async function verifyMcpConnectionPool(tempRoot: string): Promise<void> {
   console.log('✅ [McpPool] 连接复用(同 PID) + 按轮绑定审批 + 崩溃自愈重连 + 空闲 TTL 自动回收全部通过')
 }
 
+async function verifyProjectProfileMerge(): Promise<void> {
+  const meta = {
+    domain: '室内',
+    projectType: '新中式茶室',
+    region: '北京',
+    area: '280㎡',
+    budget: '60万',
+    brief: '客户要一个安静的新中式茶室'
+  }
+  const profile = applyMetaToProfile(emptyProfile(), meta)
+  if (
+    profile.domain !== '室内' ||
+    profile.building_type !== '新中式茶室' ||
+    profile.location !== '北京' ||
+    profile.total_area_m2 !== 280 ||
+    profile.budget?.total !== 600000 ||
+    profile.brief !== meta.brief
+  ) {
+    throw new Error(`基本档案合并到 project.json 失败：${JSON.stringify(profile)}`)
+  }
+
+  const back = profileToMeta(profile)
+  if (back.domain !== '室内' || back.area !== '280' || back.budget !== '600000') {
+    throw new Error(`project.json 回读为基本档案失败：${JSON.stringify(back)}`)
+  }
+
+  const numeric = applyMetaToProfile(profile, { budget: '800000' })
+  if (numeric.budget?.total !== 800000 || numeric.budget?.note !== undefined) {
+    throw new Error(`数字预算未写入 total：${JSON.stringify(numeric.budget)}`)
+  }
+
+  const cleared = applyMetaToProfile(profile, { region: '' })
+  if (cleared.location !== undefined) {
+    throw new Error('清空地区后 project.json 仍保留 location')
+  }
+
+  const summary = summarizeProfile(profile)
+  if (!summary.includes('领域：室内') || !summary.includes(`简介：${meta.brief}`)) {
+    throw new Error(`项目档案摘要缺少领域/简介：${summary}`)
+  }
+
+  console.log('✅ [ProjectProfile] 基本档案与 project.json 双向映射 + 数字解析 + 清空字段 + 摘要注入通过')
+}
+
 const run = process.argv.includes('--workspace-boundary-only')
   ? (async () => {
       const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-boundary-verify-'))
@@ -3364,6 +3414,8 @@ const run = process.argv.includes('--workspace-boundary-only')
     })()
   : process.argv.includes('--feature-skills-only')
   ? verifyFeatureSkills()
+  : process.argv.includes('--project-profile-only')
+  ? verifyProjectProfileMerge()
   : process.argv.includes('--subagent-tools-only')
   ? (async () => {
       const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-subtools-verify-'))

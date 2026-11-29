@@ -33,6 +33,10 @@ export function ProjectMetaModal({
           </button>
         </div>
         <div className="p-4 space-y-3 text-xs">
+          <div className="rounded-lg bg-blue-50/70 border border-blue-100 px-3 py-2 text-[11px] text-blue-900 leading-relaxed">
+            这份档案与 AI 维护的 <code className="font-mono">project.json</code>{' '}
+            是同一份：这里改过的内容会同步给后续对话，建模、出图与规范核查都以它为准。
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block font-medium text-zinc-700 mb-1">所属领域</label>

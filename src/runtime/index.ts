@@ -76,7 +76,7 @@ import { resolveToolCallId } from './tools/callId'
 import { createProjectProfileTool } from './tools/projectProfileTool'
 import { createImageReviewTool } from './tools/imageReviewTool'
 import { createImageDescriber } from './tools/imageDescribe'
-import { loadProjectProfile, projectProfilePath, summarizeProfile } from './projectProfile'
+import { applyMetaToProfile, emptyProfile, loadProjectProfile, projectProfilePath, summarizeProfile } from './projectProfile'
 
 const parentPort = (
   process as unknown as {
@@ -737,17 +737,6 @@ function buildProjectContext(
   const charterFile = join(rootDir, 'DESIGN-AGENT.md')
 
   const charterParts: string[] = []
-  if (projectMetaFile && existsSync(projectMetaFile)) {
-    try {
-      const meta = JSON.parse(readFileSync(projectMetaFile, 'utf8')) as Record<string, string>
-      const lines = Object.entries(meta)
-        .filter(([, v]) => v && String(v).trim())
-        .map(([k, v]) => `- ${k}: ${v}`)
-      if (lines.length > 0) charterParts.push(`## 项目基本档案\n${lines.join('\n')}`)
-    } catch {
-      // ignore
-    }
-  }
   if (existsSync(charterFile)) charterParts.push(readFileSync(charterFile, 'utf8'))
   const projectCharter = charterParts.length > 0 ? charterParts.join('\n\n') : undefined
 
@@ -757,7 +746,17 @@ function buildProjectContext(
   const projectMemory = memChunks.length > 0 ? memChunks.join('\n\n') : undefined
   const projectProfileFile = projectProfilePath(projectMemoryFile)
   const profileData = loadProjectProfile(projectProfileFile)
-  const projectProfile = profileData ? summarizeProfile(profileData) : undefined
+  // 兼容旧版 project-meta.json：尚未迁移的项目把基本档案并入内存里的档案一起注入
+  let effectiveProfile = profileData
+  if (!effectiveProfile && projectMetaFile && existsSync(projectMetaFile)) {
+    try {
+      const legacyMeta = JSON.parse(readFileSync(projectMetaFile, 'utf8')) as import('@shared/ipc').ProjectMeta
+      effectiveProfile = applyMetaToProfile(emptyProfile(), legacyMeta)
+    } catch {
+      // ignore
+    }
+  }
+  const projectProfile = effectiveProfile ? summarizeProfile(effectiveProfile) : undefined
 
   return {
     projectMemoryFile,

@@ -124,24 +124,36 @@ export class AgentRuntimeHost extends EventEmitter {
     })
   }
 
-  dispose(): void {
+  dispose(): Promise<void> {
     this.disposing = true
     const child = this.child
     this.child = null
-    if (!child) return
+    if (!child) return Promise.resolve()
     // 先请运行时关闭池化的 MCP 子进程再退出：Windows 上 kill 是 TerminateProcess，不会触发 SIGTERM 清理
-    try {
-      child.postMessage({ type: 'shutdown' } satisfies RuntimeInbound)
-    } catch {
-      // 进程已退出时忽略
-    }
-    const timer = setTimeout(() => {
-      try {
-        child.kill()
-      } catch {
-        // ignore
+    return new Promise<void>((resolve) => {
+      let settled = false
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve()
       }
-    }, 400)
-    timer.unref?.()
+      child.once('exit', finish)
+      const timer = setTimeout(() => {
+        try {
+          child.kill()
+        } catch {
+          // ignore
+        }
+        finish()
+      }, 400)
+      timer.unref?.()
+      try {
+        child.postMessage({ type: 'shutdown' } satisfies RuntimeInbound)
+      } catch {
+        // 进程已退出时直接结束等待
+        finish()
+      }
+    })
   }
 }

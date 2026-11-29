@@ -34,6 +34,13 @@ import type { SelectedMcpConnector } from '@shared/mcp'
 import { inheritInterruptedTodos, settleCompletedTodos } from '@shared/todoUtils'
 import { normalizeImageGenConfig } from '@shared/imageChannels'
 import { isPathWithinRoot } from '@shared/workspacePaths'
+import {
+  applyMetaToProfile,
+  emptyProfile,
+  loadProjectProfile,
+  profileToMeta,
+  saveProjectProfile
+} from '../runtime/projectProfile'
 
 function isSafeStorageId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value)
@@ -367,6 +374,7 @@ export class LocalAppStore {
     const sampleFiles: string[] = []
     let fileCount = 0
     let chunkCount = 0
+    let latestMtime = 0
 
     const walk = (dir: string): void => {
       if (!dir || !existsSync(dir)) return
@@ -381,6 +389,12 @@ export class LocalAppStore {
             if (['.json', '.md', '.txt', '.pdf'].includes(ext)) {
               fileCount += 1
               if (sampleFiles.length < 12) sampleFiles.push(entry.name)
+              try {
+                const mtime = statSync(full).mtimeMs
+                if (mtime > latestMtime) latestMtime = mtime
+              } catch {
+                // 忽略单个文件的时间读取失败
+              }
               if (ext === '.json') {
                 const parsed = readJsonSafe<unknown>(full, null)
                 if (Array.isArray(parsed)) {
@@ -418,7 +432,13 @@ export class LocalAppStore {
         // fallback to file-walk count
       }
     }
-    return { folderPath, fileCount, chunkCount, sampleFiles }
+    return {
+      folderPath,
+      fileCount,
+      chunkCount,
+      sampleFiles,
+      ...(latestMtime > 0 ? { updatedAt: new Date(latestMtime).toISOString() } : {})
+    }
   }
 
   private projectsPath(): string {
@@ -461,17 +481,39 @@ export class LocalAppStore {
     return this.listProjects()
   }
 
+  /**
+   * 项目基本档案读写统一落在 project.json 上（与运行时 project_profile 工具同一份文件）。
+   * 旧版 project-meta.json 在首次读取时迁移进 project.json，之后不再使用。
+   */
   readProjectMeta(projectId: string): ProjectMeta {
     const id = assertSafeStorageId(projectId, '项目标识')
-    return readJsonSafe<ProjectMeta>(join(this.workspacesDir, id, 'project-meta.json'), {})
+    const profilePath = join(this.workspacesDir, id, 'project.json')
+    const legacy = readJsonSafe<ProjectMeta>(join(this.workspacesDir, id, 'project-meta.json'), {})
+    const hasLegacy = Object.values(legacy).some((value) => typeof value === 'string' && value.trim())
+
+    const profile = loadProjectProfile(profilePath)
+    if (profile) {
+      const meta = profileToMeta(profile)
+      if (!hasLegacy) return meta
+      // 旧档案里 project.json 还没有的字段补进来（project.json 已有的以它为准）
+      const merged: ProjectMeta = { ...legacy, ...meta }
+      saveProjectProfile(profilePath, applyMetaToProfile(profile, merged))
+      return merged
+    }
+    if (hasLegacy) {
+      saveProjectProfile(profilePath, applyMetaToProfile(emptyProfile(), legacy))
+      return legacy
+    }
+    return {}
   }
 
   updateProjectMeta(projectId: string, meta: ProjectMeta): ProjectMeta {
     const id = assertSafeStorageId(projectId, '项目标识')
-    const file = join(this.workspacesDir, id, 'project-meta.json')
-    writeJsonAtomic(file, meta)
-    // 同步项目结构化摘要到 DESIGN-AGENT.md 开头（或保持单独文件并在下方汇总）
-    return meta
+    const profilePath = join(this.workspacesDir, id, 'project.json')
+    const current = loadProjectProfile(profilePath) ?? emptyProfile()
+    const next = applyMetaToProfile(current, meta)
+    saveProjectProfile(profilePath, next)
+    return profileToMeta(next)
   }
 
   private recentFilesPath(): string {

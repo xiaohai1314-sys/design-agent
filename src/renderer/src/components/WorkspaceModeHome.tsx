@@ -766,6 +766,15 @@ export const ModeEcosystemPanel: React.FC<{
             )}
             <button
               type="button"
+              onClick={() => onRefreshRegulationStats()}
+              title="重新统计规范库文件数、条文数与最后更新时间"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white text-[11px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>重新扫描</span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 onOpenRegulationSettings()
                 onRefreshRegulationStats()
@@ -794,6 +803,15 @@ export const ModeEcosystemPanel: React.FC<{
             <div className="text-[10px] text-zinc-400">支持本地扩展格式</div>
             <div className="text-[11px] text-zinc-700 font-mono mt-1">.json / .md / .txt / .pdf</div>
           </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">
+          <span>
+            {regulationStats?.updatedAt
+              ? `资料最后更新：${new Date(regulationStats.updatedAt).toLocaleString()}`
+              : '尚未读取到资料更新时间'}
+          </span>
+          <span>规范更新后无需手动重建，检索时会自动更新索引</span>
         </div>
 
         {regulationStats && regulationStats.sampleFiles.length > 0 && (
