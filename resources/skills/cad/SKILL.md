@@ -11,6 +11,12 @@ description: CAD 读图解析与算量工具箱：解析 DWG/DXF 图幅、文字
 - **新建 CAD 图纸 / 在实时 CAD 里画图、改图、加标注、插块**：用 **`multicad` 技能**（对应 `multicad` MCP，连接本机 AutoCAD 2018+ / 中望CAD / 浩辰CAD / BricsCAD）。先读该技能的 `SKILL.md`，按其中的任务模式、落图前闸门、分批落图与截图验收流程执行。
 - `cad.py export` 输出的 DXF 仅用于把已有几何平移到原点供 SU/Rhino 建模或叠合校核，不替代 `multicad` 正式制图。
 
+## 制图、算量与报价参考
+
+- 出材料清单：读 [材料清单](references/material-list.md)。
+- 按单价库估算造价：读 [造价估算](references/cost-estimate.md)。
+- 对比多份报价：读 [报价对比](references/quote-compare.md)。
+
 ```bash
 python <技能目录>/scripts/cad.py <命令> <图纸.dwg|.dxf> [参数]
 ```

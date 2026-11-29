@@ -1214,7 +1214,11 @@
     "recommendTab": false,
     "skills": [
       "cad",
-      "design-domain"
+      "design-domain",
+      "residential-2d-planlayout"
+    ],
+    "templates": [
+      "residential-2d-planlayout/references/existing-plan.md"
     ]
   },
   {
@@ -1240,6 +1244,9 @@
     "skills": [
       "design-domain",
       "image-prompt-rewrite"
+    ],
+    "templates": [
+      "image-prompt-rewrite/moodboard.md"
     ]
   },
   {
@@ -1265,6 +1272,9 @@
     "skills": [
       "design-domain",
       "image-prompt-rewrite"
+    ],
+    "templates": [
+      "image-prompt-rewrite/moodboard.md"
     ]
   },
   {
@@ -1290,6 +1300,9 @@
     "skills": [
       "site-planning-3d-web",
       "design-domain"
+    ],
+    "templates": [
+      "design-domain/references/planting-design.md"
     ]
   },
   {
@@ -1315,6 +1328,9 @@
     "skills": [
       "docx",
       "report-pack"
+    ],
+    "templates": [
+      "report-pack/references/marketing-copy.md"
     ]
   },
   {
@@ -1340,6 +1356,9 @@
     "skills": [
       "ppt-master",
       "pptx"
+    ],
+    "templates": [
+      "ppt-master/workflows/generate-pptx.md"
     ]
   },
   {
@@ -1390,6 +1409,9 @@
     "skills": [
       "cad",
       "xlsx"
+    ],
+    "templates": [
+      "cad/references/material-list.md"
     ]
   },
   {
@@ -1415,6 +1437,9 @@
     "skills": [
       "cad",
       "xlsx"
+    ],
+    "templates": [
+      "cad/references/cost-estimate.md"
     ]
   },
   {
@@ -1438,7 +1463,11 @@
     ],
     "recommendTab": false,
     "skills": [
-      "xlsx"
+      "xlsx",
+      "cad"
+    ],
+    "templates": [
+      "cad/references/quote-compare.md"
     ]
   },
   {
@@ -1465,6 +1494,9 @@
       "design-domain",
       "document-kb",
       "regulation-consultation"
+    ],
+    "templates": [
+      "design-domain/references/cross-discipline.md"
     ]
   }
 ]

@@ -66,6 +66,7 @@ python <技能目录>/scripts/validate_web_report.py --manifest .design-agent/re
 
 ## 注意
 
+- 需要写海报、公众号、短视频口播等营销文案时，读 [营销文案](references/marketing-copy.md)。
 - 汇报里的面积、层高、房间名、风格、主材一律取自 project.json 和 plan.json，不要在分析文字里另写数字。
 - 规范初查是初查：汇报中引用时写明“依据 ×× 初查，正式结论以现行规范为准”。
 - 报价用的是示例单价表时，汇报和回复里都要写明“示例单价，非市场价”。

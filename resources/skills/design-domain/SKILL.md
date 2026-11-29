@@ -13,6 +13,8 @@ description: 用可追溯证据完成建筑、规划、室内、家装及其他�
 - 任务只涉及文件格式操作时，直接读取对应 CAD、PPTX、DOCX、XLSX 或 PDF Skill。
 - 需要在多份任务书、指标表、CAD、图片或汇报材料之间选择依据时，读取 [专业来源路由](references/source-routing.md)。
 - 需要精确分析相邻、包含、入口、路径连续性、人车流线或空间冲突时，读取 [空间与动线分析](references/spatial-circulation-analysis.md)。
+- 需要做植物配置或种植设计时，读取 [植物配置](references/planting-design.md)。
+- 需要处理建筑、结构、机电、消防等跨专业接口时，读取 [跨专业咨询](references/cross-discipline.md)。
 
 ## 专业证据边界
 
