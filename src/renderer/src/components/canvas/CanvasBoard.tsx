@@ -2071,7 +2071,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
 
         {/* 顶部轻提示 */}
         {notice && (
-          <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-40 rounded-full bg-zinc-900/85 text-white text-xs px-4 py-1.5 shadow-lg backdrop-blur-xs">
+          <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-40 rounded-full bg-shade-strong text-white text-xs px-4 py-1.5 shadow-modal backdrop-blur-xs">
             {notice}
           </div>
         )}

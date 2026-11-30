@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 检查 resources/ 下未纳入 Git 的运行资源是否齐全，并说明缺失时受影响的功能。
-// 用法：npm run check:resources            只看 11 项是否就位
+// 用法：npm run check:resources            只看资源清单是否就位（见下方 checks 数组，当前 13 项）
 //      npm run verify:resources          --verify：再按清单逐文件核对 sha256
 // （有必需资源缺失或校验不符时退出码为 1）
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
@@ -31,6 +31,8 @@ const checks = [
   { label: '3ds Max 连接器依赖', path: res('mcp', '3dsmax', 'lib'), dir: true, impact: '3ds Max 连接器不可用' },
   { label: 'multicad 连接器', path: res('mcp', 'multicad', 'lib', 'server.py'), impact: 'CAD 编辑连接器不可用' },
   { label: 'Photoshop 连接器依赖', path: res('mcp', 'photoshop', 'node_modules'), dir: true, impact: 'Photoshop 连接器不可用（可在该目录执行 npm install）' },
+  { label: 'InDesign 连接器依赖', path: res('mcp', 'indesign', 'lib'), dir: true, impact: 'InDesign 连接器不可用' },
+  { label: 'Illustrator 连接器依赖', path: res('mcp', 'illustrator', 'lib'), dir: true, impact: 'Illustrator 连接器不可用' },
   { label: 'computer-use 驱动', path: res('mcp', 'computer-use', 'cua-driver.exe'), impact: 'computer-use 连接器不可用' }
 ]
 

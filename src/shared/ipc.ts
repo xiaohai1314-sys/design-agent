@@ -144,6 +144,9 @@ export const IPC_CHANNELS = {
   SkillsSyncNow: 'skills:sync-now',
   DiagnosticsRecent: 'diagnostics:recent',
   RegulationStats: 'regulations:stats',
+  RegulationCorpusStatus: 'regulations:corpus-status',
+  RegulationCorpusCheck: 'regulations:corpus-check',
+  RegulationCorpusUpdate: 'regulations:corpus-update',
   MemoryGetGlobalPreferences: 'memory:get-global-preferences',
   MemorySaveGlobalPreferences: 'memory:save-global-preferences',
   PricingGetLibrary: 'pricing:get-library',
@@ -153,6 +156,7 @@ export const IPC_CHANNELS = {
   EyedropperOpen: 'eyedropper:open',
   EyedropperPick: 'eyedropper:pick',
   EyedropperCancel: 'eyedropper:cancel',
+  EyedropperShortcutStatus: 'eyedropper:shortcut-status',
   CanvasExportPng: 'canvas:export-png',
   CanvasSavePngData: 'canvas:save-png-data',
   CanvasLoad: 'canvas:load',
@@ -206,6 +210,15 @@ export interface AppGeneralSettings {
   closeToTray: boolean
   desktopNotifications: boolean
   themeMode: AppThemeMode
+  /** 全局取色器（Alt+F2）系统级快捷键是否启用；默认 true */
+  eyedropperShortcutEnabled: boolean
+}
+
+export interface EyedropperShortcutState {
+  accelerator: string
+  enabled: boolean
+  registered: boolean
+  error: string | null
 }
 
 export interface RegulationStatsResult {
@@ -215,6 +228,48 @@ export interface RegulationStatsResult {
   sampleFiles: string[]
   /** 规范库里最新的文件修改时间（ISO），用于提示用户资料是否可能过期 */
   updatedAt?: string
+}
+
+/** 规范库当前生效的语料来源：自定义目录 / 托管语料 / 内置示例 */
+export type RegulationCorpusSource = 'custom' | 'managed' | 'bundled'
+
+/** 规范库语料版本与覆盖范围（设置页展示） */
+export interface RegulationCorpusStatus {
+  folderPath: string
+  source: RegulationCorpusSource
+  /** 托管语料的版本号（形如 2026.11.30.1）；内置或自定义目录时为空 */
+  corpusVersion?: string
+  /** 语料打包时间（ISO） */
+  corpusUpdatedAt?: string
+  region?: { province?: string; scope?: string[] }
+  fileCount: number
+  chunkCount: number
+  /** 目录内文件的最新修改时间（ISO） */
+  updatedAt?: string
+  /** 已配置的更新清单地址 */
+  manifestUrl?: string
+  lastCheckedAt?: string
+}
+
+/** 检查语料更新（只拉清单，不下载文件） */
+export interface RegulationCorpusCheckResult {
+  ok: boolean
+  manifestUrl: string
+  localVersion?: string
+  remoteVersion?: string
+  hasUpdate: boolean
+  notes?: string
+  remoteUpdatedAt?: string
+  error?: string
+}
+
+/** 下载并安装语料更新 */
+export interface RegulationCorpusUpdateResult {
+  ok: boolean
+  version?: string
+  updatedFiles: number
+  removedFiles: number
+  error?: string
 }
 
 /** 全局造价单价库（userData/price-library.json）的状态 */
@@ -880,6 +935,12 @@ export interface DesignAgentBridgeApi {
   }
   regulations: {
     stats: () => Promise<RegulationStatsResult>
+    /** 当前生效的语料版本、来源与覆盖范围 */
+    corpusStatus: () => Promise<RegulationCorpusStatus>
+    /** 拉取远端清单并与本地版本比较；manifestUrl 为空时使用设置里的地址 */
+    corpusCheck: (manifestUrl?: string) => Promise<RegulationCorpusCheckResult>
+    /** 下载并安装语料更新 */
+    corpusUpdate: (manifestUrl?: string) => Promise<RegulationCorpusUpdateResult>
   }
   memory: {
     /** 全局偏好（跨项目）文件内容；文件不存在时返回空字符串 */
@@ -901,6 +962,7 @@ export interface DesignAgentBridgeApi {
     capture: () => Promise<EyedropperCapturePayload | null>
     pick: (hex: string) => Promise<{ ok: boolean }>
     cancel: () => Promise<void>
+    getShortcutState: () => Promise<EyedropperShortcutState>
   }
   canvas: {
     exportPng: (payload: {

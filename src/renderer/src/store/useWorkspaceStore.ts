@@ -614,7 +614,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const cur = get().generalSettings ?? {
       closeToTray: false,
       desktopNotifications: true,
-      themeMode: 'light' as AppThemeMode
+      themeMode: 'light' as AppThemeMode,
+      eyedropperShortcutEnabled: true
     }
     const saved = await window.designAgent.settings.saveGeneral({ ...cur, themeMode: mode })
     set({ generalSettings: saved })

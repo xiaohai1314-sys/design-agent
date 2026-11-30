@@ -268,6 +268,8 @@ export interface ImageChannelTestResult {
 
 export interface RegulationConfig {
   folderPath: string
+  /** 规范库语料更新清单地址（https）；留空则不启用在线检查 */
+  corpusManifestUrl?: string
 }
 
 /** 灵感/素材库配置：folderPath 指向含 inspiration-index.json 的本地目录（与 RegulationConfig 同构） */

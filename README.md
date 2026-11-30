@@ -6,8 +6,9 @@
 
 ## 功能概览
 
-- **设计软件连接器**：SketchUp、Blender、3ds Max、Rhino、Photoshop、multicad（AutoCAD / 中望 / 浩辰 / BricsCAD）、computer-use，默认关闭、按需启用。
+- **设计软件连接器**：SketchUp、Blender、3ds Max、Rhino、Photoshop、Illustrator（需 Illustrator CC 2024+）、InDesign（需 InDesign CC 2022+）、multicad（AutoCAD / 中望 / 浩辰 / BricsCAD）、computer-use，默认关闭、按需启用。
 - **技能**：`resources/skills/` 下每个子目录一个技能（`SKILL.md` + 脚本），智能体按需读取。
+- **规范库**：本地规范目录 + SQLite 全文索引，完全离线；可选在线语料更新（https 清单 + sha256 校验，只手动检查），格式见下文「规范库语料在线更新」。
 - **平面转模型**：`cad/scripts/plan_extract.py` 把任意 DWG / DXF 户型平面转成结构化的 `plan.json`（墙体、门窗洞口、柱、房间与面积），`sketchup/scripts/plan_builder.rb` 按它生成白模（墙、门窗构件、柱、地面、顶棚；楼梯间按通高洞口处理），`cad/scripts/plan_verify.py` 把模型实测尺寸与 plan.json 逐项核对。施工图里常并排画着各层平面、剖面、立面，先 `--list-plans` 列出图幅（编号、图名、尺寸、框内图层），再用 `--frame N` 选一个提取；天正把几十个图幅平铺在同一张图纸边框里的出图方式按图名分幅，检测到多个图幅却没指定时会拒绝提取并给出清单。整栋楼用 `cad/scripts/plan_building.py` 把各层合并成 `building.json`（`--auto` 按图名认层号，或 `--level 1=frame-5` 指定），建模时按层堆叠、核对时按层号逐层比。门窗宽度以图上编号为准（门窗块通常比洞口画小一圈，实测与编号差 5% 以内时改用编号的名义值）；房间优先用图上的闭合轮廓线，没有时从房间名出发泛洪取被墙围住的那一片，L 形和走廊都能算对，泛洪没围住的退回矩形并标为低置信度（需人工核对）；房间合计占外包面积不到一半时直接报警，提示房间没识别全、不要直接用于算量。上面四步都封装成了智能体可直接调用的工具（`plan_extract` / `plan_building` / `plan_check` / `plan_quantity` / `plan_furnish`），参数类型化、路径限定在工作区内、直接返回 JSON 摘要。
 - **规范初查与工程量**：`cad/scripts/plan_codecheck.py` 按 plan.json 检查房间面积、门洞、层高净高、窗台防护、采光（参考 GB 50096-2011，只作初查），输出问题清单和标注图；规则文件用 `building_types` 声明适用范围，图上的建筑类型不在范围内时不做判定（拿住宅限值去判教室、病房，报出来的「不满足」全是误报），房间没识别全时同样不做判定；`cad/scripts/plan_quantity.py` 计算地面 / 墙面 / 顶棚 / 防水 / 踢脚线工程量和门窗表，套用单价表生成带公式的 Excel 报价单（示例单价表见 `resources/presets/price-table.sample.json`）。
 - **家具布置校验**：`cad/scripts/plan_furnish.py` 拿 plan.json 和一版家具清单，直接算出穿墙、出房间、家具重叠、挡门、无效缝隙（离墙 500mm 以内又贴不上，既卡不进也走不过去），输出 DXF（墙 / 房间 / 家具 / 问题标注四个图层）、问题清单和标注图。家具是已知坐标、墙和洞口也在 plan.json 里，所以是算出来的而不是看图比对。只校验和出图，不生成布置方案；挡门核的是洞口前 门宽×门宽 的通行区，plan.json 没有铰接侧，画不出真实开启弧。
@@ -17,6 +18,8 @@
 - **确定性预设**：`resources/presets/`，如客厅 SketchUp 参数化工程包、CAD 户型种子图包。
 - **长任务机制**：断点续跑、审批挂起（可跨重启）、上下文自动压缩、超长输出转存、子智能体。
 - **工作台**：CAD、三维模型、PDF、Office 文件预览，PPT 修改提案，改图前后对比。
+- **AI 画布与工具箱**：全屏画布支持图片 / 文件 / 备注节点、连线、分组、对齐、撤销重做、画布内 AI 创作与高清导出，任务画布与全局画布分别落盘；侧栏「更多」里另有 55 张按场景分类的工具箱卡片，每张绑定对应技能和表单。
+- **全局取色器**：默认 `Alt+F2` 在系统任意位置取色，可在「设置 → 桌面」关闭，或查看快捷键是否注册成功。
 
 ## 目录结构
 
@@ -91,6 +94,8 @@ API Key 保存在用户数据目录的 `model-settings.json` 中，系统支持�
 | `resources/mcp/3dsmax/lib/` | `maxmcp` Python 包与 3ds Max 插件 bundle | 3ds Max 连接器不可用 |
 | `resources/mcp/multicad/lib/` | multicad 连接器（`server.py`） | CAD 编辑连接器不可用 |
 | `resources/mcp/photoshop/node_modules/` | `@alisaitteke/photoshop-mcp`（可在该目录执行 `npm install` 获取） | Photoshop 连接器不可用 |
+| `resources/mcp/indesign/lib/` | `server.py` + pywin32（COM 调用 InDesign），需 InDesign CC 2022+ | InDesign 连接器不可用 |
+| `resources/mcp/illustrator/lib/` | `illustrator-mcp-server`（Node，ExtendScript），需 Illustrator CC 2024+ | Illustrator 连接器不可用 |
 | `resources/mcp/computer-use/cua-driver.exe` | 电脑操控驱动 | computer-use 连接器不可用 |
 
 各设计软件还需要安装宿主侧插件：SketchUp 扩展、Blender 插件 `blender_mcp.py`、3ds Max 插件包、Rhino 的 Rhino-MCP-Platform（可在设置中一键安装的会有提示）。
@@ -108,7 +113,7 @@ npm run pack:resources
 
 # 3. 在新机器 clone 之后（私有仓库需先在仓库根目录放好 gh-token.txt，见下文）
 npm run fetch:resources
-npm run check:resources   # 应显示 11 项全部就绪
+npm run check:resources   # 应显示 13 项全部就绪
 npm run verify:resources  # 再逐文件核对 sha256
 ```
 
@@ -162,6 +167,76 @@ npm run dist:win
 中途失败直接重跑，已下载的部分有缓存。
 
 `resources/runtime/reg-indexer.exe` 与 `design_native.dll` 可以从源码重建（`npm run build:runtime`，需要 .NET SDK 10 与 g++）；其余资源（Python/Node 运行时、连接器依赖、LibreDWG、cua-driver）只能从资源包获取。
+
+## 规范库语料在线更新
+
+规范库默认使用随包分发的 `resources/regulations/`（目前是一份无障碍设计规范示例）。团队维护自己的语料时，可以把语料和清单放在任意 https 静态托管上，应用按清单检查并更新到用户数据目录，不覆盖内置资源和用户自己指定的目录。
+
+**启用**：设置 → 规范库 → 「语料更新地址」填 manifest 的 https 地址并保存，然后在同一卡片点「检查更新」。留空则完全不联网。
+
+**生效顺序**：用户自定义的「本地建筑规范库目录」 > 在线更新的托管语料（`%APPDATA%/design-agent-desktop/regulations-corpus/`） > 内置 `resources/regulations/`。使用自定义目录时，在线更新不会生效，设置页会提示。
+
+### 清单格式（manifest.json）
+
+```json
+{
+  "schema": "design-agent/regulations-manifest@1",
+  "corpusVersion": "2026.11.30.1",
+  "updatedAt": "2026-11-30T10:00:00+08:00",
+  "notes": "新增 DB11/T xxx；GB 50096 标注为被替代",
+  "region": { "province": "北京", "scope": ["GB", "GB/T", "JGJ", "DB11"] },
+  "corpusFile": "规范库.json",
+  "files": {
+    "规范库.json": { "size": 1234567, "sha256": "<64 位十六进制>" }
+  }
+}
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `corpusVersion` | 是 | 语料版本，按数字段比较，推荐 `YYYY.MM.DD.N` |
+| `files` | 是 | 相对路径 → `{ size, sha256 }`；可以列多个 JSON / PDF 文件 |
+| `corpusFile` | 否 | 语料主文件的相对路径；不填时自动找带 `corpusVersion` 的那个 `.json` |
+| `updatedAt` / `notes` / `region` | 否 | 显示在设置页；`region` 的 `province` / `scope` 用于展示覆盖范围 |
+| `baseUrl` / `files[].url` | 否 | 文件不在清单同目录时指定下载地址，只接受 https |
+
+### 语料格式（规范库.json）
+
+```json
+{
+  "schema": "design-agent/regulations@1",
+  "corpusVersion": "2026.11.30.1",
+  "citations": [
+    {
+      "cite": "GB50763-2012-3.9.3",
+      "standardNo": "GB 50763-2012",
+      "standardName": "无障碍设计规范",
+      "standardLevel": "国家强制性标准",
+      "clauseId": "3.9.3",
+      "text": "条文正文……",
+      "explanation": "条文说明……",
+      "validityStatus": "现行",
+      "isMandatory": true,
+      "supersededBy": null
+    }
+  ]
+}
+```
+
+`corpusVersion` 必须和清单一致，否则更新会被拒绝。`validityStatus` 用「现行 / 即将实施 / 废止 / 被替代」等；索引器还会把同一标准号里较旧年份的条目自动标为 `superseded_version`，`current_only` 检索时过滤。`isMandatory` 用于强条筛选。
+
+### 生成文件哈希
+
+```bash
+node -e "const fs=require('fs'),c=require('crypto');const b=fs.readFileSync('规范库.json');console.log(JSON.stringify({size:b.length,sha256:c.createHash('sha256').update(b).digest('hex')}))"
+```
+
+### 客户端行为
+
+- 只接受 `https://`；清单上限 1MB、单文件 64MB、总量 512MB。
+- 每个文件必须带 `sha256`；清单里的路径不允许绝对路径、盘符或 `..`。
+- 「检查更新」只拉清单；点「下载并更新」才下载。全部文件校验通过后才写入托管目录，并删除上一版多出的文件。
+- 更新后自动跑 `reg-indexer index` 重建索引；任一步失败都保留旧语料并在设置页显示原因。
 
 ## 安全相关的默认行为
 

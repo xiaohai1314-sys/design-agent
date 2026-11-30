@@ -77,7 +77,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   const [genDraft, setGenDraft] = useState<AppGeneralSettings>({
     closeToTray: false,
     desktopNotifications: true,
-    themeMode: 'light'
+    themeMode: 'light',
+    eyedropperShortcutEnabled: true
   })
   const [selectedId, setSelectedId] = useState<string>('')
   const [showKey, setShowKey] = useState(false)

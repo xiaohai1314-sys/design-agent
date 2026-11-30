@@ -19,6 +19,8 @@ const ENTRIES = [
   'resources/mcp/3dsmax/lib',
   'resources/mcp/multicad/lib',
   'resources/mcp/photoshop/node_modules',
+  'resources/mcp/indesign/lib',
+  'resources/mcp/illustrator/lib',
   'resources/mcp/computer-use',
   'resources/skills/cad/vendor'
 ]

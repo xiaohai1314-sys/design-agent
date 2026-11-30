@@ -220,7 +220,10 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                     key={conn.name}
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-medium"
                   >
-                    <span>🔌 {conn.label}</span>
+                    <span className="inline-flex items-center gap-1">
+                      <Plug className="w-3 h-3 text-emerald-600" />
+                      <span>{conn.label}</span>
+                    </span>
                     <button
                       type="button"
                       onClick={() => void toggleMcpConnector(conn.name, false)}

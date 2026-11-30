@@ -16,6 +16,8 @@ import { McpConnectorManager } from '../src/main/mcpManager'
 import { ModelPreviewService } from '../src/main/modelService'
 import { parseCcSwitchRow, parseCodexTomlConfig, testModelProfileConnection, visionProbeAnswerOk } from '../src/main/ccSwitchService'
 import { LocalAppStore } from '../src/main/store'
+import { resolveSafeRelativePath } from '../src/main/skillSyncService'
+import { compareCorpusVersions } from '../src/main/regulationCorpusService'
 import { importPriceLibraryFile } from '../src/main/priceLibrary'
 import {
   FEATURE_CATALOG,
@@ -433,6 +435,25 @@ async function verifyLocalLibraryBoundary(tempRoot: string): Promise<void> {
 }
 
 async function verifyHardeningChecks(tempRoot: string): Promise<void> {
+  // 0. 规范库语料：版本比较与路径穿越防护
+  if (compareCorpusVersions('2026.11.30.1', '2026.11.3.9') !== 1) {
+    throw new Error('规范语料版本比较错误：2026.11.30.1 应大于 2026.11.3.9')
+  }
+  if (compareCorpusVersions('2026.11.30.1', '2026.11.30.1') !== 0) {
+    throw new Error('规范语料版本相等判断错误')
+  }
+  const corpusRoot = join(tempRoot, 'corpus-root')
+  mkdirSync(corpusRoot, { recursive: true })
+  for (const bad of ['../evil.json', 'C:/windows/evil.json', '/etc/evil.json']) {
+    let blocked = false
+    try {
+      resolveSafeRelativePath(corpusRoot, bad)
+    } catch {
+      blocked = true
+    }
+    if (!blocked) throw new Error(`规范语料路径未被拦截：${bad}`)
+  }
+
   // 1. DESIGN-AGENT.md 宪章防覆写保护
   const charterPath = join(tempRoot, 'DESIGN-AGENT.md')
   writeFileSync(charterPath, '# 项目宪章\n禁止修改层高限制\n', 'utf8')

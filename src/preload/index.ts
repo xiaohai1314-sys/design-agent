@@ -189,7 +189,10 @@ const api: DesignAgentBridgeApi = {
     recent: (rootDir) => ipcRenderer.invoke(IPC_CHANNELS.DiagnosticsRecent, rootDir)
   },
   regulations: {
-    stats: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationStats)
+    stats: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationStats),
+    corpusStatus: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationCorpusStatus),
+    corpusCheck: (manifestUrl) => ipcRenderer.invoke(IPC_CHANNELS.RegulationCorpusCheck, manifestUrl),
+    corpusUpdate: (manifestUrl) => ipcRenderer.invoke(IPC_CHANNELS.RegulationCorpusUpdate, manifestUrl)
   },
   memory: {
     getGlobalPreferences: () => ipcRenderer.invoke(IPC_CHANNELS.MemoryGetGlobalPreferences),
@@ -209,7 +212,8 @@ const api: DesignAgentBridgeApi = {
     open: () => ipcRenderer.invoke(IPC_CHANNELS.EyedropperOpen),
     capture: () => ipcRenderer.invoke(IPC_CHANNELS.EyedropperCapture),
     pick: (hex) => ipcRenderer.invoke(IPC_CHANNELS.EyedropperPick, hex),
-    cancel: () => ipcRenderer.invoke(IPC_CHANNELS.EyedropperCancel)
+    cancel: () => ipcRenderer.invoke(IPC_CHANNELS.EyedropperCancel),
+    getShortcutState: () => ipcRenderer.invoke(IPC_CHANNELS.EyedropperShortcutStatus)
   },
   canvas: {
     exportPng: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasExportPng, payload),

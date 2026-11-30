@@ -144,6 +144,8 @@ export class LocalAppStore {
   private readonly workspacesDir: string
   private readonly defaultWorkspaceRoot: string
   private readonly defaultRegulationDir: string
+  /** 在线更新的规范库语料目录（与内置/自定义目录分开，避免覆盖用户文件） */
+  private readonly managedRegulationDir: string
   private readonly defaultDocumentsDir: string
   private readonly defaultInspirationDir: string
   private readonly defaultClipModelDir: string
@@ -164,6 +166,7 @@ export class LocalAppStore {
     const bundledReg = join(bundledResourcesDir, 'regulations')
     const userReg = join(userDataDir, 'regulations')
     this.defaultRegulationDir = existsSync(bundledReg) ? bundledReg : userReg
+    this.managedRegulationDir = join(userDataDir, 'regulations-corpus')
     this.defaultDocumentsDir = join(userDataDir, 'documents')
     this.defaultInspirationDir = join(userDataDir, 'inspiration')
     this.defaultClipModelDir = join(userDataDir, 'models', 'chinese-clip-vit-b16')
@@ -207,7 +210,8 @@ export class LocalAppStore {
     return {
       closeToTray: cur.general?.closeToTray ?? false,
       desktopNotifications: cur.general?.desktopNotifications ?? true,
-      themeMode
+      themeMode,
+      eyedropperShortcutEnabled: cur.general?.eyedropperShortcutEnabled ?? true
     }
   }
 
@@ -219,7 +223,8 @@ export class LocalAppStore {
     const normalized: AppGeneralSettings = {
       closeToTray: Boolean(next.closeToTray),
       desktopNotifications: Boolean(next.desktopNotifications),
-      themeMode
+      themeMode,
+      eyedropperShortcutEnabled: next.eyedropperShortcutEnabled !== false
     }
     writeJsonAtomic(this.settingsPath(), { ...cur, general: normalized })
     return normalized
@@ -243,7 +248,8 @@ export class LocalAppStore {
       defaultSize: '1024x1024'
     }
     const defaultRegulation: RegulationConfig = {
-      folderPath: this.defaultRegulationDir
+      folderPath: this.defaultRegulationDir,
+      corpusManifestUrl: ''
     }
     const defaultDocuments: RegulationConfig = {
       folderPath: this.defaultDocumentsDir
@@ -379,8 +385,21 @@ export class LocalAppStore {
     return normalized
   }
 
+  /** 实际生效的规范目录：用户自定义目录 > 在线更新的托管语料 > 内置示例 */
+  resolveRegulationFolder(): string {
+    const custom = this.getModelSettings().regulation?.folderPath?.trim()
+    if (custom && custom !== this.defaultRegulationDir) return custom
+    if (existsSync(join(this.managedRegulationDir, '.corpus-meta.json'))) return this.managedRegulationDir
+    return this.defaultRegulationDir
+  }
+
+  /** 应用默认的规范目录（内置资源或用户数据目录），用于区分「用户自定义」 */
+  getDefaultRegulationDir(): string {
+    return this.defaultRegulationDir
+  }
+
   getRegulationStats(): RegulationStatsResult {
-    const folderPath = this.getModelSettings().regulation?.folderPath || this.defaultRegulationDir
+    const folderPath = this.resolveRegulationFolder()
     const sampleFiles: string[] = []
     let fileCount = 0
     let chunkCount = 0

@@ -33,6 +33,8 @@ CAD 技能会调用 `resources/skills/cad/vendor/win64/` 下的 dwg2dxf / LibreD
 | pdf.js 字符映射表与标准字体 | `src/renderer/public/pdfjs/` | 见目录内 `LICENSE`、`LICENSE_FOXIT`、`LICENSE_LIBERATION` |
 | npm 依赖 | `package.json` | 各依赖自身的许可证（可用 `npx license-checker --production` 汇总） |
 | MCP 连接器依赖 | `resources/mcp/*/lib`、`node_modules` | 各包自身的许可证，放置时请一并保留 |
+| InDesign 连接器依赖（pywin32，COM 调用） | `resources/mcp/indesign/lib/win32`、`win32com`、`win32ctypes` | BSD 风格许可证（见目录内 `License.txt`），版权归 Mark Hammond 及贡献者 |
+| Illustrator 连接器依赖（illustrator-mcp-server） | `resources/mcp/illustrator/lib`（`package.json` 声明 `"license": "MIT"`） | MIT（见目录内 `LICENSE`） |
 
 ## 本项目
 

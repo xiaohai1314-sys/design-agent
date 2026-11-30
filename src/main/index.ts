@@ -77,6 +77,7 @@ import {
 } from './inspirationModelService'
 import { discoverSkills } from '../runtime/prompts'
 import { SkillSyncService } from './skillSyncService'
+import { RegulationCorpusService } from './regulationCorpusService'
 import { importPriceLibraryFile, readPriceLibraryStatsFromPath } from './priceLibrary'
 import {
   capturePreEditSnapshot,
@@ -206,6 +207,7 @@ let modelService: ModelPreviewService
 let mcpManager: McpConnectorManager
 let updateService: UpdateService | null = null
 let skillSyncService: SkillSyncService | null = null
+let regulationCorpusService: RegulationCorpusService | null = null
 const pickedFiles = new Set<string>()
 const pickedFolders = new Set<string>()
 const pickedModelFolders = new Set<string>()
@@ -397,7 +399,7 @@ function assertAuthorizedReadPath(targetPath: string): string {
   const modelSettings = store.getModelSettings()
   // 注意：这里只能读配置里的目录路径，不能调用 getRegulationStats()——它每次都会全盘扫描规范目录
   const extraDirs = [
-    modelSettings.regulation?.folderPath,
+    store.resolveRegulationFolder(),
     modelSettings.documents?.folderPath,
     modelSettings.inspiration?.folderPath
   ].filter((d): d is string => Boolean(d && d.trim()))
@@ -493,6 +495,8 @@ function createMainWindow(): void {
 const EYEDROPPER_ACCELERATOR = 'Alt+F2'
 let eyedropperWindow: BrowserWindow | null = null
 let eyedropperCapture: EyedropperCapturePayload | null = null
+let eyedropperShortcutRegistered = false
+let eyedropperShortcutError: string | null = null
 
 async function openEyedropper(): Promise<void> {
   if (eyedropperWindow && !eyedropperWindow.isDestroyed()) {
@@ -583,15 +587,35 @@ function closeEyedropper(): void {
   eyedropperCapture = null
 }
 
-function registerEyedropperShortcut(): void {
+function unregisterEyedropperShortcut(): void {
+  try {
+    if (globalShortcut.isRegistered(EYEDROPPER_ACCELERATOR)) {
+      globalShortcut.unregister(EYEDROPPER_ACCELERATOR)
+    }
+  } catch {
+    // ignore
+  }
+  eyedropperShortcutRegistered = false
+}
+
+/** 按设置里的开关注册/取消全局取色器快捷键；注册失败的原因记录到 eyedropperShortcutError，供设置页展示 */
+function applyEyedropperShortcutSetting(): void {
+  unregisterEyedropperShortcut()
+  eyedropperShortcutError = null
+  const enabled = store.getGeneralSettings().eyedropperShortcutEnabled
+  if (!enabled) return
   try {
     const ok = globalShortcut.register(EYEDROPPER_ACCELERATOR, () => {
       void openEyedropper()
     })
+    eyedropperShortcutRegistered = ok
     if (!ok) {
+      eyedropperShortcutError = `快捷键 ${EYEDROPPER_ACCELERATOR} 可能已被其他应用占用，注册失败`
       console.warn(`[eyedropper] 全局快捷键 ${EYEDROPPER_ACCELERATOR} 注册失败（可能被其他应用占用）`)
     }
   } catch (err) {
+    eyedropperShortcutRegistered = false
+    eyedropperShortcutError = err instanceof Error ? err.message : String(err)
     console.warn('[eyedropper] 注册全局快捷键失败', err)
   }
 }
@@ -811,6 +835,7 @@ function registerIpcHandlers(): void {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.setBackgroundColor(bg)
     }
+    applyEyedropperShortcutSetting()
     return saved
   })
   ipcMain.handle(IPC_CHANNELS.RecentFilesList, () => store.listRecentFiles())
@@ -868,6 +893,26 @@ function registerIpcHandlers(): void {
     return { rootDir: root, entries: readRecentDiagnostics(root) }
   })
   ipcMain.handle(IPC_CHANNELS.RegulationStats, () => store.getRegulationStats())
+  ipcMain.handle(
+    IPC_CHANNELS.RegulationCorpusStatus,
+    () =>
+      regulationCorpusService?.getStatus() ?? {
+        folderPath: store.resolveRegulationFolder(),
+        source: 'bundled' as const,
+        fileCount: 0,
+        chunkCount: 0
+      }
+  )
+  ipcMain.handle(IPC_CHANNELS.RegulationCorpusCheck, (_e, manifestUrl?: string) =>
+    regulationCorpusService
+      ? regulationCorpusService.check(manifestUrl)
+      : Promise.resolve({ ok: false, manifestUrl: '', hasUpdate: false, error: '语料服务未初始化' })
+  )
+  ipcMain.handle(IPC_CHANNELS.RegulationCorpusUpdate, (_e, manifestUrl?: string) =>
+    regulationCorpusService
+      ? regulationCorpusService.update(manifestUrl)
+      : Promise.resolve({ ok: false, updatedFiles: 0, removedFiles: 0, error: '语料服务未初始化' })
+  )
 
   ipcMain.handle(IPC_CHANNELS.MemoryGetGlobalPreferences, () => {
     const path = globalPreferencesPath()
@@ -1374,6 +1419,12 @@ function registerIpcHandlers(): void {
     closeEyedropper()
     mainWindow?.focus()
   })
+  ipcMain.handle(IPC_CHANNELS.EyedropperShortcutStatus, () => ({
+    accelerator: EYEDROPPER_ACCELERATOR,
+    enabled: store.getGeneralSettings().eyedropperShortcutEnabled,
+    registered: eyedropperShortcutRegistered,
+    error: eyedropperShortcutError
+  }))
 
   ipcMain.handle(
     IPC_CHANNELS.CanvasExportPng,
@@ -1742,7 +1793,7 @@ function registerIpcHandlers(): void {
       modelProfile,
       imageGenConfig: modelSettings.imageGen,
       visionConfig: modelSettings.vision,
-      regulationFolder: modelSettings.regulation?.folderPath,
+      regulationFolder: store.resolveRegulationFolder(),
       documentFolder: modelSettings.documents?.folderPath,
       inspirationFolder: modelSettings.inspiration?.folderPath,
       clipModelDir: modelSettings.inspiration?.clipModelDir,
@@ -1806,7 +1857,7 @@ function registerIpcHandlers(): void {
       modelProfile,
       imageGenConfig: modelSettings.imageGen,
       visionConfig: modelSettings.vision,
-      regulationFolder: modelSettings.regulation?.folderPath,
+      regulationFolder: store.resolveRegulationFolder(),
       documentFolder: modelSettings.documents?.folderPath,
       inspirationFolder: modelSettings.inspiration?.folderPath,
       clipModelDir: modelSettings.inspiration?.clipModelDir,
@@ -1966,6 +2017,20 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   })
   modelService = new ModelPreviewService(join(userData, 'cache', 'models'))
   mcpManager = new McpConnectorManager(userData, resourcesDir)
+  regulationCorpusService = new RegulationCorpusService({
+    userDataDir: userData,
+    managedDir: join(userData, 'regulations-corpus'),
+    bundledDir: join(resourcesDir, 'regulations'),
+    defaultDir: store.getDefaultRegulationDir(),
+    resolveFolder: () => store.resolveRegulationFolder(),
+    resolveManifestUrl: () => {
+      const configured = store.getModelSettings().regulation?.corpusManifestUrl?.trim()
+      return configured || process.env.DESIGN_AGENT_REGULATIONS_SYNC_URL?.trim() || null
+    },
+    getStats: () => store.getRegulationStats(),
+    regIndexerExe: join(runtimeDir, 'reg-indexer.exe'),
+    pythonExe: existsSync(bundledPy) ? bundledPy : 'python'
+  })
 
   updateService = new UpdateService()
   updateService.onChange((state) => {
@@ -2065,7 +2130,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   runtimeHost.ensureStarted()
   registerIpcHandlers()
   createMainWindow()
-  registerEyedropperShortcut()
+  applyEyedropperShortcutSetting()
   updateService?.startAutoCheck()
 
   tray = new Tray(buildAppIcon())
