@@ -46,6 +46,16 @@ export const MCP_APP_THEME: Record<string, { bg: string; short: string; fg: stri
     short: 'Ps',
     fg: 'text-[#31a8ff]'
   },
+  indesign: {
+    bg: 'bg-gradient-to-br from-fuchsia-600 to-pink-700',
+    short: 'ID',
+    fg: 'text-white'
+  },
+  illustrator: {
+    bg: 'bg-gradient-to-br from-amber-500 to-orange-700',
+    short: 'Ai',
+    fg: 'text-white'
+  },
   'computer-use': {
     bg: 'bg-gradient-to-br from-[#2b6cb0] to-[#1e4e8c]',
     short: 'CU',

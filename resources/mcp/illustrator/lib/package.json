@@ -1,0 +1,42 @@
+{
+  "name": "illustrator-mcp-server",
+  "version": "1.6.2",
+  "description": "MCP server for Adobe Illustrator with 63 tools \u2014 read, create, and export design data. Everything the official Illustrator MCP (beta) can do and more, on stable Illustrator.",
+  "type": "module",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "illustrator",
+    "adobe",
+    "extendscript",
+    "jsx",
+    "design",
+    "svg"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ie3jp/illustrator-mcp-server.git"
+  },
+  "homepage": "https://github.com/ie3jp/illustrator-mcp-server",
+  "bugs": {
+    "url": "https://github.com/ie3jp/illustrator-mcp-server/issues"
+  },
+  "engines": {
+    "node": "\u003E=20.0.0"
+  },
+  "mcpName": "io.github.ie3jp/illustrator-mcp-server",
+  "main": "dist/index.js",
+  "bin": {
+    "illustrator-mcp-server": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "p-limit": "^7.3.0"
+  }
+}

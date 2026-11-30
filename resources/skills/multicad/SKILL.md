@@ -47,7 +47,14 @@ description: 通过内置 multicad MCP 操作用户本机正在运行的 AutoCAD
 ## 落图前闸门（第一笔图元之前必须完成）
 
 1. **单位与坐标**：默认 `1 绘图单位 = 1 mm`；用户未指定时按毫米绘制并在回复中声明。
-2. **plan.json 自检**：对象齐全、`id` 唯一、每个对象都有图层、门窗洞口处墙体断开、总尺寸与分尺寸闭合。
+2. **plan.json 校验与预览**（格式见 [plan-schema.md](references/plan-schema.md)）：
+
+   ```bash
+   python <技能目录>/scripts/validate_plan.py plan.json --output plan_validation.json
+   python <技能目录>/scripts/render_plan_preview.py plan.json --output plan_preview.png
+   ```
+
+   `validate_plan.py` 必须返回 `status: "ok"`；有 error 先改计划再重跑。然后用 `read_file` 实际查看 `plan_preview.png`，核对墙线闭合、门窗洞口断开、文字与标注不重叠、比例自洽；有原图时与原图并排对照。
 3. **连接确认**：`manage_session(action="status")` 已连接；没有就先 `connect`，仍失败就停。
 4. **保存路径确认**：目标 `.dwg` 路径明确，且不覆盖用户原图。
 5. **先读后改**：增量绘制前先 `manage_layers(action="list")`、`manage_entities(action="select")` 看清现有图层命名与坐标范围，延续原图坐标系与图层体系。

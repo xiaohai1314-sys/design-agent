@@ -954,6 +954,9 @@
       "ppt-master",
       "pptx",
       "docx"
+    ],
+    "skillsIfConnected": [
+      "indesign"
     ]
   },
   {
@@ -1330,6 +1333,9 @@
     ],
     "templates": [
       "report-pack/references/marketing-copy.md"
+    ],
+    "skillsIfConnected": [
+      "illustrator"
     ]
   },
   {
@@ -1355,6 +1361,9 @@
     "skills": [
       "ppt-master",
       "pptx"
+    ],
+    "skillsIfConnected": [
+      "indesign"
     ]
   },
   {

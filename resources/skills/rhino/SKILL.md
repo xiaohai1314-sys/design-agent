@@ -21,6 +21,7 @@ description: 操作用户本机正在运行的 Rhino 3D（犀牛）——模型�
 | 复杂形体（扫掠、放样、布尔运算） | 先建截面线/轨道线，再调 `loft` / `sweep1` / `boolean_*` |
 | 迭代调整与复杂参数逻辑 | `execute_rhinoscript_python_code`（RhinoScript Python） |
 | 高性能/批量几何操作 | `execute_rhinocommon_csharp_code`（RhinoCommon C#） |
+| 参数化建模 / 数据树驱动 | 读 [Grasshopper 参数化](references/grasshopper.md)；直接控制 GH 需要用户安装 GrasshopperMCP 组件 |
 | 不确定命令名 | 先查 RhinoScript 文档/函数列表再写 |
 
 优先使用结构化工具，仅在结构化工具无法表达时才执行脚本。

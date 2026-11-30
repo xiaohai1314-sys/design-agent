@@ -9,6 +9,11 @@ __pycache__/
 resources/runtime/
 resources/mcp/*/lib/
 resources/mcp/*/node_modules/
+# 新连接器的运行时依赖随仓库分发（InDesign 的 pywin32 / Illustrator 的服务与依赖）
+!resources/mcp/indesign/lib/
+!resources/mcp/indesign/lib/**
+!resources/mcp/illustrator/lib/
+!resources/mcp/illustrator/lib/**
 resources/mcp/computer-use/*.exe
 resources/mcp/computer-use/*.dll
 resources/mcp/computer-use/*.node

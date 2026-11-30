@@ -13,6 +13,8 @@ const HOST_PROCESS_NAMES: Record<string, string[]> = {
   rhino: ['Rhino.exe'],
   revit: ['Revit.exe'],
   photoshop: ['Photoshop.exe'],
+  indesign: ['InDesign.exe'],
+  illustrator: ['Illustrator.exe'],
   'computer-use': []
 }
 
@@ -21,7 +23,9 @@ const HOST_MIN_VERSION: Record<string, { value: number; label: string }> = {
   sketchup: { value: 2022, label: '2022' },
   '3dsmax': { value: 2023, label: '2023' },
   rhino: { value: 8, label: '8' },
-  blender: { value: 3000, label: '3.0' }
+  blender: { value: 3000, label: '3.0' },
+  indesign: { value: 2022, label: '2022' },
+  illustrator: { value: 2024, label: '2024' }
 }
 
 /** 从安装路径解析宿主版本；解析不出返回 null（按支持处理，避免误伤绿色版/非标准安装） */
@@ -42,6 +46,14 @@ export function parseHostVersion(name: string, hostPath?: string): { value: numb
   if (name === 'blender') {
     const m = /Blender[ _-]?(\d+)\.(\d+)/i.exec(hostPath)
     return m ? { value: Number(m[1]) * 1000 + Number(m[2]), label: `${m[1]}.${m[2]}` } : null
+  }
+  if (name === 'indesign') {
+    const m = /Adobe InDesign[ _-]?(\d{4})/i.exec(hostPath)
+    return m ? { value: Number(m[1]), label: m[1] } : null
+  }
+  if (name === 'illustrator') {
+    const m = /Adobe Illustrator[ _-]?(\d{4})/i.exec(hostPath)
+    return m ? { value: Number(m[1]), label: m[1] } : null
   }
   return null
 }
@@ -240,8 +252,12 @@ export class McpConnectorManager {
     // 连接器自带的 pywin32 是便携布局，win32/lib 与 pywin32_system32 不在默认搜索路径上
     if (command === this.pythonExe) {
       const pyLib = join(selfDir, 'lib')
+      const win32Root = join(pyLib, 'win32')
       const win32Lib = join(pyLib, 'win32', 'lib')
       const pywin32Sys = join(pyLib, 'pywin32_system32')
+      if (existsSync(win32Root)) {
+        env.PYTHONPATH = [env.PYTHONPATH, win32Root].filter(Boolean).join(';')
+      }
       if (existsSync(win32Lib)) {
         env.PYTHONPATH = [env.PYTHONPATH, win32Lib].filter(Boolean).join(';')
       }
@@ -762,6 +778,12 @@ export class McpConnectorManager {
       if (name === 'photoshop') {
         return this.findExeInSubdirs(join(pf, 'Adobe'), 'Adobe Photoshop', 'Photoshop.exe')
       }
+      if (name === 'indesign') {
+        return this.findExeInSubdirs(join(pf, 'Adobe'), 'Adobe InDesign', 'InDesign.exe')
+      }
+      if (name === 'illustrator') {
+        return this.findExeInSubdirs(join(pf, 'Adobe'), 'Adobe Illustrator', 'Illustrator.exe')
+      }
       return null
     }
 
@@ -799,7 +821,17 @@ export class McpConnectorManager {
       this.queryRunningProcesses(force),
       this.queryUninstallInstallLocations(force)
     ])
-    const orderedKeys = ['sketchup', 'multicad', 'blender', '3dsmax', 'rhino', 'photoshop', 'computer-use']
+    const orderedKeys = [
+      'sketchup',
+      'multicad',
+      'blender',
+      '3dsmax',
+      'rhino',
+      'photoshop',
+      'indesign',
+      'illustrator',
+      'computer-use'
+    ]
 
     return await Promise.all(
       orderedKeys.map(async (name) => {

@@ -103,6 +103,32 @@
       "hostState": "host-outdated",
       "hostError": "需要 AutoCAD 2018 或更高（检测到 R19）"
     },
+    "indesign": {
+      "description": "Adobe InDesign —— 操作用户本机正在运行的 InDesign：新建/打开/保存文档、页面、文本框、矩形与椭圆、置入图片、导出 PDF/图片，以及执行 ExtendScript。适合画册、宣传册、作品集排版。需要 InDesign CC 2022 或更高。",
+      "command": "${MCP_PYTHON}",
+      "args": [
+        "${SELF}/lib/server.py"
+      ],
+      "env": {
+        "PYTHONPATH": "${SELF}/lib;${SELF}/../multicad/lib",
+        "PYTHONNOUSERSITE": "1"
+      },
+      "defer": true,
+      "connectTimeoutMs": 15000,
+      "enabled": false,
+      "hostState": "host-missing"
+    },
+    "illustrator": {
+      "description": "Adobe Illustrator —— 操作用户本机正在运行的 Illustrator：文档与画板、图层、矢量绘制与修改、置入与导出、印刷预检。适合海报、Logo、画册与矢量排版。需要 Illustrator CC 2024 或更高。",
+      "command": "${MCP_NODE}",
+      "args": [
+        "${SELF}/lib/dist/index.js"
+      ],
+      "defer": true,
+      "connectTimeoutMs": 20000,
+      "enabled": false,
+      "hostState": "host-missing"
+    },
     "revit": {
       "description": "Autodesk Revit（2023–2027）—— 操作用户本机正在运行的 Revit：创建与修改标高、轴网、墙梁板门窗房间，管理视图/图纸/参数/明细表/材料/链接与模型审计，并支持导出视图进行视觉验收。需要已安装对应年份 Revit MCP Add-In 并在 Revit 中开启 Revit MCP Switch。",
       "command": "${MCP_NODE}",
