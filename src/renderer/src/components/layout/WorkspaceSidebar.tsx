@@ -111,6 +111,7 @@ export function WorkspaceSidebar({
       return false
     }
   })
+  const [moreFlyoutOpen, setMoreFlyoutOpen] = useState(false)
   const moreActive = activeView === 'toolbox' || activeView === 'canvas'
   const moreRef = useRef<HTMLDivElement | null>(null)
 
@@ -119,17 +120,17 @@ export function WorkspaceSidebar({
   }, [moreActive, collapsed])
 
   useEffect(() => {
-    if (collapsed) setMoreOpen(false)
+    if (!collapsed) setMoreFlyoutOpen(false)
   }, [collapsed])
 
   useEffect(() => {
-    if (!moreOpen || !collapsed) return
+    if (!moreFlyoutOpen || !collapsed) return
     const onDown = (event: MouseEvent): void => {
-      if (moreRef.current && !moreRef.current.contains(event.target as Node)) setMoreOpen(false)
+      if (moreRef.current && !moreRef.current.contains(event.target as Node)) setMoreFlyoutOpen(false)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
-  }, [moreOpen, collapsed])
+  }, [moreFlyoutOpen, collapsed])
 
   const toggleMore = (): void => {
     setMoreOpen((prev) => {
@@ -207,7 +208,7 @@ export function WorkspaceSidebar({
         <div ref={moreRef} className="relative">
           <button
             type="button"
-            onClick={toggleMore}
+            onClick={() => setMoreFlyoutOpen((v) => !v)}
             title="更多"
             className={clsx(
               'w-8 h-8 rounded-control flex items-center justify-center cursor-pointer transition-colors relative',
@@ -217,16 +218,16 @@ export function WorkspaceSidebar({
             )}
           >
             <MoreHorizontal className="w-4 h-4" />
-            {moreActive && !moreOpen && (
+            {moreActive && !moreFlyoutOpen && (
               <span className="absolute right-1 top-1 w-1.5 h-1.5 rounded-full bg-brand" />
             )}
           </button>
-          {moreOpen && (
+          {moreFlyoutOpen && (
             <div className="absolute left-full top-0 ml-2 z-50 w-40 rounded-card border border-line bg-surface shadow-modal p-1 space-y-0.5">
               <button
                 type="button"
                 onClick={() => {
-                  setMoreOpen(false)
+                  setMoreFlyoutOpen(false)
                   onOpenToolbox()
                 }}
                 className={clsx(
@@ -242,7 +243,7 @@ export function WorkspaceSidebar({
               <button
                 type="button"
                 onClick={() => {
-                  setMoreOpen(false)
+                  setMoreFlyoutOpen(false)
                   onOpenCanvas()
                 }}
                 className={clsx(

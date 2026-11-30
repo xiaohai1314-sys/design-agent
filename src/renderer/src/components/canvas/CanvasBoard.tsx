@@ -132,6 +132,8 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const pastRef = useRef<CanvasNode[][]>([])
   const futureRef = useRef<CanvasNode[][]>([])
   const pendingLoadRef = useRef<string | null>(null)
+  const dirtyRef = useRef(false)
+  const storageKeyRef = useRef('')
 
   nodesRef.current = nodes
   viewRef.current = view
@@ -141,10 +143,12 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     () => canvasStorageKey(scope === 'task' ? activeTaskId : null),
     [scope, activeTaskId]
   )
+  storageKeyRef.current = storageKey
 
   // 载入当前作用域的画布
   useEffect(() => {
     pendingLoadRef.current = storageKey
+    dirtyRef.current = false
     const state = loadCanvas(storageKey)
     nodesRef.current = state.nodes
     viewRef.current = state.view
@@ -166,11 +170,28 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
       pendingLoadRef.current = null
       return
     }
+    dirtyRef.current = true
     const timer = window.setTimeout(() => {
       saveCanvas(storageKey, { version: 1, nodes, view, updatedAt: Date.now() })
+      dirtyRef.current = false
     }, 300)
     return () => window.clearTimeout(timer)
   }, [storageKey, nodes, view])
+
+  // 组件卸载（返回对话/切视图）时立刻冲洗未落盘的改动
+  useEffect(() => {
+    return () => {
+      if (dirtyRef.current && storageKeyRef.current) {
+        saveCanvas(storageKeyRef.current, {
+          version: 1,
+          nodes: nodesRef.current,
+          view: viewRef.current,
+          updatedAt: Date.now()
+        })
+        dirtyRef.current = false
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (!notice) return
@@ -349,67 +370,6 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     }
   }, [applyNodes, applyView, pushHistory])
 
-  // 键盘
-  useEffect(() => {
-    const isTyping = (target: EventTarget | null): boolean => {
-      const el = target as HTMLElement | null
-      if (!el) return false
-      const tag = el.tagName
-      return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.code === 'Space') {
-        spaceRef.current = true
-        setSpaceDown(true)
-      }
-      if (isTyping(event.target)) return
-      const mod = event.ctrlKey || event.metaKey
-      if (mod && event.key.toLowerCase() === 'z') {
-        event.preventDefault()
-        if (event.shiftKey) redo()
-        else undo()
-        return
-      }
-      if (mod && event.key.toLowerCase() === 'y') {
-        event.preventDefault()
-        redo()
-        return
-      }
-      if (mod && event.key.toLowerCase() === 'a') {
-        event.preventDefault()
-        setSelection(new Set(nodesRef.current.map((n) => n.id)))
-        return
-      }
-      if (mod && event.key.toLowerCase() === 'g') {
-        event.preventDefault()
-        if (event.shiftKey) ungroupSelected()
-        else groupSelected()
-        return
-      }
-      if (event.key === 'Delete' || event.key === 'Backspace') {
-        event.preventDefault()
-        deleteSelected()
-        return
-      }
-      if (event.key === 'Escape') {
-        setSelection(new Set())
-        setMenu(null)
-      }
-    }
-    const onKeyUp = (event: KeyboardEvent): void => {
-      if (event.code === 'Space') {
-        spaceRef.current = false
-        setSpaceDown(false)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('keyup', onKeyUp)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('keyup', onKeyUp)
-    }
-  })
-
   // 右键菜单点击外部关闭
   useEffect(() => {
     if (!menu) return
@@ -475,6 +435,77 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     )
     setSelection(new Set())
   }, [applyNodes, pushHistory])
+
+  // 键盘快捷键（带依赖数组避免渲染时反复解绑；输入框内打字不劫持空格）
+  useEffect(() => {
+    const isTyping = (target: EventTarget | null): boolean => {
+      const el = target as HTMLElement | null
+      if (!el) return false
+      const tag = el.tagName
+      return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (isTyping(event.target)) return
+      if (event.code === 'Space') {
+        event.preventDefault()
+        spaceRef.current = true
+        setSpaceDown(true)
+        return
+      }
+      const mod = event.ctrlKey || event.metaKey
+      if (mod && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        if (event.shiftKey) redo()
+        else undo()
+        return
+      }
+      if (mod && event.key.toLowerCase() === 'y') {
+        event.preventDefault()
+        redo()
+        return
+      }
+      if (mod && event.key.toLowerCase() === 'a') {
+        event.preventDefault()
+        setSelection(new Set(nodesRef.current.map((n) => n.id)))
+        return
+      }
+      if (mod && event.key.toLowerCase() === 'g') {
+        event.preventDefault()
+        if (event.shiftKey) ungroupSelected()
+        else groupSelected()
+        return
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault()
+        deleteSelected()
+        return
+      }
+      if (event.key === 'Escape') {
+        setSelection(new Set())
+        setMenu(null)
+      }
+    }
+    const onKeyUp = (event: KeyboardEvent): void => {
+      if (event.code === 'Space' && spaceRef.current) {
+        spaceRef.current = false
+        setSpaceDown(false)
+      }
+    }
+    const onBlur = (): void => {
+      if (spaceRef.current) {
+        spaceRef.current = false
+        setSpaceDown(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [deleteSelected, groupSelected, redo, undo, ungroupSelected])
 
   const bringToFront = useCallback(
     (id?: string) => {
@@ -698,17 +729,43 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     setNotice(`已添加 ${added.length} 个交付物`)
   }, [activeTaskId, applyNodes, deliverables, pushHistory])
 
+  // 按真实宽高流式分行排列：分组框带着组内子节点整体平移，避免宽卡片与分组互相重叠
   const autoLayout = useCallback(() => {
-    if (nodesRef.current.length === 0) return
+    const list = nodesRef.current
+    if (list.length === 0) return
     pushHistory()
-    const sorted = [...nodesRef.current].sort((a, b) => a.createdAt - b.createdAt)
-    const cols = 4
+    const groupIds = new Set(list.filter((n) => n.type === 'group').map((n) => n.id))
+    const topLevel = list
+      .filter((n) => n.type === 'group' || !n.groupId || !groupIds.has(n.groupId))
+      .sort((a, b) => a.createdAt - b.createdAt)
+
+    const gap = 24
+    const startX = 80
+    const maxRowWidth = 1160
+    let cursorX = startX
+    let cursorY = 80
+    let rowHeight = 0
+
+    const deltaById = new Map<string, { dx: number; dy: number }>()
+    for (const node of topLevel) {
+      if (cursorX > startX && cursorX + node.w - startX > maxRowWidth) {
+        cursorX = startX
+        cursorY += rowHeight + gap
+        rowHeight = 0
+      }
+      deltaById.set(node.id, { dx: cursorX - node.x, dy: cursorY - node.y })
+      cursorX += node.w + gap
+      rowHeight = Math.max(rowHeight, node.h)
+    }
+
     applyNodes(
-      sorted.map((node, index) => ({
-        ...node,
-        x: 80 + (index % cols) * 284,
-        y: 80 + Math.floor(index / cols) * 220
-      }))
+      list.map((node) => {
+        const ownDelta = deltaById.get(node.id)
+        if (ownDelta) return { ...node, x: node.x + ownDelta.dx, y: node.y + ownDelta.dy }
+        const parentDelta = node.groupId ? deltaById.get(node.groupId) : undefined
+        if (parentDelta) return { ...node, x: node.x + parentDelta.dx, y: node.y + parentDelta.dy }
+        return node
+      })
     )
   }, [applyNodes, pushHistory])
 
@@ -792,6 +849,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const switchScope = (next: Scope): void => {
     if (next === scope) return
     saveCanvas(storageKey, { version: 1, nodes: nodesRef.current, view: viewRef.current, updatedAt: Date.now() })
+    dirtyRef.current = false
     setScope(next)
   }
 
@@ -806,11 +864,11 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     event.stopPropagation()
     if (nodeId && !selectionRef.current.has(nodeId)) setSelection(new Set([nodeId]))
     const rect = viewportRef.current?.getBoundingClientRect()
-    setMenu({
-      x: rect ? event.clientX - rect.left : event.clientX,
-      y: rect ? event.clientY - rect.top : event.clientY,
-      nodeId
-    })
+    const rawX = rect ? event.clientX - rect.left : event.clientX
+    const rawY = rect ? event.clientY - rect.top : event.clientY
+    const x = rect ? Math.max(8, Math.min(rawX, rect.width - 180)) : rawX
+    const y = rect ? Math.max(8, Math.min(rawY, rect.height - 260)) : rawY
+    setMenu({ x, y, nodeId })
   }
 
   const addNote = (): void => {
@@ -971,11 +1029,11 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
                         if (event.key === 'Enter') commitRename()
                         if (event.key === 'Escape') setRenamingId(null)
                       }}
-                      className="w-40 text-[11px] text-brand-deep bg-surface border border-brand-border rounded-chip px-2 py-0.5 outline-none"
+                      className="w-40 text-xs text-brand-deep bg-surface border border-brand-border rounded-chip px-2 py-0.5 outline-none"
                     />
                   ) : (
                     <div
-                      className="inline-flex items-center gap-1 text-[11px] text-brand-deep bg-surface/80 border border-brand-border rounded-chip px-2 py-0.5"
+                      className="inline-flex items-center gap-1 text-xs text-brand-deep bg-surface/80 border border-brand-border rounded-chip px-2 py-0.5"
                       title="双击重命名"
                     >
                       <GroupIcon className="w-3 h-3" />
@@ -987,16 +1045,16 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
                 <div className="w-full h-full rounded-card border border-line bg-surface overflow-hidden flex">
                   <div className="relative w-1/2 border-r border-line">
                     <Thumb path={node.compare.beforePath} className="w-full h-full" alt="前" />
-                    <span className="absolute left-1 top-1 text-[10px] bg-black/60 text-white rounded px-1">前</span>
+                    <span className="absolute left-1 top-1 text-xs bg-black/60 text-white rounded px-1.5">前</span>
                   </div>
                   <div className="relative w-1/2">
                     <Thumb path={node.compare.afterPath} className="w-full h-full" alt="后" />
-                    <span className="absolute left-1 top-1 text-[10px] bg-black/60 text-white rounded px-1">后</span>
+                    <span className="absolute left-1 top-1 text-xs bg-black/60 text-white rounded px-1.5">后</span>
                   </div>
                 </div>
               ) : node.type === 'note' ? (
                 <div className="w-full h-full rounded-card border border-line bg-amber-50/70 flex flex-col overflow-hidden">
-                  <div className="h-6 shrink-0 px-2 flex items-center text-[11px] text-amber-900 border-b border-amber-200/70">
+                  <div className="h-6 shrink-0 px-2 flex items-center text-xs text-amber-900 border-b border-amber-200/70 dark:border-amber-700/45">
                     <StickyNote className="w-3 h-3 mr-1" />
                     备注
                   </div>
@@ -1012,7 +1070,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
               ) : node.type === 'image' ? (
                 <div className="w-full h-full rounded-card border border-line bg-surface overflow-hidden relative">
                   <Thumb path={node.path} className="w-full h-full" alt={node.title} />
-                  <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/55 to-transparent text-[11px] text-white truncate">
+                  <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/55 to-transparent text-xs text-white truncate">
                     {node.title || (node.path ? baseName(node.path) : '')}
                   </div>
                 </div>
@@ -1026,7 +1084,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
                       <div className="text-xs font-medium text-ink truncate">
                         {node.title || (node.path ? baseName(node.path) : '')}
                       </div>
-                      <div className="text-[11px] text-subtle-ink truncate">
+                      <div className="text-xs text-subtle-ink truncate">
                         {node.path ? node.path.split('.').pop()?.toUpperCase() : ''}
                       </div>
                     </div>
@@ -1039,7 +1097,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
                   type="button"
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={() => onSelectTask?.(node.taskId!)}
-                  className="absolute -top-2 left-2 text-[10px] px-1.5 py-0.5 rounded-chip bg-surface border border-line text-muted-ink hover:text-brand"
+                  className="absolute -top-2.5 left-2 text-xs px-1.5 py-0.5 rounded-chip bg-surface border border-line text-muted-ink hover:text-brand"
                   title="回到对应任务"
                 >
                   第 {node.turnNumber} 轮
@@ -1176,7 +1234,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
         )}
       </div>
 
-      <footer className="h-7 shrink-0 px-3 border-t border-line bg-surface/80 flex items-center justify-between text-[11px] text-subtle-ink">
+      <footer className="h-7 shrink-0 px-3 border-t border-line bg-surface/80 flex items-center justify-between text-xs text-subtle-ink">
         <span>
           {nodes.length} 个节点 · 选中 {selection.size} 个 · {Math.round(view.scale * 100)}%
         </span>
