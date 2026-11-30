@@ -15,7 +15,17 @@ import {
   shell,
   Tray
 } from 'electron'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {
@@ -391,11 +401,13 @@ function assertAuthorizedReadPath(targetPath: string): string {
     modelSettings.documents?.folderPath,
     modelSettings.inspiration?.folderPath
   ].filter((d): d is string => Boolean(d && d.trim()))
+  const globalCanvasAssetsDir = join(app.getPath('userData'), 'canvas', 'assets')
   const readRoots = [
     ...workspaceRoots(),
     ...store.getLibraryFolders(),
     ...skillsRoots(),
-    ...extraDirs
+    ...extraDirs,
+    globalCanvasAssetsDir
   ]
   for (const root of readRoots) {
     if (isPathWithinRoot(root, candidate)) return candidate
@@ -1228,12 +1240,22 @@ function registerIpcHandlers(): void {
       }
       const img = nativeImage.createFromPath(filePath)
       if (!img.isEmpty()) {
-        const { width } = img.getSize()
-        const resized = width > 480 ? img.resize({ width: 480, quality: 'good' }) : img
+        const { width, height } = img.getSize()
+        const resized = width > 720 ? img.resize({ width: 720, quality: 'good' }) : img
         if (ext === '.png' || ext === '.webp' || ext === '.gif') {
-          return { ok: true, dataUrl: `data:image/png;base64,${resized.toPNG().toString('base64')}` }
+          return {
+            ok: true,
+            width,
+            height,
+            dataUrl: `data:image/png;base64,${resized.toPNG().toString('base64')}`
+          }
         }
-        return { ok: true, dataUrl: `data:image/jpeg;base64,${resized.toJPEG(82).toString('base64')}` }
+        return {
+          ok: true,
+          width,
+          height,
+          dataUrl: `data:image/jpeg;base64,${resized.toJPEG(85).toString('base64')}`
+        }
       }
       const fallbackMimes: Record<string, string> = {
         '.png': 'image/png',
@@ -1380,6 +1402,116 @@ function registerIpcHandlers(): void {
       const image = await mainWindow.webContents.capturePage({ x, y, width, height })
       writeFileSync(filePath, image.toPNG())
       return { ok: true, savedPath: filePath }
+    }
+  )
+
+  const resolveCanvasFilePath = (scope: 'task' | 'global', rootDir?: string): string => {
+    if (scope === 'task' && rootDir?.trim()) {
+      const root = assertWorkspaceRoot(rootDir)
+      return resolvePathWithinRoot(root, join(root, '.design-agent', 'canvas.json'))
+    }
+    return join(app.getPath('userData'), 'canvas', 'global.json')
+  }
+
+  ipcMain.handle(
+    IPC_CHANNELS.CanvasLoad,
+    (_e, payload: { scope: 'task' | 'global'; rootDir?: string }) => {
+      try {
+        const storagePath = resolveCanvasFilePath(payload.scope, payload.rootDir)
+        if (!existsSync(storagePath)) return { ok: true, storagePath }
+        if (statSync(storagePath).size > 8 * 1024 * 1024) {
+          return { ok: false, error: '画布文件超过 8MB，已忽略' }
+        }
+        return { ok: true, raw: readFileSync(storagePath, 'utf8'), storagePath }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.CanvasSave,
+    (_e, payload: { scope: 'task' | 'global'; rootDir?: string; raw: string }) => {
+      try {
+        if (typeof payload.raw !== 'string' || payload.raw.length > 8 * 1024 * 1024) {
+          return { ok: false, error: '画布数据超出限制' }
+        }
+        const storagePath = resolveCanvasFilePath(payload.scope, payload.rootDir)
+        mkdirSync(dirname(storagePath), { recursive: true })
+        const tmpPath = `${storagePath}.${process.pid}.${Date.now()}.tmp`
+        try {
+          writeFileSync(tmpPath, payload.raw, 'utf8')
+          renameSync(tmpPath, storagePath)
+        } catch (writeErr) {
+          try {
+            rmSync(tmpPath, { force: true })
+          } catch {
+            // ignore cleanup failure
+          }
+          throw writeErr
+        }
+        return { ok: true, storagePath }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.CanvasImportAsset,
+    (_e, payload: { sourcePath: string; scope: 'task' | 'global'; rootDir?: string }) => {
+      try {
+        const authorized = assertAuthorizedReadPath(payload.sourcePath)
+        if (!existsSync(authorized)) return { ok: false, error: '源文件不存在' }
+        const globalAssetsDir = join(app.getPath('userData'), 'canvas', 'assets')
+        const persistentRoots = [
+          ...workspaceRoots(),
+          ...store.getLibraryFolders(),
+          globalAssetsDir
+        ]
+        if (persistentRoots.some((root) => isPathWithinRoot(root, authorized))) {
+          return { ok: true, path: authorized, copied: false }
+        }
+        const st = statSync(authorized)
+        if (st.size > 40 * 1024 * 1024) {
+          return { ok: false, error: '文件超过 40MB，请先把它放进当前工作区再添加到画布' }
+        }
+        const targetDir =
+          payload.scope === 'task' && payload.rootDir?.trim()
+            ? resolvePathWithinRoot(
+                assertWorkspaceRoot(payload.rootDir),
+                join(assertWorkspaceRoot(payload.rootDir), '.design-agent', 'canvas-assets')
+              )
+            : globalAssetsDir
+        mkdirSync(targetDir, { recursive: true })
+        const ext = extname(authorized)
+        const stem = basename(authorized, ext).replace(/[<>:"/\\|?*]/g, '_').slice(0, 48) || 'asset'
+        const targetPath = join(targetDir, `${stem}_${randomUUID().slice(0, 8)}${ext}`)
+        copyFileSync(authorized, targetPath)
+        return { ok: true, path: targetPath, copied: true }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.CanvasSavePngData,
+    async (_e, payload: { dataUrl: string; suggestedName?: string }) => {
+      try {
+        if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: '窗口不可用' }
+        const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(payload?.dataUrl ?? '')
+        if (!match) return { ok: false, error: '无效的 PNG 图像数据' }
+        const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+          defaultPath: payload.suggestedName || 'AI画布_高清.png',
+          filters: [{ name: 'PNG 图片', extensions: ['png'] }]
+        })
+        if (canceled || !filePath) return { ok: false, canceled: true }
+        writeFileSync(filePath, Buffer.from(match[1], 'base64'))
+        return { ok: true, savedPath: filePath }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
     }
   )
 

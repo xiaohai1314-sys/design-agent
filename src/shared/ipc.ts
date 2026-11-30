@@ -153,7 +153,11 @@ export const IPC_CHANNELS = {
   EyedropperOpen: 'eyedropper:open',
   EyedropperPick: 'eyedropper:pick',
   EyedropperCancel: 'eyedropper:cancel',
-  CanvasExportPng: 'canvas:export-png'
+  CanvasExportPng: 'canvas:export-png',
+  CanvasSavePngData: 'canvas:save-png-data',
+  CanvasLoad: 'canvas:load',
+  CanvasSave: 'canvas:save',
+  CanvasImportAsset: 'canvas:import-asset'
 } as const
 
 export interface ProjectSummary {
@@ -844,7 +848,9 @@ export interface DesignAgentBridgeApi {
       mime?: string
       size: number
     }>
-    readThumb: (filePath: string) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>
+    readThumb: (
+      filePath: string
+    ) => Promise<{ ok: boolean; dataUrl?: string; width?: number; height?: number; error?: string }>
     readBytes: (filePath: string) => Promise<{ ok: boolean; base64?: string; size?: number; error?: string }>
     saveText: (filePath: string, content: string, rootDir?: string) => Promise<{ ok: boolean; error?: string }>
     saveAs: (filePath: string) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>
@@ -901,5 +907,23 @@ export interface DesignAgentBridgeApi {
       rect: { x: number; y: number; width: number; height: number }
       suggestedName?: string
     }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>
+    savePngData: (payload: {
+      dataUrl: string
+      suggestedName?: string
+    }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>
+    load: (payload: {
+      scope: 'task' | 'global'
+      rootDir?: string
+    }) => Promise<{ ok: boolean; raw?: string; storagePath?: string; error?: string }>
+    save: (payload: {
+      scope: 'task' | 'global'
+      rootDir?: string
+      raw: string
+    }) => Promise<{ ok: boolean; storagePath?: string; error?: string }>
+    importAsset: (payload: {
+      sourcePath: string
+      scope: 'task' | 'global'
+      rootDir?: string
+    }) => Promise<{ ok: boolean; path?: string; copied?: boolean; error?: string }>
   }
 }

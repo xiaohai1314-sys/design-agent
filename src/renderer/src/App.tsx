@@ -679,11 +679,22 @@ export const App: React.FC = () => {
             activeTaskTitle={activeTask?.title}
             workspaceRoot={activeTask?.rootDir}
             deliverables={deliverables}
+            running={running}
+            hasPendingInteraction={Boolean(
+              pendingInterrupt || pendingAskUser || pendingImageEdit || pendingPlanReview
+            )}
             onBack={() => setActiveView('chat')}
             onOpenPreview={(path, title) => openFilePreview(path, title)}
             onSendToComposer={(items) => {
               appendAttachedFiles(items)
               setActiveView('chat')
+            }}
+            onRunAiPrompt={async (prompt, attachments) => {
+              const res = await sendMessage({
+                text: prompt,
+                attachments: attachments.length > 0 ? attachments : undefined
+              })
+              return res
             }}
             onSelectTask={(id) => void selectTask(id)}
           />

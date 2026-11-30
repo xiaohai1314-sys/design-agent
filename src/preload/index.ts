@@ -212,7 +212,11 @@ const api: DesignAgentBridgeApi = {
     cancel: () => ipcRenderer.invoke(IPC_CHANNELS.EyedropperCancel)
   },
   canvas: {
-    exportPng: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasExportPng, payload)
+    exportPng: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasExportPng, payload),
+    savePngData: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasSavePngData, payload),
+    load: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasLoad, payload),
+    save: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasSave, payload),
+    importAsset: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasImportAsset, payload)
   }
 }
 
