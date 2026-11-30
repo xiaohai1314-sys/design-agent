@@ -32,7 +32,7 @@ description: 通过内置 Illustrator 连接器操作用户本机正在运行的
 | 印刷预检 | 颜色模式、出血、裁切线、字体缺失、叠印等检查 |
 | 脚本 | 工具未覆盖时执行 ExtendScript（高级用法） |
 
-具体工具名以本轮 `<mcp-servers>` 实际暴露的为准；需要精确 schema 时用 `tool_search` 拉取。
+具体工具名以本轮 `<mcp-servers>` 实际暴露的为准；启用延迟加载或需要精确 schema 时先用 `mcp_tools` 检索，再用 `tool_search({ names: ["illustrator__<工具名>"] })` 激活。
 
 ## 工作流
 

@@ -54,6 +54,8 @@ deck.json 里的路径可以写绝对路径，或相对 deck.json 所在目录�
 
 ## 组装单文件离线交互汇报网页：build_web_report.py
 
+先按 [汇报交付形式](templates/汇报交付形式.md) 判断这一轮出 PPT、网页还是两者都要。
+
 当用户需要「发给甲方微信/浏览器双击即看」「网页式汇报」「PPT 式交互 HTML」「带 3D 体块漫游的离线汇报」时，复用同一份 `deck.json`（可选补 `"plan_json"` 或 `"building_json"` 与 `"mode": "scroll"|"slides"`）直接生成并校验：
 
 ```bash

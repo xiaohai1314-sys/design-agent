@@ -542,12 +542,20 @@
         "order": 3
       },
       {
+        "code": "B2.8.o1",
+        "label": "交付形式",
+        "widget": "text",
+        "required": false,
+        "placeholder": "填：三维交互网页 / 效果图；默认按底图判断（平面图出三维网页，实景照片出效果图）",
+        "order": 4
+      },
+      {
         "code": "B2.8.extra",
         "label": "其他明确要求",
         "widget": "text",
         "required": false,
         "placeholder": "补充保留条件、风格或参考图用途",
-        "order": 4
+        "order": 5
       }
     ]
   },
@@ -1426,12 +1434,20 @@
         "order": 3
       },
       {
+        "code": "B5.1.o2",
+        "label": "交付形式",
+        "widget": "text",
+        "required": false,
+        "placeholder": "填：PPT / 网页；默认 PPT，提到网页、手机查看、交互或 3D 漫游时输出单文件 HTML",
+        "order": 4
+      },
+      {
         "code": "B5.1.extra",
         "label": "其他明确要求",
         "widget": "text",
         "required": false,
         "placeholder": "补充保留条件、风格或参考图用途",
-        "order": 4
+        "order": 5
       }
     ]
   },
@@ -1902,12 +1918,20 @@
         "order": 4
       },
       {
+        "code": "B2.9.o2",
+        "label": "交付形式",
+        "widget": "text",
+        "required": false,
+        "placeholder": "填：三维场地网页 / 二维彩平 / CAD 总图；默认有底图出三维场地网页",
+        "order": 5
+      },
+      {
         "code": "B2.9.extra",
         "label": "其他明确要求",
         "widget": "text",
         "required": false,
         "placeholder": "补充保留条件、比例、图幅或交付格式",
-        "order": 5
+        "order": 6
       }
     ]
   },

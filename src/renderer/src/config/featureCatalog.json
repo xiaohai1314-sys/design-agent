@@ -306,7 +306,7 @@
     "featureCode": "B2.8",
     "title": "空房设计",
     "category": "概念方案",
-    "description": "基于带基础硬装的空房图，按需求生成软硬装设计方案与效果图。",
+    "description": "基于带基础硬装的空房图，按需求生成软硬装设计方案，输出可旋转漫游的三维交互网页或效果图。",
     "cover": {
       "kind": "compare",
       "single": null,
@@ -319,7 +319,11 @@
       "空屋布置",
       "空房摆家具",
       "空房软硬装",
-      "虚拟布置"
+      "虚拟布置",
+      "三维交互网页",
+      "户型三维",
+      "室内三维网页",
+      "三维漫游"
     ],
     "recommendTab": false,
     "skills": [
@@ -327,14 +331,14 @@
       "interior-3d-web"
     ],
     "templates": [
-      "image-prompt-rewrite/empty_room_design.md"
+      "interior-3d-web/桌面端三维网页.md"
     ]
   },
   {
     "featureCode": "B2.9",
     "title": "总图设计",
     "category": "概念方案",
-    "description": "依据用地条件与建筑方案，完成总平面布置、场地要素组织与总图表达。",
+    "description": "依据用地条件与建筑方案，完成总平面布置与场地要素组织，输出可编辑的三维场地交互网页或二维总图。",
     "cover": {
       "kind": "single",
       "single": "B2.9_总图设计.jpg",
@@ -350,7 +354,11 @@
       "场地总平面",
       "总图深化",
       "彩色总平面",
-      "总图布置"
+      "总图布置",
+      "三维场地",
+      "场地网页",
+      "三维总平",
+      "总平三维"
     ],
     "recommendTab": false,
     "skills": [
@@ -361,6 +369,9 @@
     ],
     "skillsIfConnected": [
       "multicad"
+    ],
+    "templates": [
+      "site-planning-3d-web/桌面端场地网页.md"
     ]
   },
   {
@@ -904,7 +915,7 @@
     "featureCode": "B5.1",
     "title": "汇报框架整理",
     "category": "汇报",
-    "description": "依据项目资料与汇报目标，生成结构化汇报大纲或逐页内容规划。",
+    "description": "依据项目资料与汇报目标，生成结构化汇报大纲或逐页内容规划，并可按 PPT 或单文件网页两种形式交付。",
     "cover": {
       "kind": "single",
       "single": "B5.1_汇报框架整理.jpg",
@@ -918,7 +929,11 @@
       "汇报逻辑",
       "汇报目录",
       "逐页规划",
-      "汇报框架"
+      "汇报框架",
+      "汇报网页",
+      "网页汇报",
+      "交互汇报",
+      "HTML汇报"
     ],
     "recommendTab": false,
     "skills": [
@@ -926,6 +941,9 @@
       "ppt-master",
       "pptx",
       "docx"
+    ],
+    "templates": [
+      "report-pack/templates/汇报交付形式.md"
     ]
   },
   {

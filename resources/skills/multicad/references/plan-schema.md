@@ -42,16 +42,16 @@
   "layers": [
     { "name": "A-WALL", "color": "7" },
     { "name": "A-DOOR", "color": "2" },
-    { "name": "A-WIND", "color": "4" },
+    { "name": "A-WINDOW", "color": "4" },
     { "name": "A-TEXT", "color": "7" },
-    { "name": "A-DIM", "color": "3" }
+    { "name": "A-DIMS", "color": "3" }
   ],
   "entities": [
     { "id": "wall", "kind": "polyline", "layer": "A-WALL", "closed": true, "points": [[0,0],[4000,0],[4000,4000],[0,4000]] },
     { "id": "door", "kind": "arc", "layer": "A-DOOR", "center": [2400,2400], "radius": 900, "start_angle": 90, "end_angle": 180 },
-    { "id": "win", "kind": "line", "layer": "A-WIND", "points": [[1000,0],[2000,0]] },
+    { "id": "win", "kind": "line", "layer": "A-WINDOW", "points": [[1000,0],[2000,0]] },
     { "id": "room", "kind": "text", "layer": "A-TEXT", "position": [1200,3000], "height": 250, "text": "客厅" },
-    { "id": "dim", "kind": "dimension", "layer": "A-DIM", "from": [0,4000], "to": [4000,4000], "text": "4000" }
+    { "id": "dim", "kind": "dimension", "layer": "A-DIMS", "from": [0,4000], "to": [4000,4000], "text": "4000" }
   ]
 }
 ```

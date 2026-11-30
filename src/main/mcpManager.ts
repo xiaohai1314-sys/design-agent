@@ -782,7 +782,13 @@ export class McpConnectorManager {
         return this.findExeInSubdirs(join(pf, 'Adobe'), 'Adobe InDesign', 'InDesign.exe')
       }
       if (name === 'illustrator') {
-        return this.findExeInSubdirs(join(pf, 'Adobe'), 'Adobe Illustrator', 'Illustrator.exe')
+        return (
+          this.findExeInSubdirs(
+            join(pf, 'Adobe'),
+            'Adobe Illustrator',
+            join('Support Files', 'Contents', 'Windows', 'Illustrator.exe')
+          ) ?? this.findExeInSubdirs(join(pf, 'Adobe'), 'Adobe Illustrator', 'Illustrator.exe')
+        )
       }
       return null
     }
@@ -798,6 +804,10 @@ export class McpConnectorManager {
         if (name === 'rhino') {
           const sysRhino = join(dir, 'System', exe)
           if (existsSync(sysRhino)) return { installed: true, hostPath: sysRhino }
+        }
+        if (name === 'illustrator') {
+          const winIllustrator = join(dir, 'Support Files', 'Contents', 'Windows', exe)
+          if (existsSync(winIllustrator)) return { installed: true, hostPath: winIllustrator }
         }
       }
     }
