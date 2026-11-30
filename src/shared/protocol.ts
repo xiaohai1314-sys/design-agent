@@ -435,7 +435,7 @@ export interface InspirationToolData {
   localHits: InspirationHit[]
   /** 本次是否用上了向量（语义/以图搜图）混合打分；模型未下载或索引无向量时为 false */
   vectorUsed?: boolean
-  /** 本地不足时是否走了联网兜底 */
+  /** 用户同意后是否走了联网检索 */
   webFallbackUsed: boolean
   webProvider?: string
   webResults?: WebSearchResultItem[]

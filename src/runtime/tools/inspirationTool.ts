@@ -15,7 +15,8 @@ import { TOOL_NAMES } from './toolNames'
 
 /**
  * search_inspiration —— C1.1「搜索」的后端工具。
- * 检索顺序：本地配方库（参考图 + 生图提示词）→ 本地素材库（模型/贴图/HDRI）→ 联网兜底。
+ * 检索顺序：本地配方库（参考图 + 生图提示词）→ 本地素材库（模型/贴图/HDRI）；
+ * 联网检索只在用户明确同意（web_fallback=true）时执行，不自动触发。
  * 本地两库合并在一份统一索引里：<灵感库目录>/inspiration-index.json（或 -v2.json），
  * 记录字段见 @shared/protocol 的 InspirationIndexRecord；localPath 相对索引目录解析。
  * 索引可由 build-inspiration-index(-v2).mjs 离线生成，或在设置页用「重建索引」应用内生成。
@@ -26,8 +27,6 @@ import { TOOL_NAMES } from './toolNames'
  */
 
 const INDEX_FILES = ['inspiration-index.json', 'inspiration-index-v2.json']
-/** 本地命中达到该数量视为足够，不再联网兜底 */
-const LOCAL_SUFFICIENT = 3
 const MAX_HITS = 8
 /** 向量权重：关键词分量级为整串命中 +20/+12、词元命中个位数，向量余弦（0~0.6）乘权重后与之可比 */
 const TEXT_VECTOR_WEIGHT = 25
@@ -164,7 +163,7 @@ export function createSearchInspirationTool(params: {
   return new DynamicStructuredTool({
     name: TOOL_NAMES.SEARCH_INSPIRATION,
     description:
-      '本地灵感/素材检索工具（任务「搜索」专用）：先检索本机灵感库中的建筑参考图与生图配方（recipe，含提示词、风格与建筑类型）及 3D 模型/贴图/HDRI 素材（asset），返回名称、风格、类型、本地文件路径与来源；支持语义检索（换个说法也能找到）与以图搜图（传 image_path 找视觉相近的参考图）；本地结果不足时自动联网补充公开资料。找参考图、找素材、查产品资料时优先调用本工具，不要直接凭记忆编造素材来源。' +
+      '本地灵感/素材检索工具（任务「搜索」专用）：先检索本机灵感库中的建筑参考图与生图配方（recipe，含提示词、风格与建筑类型）及 3D 模型/贴图/HDRI 素材（asset），返回名称、风格、类型、本地文件路径与来源；支持语义检索（换个说法也能找到）与以图搜图（传 image_path 找视觉相近的参考图）。默认只查本地，不联网；本地没有结果时如实告知并询问用户是否要联网检索建筑案例站，用户同意后才以 web_fallback=true 重试。找参考图、找素材、查产品资料时优先调用本工具，不要直接凭记忆编造素材来源。' +
       '拿到结果后按 inspiration-search 技能讲给用户：hits 最多 8 条、未经二次筛选，不要说成「精选」；vectorUsed=false 时不能说「语义匹配」；webFallback 的结果要单独标出是联网补充的。',
     schema: z.object({
       query: z.string().min(1).describe('检索目标关键词或描述（如“现代独栋住宅 效果图”“木质家具 模型”）'),
@@ -184,9 +183,15 @@ export function createSearchInspirationTool(params: {
         .optional()
         .describe(
           '可选：参考图路径（绝对路径，或相对灵感库目录）。传入时按图搜图——找视觉上相近的参考图/贴图，与 query 文本混合排序；需要本地向量模型与带图像向量的索引'
+        ),
+      web_fallback: z
+        .boolean()
+        .optional()
+        .describe(
+          '是否同时联网检索。默认 false，只查本地；仅在用户明确同意联网后传 true。联网结果会单独标注来源，不含图片文件'
         )
     }),
-    func: async ({ query, kind, style, building_type, image_path }, runManager, config) => {
+    func: async ({ query, kind, style, building_type, image_path, web_fallback }, runManager, config) => {
       const callId =
         resolveToolCallId(runManager, config)
 
@@ -268,12 +273,12 @@ export function createSearchInspirationTool(params: {
         hits = scored.slice(0, MAX_HITS).map((x) => toHit(folder, x.rec, x.score))
       }
 
-      // 本地不足 → 联网兜底（复用 web_search 的通道实现；被禁用或失败时静默降级为纯本地结论）
+      // 联网检索只在用户明确同意后执行（web_fallback=true）；被禁用或失败时静默降级为纯本地结论
       let webFallbackUsed = false
       let webAttempted = false
       let webProvider: string | undefined
       let webResults: InspirationToolData['webResults']
-      if (hits.length < LOCAL_SUFFICIENT && params.webSearchConfig?.enabled !== false) {
+      if (web_fallback === true && params.webSearchConfig?.enabled !== false) {
         webAttempted = true
         try {
           const web = await runWebSearch({
@@ -307,18 +312,18 @@ export function createSearchInspirationTool(params: {
           ? `本地灵感库尚未就绪：目录（${folder}）内没有可用的索引文件（${INDEX_FILES.join(' / ')}）。可在「设置 → 本地规范知识库」页签确认灵感/素材库目录并用「重建索引」生成，或先放入索引文件。`
           : '本地灵感库目录尚未配置。可在「设置 → 本地规范知识库」页签的「本地灵感 / 素材库目录」中指定存放索引文件的文件夹。'
         if (webFallbackUsed) {
-          return `${head}\n已先联网补充公开资料：\n${JSON.stringify({ query, provider: webProvider, results: webResults }, null, 2)}`
+          return `${head}\n本次按用户要求联网补充了公开资料：\n${JSON.stringify({ query, provider: webProvider, results: webResults }, null, 2)}`
         }
         return webAttempted
-          ? `${head}\n本次联网兜底也未取得结果，请更换关键词或提示用户先配置本地灵感库。`
+          ? `${head}\n本次联网检索也未取得结果，请更换关键词或提示用户先配置本地灵感库。`
           : `${head}\n请提示用户先配置本地灵感库后重试。`
       }
 
       if (hits.length === 0 && !webFallbackUsed) {
         const vecHint = vectorNote ? `\n（${vectorNote}）` : ''
         return webAttempted
-          ? `在本地灵感库（共 ${records.length} 条索引）中未检索到与“${query}”直接匹配的灵感/素材，联网兜底亦无结果。请调整检索词（可补充风格、建筑类型或材质关键词）或扩充本地库。${vecHint}`
-          : `在本地灵感库（共 ${records.length} 条索引）中未检索到与“${query}”直接匹配的灵感/素材。请调整检索词（可补充风格、建筑类型或材质关键词）或扩充本地库。${vecHint}`
+          ? `在本地灵感库（共 ${records.length} 条索引）中未检索到与“${query}”直接匹配的灵感/素材，联网检索亦无结果。请调整检索词（可补充风格、建筑类型或材质关键词）或扩充本地库。${vecHint}`
+          : `在本地灵感库（共 ${records.length} 条索引）中未检索到与“${query}”直接匹配的灵感/素材。请调整检索词（可补充风格、建筑类型或材质关键词）或扩充本地库；如需外部案例，先询问用户是否要联网检索 ArchDaily / 谷德 / 有方，用户同意后再以 web_fallback=true 重试。${vecHint}`
       }
 
       return JSON.stringify(

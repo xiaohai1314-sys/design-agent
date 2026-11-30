@@ -323,7 +323,7 @@ export function RegulationTab({
       <div className="p-3.5 rounded-xl bg-violet-50/70 border border-violet-100 text-violet-900 leading-relaxed">
         内置 <code className="font-mono">search_inspiration</code> 工具（任务「搜索」）会检索该目录中的{' '}
         <code className="font-mono">inspiration-index.json</code> 统一索引：建筑参考图与生图配方、3D
-        模型/贴图/HDRI 素材，本地不足时自动联网补充。索引只引用文件路径，素材本体不搬动。
+        模型/贴图/HDRI 素材。默认只查本地；本地没有结果时先询问是否联网检索，同意后才联网。索引只引用文件路径，素材本体不搬动。
       </div>
 
       <div>

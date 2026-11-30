@@ -238,6 +238,41 @@ node -e "const fs=require('fs'),c=require('crypto');const b=fs.readFileSync('规
 - 「检查更新」只拉清单；点「下载并更新」才下载。全部文件校验通过后才写入托管目录，并删除上一版多出的文件。
 - 更新后自动跑 `reg-indexer index` 重建索引；任一步失败都保留旧语料并在设置页显示原因。
 
+## 灵感 / 素材库导入与离线索引
+
+`search_inspiration` 检索的是「本地灵感 / 素材库目录」（设置 → 本地规范知识库页签）。这个目录由用户自己准备，应用不内置素材。索引支持三类来源：
+
+1. `catalog.json`：素材清单（模型 / 贴图 / HDRI），`local_path` 相对清单所在目录。
+2. `dataset-photo-render.jsonl`（+ `dataset-clean.jsonl` / `typed_indices.json` / `imgs/`）：带提示词的配方库导出。
+3. 散文件：图片算配方，模型 / HDRI 算素材，贴图目录合并成一条素材。
+
+检索默认只查本地索引，不联网。本地没有结果时，智能体先询问是否要联网找外部案例，用户同意后才走 `web_search`（DuckDuckGo / Tavily / 博查），返回的是网页链接与摘要、不是图片。要图就把链接交给 `arch-image-downloader` 下载，下完放进灵感库并重建索引，之后就是本地检索。
+
+### 导入下载好的素材包
+
+```bash
+npm run inspiration:import -- --src <素材包目录> --lib <灵感库目录> \
+  [--name <库内子目录名>] [--category furniture|textures|hdri|trees|plants|cars|people|street|rocks] \
+  [--source <来源说明>] [--source-url <链接>] [--move] [--force] [--dry-run]
+```
+
+- 默认复制并保留目录结构，目标为 `<lib>/<name>/`；`--move` 移动，`--force` 覆盖同名目录。
+- 模型、HDRI、贴图目录会写入 `catalog.json`（标题、分类、格式、来源）；纯图片包不写，重建索引时按散图算配方。
+- 包里自带 `catalog.json` 时按它的条目重新映射路径后合并，不会覆盖已有清单。
+- 先加 `--dry-run` 可以只看会导入哪些文件和条目。
+
+### 生成索引
+
+```bash
+npm run inspiration:index -- --folder <灵感库目录> [--pretty]
+```
+
+输出 `<灵感库目录>/inspiration-index.json`，只含关键词元数据、不含向量。在应用里下载向量模型（约 377 MB）后点「重建索引」，会补齐语义检索和以图搜图用的向量。
+
+### 素材来源
+
+优先用自己的项目成果和 CC0 素材（如 Poly Haven 的 HDRI / 材质 / 模型、ambientCG 的 PBR 材质）。第三方站点的会员下载只适合个人使用，不要把素材再分发给别人。
+
 ## 安全相关的默认行为
 
 | 项目 | 当前行为 | 调整位置 |
