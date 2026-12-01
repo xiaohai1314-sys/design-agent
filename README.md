@@ -96,6 +96,7 @@ API Key 保存在用户数据目录的 `model-settings.json` 中，系统支持�
 | `resources/mcp/photoshop/node_modules/` | `@alisaitteke/photoshop-mcp`（可在该目录执行 `npm install` 获取） | Photoshop 连接器不可用 |
 | `resources/mcp/indesign/lib/` | `server.py` + pywin32（COM 调用 InDesign），需 InDesign CC 2022+ | InDesign 连接器不可用 |
 | `resources/mcp/illustrator/lib/` | `illustrator-mcp-server`（Node，ExtendScript），需 Illustrator CC 2024+ | Illustrator 连接器不可用 |
+| `resources/mcp/revit/build/` | Revit MCP Add-In 配套 Node 服务，需 Revit 2023–2027 并在 Revit 中开启 Revit MCP Switch | Revit 连接器不可用 |
 | `resources/mcp/computer-use/cua-driver.exe` | 电脑操控驱动 | computer-use 连接器不可用 |
 
 各设计软件还需要安装宿主侧插件：SketchUp 扩展、Blender 插件 `blender_mcp.py`、3ds Max 插件包、Rhino 的 Rhino-MCP-Platform、Revit 的 MCP Add-In（安装后在 Revit 中开启 Revit MCP Switch）；可在设置中一键安装的会有提示。
@@ -113,7 +114,7 @@ npm run pack:resources
 
 # 3. 在新机器 clone 之后（私有仓库需先在仓库根目录放好 gh-token.txt，见下文）
 npm run fetch:resources
-npm run check:resources   # 应显示 13 项全部就绪
+npm run check:resources   # 应显示 14 项全部就绪
 npm run verify:resources  # 再逐文件核对 sha256
 ```
 

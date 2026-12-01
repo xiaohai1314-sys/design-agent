@@ -11,7 +11,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const version = pkg.version ?? '0.0.0'
 
-// 与 check-resources.mjs 的检查项一一对应
+// 对应 check-resources.mjs 的检查项，但只打包被 .gitignore 排除的资源；
+// Revit 连接器的 build/ 随仓库分发，只做检查、不进资源包。
 const ENTRIES = [
   'resources/runtime',
   'resources/mcp/sketchup/lib',

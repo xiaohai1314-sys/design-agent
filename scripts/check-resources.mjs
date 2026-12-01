@@ -31,6 +31,7 @@ const checks = [
   { label: '3ds Max 连接器依赖', path: res('mcp', '3dsmax', 'lib'), dir: true, impact: '3ds Max 连接器不可用' },
   { label: 'multicad 连接器', path: res('mcp', 'multicad', 'lib', 'server.py'), impact: 'CAD 编辑连接器不可用' },
   { label: 'Photoshop 连接器依赖', path: res('mcp', 'photoshop', 'node_modules'), dir: true, impact: 'Photoshop 连接器不可用（可在该目录执行 npm install）' },
+  { label: 'Revit 连接器依赖', path: res('mcp', 'revit', 'build'), dir: true, impact: 'Revit 连接器不可用' },
   { label: 'InDesign 连接器依赖', path: res('mcp', 'indesign', 'lib'), dir: true, impact: 'InDesign 连接器不可用' },
   { label: 'Illustrator 连接器依赖', path: res('mcp', 'illustrator', 'lib'), dir: true, impact: 'Illustrator 连接器不可用' },
   { label: 'computer-use 驱动', path: res('mcp', 'computer-use', 'cua-driver.exe'), impact: 'computer-use 连接器不可用' }
