@@ -264,6 +264,161 @@ const SKIP_NAMES = new Set([
   'typed_indices.json'
 ])
 
+/** 贴图通道识别：文件名里的通道词 → 标准通道名（顺序敏感，metalness 先于 metal） */
+const CHANNEL_PATTERNS: [RegExp, string][] = [
+  [/(albedo|base.?color|diffuse|diff)\b/i, 'diffuse'],
+  [/(normal|nrm)\b/i, 'normal'],
+  [/(roughness|rough)\b/i, 'roughness'],
+  [/(metalness|metallic|metal)\b/i, 'metalness'],
+  [/(ambient.?occlusion|\bao\b)/i, 'ao'],
+  [/(displacement|height|disp)\b/i, 'height'],
+  [/(opacity|alpha|mask)\b/i, 'opacity'],
+  [/(specular|spec)\b/i, 'specular'],
+  [/(emissive|emission)\b/i, 'emissive'],
+  [/(arm|orm)\b/i, 'arm']
+]
+const RESOLUTION_DIR_RE = /^(1|2|4|8|16)k$|^(1024|2048|4096|8192)$/i
+const RESOLUTION_K_RE = /(?:^|[^a-z0-9])(1|2|4|8|16)k(?:[^a-z0-9]|$)/i
+const RESOLUTION_PX_RE = /(?:^|[^0-9])(1024|2048|4096|8192)(?:[^0-9]|$)/
+/** 贴图集里常见的泛化目录名，作标题时退回上一级 */
+const GENERIC_TEXTURE_DIRS = new Set(['textures', 'texture', 'maps', 'map', 'tex'])
+
+function detectChannel(fileName: string): string | undefined {
+  const stem = basename(fileName, extname(fileName))
+  for (const [re, name] of CHANNEL_PATTERNS) if (re.test(stem)) return name
+  return undefined
+}
+
+function parseResolution(text: string): number | undefined {
+  const k = RESOLUTION_K_RE.exec(text)
+  if (k) return Number(k[1]) * 1024
+  const px = RESOLUTION_PX_RE.exec(text)
+  if (px) return Number(px[1])
+  return undefined
+}
+
+function isResolutionDirName(name: string): boolean {
+  return RESOLUTION_DIR_RE.test(name.trim())
+}
+
+interface TextureSetInfo {
+  /** 通道 → 相对 rootAbs 的文件路径（每个通道取分辨率最高的那份） */
+  channels: Record<string, string>
+  resolutions: number[]
+  preview: string | null
+  fileCount: number
+}
+
+/**
+ * 识别一个目录是不是一套 PBR 贴图：直接图片 + 一层分辨率子目录（1K/2K/4K…）。
+ * 要求至少两张图且命中两个不同通道，或带分辨率标记，避免把普通参考图目录误判成贴图集。
+ */
+function inspectTextureSet(rootAbs: string): TextureSetInfo | null {
+  interface Item {
+    abs: string
+    rel: string
+    channel?: string
+    res?: number
+  }
+  const items: Item[] = []
+  const visit = (dirAbs: string, depth: number): void => {
+    let entries: Dirent[]
+    try {
+      entries = readdirSync(dirAbs, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const abs = join(dirAbs, entry.name)
+      if (entry.isDirectory()) {
+        if (depth >= 1 || !isResolutionDirName(entry.name)) continue
+        visit(abs, depth + 1)
+        continue
+      }
+      if (!entry.isFile()) continue
+      if (!IMAGE_EXTS.has(extname(entry.name).toLowerCase())) continue
+      items.push({
+        abs,
+        rel: relative(rootAbs, abs).split('\\').join('/'),
+        channel: detectChannel(entry.name),
+        res: parseResolution(entry.name) ?? parseResolution(relative(rootAbs, dirAbs))
+      })
+    }
+  }
+  visit(rootAbs, 0)
+
+  const channelled = items.filter((i) => i.channel)
+  const kinds = new Set(channelled.map((i) => i.channel))
+  if (items.length < 2 || kinds.size === 0) return null
+  if (kinds.size < 2 && !items.some((i) => i.res)) return null
+
+  const bestByChannel = new Map<string, Item>()
+  for (const item of channelled) {
+    const prev = bestByChannel.get(item.channel!)
+    if (!prev || (item.res ?? 0) > (prev.res ?? 0)) bestByChannel.set(item.channel!, item)
+  }
+  const channels: Record<string, string> = {}
+  for (const [name, item] of bestByChannel) channels[name] = item.rel
+  const resolutions = [...new Set(items.map((i) => i.res).filter((n): n is number => !!n))].sort(
+    (a, b) => a - b
+  )
+  const preview = bestByChannel.get('diffuse')?.abs ?? items[0]?.abs ?? null
+  return { channels, resolutions, preview, fileCount: items.length }
+}
+
+interface MergedTexture {
+  title: string
+  localPath: string
+  channels: Record<string, string>
+  resolutions: number[]
+  preview: string | null
+}
+
+/** 把同一材质的多个分辨率目录（如 Oak/1K、Oak/2K）合并成一条记录 */
+function mergeTextureCandidates(
+  candidates: { dirAbs: string; info: TextureSetInfo }[],
+  folder: string
+): MergedTexture[] {
+  const groups = new Map<string, { dirAbs: string; info: TextureSetInfo }[]>()
+  for (const c of candidates) {
+    const groupAbs = isResolutionDirName(basename(c.dirAbs)) ? dirname(c.dirAbs) : c.dirAbs
+    const list = groups.get(groupAbs) ?? []
+    list.push(c)
+    groups.set(groupAbs, list)
+  }
+
+  const out: MergedTexture[] = []
+  for (const [rawGroupAbs, list] of groups) {
+    // 分组落在库根目录时退回候选目录本身，避免 localPath 为空
+    const groupAbs = relative(folder, rawGroupAbs) === '' ? list[0].dirAbs : rawGroupAbs
+    // 按分辨率从低到高写入，最终保留分辨率最高的那份通道文件
+    const ordered = [...list].sort(
+      (a, b) => Math.max(0, ...a.info.resolutions) - Math.max(0, ...b.info.resolutions)
+    )
+    const channels: Record<string, string> = {}
+    const resolutions = new Set<number>()
+    let preview: string | null = null
+    for (const c of ordered) {
+      const prefix = relative(groupAbs, c.dirAbs).split('\\').join('/')
+      for (const r of c.info.resolutions) resolutions.add(r)
+      for (const [ch, relPath] of Object.entries(c.info.channels)) {
+        channels[ch] = prefix ? `${prefix}/${relPath}` : relPath
+      }
+      if (c.info.preview) preview = c.info.preview
+    }
+    let title = basename(groupAbs)
+    if (GENERIC_TEXTURE_DIRS.has(title.toLowerCase())) title = basename(dirname(groupAbs)) || title
+    out.push({
+      title,
+      localPath: relative(folder, groupAbs).split('\\').join('/'),
+      channels,
+      resolutions: [...resolutions].sort((a, b) => a - b),
+      preview
+    })
+  }
+  return out
+}
+
 interface ScanOutcome {
   records: InspirationIndexRecord[]
   /** 与 records 平行：可算图像向量的图片绝对路径（无则 null） */
@@ -320,11 +475,21 @@ function scanFolder(folder: string): ScanOutcome {
             claimed.add(abs)
             rec.localPath = rel(abs)
             if (a.category === 'textures' && statSync(abs).isDirectory()) {
-              const files = readdirSync(abs)
-              const preview =
-                files.find((f) => /^(diffuse|color|albedo|basecolor)/i.test(f) && IMAGE_EXTS.has(extname(f).toLowerCase())) ??
-                files.find((f) => IMAGE_EXTS.has(extname(f).toLowerCase()))
-              if (preview) imgAbs = join(abs, preview)
+              const info = inspectTextureSet(abs)
+              if (info) {
+                rec.channels = info.channels
+                if (info.resolutions.length > 0) rec.resolutions = info.resolutions
+                imgAbs = info.preview
+              } else {
+                const files = readdirSync(abs)
+                const preview =
+                  files.find(
+                    (f) =>
+                      /^(diffuse|color|albedo|basecolor)/i.test(f) &&
+                      IMAGE_EXTS.has(extname(f).toLowerCase())
+                  ) ?? files.find((f) => IMAGE_EXTS.has(extname(f).toLowerCase()))
+                if (preview) imgAbs = join(abs, preview)
+              }
             }
           }
         }
@@ -397,8 +562,8 @@ function scanFolder(folder: string): ScanOutcome {
     }
   }
 
-  // ③ 散文件：先识别贴图目录（内含多张通道图 → 合并为一条 asset），其余图片→recipe、模型/HDRI→asset
-  const textureDirs = new Set<string>()
+  // ③ 散文件：先识别贴图集（多分辨率归并成一条 asset），其余图片→recipe、模型/HDRI→asset
+  const textureCandidates: { dirAbs: string; info: TextureSetInfo }[] = []
   const walk = (dir: string): void => {
     let entries: Dirent[]
     try {
@@ -407,26 +572,13 @@ function scanFolder(folder: string): ScanOutcome {
       pushError(dir, err)
       return
     }
-    const files = entries.filter((e) => e.isFile())
-    const imgFiles = files.filter((f) => IMAGE_EXTS.has(extname(f.name).toLowerCase()))
-    const channelLike = imgFiles.filter((f) =>
-      /(diffuse|color|albedo|basecolor|normal|roughness|metalness|ao|height|displacement)/i.test(f.name)
-    )
-    if (dir !== folder && imgFiles.length >= 2 && channelLike.length >= 1 && !claimed.has(dir)) {
-      textureDirs.add(dir)
-      const tags = new Set(['贴图', '材质', '纹理', '素材'])
-      for (const seg of rel(dir).split('/')) if (seg) tags.add(seg.toLowerCase())
-      records.push({
-        id: `loose-tex-${records.length}`,
-        kind: 'asset',
-        title: basename(dir),
-        tags: [...tags],
-        localPath: rel(dir),
-        source: '本地素材（文件夹扫描）'
-      })
-      const preview =
-        imgFiles.find((f) => /^(diffuse|color|albedo|basecolor)/i.test(f.name)) ?? imgFiles[0]
-      imagePaths.push(join(dir, preview.name))
+    // 整棵子树是一套贴图时直接收下，不再逐文件入索引
+    if (dir !== folder && !claimed.has(dir)) {
+      const info = inspectTextureSet(dir)
+      if (info) {
+        textureCandidates.push({ dirAbs: dir, info })
+        return
+      }
     }
     for (const e of entries) {
       const abs = join(dir, e.name)
@@ -439,7 +591,6 @@ function scanFolder(folder: string): ScanOutcome {
       }
       if (!e.isFile() || SKIP_NAMES.has(e.name)) continue
       if (claimed.has(abs)) continue
-      if (textureDirs.has(dir)) continue // 贴图目录内文件已合并
       const ext = extname(e.name).toLowerCase()
       const stem = basename(e.name, ext)
       const tags = new Set<string>()
@@ -469,6 +620,24 @@ function scanFolder(folder: string): ScanOutcome {
     }
   }
   walk(folder)
+
+  for (const merged of mergeTextureCandidates(textureCandidates, folder)) {
+    const tags = new Set(['贴图', '材质', '纹理', '素材'])
+    for (const seg of merged.localPath.split('/')) if (seg) tags.add(seg.toLowerCase())
+    for (const channel of Object.keys(merged.channels)) tags.add(channel)
+    for (const res of merged.resolutions) tags.add(res % 1024 === 0 ? `${res / 1024}k` : String(res))
+    records.push({
+      id: `loose-tex-${records.length}`,
+      kind: 'asset',
+      title: merged.title,
+      tags: [...tags],
+      localPath: merged.localPath,
+      channels: merged.channels,
+      ...(merged.resolutions.length > 0 ? { resolutions: merged.resolutions } : {}),
+      source: '本地素材（文件夹扫描）'
+    })
+    imagePaths.push(merged.preview)
+  }
 
   return { records, imagePaths, errors, claimed, datasetConsumed }
 }
@@ -521,7 +690,14 @@ export async function rebuildInspirationIndex(params: {
   let imageVectorCount = 0
   if (engine) {
     const textForRecord = (rec: InspirationIndexRecord): string =>
-      [rec.title, (rec.tags ?? []).join(' '), rec.style ?? '', rec.buildingType ?? '', (rec.prompt ?? '').slice(0, 400)]
+      [
+        rec.title,
+        (rec.tags ?? []).join(' '),
+        rec.style ?? '',
+        rec.buildingType ?? '',
+        Object.keys(rec.channels ?? {}).join(' '),
+        (rec.prompt ?? '').slice(0, 400)
+      ]
         .filter(Boolean)
         .join(' ')
     for (let i = 0; i < records.length; i++) {

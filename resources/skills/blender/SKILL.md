@@ -77,3 +77,19 @@ description: 操作用户本机正在运行的 Blender——读场景与物体�
   一件事，出错时才知道是哪一步。
 - 动手前先用 `get_scene_info` 看清当前场景，**别假设是空的**。有内容时默认在其基础上增改，
   **不要删除用户已有的物体**，确需清空先跟用户确认。
+
+## 从图纸建白模（plan.json / building.json）
+
+有解析好的平面数据时，用技能内脚本一次建出每层的墙、门窗洞口、楼板、柱和房间空物体：
+
+```python
+import runpy
+runpy.run_path(
+    r"<技能目录>/scripts/plan_to_blender.py",
+    init_globals={"PLAN_JSON": r"<工作区>/xxx.plan.json"}
+)
+```
+
+- 按毫米建、每层一个集合（`L1_首层平面图`）；洞口用布尔切割，失败数量在返回 JSON 的 `failedOpenings` 里。
+- 楼板取外包矩形，异形平面要手动改；脚本只建白模和纯色材质，真实材质、灯光、渲染仍按下面的流程做。
+- 建完先视口截图核对，再继续材质和渲染。

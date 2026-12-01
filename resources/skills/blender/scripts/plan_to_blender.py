@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""在运行中的 Blender 里按 plan.json / building.json 建白模。
+
+由智能体通过 blender__execute_blender_code 执行：
+
+    import runpy
+    runpy.run_path(
+        r"<技能目录>/scripts/plan_to_blender.py",
+        init_globals={"PLAN_JSON": r"<工作区>/xxx.plan.json",
+                      "OUT_DIR": r"<工作区>/renders"}
+    )
+
+建出：每层一个集合，墙（含门窗洞口布尔切割）、楼板、柱、房间空物体。
+只建白模和纯色材质，不负责真实材质、灯光与渲染。
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+
+PLAN_JSON = globals().get('PLAN_JSON') or os.environ.get('PLAN_JSON', '')
+OUT_DIR = globals().get('OUT_DIR') or os.environ.get('OUT_DIR', '')
+WALL_COLOR = (0.85, 0.85, 0.85, 1.0)
+FLOOR_COLOR = (0.55, 0.55, 0.55, 1.0)
+COLUMN_COLOR = (0.7, 0.7, 0.7, 1.0)
+
+
+def _mm(value, units: str) -> float:
+    v = float(value or 0)
+    u = (units or 'mm').lower()
+    if u in ('m', 'meter', 'metre'):
+        return v * 1000.0
+    if u in ('cm',):
+        return v * 10.0
+    return v
+
+
+def _storey_height(plan: dict) -> float:
+    height = (plan.get('storey') or {}).get('height')
+    if height:
+        return float(height)
+    walls = [float(w.get('height') or 0) for w in plan.get('walls') or []]
+    walls = [h for h in walls if h > 0]
+    return max(walls) if walls else 3000.0
+
+
+def _iter_levels(data: dict):
+    """(name, elevation_mm, plan) —— 兼容 plan.json 与 building.json。"""
+    if isinstance(data.get('floors'), list):
+        for index, floor in enumerate(data['floors']):
+            plan = floor.get('plan')
+            if isinstance(plan, dict):
+                yield (
+                    floor.get('name') or f"Level {floor.get('level', index + 1)}",
+                    float(floor.get('elevation') or 0),
+                    plan
+                )
+        return
+    yield 'Level 1', 0.0, data
+
+
+def _material(name: str, color):
+    import bpy
+
+    mat = bpy.data.materials.get(name)
+    if mat is None:
+        mat = bpy.data.materials.new(name)
+        mat.use_nodes = True
+        bsdf = mat.node_tree.nodes.get('Principled BSDF')
+        if bsdf:
+            bsdf.inputs['Base Color'].default_value = color
+            bsdf.inputs['Roughness'].default_value = 0.8
+    return mat
+
+
+def _collection(name: str):
+    import bpy
+
+    col = bpy.data.collections.get(name)
+    if col is None:
+        col = bpy.data.collections.new(name)
+        bpy.context.scene.collection.children.link(col)
+    return col
+
+
+def _add_box(collection, name: str, cx: float, cy: float, cz: float, sx: float, sy: float, sz: float,
+             rot_z: float, mat) -> object:
+    import bpy
+
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(cx, cy, cz))
+    obj = bpy.context.active_object
+    obj.name = name
+    obj.scale = (max(sx, 0.001), max(sy, 0.001), max(sz, 0.001))
+    obj.rotation_euler[2] = rot_z
+    if mat:
+        obj.data.materials.append(mat)
+    for coll in list(obj.users_collection):
+        coll.objects.unlink(obj)
+    collection.objects.link(obj)
+    return obj
+
+
+def _apply_boolean(target, cutter) -> bool:
+    import bpy
+
+    try:
+        mod = target.modifiers.new(name='cut', type='BOOLEAN')
+        mod.operation = 'DIFFERENCE'
+        mod.object = cutter
+        mod.solver = 'EXACT'
+        bpy.ops.object.select_all(action='DESELECT')
+        target.select_set(True)
+        bpy.context.view_layer.objects.active = target
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+        return True
+    except Exception:
+        return False
+    finally:
+        bpy.data.objects.remove(cutter, do_unlink=True)
+
+
+def build() -> dict:
+    data = json.loads(open(PLAN_JSON, 'r', encoding='utf-8').read())
+    units = data.get('units') or 'mm'
+    wall_mat = _material('DA_Wall', WALL_COLOR)
+    floor_mat = _material('DA_Floor', FLOOR_COLOR)
+    column_mat = _material('DA_Column', COLUMN_COLOR)
+
+    stats = {'levels': 0, 'walls': 0, 'openings': 0, 'columns': 0, 'floors': 0, 'rooms': 0}
+    failed_openings = 0
+
+    for level_index, (name, elevation, plan) in enumerate(_iter_levels(data)):
+        level_units = plan.get('units') or units
+        height = _storey_height(plan)
+        col = _collection(f'L{level_index + 1}_{name}')
+        stats['levels'] += 1
+
+        wall_objs = {}
+        for i, wall in enumerate(plan.get('walls') or []):
+            if not wall.get('start') or not wall.get('end'):
+                continue
+            x0, y0 = _mm(wall['start'][0], level_units), _mm(wall['start'][1], level_units)
+            x1, y1 = _mm(wall['end'][0], level_units), _mm(wall['end'][1], level_units)
+            dx, dy = x1 - x0, y1 - y0
+            length = math.hypot(dx, dy)
+            if length <= 0:
+                continue
+            thickness = _mm(wall.get('thickness') or 200, level_units)
+            wall_h = _mm(wall.get('height') or height, level_units)
+            rot = math.atan2(dy, dx)
+            obj = _add_box(
+                col, f'W{i + 1}_{wall.get("id") or i + 1}',
+                (x0 + x1) / 2.0, (y0 + y1) / 2.0, elevation + wall_h / 2.0,
+                length, thickness, wall_h, rot, wall_mat
+            )
+            wall_objs[wall.get('id')] = (obj, (x0, y0), rot, thickness)
+            stats['walls'] += 1
+
+        for opening in plan.get('openings') or []:
+            host = wall_objs.get(opening.get('wall'))
+            if host is None:
+                continue
+            wall_obj, (sx, sy), rot, thickness = host
+            width = _mm(opening.get('width') or 0, level_units)
+            if width <= 0:
+                continue
+            kind = opening.get('type') or 'door'
+            sill = 0.0 if kind == 'door' else _mm(opening.get('sill') or 0, level_units)
+            open_h = _mm(opening.get('height') or 0, level_units)
+            if open_h <= 0:
+                continue
+            # 墙起点 + 方向 × (offset + 半宽) = 洞口中心
+            center_dist = _mm(opening.get('offset') or 0, level_units) + width / 2.0
+            dx = math.cos(rot)
+            dy = math.sin(rot)
+            cx = sx + dx * center_dist
+            cy = sy + dy * center_dist
+            cutter = _add_box(
+                col, f'CUT_{opening.get("id") or stats["openings"] + 1}',
+                cx, cy, elevation + sill + open_h / 2.0,
+                width, thickness * 2.5, open_h, rot, None
+            )
+            if _apply_boolean(wall_obj, cutter):
+                stats['openings'] += 1
+            else:
+                failed_openings += 1
+
+        for column in plan.get('columns') or []:
+            if not column.get('center'):
+                continue
+            cx = _mm(column['center'][0], level_units)
+            cy = _mm(column['center'][1], level_units)
+            column_h = _mm(column.get('height') or height, level_units)
+            _add_box(
+                col, f'COL_{column.get("id") or stats["columns"] + 1}',
+                cx, cy, elevation + column_h / 2.0,
+                _mm(column.get('width') or 400, level_units),
+                _mm(column.get('depth') or 400, level_units),
+                column_h, 0.0, column_mat
+            )
+            stats['columns'] += 1
+
+        bounds = plan.get('bounds') or {}
+        width = _mm(bounds.get('width') or 0, level_units)
+        depth = _mm(bounds.get('depth') or 0, level_units)
+        if width > 0 and depth > 0:
+            _add_box(
+                col, f'FLOOR_{level_index + 1}',
+                width / 2.0, depth / 2.0, elevation - 50.0,
+                width, depth, 100.0, 0.0, floor_mat
+            )
+            stats['floors'] += 1
+
+        for room in plan.get('rooms') or []:
+            polygon = room.get('polygon') or []
+            if len(polygon) < 3:
+                continue
+            xs = [_mm(p[0], level_units) for p in polygon]
+            ys = [_mm(p[1], level_units) for p in polygon]
+            empty = _add_box(
+                col, f'ROOM_{room.get("id") or stats["rooms"] + 1}_{room.get("name") or ""}',
+                sum(xs) / len(xs), sum(ys) / len(ys), elevation + 10.0,
+                10.0, 10.0, 10.0, 0.0, None
+            )
+            empty.display_type = 'WIRE'
+            stats['rooms'] += 1
+
+    stats['failedOpenings'] = failed_openings
+    return stats
+
+
+def main():
+    if not PLAN_JSON:
+        raise RuntimeError('缺少 PLAN_JSON：用 runpy.run_path(..., init_globals={"PLAN_JSON": ...}) 传入')
+    stats = build()
+    print(json.dumps(stats, ensure_ascii=False))
+
+
+if __name__ == '__main__' or globals().get('PLAN_JSON'):
+    main()

@@ -23,6 +23,15 @@ description: 通过内置 Revit MCP Server 操作本机正在运行的 Autodesk 
 - 线式构件（墙、梁、管线）用 `create_line_based_element`；点式构件（门窗家具）先取 `typeId` 再用 `create_point_based_element`；面式/楼板用 `create_surface_based_element` / `create_floor`。
 - 删除、purge、改类型、改复合构造前先 `dryRun: true`，用户确认后再执行。用户未要求时不导出 PDF/DWG/IFC、不改工作集、不 purge、不删链接（验收 PNG 除外）。
 
+## 从图纸建白模（plan.json / building.json）
+
+已有解析好的 `plan.json` 或 `building.json` 时，不要从零手写坐标：
+
+1. 用内置 Python 运行 `scripts/plan_to_revit.py --input <plan> --out <工作区>/revit-plan.json`。输出是毫米单位的指令清单：标高、墙（中心线、厚度、高度）、洞口（中心点、宽高、窗台）、柱、楼板边界、房间点。
+2. 按清单顺序执行：`create_level` 先建全部标高 → `create_line_based_element` 建墙（`category: "OST_Walls"`，`baseLevel` 用清单里的 `elevation`）→ `get_available_family_types` 取门窗/柱类型，按清单里的宽高挑最接近的 `typeId` → `create_point_based_element` 放洞口（`locationPoint` 用 `center`，`z` 为标高 + `sill`）→ `create_floor` 用 `boundaryPoints` → `create_room` 用 `location`。
+3. 楼板边界是平面外包矩形，L 形和异形要手动改轮廓；清单里的 `assumptions` 要如实转述给用户。
+4. 建完按下面的视觉验收逐张看图，不要只信返回的构件数量。
+
 ## 视觉验收
 
 Revit MCP 无 `capture_viewport`，需通过视图导出 PNG 并用 `read_file` 实际看图验收：

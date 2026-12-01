@@ -6,10 +6,10 @@
 
 ## 功能概览
 
-- **设计软件连接器**：SketchUp、Blender、3ds Max、Rhino、Photoshop、Illustrator（需 Illustrator CC 2024+）、InDesign（需 InDesign CC 2022+）、multicad（AutoCAD / 中望 / 浩辰 / BricsCAD）、computer-use，默认关闭、按需启用。
+- **设计软件连接器**：SketchUp、Blender、3ds Max、Rhino、Revit（2023–2027）、Photoshop、Illustrator（需 Illustrator CC 2024+）、InDesign（需 InDesign CC 2022+）、multicad（AutoCAD / 中望 / 浩辰 / BricsCAD）、computer-use，默认关闭、按需启用。
 - **技能**：`resources/skills/` 下每个子目录一个技能（`SKILL.md` + 脚本），智能体按需读取。
 - **规范库**：本地规范目录 + SQLite 全文索引，完全离线；可选在线语料更新（https 清单 + sha256 校验，只手动检查），格式见下文「规范库语料在线更新」。
-- **平面转模型**：`cad/scripts/plan_extract.py` 把任意 DWG / DXF 户型平面转成结构化的 `plan.json`（墙体、门窗洞口、柱、房间与面积），`sketchup/scripts/plan_builder.rb` 按它生成白模（墙、门窗构件、柱、地面、顶棚；楼梯间按通高洞口处理），`cad/scripts/plan_verify.py` 把模型实测尺寸与 plan.json 逐项核对。施工图里常并排画着各层平面、剖面、立面，先 `--list-plans` 列出图幅（编号、图名、尺寸、框内图层），再用 `--frame N` 选一个提取；天正把几十个图幅平铺在同一张图纸边框里的出图方式按图名分幅，检测到多个图幅却没指定时会拒绝提取并给出清单。整栋楼用 `cad/scripts/plan_building.py` 把各层合并成 `building.json`（`--auto` 按图名认层号，或 `--level 1=frame-5` 指定），建模时按层堆叠、核对时按层号逐层比。门窗宽度以图上编号为准（门窗块通常比洞口画小一圈，实测与编号差 5% 以内时改用编号的名义值）；房间优先用图上的闭合轮廓线，没有时从房间名出发泛洪取被墙围住的那一片，L 形和走廊都能算对，泛洪没围住的退回矩形并标为低置信度（需人工核对）；房间合计占外包面积不到一半时直接报警，提示房间没识别全、不要直接用于算量。上面四步都封装成了智能体可直接调用的工具（`plan_extract` / `plan_building` / `plan_check` / `plan_quantity` / `plan_furnish`），参数类型化、路径限定在工作区内、直接返回 JSON 摘要。
+- **平面转模型**：`cad/scripts/plan_extract.py` 把任意 DWG / DXF 户型平面转成结构化的 `plan.json`（墙体、门窗洞口、柱、房间与面积），`sketchup/scripts/plan_builder.rb` 按它生成白模（墙、门窗构件、柱、地面、顶棚；楼梯间按通高洞口处理），`cad/scripts/plan_verify.py` 把模型实测尺寸与 plan.json 逐项核对。同一份 `plan.json` 也能直接驱动 Revit（`revit/scripts/plan_to_revit.py` 生成建模指令清单）和 Blender / Rhino（`blender/scripts/plan_to_blender.py`、`rhino/scripts/plan_to_rhino.py` 按层建白模），不需要在软件之间转格式。施工图里常并排画着各层平面、剖面、立面，先 `--list-plans` 列出图幅（编号、图名、尺寸、框内图层），再用 `--frame N` 选一个提取；天正把几十个图幅平铺在同一张图纸边框里的出图方式按图名分幅，检测到多个图幅却没指定时会拒绝提取并给出清单。整栋楼用 `cad/scripts/plan_building.py` 把各层合并成 `building.json`（`--auto` 按图名认层号，或 `--level 1=frame-5` 指定），建模时按层堆叠、核对时按层号逐层比。门窗宽度以图上编号为准（门窗块通常比洞口画小一圈，实测与编号差 5% 以内时改用编号的名义值）；房间优先用图上的闭合轮廓线，没有时从房间名出发泛洪取被墙围住的那一片，L 形和走廊都能算对，泛洪没围住的退回矩形并标为低置信度（需人工核对）；房间合计占外包面积不到一半时直接报警，提示房间没识别全、不要直接用于算量。上面四步都封装成了智能体可直接调用的工具（`plan_extract` / `plan_building` / `plan_check` / `plan_quantity` / `plan_furnish`），参数类型化、路径限定在工作区内、直接返回 JSON 摘要。
 - **规范初查与工程量**：`cad/scripts/plan_codecheck.py` 按 plan.json 检查房间面积、门洞、层高净高、窗台防护、采光（参考 GB 50096-2011，只作初查），输出问题清单和标注图；规则文件用 `building_types` 声明适用范围，图上的建筑类型不在范围内时不做判定（拿住宅限值去判教室、病房，报出来的「不满足」全是误报），房间没识别全时同样不做判定；`cad/scripts/plan_quantity.py` 计算地面 / 墙面 / 顶棚 / 防水 / 踢脚线工程量和门窗表，套用单价表生成带公式的 Excel 报价单（示例单价表见 `resources/presets/price-table.sample.json`）。
 - **家具布置校验**：`cad/scripts/plan_furnish.py` 拿 plan.json 和一版家具清单，直接算出穿墙、出房间、家具重叠、挡门、无效缝隙（离墙 500mm 以内又贴不上，既卡不进也走不过去），输出 DXF（墙 / 房间 / 家具 / 问题标注四个图层）、问题清单和标注图。家具是已知坐标、墙和洞口也在 plan.json 里，所以是算出来的而不是看图比对。只校验和出图，不生成布置方案；挡门核的是洞口前 门宽×门宽 的通行区，plan.json 没有铰接侧，画不出真实开启弧。
 - **方案汇报包**：`report-pack` 技能把资料确认、平面数据、规范初查、工程量报价、情绪板、效果图、PPT 组装串成带检查点的七步流程；`report-pack/scripts/build_deck.py` 按清单生成汇报 PPT。
@@ -98,7 +98,7 @@ API Key 保存在用户数据目录的 `model-settings.json` 中，系统支持�
 | `resources/mcp/illustrator/lib/` | `illustrator-mcp-server`（Node，ExtendScript），需 Illustrator CC 2024+ | Illustrator 连接器不可用 |
 | `resources/mcp/computer-use/cua-driver.exe` | 电脑操控驱动 | computer-use 连接器不可用 |
 
-各设计软件还需要安装宿主侧插件：SketchUp 扩展、Blender 插件 `blender_mcp.py`、3ds Max 插件包、Rhino 的 Rhino-MCP-Platform（可在设置中一键安装的会有提示）。
+各设计软件还需要安装宿主侧插件：SketchUp 扩展、Blender 插件 `blender_mcp.py`、3ds Max 插件包、Rhino 的 Rhino-MCP-Platform、Revit 的 MCP Add-In（安装后在 Revit 中开启 Revit MCP Switch）；可在设置中一键安装的会有提示。
 
 ### 用资源包在多台机器间同步
 
@@ -244,7 +244,9 @@ node -e "const fs=require('fs'),c=require('crypto');const b=fs.readFileSync('规
 
 1. `catalog.json`：素材清单（模型 / 贴图 / HDRI），`local_path` 相对清单所在目录。
 2. `dataset-photo-render.jsonl`（+ `dataset-clean.jsonl` / `typed_indices.json` / `imgs/`）：带提示词的配方库导出。
-3. 散文件：图片算配方，模型 / HDRI 算素材，贴图目录合并成一条素材。
+3. 散文件：图片算配方，模型 / HDRI 算素材，贴图集合成一条素材。
+
+贴图集按文件名识别通道（`diffuse` / `normal` / `roughness` / `metalness` / `ao` / `height` 等），同一材质的 1K / 2K / 4K 目录会合并成一条记录：`channels` 指向最高分辨率那份通道文件，`resolutions` 列出可用分辨率。检索结果直接给出每个通道的绝对路径，建模时不用再猜哪张是法线。
 
 检索默认只查本地索引，不联网。本地没有结果时，智能体先询问是否要联网找外部案例，用户同意后才走 `web_search`（DuckDuckGo / Tavily / 博查），返回的是网页链接与摘要、不是图片。要图就把链接交给 `arch-image-downloader` 下载，下完放进灵感库并重建索引，之后就是本地检索。
 

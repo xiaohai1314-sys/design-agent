@@ -72,6 +72,128 @@ function cleanPromptLead(prompt) {
   return cleaned.length > 90 ? `${cleaned.slice(0, 90)}…` : cleaned
 }
 
+// ---------------------------------------------------------------- 贴图集识别
+
+const CHANNEL_PATTERNS = [
+  [/(albedo|base.?color|diffuse|diff)\b/i, 'diffuse'],
+  [/(normal|nrm)\b/i, 'normal'],
+  [/(roughness|rough)\b/i, 'roughness'],
+  [/(metalness|metallic|metal)\b/i, 'metalness'],
+  [/(ambient.?occlusion|\bao\b)/i, 'ao'],
+  [/(displacement|height|disp)\b/i, 'height'],
+  [/(opacity|alpha|mask)\b/i, 'opacity'],
+  [/(specular|spec)\b/i, 'specular'],
+  [/(emissive|emission)\b/i, 'emissive'],
+  [/(arm|orm)\b/i, 'arm']
+]
+const RESOLUTION_DIR_RE = /^(1|2|4|8|16)k$|^(1024|2048|4096|8192)$/i
+const RESOLUTION_K_RE = /(?:^|[^a-z0-9])(1|2|4|8|16)k(?:[^a-z0-9]|$)/i
+const RESOLUTION_PX_RE = /(?:^|[^0-9])(1024|2048|4096|8192)(?:[^0-9]|$)/
+const GENERIC_TEXTURE_DIRS = new Set(['textures', 'texture', 'maps', 'map', 'tex'])
+
+function detectChannel(fileName) {
+  const stem = basename(fileName, extname(fileName))
+  for (const [re, name] of CHANNEL_PATTERNS) if (re.test(stem)) return name
+  return undefined
+}
+
+function parseResolution(text) {
+  const k = RESOLUTION_K_RE.exec(text)
+  if (k) return Number(k[1]) * 1024
+  const px = RESOLUTION_PX_RE.exec(text)
+  if (px) return Number(px[1])
+  return undefined
+}
+
+function isResolutionDirName(name) {
+  return RESOLUTION_DIR_RE.test(name.trim())
+}
+
+/** 识别一个目录是不是一套 PBR 贴图（直接图片 + 一层分辨率子目录） */
+function inspectTextureSet(rootAbs) {
+  const items = []
+  const visit = (dirAbs, depth) => {
+    let entries
+    try {
+      entries = readdirSync(dirAbs, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const abs = join(dirAbs, entry.name)
+      if (entry.isDirectory()) {
+        if (depth >= 1 || !isResolutionDirName(entry.name)) continue
+        visit(abs, depth + 1)
+        continue
+      }
+      if (!entry.isFile()) continue
+      if (!IMAGE_EXTS.has(extname(entry.name).toLowerCase())) continue
+      items.push({
+        abs,
+        rel: relative(rootAbs, abs).split('\\').join('/'),
+        channel: detectChannel(entry.name),
+        res: parseResolution(entry.name) ?? parseResolution(relative(rootAbs, dirAbs))
+      })
+    }
+  }
+  visit(rootAbs, 0)
+
+  const channelled = items.filter((i) => i.channel)
+  const kinds = new Set(channelled.map((i) => i.channel))
+  if (items.length < 2 || kinds.size === 0) return null
+  if (kinds.size < 2 && !items.some((i) => i.res)) return null
+
+  const bestByChannel = new Map()
+  for (const item of channelled) {
+    const prev = bestByChannel.get(item.channel)
+    if (!prev || (item.res ?? 0) > (prev.res ?? 0)) bestByChannel.set(item.channel, item)
+  }
+  const channels = {}
+  for (const [name, item] of bestByChannel) channels[name] = item.rel
+  const resolutions = [...new Set(items.map((i) => i.res).filter(Boolean))].sort((a, b) => a - b)
+  const preview = bestByChannel.get('diffuse')?.abs ?? items[0]?.abs ?? null
+  return { channels, resolutions, preview }
+}
+
+/** 同一材质的多个分辨率目录合并成一条 */
+function mergeTextureCandidates(candidates, folder) {
+  const groups = new Map()
+  for (const c of candidates) {
+    const groupAbs = isResolutionDirName(basename(c.dirAbs)) ? dirname(c.dirAbs) : c.dirAbs
+    const list = groups.get(groupAbs) ?? []
+    list.push(c)
+    groups.set(groupAbs, list)
+  }
+  const out = []
+  for (const [rawGroupAbs, list] of groups) {
+    const groupAbs = relative(folder, rawGroupAbs) === '' ? list[0].dirAbs : rawGroupAbs
+    const ordered = [...list].sort(
+      (a, b) => Math.max(0, ...a.info.resolutions) - Math.max(0, ...b.info.resolutions)
+    )
+    const channels = {}
+    const resolutions = new Set()
+    let preview = null
+    for (const c of ordered) {
+      const prefix = relative(groupAbs, c.dirAbs).split('\\').join('/')
+      for (const r of c.info.resolutions) resolutions.add(r)
+      for (const [ch, relPath] of Object.entries(c.info.channels)) {
+        channels[ch] = prefix ? `${prefix}/${relPath}` : relPath
+      }
+      if (c.info.preview) preview = c.info.preview
+    }
+    let title = basename(groupAbs)
+    if (GENERIC_TEXTURE_DIRS.has(title.toLowerCase())) title = basename(dirname(groupAbs)) || title
+    out.push({
+      title,
+      localPath: relative(folder, groupAbs).split('\\').join('/'),
+      channels,
+      resolutions: [...resolutions].sort((a, b) => a - b),
+      preview
+    })
+  }
+  return out
+}
+
 function parseArgs(argv) {
   const args = { folder: '', out: '', pretty: false }
   for (let i = 0; i < argv.length; i += 1) {
@@ -118,6 +240,13 @@ function scanFolder(folder) {
           if (existsSync(abs)) {
             claimed.add(abs)
             rec.localPath = rel(abs)
+            if (a.category === 'textures' && statSync(abs).isDirectory()) {
+              const info = inspectTextureSet(abs)
+              if (info) {
+                rec.channels = info.channels
+                if (info.resolutions.length > 0) rec.resolutions = info.resolutions
+              }
+            }
           }
         }
         records.push(rec)
@@ -176,8 +305,8 @@ function scanFolder(folder) {
     }
   }
 
-  // ③ 散文件
-  const textureDirs = new Set()
+  // ③ 散文件：先识别贴图集（多分辨率归并成一条 asset），其余图片→recipe、模型/HDRI→asset
+  const textureCandidates = []
   const walk = (dir) => {
     let entries
     try {
@@ -186,25 +315,12 @@ function scanFolder(folder) {
       pushError(dir, err)
       return
     }
-    const files = entries.filter((e) => e.isFile())
-    const imgFiles = files.filter((f) => IMAGE_EXTS.has(extname(f.name).toLowerCase()))
-    const channelLike = imgFiles.filter((f) =>
-      /(diffuse|color|albedo|basecolor|normal|roughness|metalness|ao|height|displacement)/i.test(
-        f.name
-      )
-    )
-    if (dir !== folder && imgFiles.length >= 2 && channelLike.length >= 1 && !claimed.has(dir)) {
-      textureDirs.add(dir)
-      const tags = new Set(['贴图', '材质', '纹理', '素材'])
-      for (const seg of rel(dir).split('/')) if (seg) tags.add(seg.toLowerCase())
-      records.push({
-        id: `loose-tex-${records.length}`,
-        kind: 'asset',
-        title: basename(dir),
-        tags: [...tags],
-        localPath: rel(dir),
-        source: '本地素材（文件夹扫描）'
-      })
+    if (dir !== folder && !claimed.has(dir)) {
+      const info = inspectTextureSet(dir)
+      if (info) {
+        textureCandidates.push({ dirAbs: dir, info })
+        return
+      }
     }
     for (const e of entries) {
       const abs = join(dir, e.name)
@@ -217,7 +333,6 @@ function scanFolder(folder) {
       }
       if (!e.isFile() || SKIP_NAMES.has(e.name)) continue
       if (claimed.has(abs)) continue
-      if (textureDirs.has(dir)) continue
       const ext = extname(e.name).toLowerCase()
       const stem = basename(e.name, ext)
       const tags = new Set()
@@ -245,6 +360,23 @@ function scanFolder(folder) {
     }
   }
   walk(folder)
+
+  for (const merged of mergeTextureCandidates(textureCandidates, folder)) {
+    const tags = new Set(['贴图', '材质', '纹理', '素材'])
+    for (const seg of merged.localPath.split('/')) if (seg) tags.add(seg.toLowerCase())
+    for (const channel of Object.keys(merged.channels)) tags.add(channel)
+    for (const res of merged.resolutions) tags.add(res % 1024 === 0 ? `${res / 1024}k` : String(res))
+    records.push({
+      id: `loose-tex-${records.length}`,
+      kind: 'asset',
+      title: merged.title,
+      tags: [...tags],
+      localPath: merged.localPath,
+      channels: merged.channels,
+      ...(merged.resolutions.length > 0 ? { resolutions: merged.resolutions } : {}),
+      source: '本地素材（文件夹扫描）'
+    })
+  }
 
   return { records, errors }
 }

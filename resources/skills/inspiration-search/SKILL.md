@@ -26,8 +26,12 @@ description: 讲检索结果的纪律——用户要找参考图、素材、同�
 | `vectorNote` | 退化成纯关键词的原因 | `false` 时一并说明 |
 | `webFallback` | 用户同意联网后的检索结果，含 `provider` | **单独标出**，不能并进本地结果 |
 | `hits[].filePath` | 本地文件路径 | 有才能说"已在本机"，可用 `read_file` 打开 |
+| `hits[].channels` | 贴图通道 → 绝对路径（`diffuse` / `normal` / `roughness` / `metalness` / `ao` / `height` …） | 按通道取文件，不要按文件名猜 |
+| `hits[].resolutions` | 该贴图可用的分辨率（像素边长） | 按目标软件和用途选；`channels` 默认指向最高分辨率那份 |
 | `hits[].sourceUrl` | 来源链接 | 有才给，没有不许编 |
 | `hits[].prompt` | 库里的生图提示词（截断 600 字） | 可展示或直接拿去生图，注明是库里的配方 |
+
+贴图类素材的 `filePath` 是**目录**，具体文件看 `channels`：建模或渲染时把 `channels.diffuse` 设为基础色、`channels.normal` 接法线、`channels.roughness` 接粗糙度，其余通道按目标软件的习惯挂。`channels` 缺失说明这套贴图没有识别出通道（命名不规范），这时才需要用 `ls` 看目录。
 
 `hits` 里**没有**相关度分数，也没有 id。不要自己编「匹配度 92%」这类数字。
 

@@ -138,6 +138,15 @@ function toHit(folder: string, rec: InspirationIndexRecord, score: number): Insp
     const abs = resolve(folder, rec.localPath)
     if (existsSync(abs)) filePath = abs
   }
+  let channels: Record<string, string> | undefined
+  if (rec.channels && filePath) {
+    const resolved: Record<string, string> = {}
+    for (const [name, relPath] of Object.entries(rec.channels)) {
+      const abs = resolve(filePath, relPath)
+      if (existsSync(abs)) resolved[name] = abs
+    }
+    if (Object.keys(resolved).length > 0) channels = resolved
+  }
   return {
     id: rec.id,
     kind: rec.kind,
@@ -147,6 +156,8 @@ function toHit(folder: string, rec: InspirationIndexRecord, score: number): Insp
     ...(rec.buildingType ? { buildingType: rec.buildingType } : {}),
     ...(rec.prompt ? { prompt: rec.prompt.slice(0, 600) } : {}),
     ...(filePath ? { filePath } : {}),
+    ...(channels ? { channels } : {}),
+    ...(rec.resolutions && rec.resolutions.length > 0 ? { resolutions: rec.resolutions } : {}),
     ...(rec.sourceUrl ? { sourceUrl: rec.sourceUrl } : {}),
     source: rec.source,
     tags: rec.tags ?? []
@@ -341,6 +352,8 @@ export function createSearchInspirationTool(params: {
             ...(h.buildingType ? { buildingType: h.buildingType } : {}),
             ...(h.prompt ? { prompt: h.prompt } : {}),
             ...(h.filePath ? { filePath: h.filePath } : {}),
+            ...(h.channels ? { channels: h.channels } : {}),
+            ...(h.resolutions ? { resolutions: h.resolutions } : {}),
             ...(h.sourceUrl ? { sourceUrl: h.sourceUrl } : {}),
             source: h.source,
             tags: h.tags

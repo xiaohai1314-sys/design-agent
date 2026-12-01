@@ -21,6 +21,8 @@ SCRIPTS = ROOT / "resources" / "skills" / "cad" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 LAYOUT_SCRIPTS = ROOT / "resources" / "skills" / "residential-cad-planlayout" / "scripts"
 sys.path.insert(0, str(LAYOUT_SCRIPTS))
+REVIT_SCRIPTS = ROOT / "resources" / "skills" / "revit" / "scripts"
+sys.path.insert(0, str(REVIT_SCRIPTS))
 
 import plan_quantity as pq  # noqa: E402
 import plan_codecheck as pc  # noqa: E402
@@ -28,6 +30,7 @@ import plan_geom as pg  # noqa: E402
 import plan_roof as pr  # noqa: E402
 import plan_to_layout as ptl  # noqa: E402
 import plan_dxf as pdx  # noqa: E402
+import plan_to_revit as previt  # noqa: E402
 
 PASS, FAIL = [], []
 
@@ -2765,6 +2768,52 @@ def test_curved_wall_downstream():
         check("弧形墙体积按弧长计算", round(got, 4), round(expected, 4), tol=1e-4)
 
 
+def test_plan_to_revit():
+    section("plan.json → Revit 指令清单")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "bedroom.plan.json"
+        path.write_text(json.dumps(bedroom_plan(), ensure_ascii=False), encoding="utf-8")
+        out = previt.build(path, None, None, True)
+        building_path = Path(tmp) / "bedroom.building.json"
+        building_path.write_text(
+            json.dumps(
+                {
+                    "schema": "design-agent/building@1",
+                    "units": "mm",
+                    "floors": [
+                        {"level": 1, "name": "首层", "elevation": 0, "plan": bedroom_plan()},
+                        {"level": 2, "name": "二层", "elevation": 2800, "plan": bedroom_plan()},
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        multi = previt.build(building_path, None, None, True)
+
+    check("标高数", out["summary"]["levels"], 1)
+    check("墙数", out["summary"]["walls"], 4)
+    check("洞口数", out["summary"]["openings"], 2)
+    check("楼板数", out["summary"]["floors"], 1)
+    check("房间数", out["summary"]["rooms"], 1)
+    door, window = out["openings"]
+    check("门中心 x（1500+900/2）", door["center"]["x"], 1950)
+    check("门中心 y", door["center"]["y"], 0)
+    check("门落地", door["sill"], 0)
+    check("窗中心 x（4000-1750）", window["center"]["x"], 2250)
+    check("窗中心 y", window["center"]["y"], 3000)
+    check("窗台高", window["sill"], 900)
+    check("墙高取层高", out["walls"][0]["height"], 2800)
+    check("墙厚", out["walls"][0]["thickness"], 200)
+    check("楼板边界点数", len(out["floors"][0]["boundaryPoints"]), 4)
+    check("房间中心", out["rooms"][0]["location"], {"x": 2000.0, "y": 1500.0})
+
+    check("building 标高", [lv["elevation"] for lv in multi["levels"]], [0, 2800])
+    check("building 墙按层累计", multi["summary"]["walls"], 8)
+    check("二层墙标高", multi["walls"][4]["elevation"], 2800)
+    check("building 楼板按层", multi["summary"]["floors"], 2)
+
+
 def main():
     test_quantity_bedroom()
     test_quantity_bathroom()
@@ -2817,6 +2866,7 @@ def main():
     test_layer_coverage_gate()
     test_curved_walls()
     test_curved_wall_downstream()
+    test_plan_to_revit()
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")
     if FAIL:

@@ -402,6 +402,10 @@ export interface InspirationIndexRecord {
   prompt?: string
   /** 相对灵感库目录的本地文件路径（参考图或素材文件，可为目录如贴图集） */
   localPath?: string
+  /** 贴图通道 → 相对 localPath 的文件路径（如 { diffuse: "1K/xxx_albedo.jpg", normal: "1K/xxx_normal.jpg" }）；仅贴图类 asset */
+  channels?: Record<string, string>
+  /** 贴图可用分辨率（像素边长，如 [1024, 2048, 4096]）；仅贴图类 asset */
+  resolutions?: number[]
   /** 远程来源页 / 原图 URL */
   sourceUrl?: string
   /** 来源说明（如素材出处、配方库名称） */
@@ -422,6 +426,10 @@ export interface InspirationHit {
   prompt?: string
   /** 解析后的本机绝对路径（文件不存在时不下发，改走 sourceUrl） */
   filePath?: string
+  /** 贴图通道 → 绝对路径（与 filePath 同级拼出）；仅贴图类 asset */
+  channels?: Record<string, string>
+  /** 贴图可用分辨率（像素边长）；仅贴图类 asset */
+  resolutions?: number[]
   sourceUrl?: string
   source: string
   tags: string[]
