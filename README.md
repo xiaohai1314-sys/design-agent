@@ -2,7 +2,7 @@
 
 空间设计智能体桌面工作台：面向建筑、室内、景观设计师的 Windows 桌面应用。智能体运行在独立进程中，通过 MCP 连接本机的 SketchUp、Blender、3ds Max、Rhino、AutoCAD 等设计软件，并内置 CAD 图纸解析、规范检索、出图提示词改写、汇报文档（PPT / Word / Excel / PDF）等技能。
 
-> 本项目为**个人自用**，不对外分发。代码评审报告、修复记录与当前状态见 [`docs/review.md`](docs/review.md)。
+> 本项目为**个人自用**，不对外分发。知末 1.2.3 对标结论见 [`docs/知末对标结论.md`](docs/知末对标结论.md)。
 
 ## 功能概览
 
@@ -14,6 +14,7 @@
 - **家具布置校验**：`cad/scripts/plan_furnish.py` 拿 plan.json 和一版家具清单，直接算出穿墙、出房间、家具重叠、挡门、无效缝隙（离墙 500mm 以内又贴不上，既卡不进也走不过去），输出 DXF（墙 / 房间 / 家具 / 问题标注四个图层）、问题清单和标注图。家具是已知坐标、墙和洞口也在 plan.json 里，所以是算出来的而不是看图比对。只校验和出图，不生成布置方案；挡门核的是洞口前 门宽×门宽 的通行区，plan.json 没有铰接侧，画不出真实开启弧。
 - **方案汇报包**：`report-pack` 技能把资料确认、平面数据、规范初查、工程量、情绪板、效果图、PPT 组装串成带检查点的流程，报价是可选步骤；`report-pack/scripts/build_deck.py` 按清单生成汇报 PPT。卡片「全套方案交付」先用 `pipeline_status.py` 查出断点，再从该阶段往下推进，一条流水线出到 PPT 或单文件网页，中途重启不用重做已完成的阶段。
 - **效果图审查**：`review_image` 工具用视觉模型对照出图要求和项目档案检查效果图，不通过时给出改提示词的建议并重出。视觉模型可在「设置 → 视觉模型（审图）」里单独配置——生图渠道只出不看，主对话模型也常是纯文本的（如 DeepSeek），两者都不能替代审图；主模型本身看不了图时，`read_file` 读到的图片（参考图、现场照片、CAD 渲染结果、SketchUp 截图）也会先交给这个视觉模型转述成文字再返回。没配独立视觉模型时，只有主模型本身支持看图（Claude / GPT-4o / Gemini / Qwen-VL 等）才会启用该工具。
+- **结构锁定出图**：白模或 CAD 线稿先用 Blender 的 `render_conditions.py` 出线稿图与深度图，再交给 `render_with_structure` 按「结构基准 → 深度 → 材质参考」的顺序多参考图出效果图；出图后自动比边缘算 IoU，低于阈值会追加结构约束自动重试一次，仍不达标才标记为结构漂移。生图渠道支持三类协议：OpenAI 兼容层（`/images/generations|edits`、`/chat/completions`）、火山方舟 Doubao Seedream（最多 10 张参考图）、本地 ComfyUI ControlNet（模型与 workflow 自备，不随包分发）。
 - **项目档案**：每个项目一份 `project.json`（面积、层高、房间、风格、主材、预算、硬约束、否决项、已确认决策），由 `project_profile` 工具维护，建模、出图、汇报都以它为准。
 - **确定性预设**：`resources/presets/`，如客厅 SketchUp 参数化工程包、CAD 户型种子图包。
 - **长任务机制**：断点续跑、审批挂起（可跨重启）、上下文自动压缩、超长输出转存、子智能体。
@@ -70,6 +71,8 @@ API Key 保存在用户数据目录的 `model-settings.json` 中，系统支持�
 | `npm run build` | 构建到 `out/` |
 | `npm run typecheck` | 主进程与界面两套 TypeScript 类型检查 |
 | `npm run test:runtime` | 端到端测试（需先 `npm run build`，测试会启动 `out/main/runtime.js`） |
+| `npm run test:unit` | 纯逻辑单元测试（vitest：PPT 写回与撤销、规范条文、结构评分、生图渠道协议） |
+| `npm run test:fast` | 不依赖运行资源包的快速回归（单元 + 平面 + 建模板 + 技能热更新 + 资源清单） |
 | `npm run test:plan` | 平面脚本基准测试（算量、规范初查、图纸提取的具体数值） |
 | `npm run test:resources` | 资源包清单与写入回滚的测试 |
 | `npm run check:resources` | 检查 `resources/` 下的内置运行资源 |
@@ -78,6 +81,12 @@ API Key 保存在用户数据目录的 `model-settings.json` 中，系统支持�
 | `npm run fetch:resources` | 从 `resources-bundle.json` 配置的地址下载并解压运行资源 |
 | `npm run build:runtime` | 从源码编译 `reg-indexer.exe` 与 `design_native.dll`（需要 .NET SDK 10 与 g++） |
 | `npm run dist:win` | 构建并打包 Windows 安装包（输出到 `dist/`） |
+
+### 持续集成
+
+`.github/workflows/ci.yml` 在 push 到 `main` 和 PR 时跑：`typecheck` → `build` → `test:unit` → `test:plan` → `test:builder`（没装 Ruby 自动跳过）→ `test:skill-sync` → `test:resources`。全量端到端 `test:runtime` 依赖约 900 MB 运行资源，不在每次 push 跑，需要时在 Actions 页面手动触发（`workflow_dispatch`）。
+
+测试分工：`verify-runtime.ts` 里的 `main()` 已拆成四个场景函数（主链路、重启压缩、中断续跑、审批挂起恢复），共用的 mock 模型服务与 runtime 启动逻辑在 `scripts/test/harness.ts`；纯逻辑模块（PPT 写回与撤销、规范条文、结构评分、生图渠道协议）由 `tests/*.test.ts` 用 vitest 直接跑源码，不需要先 build。
 
 ## 运行资源（未纳入 Git）
 

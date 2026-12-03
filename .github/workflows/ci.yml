@@ -1,0 +1,57 @@
+name: CI
+
+# 日常 push / PR 的快速回归：类型检查 + 构建 + 不依赖运行资源包的测试套件。
+# 全量端到端（test:runtime）依赖约 900 MB 的 resources/runtime，不在每次 push 跑，
+# 需要时在 Actions 页面手动触发（workflow_dispatch）。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # windows-latest 自带 Python，test:plan 会用它跑 CAD 基准脚本
+      - name: 确认 Python
+        run: python --version
+
+      - run: npm ci
+
+      - name: 类型检查
+        run: npm run typecheck
+
+      - name: 构建
+        run: npm run build
+
+      - name: 单元测试（vitest）
+        run: npm run test:unit
+
+      - name: 平面脚本基准
+        run: npm run test:plan
+
+      # 没装 Ruby 时该脚本自行跳过并返回 0
+      - name: SketchUp 建模板桩件
+        run: npm run test:builder
+
+      - name: 技能热更新
+        run: npm run test:skill-sync
+
+      - name: 资源包清单与回滚
+        run: npm run test:resources

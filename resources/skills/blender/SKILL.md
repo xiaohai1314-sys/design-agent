@@ -93,3 +93,20 @@ runpy.run_path(
 - 按毫米建、每层一个集合（`L1_首层平面图`）；洞口用布尔切割，失败数量在返回 JSON 的 `failedOpenings` 里。
 - 楼板取外包矩形，异形平面要手动改；脚本只建白模和纯色材质，真实材质、灯光、渲染仍按下面的流程做。
 - 建完先视口截图核对，再继续材质和渲染。
+
+## 出结构锁定条件图（线稿 + 深度）
+
+白模做完、相机视角定好后，先出两张条件图，再交给 `render_with_structure` 出效果图：
+
+```python
+import runpy
+runpy.run_path(
+    r"<技能目录>/scripts/render_conditions.py",
+    init_globals={"OUT_DIR": r"<工作区>/renders", "NAME": "living_room"}
+)
+```
+
+- 产物：`living_room_line.png`（Freestyle 白底黑线）和 `living_room_depth.png`（近黑远白）。
+- 脚本临时改渲染设置（引擎 / Freestyle / 合成器 / 世界），渲染完全部还原，不动场景物体和材质。
+- 场景必须有相机；没有就先建相机再跑。
+- 出图时把线稿作为第 1 张、深度图作为第 2 张参考传给 `render_with_structure`，提示词只写材质、光影、时间，不描述结构。

@@ -1,0 +1,124 @@
+import { describe, expect, it } from 'vitest'
+import { normalizeImageGenConfig, sortChannelsForRole } from '@shared/imageChannels'
+import { channelMaxRefImages } from '../src/runtime/tools/imageChannelExec'
+import {
+  buildComfyWorkflow,
+  inferControlType,
+  normalizeComfyBaseUrl,
+  parseComfySize
+} from '../src/runtime/tools/comfyImageChannel'
+import { normalizeArkBaseUrl, normalizeArkSize } from '../src/runtime/tools/arkImageChannel'
+import type { ImageGenChannel } from '@shared/protocol'
+
+function channel(partial: Partial<ImageGenChannel>): ImageGenChannel {
+  return {
+    id: 'c1',
+    name: '渠道',
+    enabled: true,
+    baseUrl: '',
+    apiKey: 'k',
+    model: 'm',
+    protocol: 'auto',
+    ...partial
+  }
+}
+
+describe('ark 渠道', () => {
+  it('base url 补默认值并去掉 /images/generations', () => {
+    expect(normalizeArkBaseUrl('')).toBe('https://ark.cn-beijing.volces.com/api/v3')
+    expect(normalizeArkBaseUrl('https://ark.cn-beijing.volces.com/api/v3/')).toBe(
+      'https://ark.cn-beijing.volces.com/api/v3'
+    )
+    expect(
+      normalizeArkBaseUrl('https://ark.cn-beijing.volces.com/api/v3/images/generations')
+    ).toBe('https://ark.cn-beijing.volces.com/api/v3')
+  })
+
+  it('尺寸在档位与显式 WxH 之间正确归一', () => {
+    expect(normalizeArkSize(undefined)).toBe('2K')
+    expect(normalizeArkSize('2k')).toBe('2K')
+    expect(normalizeArkSize('auto')).toBe('auto')
+    expect(normalizeArkSize('1024x1024')).toBe('1024x1024')
+    expect(normalizeArkSize('weird')).toBe('2K')
+  })
+})
+
+describe('ComfyUI 渠道', () => {
+  it('workflow 把控制图接到 ControlNet 节点', () => {
+    const wf = buildComfyWorkflow({
+      checkpoint: 'sdxl.safetensors',
+      controlnetModel: 'control_depth.safetensors',
+      controlImage: 'uploaded_depth.png',
+      prompt: 'warm oak interior',
+      width: 1024,
+      height: 768,
+      seed: 42
+    }) as Record<string, { class_type: string; inputs: Record<string, unknown> }>
+
+    expect(wf['1'].inputs.ckpt_name).toBe('sdxl.safetensors')
+    expect(wf['4'].inputs.image).toBe('uploaded_depth.png')
+    expect(wf['5'].inputs.control_net_name).toBe('control_depth.safetensors')
+    expect(wf['6'].class_type).toBe('ControlNetApplyAdvanced')
+    expect(wf['6'].inputs.image).toEqual(['4', 0])
+    expect(wf['8'].inputs.seed).toBe(42)
+    expect(wf['8'].inputs.positive).toEqual(['6', 0])
+    expect(wf['8'].inputs.negative).toEqual(['6', 1])
+    expect(wf['7'].inputs.width).toBe(1024)
+    expect(wf['10'].class_type).toBe('SaveImage')
+  })
+
+  it('按文件名识别控制类型', () => {
+    expect(inferControlType('C:/x/living_depth.png')).toBe('depth')
+    expect(inferControlType('C:/x/living_lineart.png')).toBe('lineart')
+    expect(inferControlType('C:/x/living_line.png')).toBe('canny')
+  })
+
+  it('默认地址与尺寸解析', () => {
+    expect(normalizeComfyBaseUrl('')).toBe('http://127.0.0.1:8188')
+    expect(normalizeComfyBaseUrl('http://127.0.0.1:8188/')).toBe('http://127.0.0.1:8188')
+    expect(parseComfySize('1536x1024')).toEqual({ width: 1536, height: 1024 })
+    expect(parseComfySize('2K')).toEqual({ width: 1024, height: 1024 })
+  })
+})
+
+describe('渠道能力', () => {
+  it('多参考图上限按协议区分', () => {
+    expect(channelMaxRefImages(channel({ protocol: 'ark' }))).toBe(10)
+    expect(channelMaxRefImages(channel({ protocol: 'controlnet' }))).toBe(1)
+    expect(channelMaxRefImages(channel({ protocol: 'auto' }))).toBe(1)
+    expect(channelMaxRefImages(channel({ protocol: 'auto', maxRefImages: 4 }))).toBe(4)
+  })
+
+  it('配置规范化保留新协议、新角色与多图上限', () => {
+    const cfg = normalizeImageGenConfig({
+      enabled: true,
+      baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+      apiKey: 'k',
+      model: 'doubao-seedream-5-5-261028',
+      channels: [
+        {
+          id: 'ark',
+          name: '方舟',
+          enabled: true,
+          baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+          apiKey: 'k',
+          model: 'doubao-seedream-5-5-261028',
+          protocol: 'ark',
+          roles: ['structure'],
+          maxRefImages: 3
+        }
+      ]
+    })
+    const primary = cfg.channels?.[0]
+    expect(primary?.protocol).toBe('ark')
+    expect(primary?.roles).toEqual(['structure'])
+    expect(primary?.maxRefImages).toBe(3)
+  })
+
+  it('结构锁定任务优先路由到声明了 structure 的渠道', () => {
+    const a = channel({ id: 'a', name: 'A', roles: ['generate'] })
+    const b = channel({ id: 'b', name: 'B', roles: ['structure'] })
+    const ordered = sortChannelsForRole([a, b], 'structure')
+    expect(ordered.map((c) => c.id)).toEqual(['b', 'a'])
+  })
+})

@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "types": ["node", "vitest/globals"]
+  },
+  "include": [
+    "scripts/**/*",
+    "tests/**/*",
+    "vitest.config.ts",
+    "src/shared/**/*.d.ts"
+  ]
+}

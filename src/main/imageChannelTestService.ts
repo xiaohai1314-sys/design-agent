@@ -4,6 +4,8 @@ import type {
   ImageGenChannel
 } from '@shared/protocol'
 import { normalizeOpenAiBaseUrl, runImageOnChannel } from '../runtime/tools/imageChannelExec'
+import { normalizeArkBaseUrl } from '../runtime/tools/arkImageChannel'
+import { normalizeComfyBaseUrl } from '../runtime/tools/comfyImageChannel'
 
 /**
  * 生图渠道连通性测试（设置页渠道卡片「测试」/「真实出图测试」按钮的后端）。
@@ -70,10 +72,32 @@ async function probeImageChannel(channel: ImageGenChannel): Promise<ImageChannel
   })
 
   const apiKey = channel.apiKey.trim()
-  if (!apiKey) {
+  if (!apiKey && channel.protocol !== 'controlnet') {
     return done({ ok: false, error: '未填写 API Key，无法探活' })
   }
-  const baseUrl = normalizeOpenAiBaseUrl(channel.baseUrl)
+
+  // 本地 ComfyUI 没有 /models，改探 /system_stats
+  if (channel.protocol === 'controlnet') {
+    const baseUrl = normalizeComfyBaseUrl(channel.baseUrl)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
+    try {
+      const resp = await fetch(`${baseUrl}/system_stats`, { signal: controller.signal })
+      if (!resp.ok) {
+        return done({ ok: false, warning: `ComfyUI 未响应 /system_stats（HTTP ${resp.status}）` })
+      }
+      return done({ ok: true, detail: `ComfyUI 可达：${baseUrl}` })
+    } catch (err) {
+      return done({ ok: false, error: describeProbeFetchFailure(err) })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  const baseUrl =
+    channel.protocol === 'ark'
+      ? normalizeArkBaseUrl(channel.baseUrl)
+      : normalizeOpenAiBaseUrl(channel.baseUrl)
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
@@ -152,6 +176,14 @@ async function generateImageChannelTest(
     latencyMs: Date.now() - started,
     ...partial
   })
+
+  if (channel.protocol === 'controlnet') {
+    return done({
+      ok: false,
+      warning:
+        'ComfyUI ControlNet 渠道需要控制图（深度图/线稿），设置页无法做无参考图的出图测试，请在「结构锁定出图」里实际验证'
+    })
+  }
 
   if (!channel.apiKey.trim()) {
     return done({ ok: false, error: '未填写 API Key，无法测试出图' })

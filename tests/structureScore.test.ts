@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest'
+import { PNG } from 'pngjs'
+import {
+  decodePngToGray,
+  edgeIoU,
+  resizeGray,
+  scoreStructure,
+  sobelEdgeMask
+} from '@shared/structureScore'
+
+function makePng(
+  width: number,
+  height: number,
+  draw: (set: (x: number, y: number, v: number) => void) => void
+): Buffer {
+  const png = new PNG({ width, height })
+  for (let i = 0; i < png.data.length; i += 4) {
+    png.data[i] = 255
+    png.data[i + 1] = 255
+    png.data[i + 2] = 255
+    png.data[i + 3] = 255
+  }
+  const set = (x: number, y: number, v: number): void => {
+    const i = (y * width + x) * 4
+    png.data[i] = v
+    png.data[i + 1] = v
+    png.data[i + 2] = v
+    png.data[i + 3] = 255
+  }
+  draw(set)
+  return PNG.sync.write(png)
+}
+
+function rectOutline(offsetX: number, offsetY: number) {
+  return (set: (x: number, y: number, v: number) => void): void => {
+    for (let x = 20; x <= 100; x++) {
+      set(x + offsetX, 20 + offsetY, 0)
+      set(x + offsetX, 100 + offsetY, 0)
+    }
+    for (let y = 20; y <= 100; y++) {
+      set(20 + offsetX, y + offsetY, 0)
+      set(100 + offsetX, y + offsetY, 0)
+    }
+  }
+}
+
+describe('structureScore', () => {
+  it('相同图片的结构贴合度为 1', () => {
+    const buf = makePng(128, 128, rectOutline(0, 0))
+    const score = scoreStructure(decodePngToGray(buf), decodePngToGray(buf))
+    expect(score.iou).toBe(1)
+    expect(score.ok).toBe(true)
+    expect(score.meanEdgeDistancePx).toBe(0)
+  })
+
+  it('整体平移后 IoU 明显下降', () => {
+    const ref = decodePngToGray(makePng(128, 128, rectOutline(0, 0)))
+    const shifted = decodePngToGray(makePng(128, 128, rectOutline(18, 18)))
+    const score = scoreStructure(ref, shifted, { iouThreshold: 0.6 })
+    expect(score.iou).toBeLessThan(0.9)
+    expect(score.meanEdgeDistancePx).toBeGreaterThan(1)
+  })
+
+  it('空白图与线稿没有交叠', () => {
+    const ref = decodePngToGray(makePng(128, 128, rectOutline(0, 0)))
+    const blank = decodePngToGray(makePng(128, 128, () => {}))
+    expect(sobelEdgeMask(blank).some((v) => v === 1)).toBe(false)
+    expect(edgeIoU(sobelEdgeMask(ref), sobelEdgeMask(blank))).toBe(0)
+    expect(scoreStructure(ref, blank).ok).toBe(false)
+  })
+
+  it('输出尺寸不同也能比较（先缩放到参考图尺寸）', () => {
+    const ref = decodePngToGray(makePng(128, 128, rectOutline(0, 0)))
+    // 64px 图里画等比缩小一半的矩形，避免越界
+    const smallRect = (set: (x: number, y: number, v: number) => void): void => {
+      for (let x = 10; x <= 50; x++) {
+        set(x, 10, 0)
+        set(x, 50, 0)
+      }
+      for (let y = 10; y <= 50; y++) {
+        set(10, y, 0)
+        set(50, y, 0)
+      }
+    }
+    const small = decodePngToGray(makePng(64, 64, smallRect))
+    const resized = resizeGray(small, 128, 128)
+    expect(resized.width).toBe(128)
+    expect(resized.height).toBe(128)
+    const score = scoreStructure(ref, small)
+    expect(score.width).toBe(128)
+    expect(score.iou).toBeGreaterThan(0.4)
+  })
+})

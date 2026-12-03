@@ -210,10 +210,10 @@ export interface ModelProviderProfile {
  * - chat-first：强制 /chat/completions 优先
  * - images-first：强制 /images/generations|edits 优先
  */
-export type ImageChannelProtocol = 'auto' | 'chat-first' | 'images-first'
+export type ImageChannelProtocol = 'auto' | 'chat-first' | 'images-first' | 'ark' | 'controlnet'
 
 /** 生图渠道擅长方向，供按任务路由排序（未声明时按配置顺序兜底） */
-export type ImageChannelRole = 'generate' | 'edit'
+export type ImageChannelRole = 'generate' | 'edit' | 'structure'
 
 export interface ImageGenChannel {
   id: string
@@ -228,6 +228,8 @@ export interface ImageGenChannel {
   protocol: ImageChannelProtocol
   defaultSize?: string
   roles?: ImageChannelRole[]
+  /** 单次请求最多可传的参考图数量；未设置按协议默认（Ark 10 张，OpenAI 兼容层 1 张） */
+  maxRefImages?: number
 }
 
 export interface ImageGenConfig {

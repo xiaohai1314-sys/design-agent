@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 检查 resources/ 下未纳入 Git 的运行资源是否齐全，并说明缺失时受影响的功能。
-// 用法：npm run check:resources            只看资源清单是否就位（见下方 checks 数组，当前 13 项）
+// 用法：npm run check:resources            只看资源清单是否就位（见下方 checks 数组，当前 14 项）
 //      npm run verify:resources          --verify：再按清单逐文件核对 sha256
 // （有必需资源缺失或校验不符时退出码为 1）
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
@@ -26,6 +26,7 @@ const checks = [
   { label: '规范索引器', path: res('runtime', 'reg-indexer.exe'), impact: '规范检索回退到逐文件扫描（较慢）' },
   { label: '原生分词库', path: res('runtime', 'design_native.dll'), impact: '规范索引器无法运行' },
   { label: 'DWG 转换（LibreDWG）', path: res('skills', 'cad', 'vendor', 'win64'), dir: true, impact: '无法解析 .dwg 图纸（.dxf 不受影响）' },
+  { label: 'DWG WASM 回退', path: res('skills', 'cad', 'vendor', 'web'), dir: true, impact: 'LibreDWG WASM 第三级回退不可用（原生 exe/DLL 仍可工作）' },
   { label: 'SketchUp 连接器依赖', path: res('mcp', 'sketchup', 'lib'), dir: true, impact: 'SketchUp 连接器不可用' },
   { label: 'Blender 连接器依赖', path: res('mcp', 'blender', 'lib'), dir: true, impact: 'Blender 连接器不可用' },
   { label: '3ds Max 连接器依赖', path: res('mcp', '3dsmax', 'lib'), dir: true, impact: '3ds Max 连接器不可用' },

@@ -6,6 +6,7 @@ import { resolveToolCallId } from './callId'
 import type {
   AskImageEditToolData,
   GenerateImageToolData,
+  ImageChannelRole,
   ImageEditAnswer,
   ImageGenChannel,
   ImageGenConfig,
@@ -14,9 +15,10 @@ import type {
   VisionConfig
 } from '@shared/protocol'
 import { capturePreEditSnapshot, recordImageLineageSnapshot } from '@shared/fileSnapshots'
+import { decodePngToGray, scoreStructure, type StructureScore } from '@shared/structureScore'
 import { resolveImageChannels, sortChannelsForRole } from '@shared/imageChannels'
 import { resolveImageTaskRoute } from '../imageRouting'
-import { runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
+import { channelMaxRefImages, runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
 import type { ApprovalGate } from './workspaceTools'
 import { TOOL_NAMES } from './toolNames'
 
@@ -217,11 +219,13 @@ export function createImageTools(params: {
     // 降级链：按任务路由偏好排序渠道，逐个尝试；全部失败后才报错，
     // 报错语义保持不变——如实告知用户，严禁用假图/脚本渲染顶替。
     const runWithChannelChain = async (
-      req: ImageRunRequest
+      req: ImageRunRequest,
+      role?: ImageChannelRole,
+      pool: ImageGenChannel[] = candidateChannels
     ): Promise<{ buf: Buffer; channel: ImageGenChannel; model: string }> => {
       const ordered = sortChannelsForRole(
-        candidateChannels,
-        taskRoute?.preferRole ?? req.kind
+        pool,
+        role ?? taskRoute?.preferRole ?? req.kind
       )
       const failures: string[] = []
       for (const channel of ordered) {
@@ -355,6 +359,135 @@ export function createImageTools(params: {
       }
     })
     tools.push(editImageWithRefTool)
+
+    // 结构锁定出图：白模线稿 + 深度图 + 材质参考一起送入支持多图的渠道
+    const structureChannels = candidateChannels.filter((c) => channelMaxRefImages(c) >= 2)
+    if (structureChannels.length > 0) {
+      const renderWithStructureTool = new DynamicStructuredTool({
+        name: TOOL_NAMES.RENDER_WITH_STRUCTURE,
+        description:
+          '结构锁定出图：把白模线稿、深度图和材质参考作为多张参考图一起送入生图渠道，按第一张图的空间结构出效果图。用于「白模 → 效果图」「CAD 线稿 → 效果图」，比单张垫图更能保持墙体、门窗与透视关系。出图后自动比对边缘计算 IoU，低于阈值会在提示词末尾追加结构约束重试一次（最多一次）。出图前请先阅读 image-prompt-rewrite/structure_lock_render.md（参考图顺序与提示词写法）和 image-prompt-rewrite/SKILL.md（通用改写规则）。',
+        schema: z.object({
+          reference_images: z
+            .array(z.string())
+            .min(2)
+            .max(4)
+            .describe(
+              '参考图路径，按顺序：第 1 张为结构基准（白模线稿或视口截图），第 2 张为深度图，其后为材质/风格参考'
+            ),
+          prompt: z
+            .string()
+            .min(1)
+            .describe('效果图提示词：说明材质、光影、时间与氛围；不要描述结构，结构由参考图锁定'),
+          image_name: z.string().optional().describe('输出文件名（不含扩展名）'),
+          size: z.string().optional().describe('输出尺寸，如 2K 或 1024x1024')
+        }),
+        func: async ({ reference_images, prompt, image_name, size }, runManager, config) => {
+          const refPaths = reference_images.map((p) => resolveLocalFile(params.rootDir, p))
+          const missing = refPaths.filter((p) => !existsSync(p))
+          if (missing.length > 0) {
+            throw new Error(`参考图不存在：${missing.join('、')}`)
+          }
+          const callId = resolveToolCallId(runManager, config)
+
+          const safeName = (image_name || `structure_${Date.now()}`)
+            .replace(/[<>:"/\\|?*]/g, '_')
+            .replace(/\.png$/i, '')
+          const outPath = join(params.rootDir, 'renders', `${safeName}.png`)
+
+          await params.requireApproval(
+            TOOL_NAMES.RENDER_WITH_STRUCTURE,
+            {
+              image_name: `${safeName}.png`,
+              references: refPaths.map((p) => basename(p)),
+              prompt
+            },
+            callId
+          )
+
+          const refGray = (() => {
+            try {
+              return decodePngToGray(readFileSync(refPaths[0]))
+            } catch {
+              return null
+            }
+          })()
+          const scoreOf = (buf: Buffer): StructureScore | null => {
+            if (!refGray) return null
+            try {
+              return scoreStructure(refGray, decodePngToGray(buf))
+            } catch {
+              return null
+            }
+          }
+
+          let result = await runWithChannelChain(
+            { kind: 'edit', prompt, refPaths, size },
+            'structure',
+            structureChannels
+          )
+          let score = scoreOf(result.buf)
+          let retried = false
+
+          // IoU 不达标时自动重试一次，提示词末尾追加更强的结构约束
+          if (score && !score.ok) {
+            retried = true
+            const retryPrompt = `${prompt}\n\n严格保持第一张参考图的空间结构、墙体位置、门窗洞口与透视关系，不新增或删减建筑构件。`
+            const second = await runWithChannelChain(
+              { kind: 'edit', prompt: retryPrompt, refPaths, size },
+              'structure',
+              structureChannels
+            )
+            const secondScore = scoreOf(second.buf)
+            // 只有重试结果算出了分数且更高才替换；算不出分数时保留已知分数的那次
+            if (secondScore && secondScore.iou > score.iou) {
+              result = second
+              score = secondScore
+            }
+          }
+
+          const { buf: imgBuf, channel, model } = result
+
+          if (existsSync(outPath)) {
+            capturePreEditSnapshot({
+              targetPath: outPath,
+              rootDir: params.rootDir,
+              sourceTool: 'render_with_structure',
+              summary: `重绘前版本：${prompt.slice(0, 60)}`
+            })
+          }
+          const bytesLen = saveImageBuffer(imgBuf, outPath)
+
+          let scoreNote = ''
+          if (!score) {
+            scoreNote = '；结构贴合度未能计算（参考图或产物不是可解析的 PNG）'
+          } else if (score.ok) {
+            scoreNote = `；结构贴合度 IoU ${score.iou}（平均边缘偏差 ${score.meanEdgeDistancePx}px${retried ? '，自动重试后达标' : ''}）`
+          } else {
+            scoreNote = `；⚠️ 结构漂移：IoU ${score.iou}（平均边缘偏差 ${score.meanEdgeDistancePx}px）${retried ? '，自动重试一次仍未达标，建议换更清晰的结构参考图或调整提示词' : '低于阈值'}`
+          }
+
+          recordImageLineageSnapshot({
+            afterPath: outPath,
+            beforeRefPath: refPaths[0],
+            rootDir: params.rootDir,
+            sourceTool: 'render_with_structure',
+            summary: `${prompt.slice(0, 80)}（出图渠道：${channel.name} / ${model}${retried ? '，结构不达标已自动重试' : ''}）`
+          })
+          params.recordToolData(callId, {
+            kind: 'generate_image',
+            prompt,
+            imagePath: outPath,
+            referenceImagePath: refPaths[0],
+            channelName: channel.name,
+            model
+          })
+
+          return `结构锁定出图完成，结果已保存至：${outPath.replace(/\\/g, '/')}（${bytesLen} bytes，出图渠道：${channel.name} / ${model}）${scoreNote}。若作为最终成品交付给用户，请调用 deliver 工具。`
+        }
+      })
+      tools.push(renderWithStructureTool)
+    }
   }
 
   return tools

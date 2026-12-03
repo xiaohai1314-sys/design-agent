@@ -8,7 +8,7 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.scripts.json",
     "test:runtime": "tsx --tsconfig tsconfig.node.json scripts/verify-runtime.ts",
     "test:plan": "node scripts/run-plan-tests.mjs",
     "test:builder": "node scripts/run-builder-tests.mjs",
@@ -19,6 +19,8 @@
     "inspiration:index": "node scripts/build-inspiration-index-v2.mjs",
     "verify:resources": "node scripts/check-resources.mjs --verify",
     "test:resources": "node scripts/test-resources.mjs",
+    "test:unit": "vitest run",
+    "test:fast": "npm run test:unit && npm run test:plan && npm run test:builder && npm run test:skill-sync && npm run test:resources",
     "pack:resources": "node scripts/pack-resources.mjs",
     "fetch:resources": "node scripts/fetch-resources.mjs",
     "build:runtime": "node scripts/build-runtime.mjs",
@@ -68,6 +70,7 @@
     "tailwindcss": "^4.1.0",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
-    "vite": "^6.3.0"
+    "vite": "^6.3.0",
+    "vitest": "^5.1.2"
   }
 }

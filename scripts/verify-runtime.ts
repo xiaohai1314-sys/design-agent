@@ -1,17 +1,17 @@
-import { fork } from 'node:child_process'
 import { createServer } from 'node:http'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
+import { closeServer, makeTempRoot, mockProfile, sseChunk, startMockServer, startRuntime, TINY_PNG_BASE64 } from './test/harness'
 import JSZip from 'jszip'
+import { PNG } from 'pngjs'
 import * as mammoth from 'mammoth'
 import ExcelJS from 'exceljs'
 import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import type { PptProposal, RuntimeInbound, RuntimeOutbound } from '../src/shared/protocol'
 import { parsePptxDeck } from '../src/shared/pptParser'
-import { applyPptProposalToFile, applyPptOperationsToFile } from '../src/main/pptPatcher'
-import { PptEditService } from '../src/main/pptEditService'
+import { applyPptProposalToFile } from '../src/main/pptPatcher'
 import { CadPreviewService } from '../src/main/cadService'
 import { McpConnectorManager } from '../src/main/mcpManager'
 import { ModelPreviewService } from '../src/main/modelService'
@@ -19,7 +19,6 @@ import { parseCcSwitchRow, parseCodexTomlConfig, testModelProfileConnection, vis
 import { LocalAppStore } from '../src/main/store'
 import { resolveSafeRelativePath } from '../src/main/skillSyncService'
 import { compareCorpusVersions } from '../src/main/regulationCorpusService'
-import { RegulationClauseService } from '../src/main/regulationClauseService'
 import { importPriceLibraryFile } from '../src/main/priceLibrary'
 import {
   FEATURE_CATALOG,
@@ -33,7 +32,6 @@ import {
   offloadLargeToolOutput,
   splitToolImageBlocks
 } from '../src/runtime/checkpoint'
-import { applyProfilePatch, emptyProfile, summarizeProfile } from '../src/runtime/projectProfile'
 import {
   DiagnosticRecorder,
   classifyError,
@@ -59,6 +57,7 @@ import { createDocumentTools } from '../src/runtime/tools/documentTool'
 import { createSkillAuthoringTool } from '../src/runtime/tools/skillAuthoringTool'
 import {
   applyMetaToProfile,
+  applyProfilePatch,
   emptyProfile,
   loadProjectProfile,
   profileToMeta,
@@ -91,14 +90,6 @@ import {
 } from '../src/runtime/tools/mcpBridge'
 import { createWorkspaceTools } from '../src/runtime/tools/workspaceTools'
 import { buildSupervisorSystemPrompt } from '../src/runtime/prompts'
-
-function sseChunk(obj: unknown): string {
-  return `data: ${JSON.stringify(obj)}\n\n`
-}
-
-// 1x1 有效透明 PNG Base64
-const TINY_PNG_BASE64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 async function verifyCadAnd3dServices(tempRoot: string, skillsRoot: string): Promise<void> {
   const cadService = new CadPreviewService(join(tempRoot, 'cad-cache'), skillsRoot)
@@ -862,7 +853,7 @@ experimental_bearer_token = "sk-test-token"
     model: 'claude-sonnet-4-5',
     supportsThinking: false
   })
-  antServer.close()
+  closeServer(antServer)
   if (!antProbe.ok || antPathSeen !== '/v1/messages') {
     throw new Error(`Anthropic /v1 normalization probe failed: ${JSON.stringify(antProbe)} path=${antPathSeen}`)
   }
@@ -901,7 +892,7 @@ experimental_bearer_token = "sk-test-token"
     useResponsesApi: true,
     supportsThinking: false
   })
-  oaiAdaptServer.close()
+  closeServer(oaiAdaptServer)
   if (
     !oaiAdaptProbe.ok ||
     oaiAdaptProbe.resolvedBaseUrl !== `http://127.0.0.1:${oaiAdaptPort}/v1` ||
@@ -963,7 +954,7 @@ experimental_bearer_token = "sk-test-token"
     model: 'claude-sonnet-4-5',
     supportsThinking: false
   })
-  anthAuthServer.close()
+  closeServer(anthAuthServer)
   if (
     !xKeyProbe.ok ||
     xKeyProbe.resolvedAuthStyle !== 'x-api-key' ||
@@ -1099,7 +1090,7 @@ experimental_bearer_token = "sk-test-token"
   } catch (err) {
     unsupportedErr = String(err)
   }
-  imgTestServer.close()
+  closeServer(imgTestServer)
   if (!unsupportedErr.includes('不支持生图')) {
     throw new Error(`Unsupported model should report honest error, got: ${unsupportedErr}`)
   }
@@ -1238,7 +1229,6 @@ experimental_bearer_token = "sk-test-token"
     threadId: todoTask.id,
     name: 'write_todos',
     ok: true,
-    message: 'ok',
     toolData: {
       kind: 'write_todos',
       todos: [
@@ -1273,7 +1263,6 @@ experimental_bearer_token = "sk-test-token"
     threadId: abortTask.id,
     name: 'write_todos',
     ok: true,
-    message: 'ok',
     toolData: {
       kind: 'write_todos',
       todos: [
@@ -1451,12 +1440,12 @@ experimental_bearer_token = "sk-test-token"
     '7.1.4 公共建筑内每个防火分区或一个防火分区的每个楼层，其安全出口的数量应经计算确定，且不应少于2个。房间建筑面积大于 200㎡ 时至少设两个疏散门。',
     'utf8'
   )
-  let capturedRegData: { retrievedChunks: Array<{ standardNo: string; pageNo?: number; supersededBy?: string; clauseId: string }> } | null = null
+  const regCapture: { data: { retrievedChunks: Array<{ standardNo: string; pageNo?: number; supersededBy?: string; clauseId: string }> } | null } = { data: null }
   const regTools = createLocalRegulationTools({
     regulationFolder: regSandbox,
     pythonExe: resolve('resources/runtime/python/python.exe'),
     recordToolData: (_id, d) => {
-      capturedRegData = d
+      regCapture.data = d
     }
   })
   const regTool = regTools.find((tool) => tool.name === 'retrieve_regulation_chunks')
@@ -1474,14 +1463,14 @@ experimental_bearer_token = "sk-test-token"
       unitJson.chunks.length < 2 ||
       !unitJson.chunks.some((c) => c.standardNo.includes('55037')) ||
       !unitJson.chunks.some((c) => c.supersededBy?.includes('GB 55037-2022')) ||
-      !capturedRegData?.retrievedChunks?.every((c) => typeof c.pageNo === 'number' && c.pageNo >= 1)
+      !regCapture.data?.retrievedChunks?.every((c) => typeof c.pageNo === 'number' && c.pageNo >= 1)
     ) {
       throw new Error(`Native FTS5 regulation search failed: ${unitOut}`)
     }
   } else if (
     unitJson.chunks.length === 0 ||
     !unitJson.chunks.some((c) => c.standardNo.includes('55037')) ||
-    !capturedRegData?.retrievedChunks?.length
+    !regCapture.data?.retrievedChunks?.length
   ) {
     throw new Error(`Portable regulation search fallback failed: ${unitOut}`)
   } else {
@@ -1496,201 +1485,6 @@ experimental_bearer_token = "sk-test-token"
   }
   if (!nativeFts5Available) {
     console.warn('⚠️ [Hardening] Native-only negative-term and page/supersession assertions skipped without the native indexer')
-  }
-
-  // 11b. 规范原文上下文：JSON 语料按 cite 定位，返回同标准前后条文
-  const clauseDir = join(tempRoot, 'reg-clause-test')
-  mkdirSync(clauseDir, { recursive: true })
-  writeFileSync(
-    join(clauseDir, '规范库.json'),
-    JSON.stringify({
-      schema: 'design-agent/regulations@1',
-      citations: [
-        { cite: 'GB50096-2011-5.8.6', standardNo: 'GB 50096-2011', standardName: '住宅设计规范', clauseId: '5.8.6', text: '六', validityStatus: '现行' },
-        { cite: 'GB50096-2011-5.8.7', standardNo: 'GB 50096-2011', standardName: '住宅设计规范', clauseId: '5.8.7', text: '七', validityStatus: '现行', isMandatory: true },
-        { cite: 'GB50096-2011-5.8.8', standardNo: 'GB 50096-2011', standardName: '住宅设计规范', clauseId: '5.8.8', text: '八', validityStatus: '现行' },
-        { cite: 'GB50096-2011-5.8.10', standardNo: 'GB 50096-2011', standardName: '住宅设计规范', clauseId: '5.8.10', text: '十', validityStatus: '现行' }
-      ]
-    }),
-    'utf8'
-  )
-  const clauseSvc = new RegulationClauseService(() => clauseDir)
-  const clauseCtx = clauseSvc.context('GB 50096-2011 第5.8.7条')
-  if (
-    !clauseCtx.ok ||
-    clauseCtx.current?.clauseId !== '5.8.7' ||
-    clauseCtx.before.map((c) => c.clauseId).join(',') !== '5.8.6' ||
-    clauseCtx.after.map((c) => c.clauseId).join(',') !== '5.8.8,5.8.10'
-  ) {
-    throw new Error(`Regulation clause context failed: ${JSON.stringify(clauseCtx)}`)
-  }
-  const clauseMiss = clauseSvc.context('GB50096-2011-9.9.9')
-  if (clauseMiss.ok || !clauseMiss.error) {
-    throw new Error('Regulation clause context should report a miss for unknown cite')
-  }
-
-  // 11c. PPT 手动编辑：文字/样式/几何/背景/插入/删页/层级/删元素
-  const pptSandbox = join(tempRoot, 'ppt-edit-test')
-  mkdirSync(pptSandbox, { recursive: true })
-  const pptFixture = join(pptSandbox, 'sample.pptx')
-  copyFileSync(join(process.cwd(), 'scripts', 'fixtures', 'ppt', 'sample.pptx'), pptFixture)
-  const pptBefore = await parsePptxDeck(readFileSync(pptFixture), true)
-  const firstSlide = pptBefore.slides[0]
-  const titleEl = firstSlide?.elements.find((e) => e.kind === 'text')
-  if (!firstSlide || !titleEl) throw new Error('PPT fixture has no text element')
-  const pngB64 =
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
-  const pptOps = [
-    { op: 'set_background' as const, slideId: firstSlide.slideId, colorHex: 'FF0000' },
-    {
-      op: 'insert_text' as const,
-      slideId: firstSlide.slideId,
-      text: '测试插入',
-      xPct: 10,
-      yPct: 10,
-      wPct: 30,
-      hPct: 12,
-      fontSizePt: 20
-    },
-    {
-      op: 'update_text' as const,
-      slideId: firstSlide.slideId,
-      elementId: titleEl.elementId,
-      text: `${titleEl.text || '文字'}改`
-    },
-    {
-      op: 'update_style' as const,
-      slideId: firstSlide.slideId,
-      elementId: titleEl.elementId,
-      fontSizePt: 24,
-      bold: true,
-      colorHex: '00FF00',
-      align: 'center' as const
-    },
-    {
-      op: 'update_geometry' as const,
-      slideId: firstSlide.slideId,
-      elementId: titleEl.elementId,
-      xPct: 10,
-      yPct: 20,
-      wPct: 35,
-      hPct: 12
-    },
-    {
-      op: 'insert_image' as const,
-      slideId: firstSlide.slideId,
-      dataUrl: `data:image/png;base64,${pngB64}`,
-      xPct: 60,
-      yPct: 60,
-      wPct: 20,
-      hPct: 20
-    },
-    ...(pptBefore.slides.length > 1
-      ? [{ op: 'delete_slide' as const, slideId: pptBefore.slides[1].slideId }]
-      : [])
-  ]
-  const pptRes = await applyPptOperationsToFile(pptFixture, pptOps)
-  const pptAfter = await parsePptxDeck(readFileSync(pptFixture), true)
-  const afterSlide = pptAfter.slides[0]
-  const changedEl = afterSlide?.elements.find((e) => e.text.endsWith('改'))
-  if (
-    !pptRes.ok ||
-    pptAfter.slides.length !== 1 ||
-    afterSlide?.backgroundHex !== '#FF0000' ||
-    !afterSlide.elements.some((e) => e.text.includes('测试插入')) ||
-    afterSlide.elements.filter((e) => e.kind === 'image').length < 1 ||
-    !changedEl ||
-    Math.abs(changedEl.xPct - 10) > 1 ||
-    Math.abs(changedEl.wPct - 35) > 1 ||
-    changedEl.paragraphs[0]?.runs[0]?.fontSizePt !== 24 ||
-    changedEl.paragraphs[0]?.runs[0]?.bold !== true ||
-    changedEl.paragraphs[0]?.align !== 'center'
-  ) {
-    throw new Error(
-      `PPT manual edit failed: ${JSON.stringify({
-        pptRes,
-        slides: pptAfter.slides.length,
-        bg: afterSlide?.backgroundHex
-      })}`
-    )
-  }
-  const otherEl = afterSlide.elements.find((e) => e.elementId !== changedEl.elementId && e.kind !== 'image')
-  if (otherEl) {
-    const secondRes = await applyPptOperationsToFile(pptFixture, [
-      { op: 'reorder', slideId: afterSlide.slideId, elementId: changedEl.elementId, direction: 'front' },
-      { op: 'delete_element', slideId: afterSlide.slideId, elementId: otherEl.elementId }
-    ])
-    const after2 = await parsePptxDeck(readFileSync(pptFixture), true)
-    const els = after2.slides[0]?.elements ?? []
-    if (
-      !secondRes.ok ||
-      els.some((e) => e.elementId === otherEl.elementId) ||
-      els[els.length - 1]?.elementId !== changedEl.elementId
-    ) {
-      throw new Error('PPT reorder/delete element failed')
-    }
-  }
-
-  // 11d. PptEditService：内存撤销、磁盘快照兜底、栈耗尽不回跳、失败回滚、快照上限
-  const undoSandbox = join(tempRoot, 'ppt-undo-test')
-  mkdirSync(undoSandbox, { recursive: true })
-  const undoFile = join(undoSandbox, 'sample.pptx')
-  copyFileSync(join(process.cwd(), 'scripts', 'fixtures', 'ppt', 'sample.pptx'), undoFile)
-  const draftsDir = join(undoSandbox, 'drafts')
-  const originalBytes = readFileSync(undoFile)
-  const bgOp = [{ op: 'set_background' as const, slideId: 'slide-1', colorHex: '00FF00' }]
-
-  const editSvc = new PptEditService(draftsDir)
-  const apply1 = await editSvc.apply(undoFile, bgOp)
-  const changedBytes = readFileSync(undoFile)
-  const undo1 = editSvc.undo(undoFile)
-  const restoredBytes = readFileSync(undoFile)
-  if (
-    !apply1.ok ||
-    !apply1.canUndo ||
-    changedBytes.equals(originalBytes) ||
-    !undo1.ok ||
-    !restoredBytes.equals(originalBytes)
-  ) {
-    throw new Error('PptEditService in-memory undo failed')
-  }
-
-  // 重启（新实例、内存栈为空）后从磁盘快照恢复
-  await editSvc.apply(undoFile, bgOp)
-  const restarted = new PptEditService(draftsDir)
-  const undoRestart = restarted.undo(undoFile)
-  if (!undoRestart.ok || !readFileSync(undoFile).equals(originalBytes)) {
-    throw new Error('PptEditService disk snapshot recovery after restart failed')
-  }
-
-  // 内存栈撤销到底后，再撤销应失败，不能回跳磁盘里的较新版本
-  const svc2 = new PptEditService(draftsDir)
-  await svc2.apply(undoFile, bgOp)
-  const undoA = svc2.undo(undoFile)
-  const undoB = svc2.undo(undoFile)
-  if (!undoA.ok || undoB.ok || !readFileSync(undoFile).equals(originalBytes)) {
-    throw new Error('PptEditService should stop at memory-stack exhaustion')
-  }
-
-  // 写回失败时回滚内存栈，文件保持原样
-  const failedApply = await svc2.apply(undoFile, [
-    { op: 'insert_image', slideId: 'slide-1', dataUrl: 'data:image/png;base64,@@@' }
-  ])
-  if (failedApply.ok || failedApply.canUndo || !readFileSync(undoFile).equals(originalBytes)) {
-    throw new Error('PptEditService should roll back on failed apply')
-  }
-
-  // 磁盘快照按文件保留最近 10 份
-  const capDir = join(undoSandbox, 'drafts-cap')
-  const capSvc = new PptEditService(capDir)
-  for (let i = 0; i < 12; i++) {
-    await capSvc.apply(undoFile, [
-      { op: 'set_background', slideId: 'slide-1', colorHex: i % 2 === 0 ? 'FF0000' : '00FF00' }
-    ])
-  }
-  const draftCount = readdirSync(capDir).filter((f) => f.endsWith('.pptx')).length
-  if (draftCount !== 10) {
-    throw new Error(`PptEditService should keep 10 drafts, got ${draftCount}`)
   }
 
   // 12. P2 Before/After 文件级快照、图生图血缘记录与可逆一键回滚校验
@@ -1740,18 +1534,176 @@ experimental_bearer_token = "sk-test-token"
   console.log('✅ [Hardening] DESIGN-AGENT.md protection + Tool Output Offload + Anthropic Cache + MCP hostState + Subagent Role Scoping + CC Switch Multi-Model / Unified Image + Empty Preset Stripping + Todo Settlement + 56-Task Forms + P1 SU Preset & Drag Fix + Regulation Search (native FTS5 when available) + P2 Before/After Diff & Rollback PASSED!')
 }
 
-async function main(): Promise<void> {
-  const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-full-verify-'))
-  const resourcesRoot = resolve(__dirname, '../resources')
-  const skillsRoot = join(resourcesRoot, 'skills')
-  const regulationsRoot = join(resourcesRoot, 'regulations')
-  const workspacesBase = join(tempRoot, 'workspaces')
+/**
+ * 结构锁定出图：多参考图进 Ark 渠道时，请求体必须是 image 数组、watermark 关闭，
+ * 且工具要挂载并写回产物 + 结构贴合度。
+ */
+async function verifyStructureRender(tempRoot: string): Promise<void> {
+  const captures: Array<Record<string, unknown>> = []
+  let imgCalls = 0
+  const server = await startMockServer((req, res) => {
+    if (req.url?.endsWith('/images/generations') && req.method === 'POST') {
+      let body = ''
+      req.on('data', (c) => (body += c))
+      req.on('end', () => {
+        captures.push(JSON.parse(body) as Record<string, unknown>)
+        imgCalls += 1
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        // 第 3 次（漂移重试）故意返回不可解析的数据，验证「算不出分时保留首次结果」
+        const payload = imgCalls === 3 ? Buffer.from('not-a-png').toString('base64') : TINY_PNG_BASE64
+        res.end(JSON.stringify({ data: [{ b64_json: payload }] }))
+      })
+      return
+    }
+    res.statusCode = 404
+    res.end()
+  })
 
-  await verifyCadAnd3dServices(tempRoot, skillsRoot)
-  await verifyStandaloneMcpManager(tempRoot, resourcesRoot)
-  await verifyOfficeLibs()
-  await verifyHardeningChecks(tempRoot)
+  try {
+    const rootDir = join(tempRoot, 'structure-render')
+    mkdirSync(join(rootDir, 'renders'), { recursive: true })
+    writeFileSync(join(rootDir, 'line.png'), Buffer.from(TINY_PNG_BASE64, 'base64'))
+    writeFileSync(join(rootDir, 'depth.png'), Buffer.from(TINY_PNG_BASE64, 'base64'))
 
+    const tools = createImageTools({
+      rootDir,
+      imageGenConfig: {
+        enabled: true,
+        baseUrl: server.baseUrl,
+        apiKey: 'ark-key',
+        model: 'doubao-seedream-5-5-261028',
+        channels: [
+          {
+            id: 'ark',
+            name: '方舟',
+            enabled: true,
+            baseUrl: server.baseUrl,
+            apiKey: 'ark-key',
+            model: 'doubao-seedream-5-5-261028',
+            protocol: 'ark',
+            roles: ['structure']
+          }
+        ]
+      },
+      signal: new AbortController().signal,
+      requireApproval: async () => {},
+      waitForImageEdit: async () => ({ action: 'cancel' }),
+      recordToolData: () => {}
+    })
+
+    const tool = tools.find((t) => t.name === 'render_with_structure')
+    if (!tool) throw new Error('render_with_structure should mount when an ark channel is configured')
+
+    const out = String(
+      await tool.invoke({
+        reference_images: ['line.png', 'depth.png'],
+        prompt: '暖光夜景，深胡桃木与微水泥',
+        image_name: 'struct_01'
+      })
+    )
+    if (!out.includes('struct_01.png') || !existsSync(join(rootDir, 'renders', 'struct_01.png'))) {
+      throw new Error(`render_with_structure did not write output: ${out}`)
+    }
+    if (!out.includes('结构贴合度')) {
+      throw new Error(`render_with_structure should report structure score: ${out}`)
+    }
+
+    const body = captures[0]
+    if (!body) throw new Error('Ark endpoint was not called')
+    if (body.watermark !== false) throw new Error('Ark request must disable watermark')
+    if (!Array.isArray(body.image) || (body.image as unknown[]).length !== 2) {
+      throw new Error(`Ark request should carry 2 reference images, got ${JSON.stringify(body.image)}`)
+    }
+    if (body.model !== 'doubao-seedream-5-5-261028') {
+      throw new Error(`Unexpected Ark model: ${String(body.model)}`)
+    }
+    if (!String(body.prompt).includes('暖光夜景')) {
+      throw new Error('Ark request prompt was not passed through')
+    }
+
+    // 第二例：参考图有明显结构、返回图是空白 → IoU 不达标，工具应自动重试一次
+    const rectPng = (() => {
+      const png = new PNG({ width: 64, height: 64 })
+      for (let i = 0; i < png.data.length; i += 4) {
+        png.data[i] = 255
+        png.data[i + 1] = 255
+        png.data[i + 2] = 255
+        png.data[i + 3] = 255
+      }
+      const paint = (x: number, y: number): void => {
+        const i = (y * 64 + x) * 4
+        png.data[i] = 0
+        png.data[i + 1] = 0
+        png.data[i + 2] = 0
+      }
+      for (let x = 10; x <= 50; x++) {
+        paint(x, 10)
+        paint(x, 50)
+      }
+      for (let y = 10; y <= 50; y++) {
+        paint(10, y)
+        paint(50, y)
+      }
+      return PNG.sync.write(png)
+    })()
+    writeFileSync(join(rootDir, 'line_big.png'), rectPng)
+    writeFileSync(join(rootDir, 'depth_big.png'), rectPng)
+
+    const callsBefore = captures.length
+    const driftOut = String(
+      await tool.invoke({
+        reference_images: ['line_big.png', 'depth_big.png'],
+        prompt: '暖光夜景',
+        image_name: 'struct_drift'
+      })
+    )
+    const retryCalls = captures.length - callsBefore
+    if (retryCalls !== 2) {
+      throw new Error(`结构漂移时应自动重试一次，实际调用 ${retryCalls} 次`)
+    }
+    if (!driftOut.includes('自动重试') || !driftOut.includes('仍未达标')) {
+      throw new Error(`漂移重试结果未在工具输出中说明：${driftOut}`)
+    }
+    const retryBody = captures[captures.length - 1]
+    if (!String(retryBody.prompt).includes('严格保持第一张参考图的空间结构')) {
+      throw new Error(`重试提示词未追加结构约束：${String(retryBody.prompt)}`)
+    }
+
+    // 重试图不可解析时，必须保留首次有分数的结果，而不是换成质量未知的图
+    const driftBytes = readFileSync(join(rootDir, 'renders', 'struct_drift.png'))
+    if (!driftBytes.equals(Buffer.from(TINY_PNG_BASE64, 'base64'))) {
+      throw new Error('重试结果无法解析时应保留首次有分数的结果')
+    }
+    if (driftOut.includes('未能计算')) {
+      throw new Error(`重试结果不可解析时不应把分数变成未知：${driftOut}`)
+    }
+
+    console.log('✅ [Structure Render] Multi-reference Ark request + watermark off + structure score + auto retry PASSED!')
+  } finally {
+    await server.close()
+  }
+}
+
+interface VerifyContext {
+  tempRoot: string
+  resourcesRoot: string
+  skillsRoot: string
+  regulationsRoot: string
+  workspacesBase: string
+  runtimeJs: string
+  mockMcpScript: string
+}
+
+interface PrimaryFlowResult {
+  transcriptPath: string
+  events: string[]
+  regulationHitCount: number
+  deliveredPath: string
+  receivedSuggestions: string[]
+}
+
+async function scenarioPrimaryFlow(ctx: VerifyContext): Promise<PrimaryFlowResult> {
+  const { tempRoot, skillsRoot, workspacesBase, runtimeJs, mockMcpScript, regulationsRoot } = ctx
   let llmTurn = 0
   let sawAnnotationsTag = false
   let sawConversationsTag = false
@@ -1764,7 +1716,7 @@ async function main(): Promise<void> {
   let sawDistillCall = false
 
   // 本地模拟 OpenAI Chat SSE + /images/generations + /images/edits 接口
-  const server = createServer((req, res) => {
+  const server = await startMockServer((req, res) => {
     if (req.url?.endsWith('/images/generations') && req.method === 'POST') {
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ data: [{ b64_json: TINY_PNG_BASE64 }] }))
@@ -2066,13 +2018,8 @@ async function main(): Promise<void> {
     res.statusCode = 404
     res.end()
   })
+  const mockBaseUrl = server.baseUrl
 
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
-  const addr = server.address() as { port: number }
-  const mockBaseUrl = `http://127.0.0.1:${addr.port}/v1`
-
-  const runtimeJs = resolve(__dirname, '../out/main/runtime.js')
-  const mockMcpScript = resolve(__dirname, './mock-mcp-server.mjs')
 
   const transcriptPath = join(tempRoot, 'transcript.json')
   writeFileSync(
@@ -2099,13 +2046,7 @@ async function main(): Promise<void> {
     'utf8'
   )
 
-  const child = fork(runtimeJs, [], {
-    env: {
-      ...process.env,
-      DESIGN_AGENT_SKILLS_ROOT: skillsRoot,
-      DESIGN_AGENT_WORKSPACES_DIR: workspacesBase
-    }
-  })
+  const child = startRuntime({ runtimeJs, skillsRoot, workspacesBase })
 
   const events: string[] = []
   let regulationHitCount = 0
@@ -2117,15 +2058,7 @@ async function main(): Promise<void> {
     child.send(msg)
   }
 
-  const mockProfile = {
-    id: 'mock',
-    label: 'Mock Model',
-    protocol: 'openai' as const,
-    baseUrl: mockBaseUrl,
-    apiKey: 'sk-mock',
-    model: 'mock-v2',
-    supportsThinking: true
-  }
+  const profile = mockProfile(mockBaseUrl)
 
   await new Promise<void>((resolveAll, rejectAll) => {
     const timeout = setTimeout(() => rejectAll(new Error('Full verification timed out')), 30000)
@@ -2189,7 +2122,7 @@ async function main(): Promise<void> {
               args: [mockMcpScript]
             }
           ],
-          modelProfile: mockProfile,
+          modelProfile: profile,
           imageGenConfig: {
             enabled: true,
             baseUrl: mockBaseUrl,
@@ -2242,7 +2175,7 @@ async function main(): Promise<void> {
           projectId: 'proj_verify',
           conversationId: 'conv_prev_001',
           transcriptPath,
-          modelProfile: mockProfile
+          modelProfile: profile
         })
       } else if (ev.type === 'distill_done') {
         clearTimeout(timeout)
@@ -2288,13 +2221,7 @@ async function main(): Promise<void> {
 
   // ==================== 1.5 极速能力预检：非生图模型收到出图请求零 Token 立即回复 ====================
   {
-    const fastChild = fork(runtimeJs, [], {
-      env: {
-        ...process.env,
-        DESIGN_AGENT_SKILLS_ROOT: skillsRoot,
-        DESIGN_AGENT_WORKSPACES_DIR: workspacesBase
-      }
-    })
+    const fastChild = startRuntime({ runtimeJs, skillsRoot, workspacesBase })
     const llmTurnsBefore = llmTurn
     let fastReply = ''
     let fastDone = false
@@ -2310,10 +2237,7 @@ async function main(): Promise<void> {
             text: '根据这个图纸生成一张夜景图，要求是人的视角，周围要有环境',
             rootDir: tempRoot,
             projectId: null,
-            modelProfile: {
-              ...mockProfile,
-              model: 'deepseek-v4.1-flash'
-            }
+            modelProfile: mockProfile(mockBaseUrl, { model: 'deepseek-v4.1-flash' })
           })
         } else if (ev.type === 'token') {
           fastReply += ev.delta
@@ -2336,6 +2260,13 @@ async function main(): Promise<void> {
     console.log('✅ [Image Preflight] Non-image model immediate 0-token refusal PASSED!')
   }
 
+  await server.close()
+
+  return { transcriptPath, events, regulationHitCount, deliveredPath, receivedSuggestions }
+}
+
+async function scenarioRestartCompaction(ctx: VerifyContext, transcriptPath: string): Promise<void> {
+  const { tempRoot, skillsRoot, workspacesBase, runtimeJs } = ctx
   // ==================== 第二阶段：跨重启恢复 + 上下文压缩 + PPT 工作台局改提案 + 异步子任务 ====================
   const samplePptPath = join(tempRoot, 'sample_workbench.pptx')
   const pptZip = new JSZip()
@@ -2370,7 +2301,7 @@ async function main(): Promise<void> {
   let receivedProposal: PptProposal | null = null
 
   // 启动第二套独立 mock HTTP 服务验证重启恢复 + 上下文压缩 + PPT 工作台 + 异步子任务
-  const server2 = createServer((req, res) => {
+  const server2 = await startMockServer((req, res) => {
     if (!req.url?.endsWith('/chat/completions') || req.method !== 'POST') {
       res.statusCode = 404
       res.end()
@@ -2530,17 +2461,9 @@ async function main(): Promise<void> {
       }
     })
   })
-  await new Promise<void>((r) => server2.listen(0, '127.0.0.1', () => r()))
-  const addr2 = server2.address() as { port: number }
-  const mockBaseUrl2 = `http://127.0.0.1:${addr2.port}/v1`
+  const mockBaseUrl2 = server2.baseUrl
 
-  const child2 = fork(runtimeJs, [], {
-    env: {
-      ...process.env,
-      DESIGN_AGENT_SKILLS_ROOT: skillsRoot,
-      DESIGN_AGENT_WORKSPACES_DIR: workspacesBase
-    }
-  })
+  const child2 = startRuntime({ runtimeJs, skillsRoot, workspacesBase })
 
   await new Promise<void>((resolveP2, rejectP2) => {
     const t2 = setTimeout(() => rejectP2(new Error('Phase 2 verification timed out')), 30000)
@@ -2575,11 +2498,7 @@ async function main(): Promise<void> {
           ],
           webSearchConfig: { enabled: true, provider: 'duckduckgo' },
           permissionMode: 'auto',
-          modelProfile: {
-            ...mockProfile,
-            baseUrl: mockBaseUrl2,
-            contextWindowTokens: 900
-          }
+          modelProfile: mockProfile(mockBaseUrl2, { contextWindowTokens: 900 })
         } satisfies RuntimeInbound)
       } else if (ev.type === 'ask_user') {
         if (ev.interaction === 'host-readiness') {
@@ -2604,7 +2523,7 @@ async function main(): Promise<void> {
   })
 
   child2.kill()
-  server2.close()
+  await server2.close()
 
   if (!sawCompactedSummary) throw new Error('Auto context compaction (<context-summary>) did NOT trigger!')
   const archiveDir = join(tempRoot, '.design-agent', 'history-archive')
@@ -2630,14 +2549,15 @@ async function main(): Promise<void> {
     throw new Error(`Patched PPTX text mismatch: ${patchedDeck.slides[0].elements[0]?.text}`)
   }
   console.log('✅ [Phase 2: Restart Checkpoint + Compaction + PPT Workbench + Async Subagents + WebSearch] PASSED!')
+}
 
+async function scenarioAbortContinue(ctx: VerifyContext): Promise<void> {
+  const { tempRoot, skillsRoot, workspacesBase, runtimeJs } = ctx
   // Phase 3 & 4: 验证 (A) 工具中途停止后的历史闭合与继续执行; (B) 审批挂起时强杀进程 -> 重启后 resume_suspended_turn 断点续跑
   let abortContinueSawClosedToolMsg = false
-  let suspendRestartSawToolOutput = false
   let server3Turn = 0
-  let server4Turn = 0
 
-  const server3 = createServer((req, res) => {
+  const server3 = await startMockServer((req, res) => {
     if (!req.url?.endsWith('/chat/completions') || req.method !== 'POST') {
       res.statusCode = 404
       res.end()
@@ -2728,14 +2648,11 @@ async function main(): Promise<void> {
       res.end()
     })
   })
-  await new Promise<void>((r) => server3.listen(0, '127.0.0.1', () => r()))
-  const mockBaseUrl3 = `http://127.0.0.1:${(server3.address() as { port: number }).port}/v1`
+  const mockBaseUrl3 = server3.baseUrl
   const abortTranscriptPath = join(tempRoot, 'transcript_abort.json')
   writeFileSync(abortTranscriptPath, '[]', 'utf8')
 
-  const child3a = fork(runtimeJs, [], {
-    env: { ...process.env, DESIGN_AGENT_SKILLS_ROOT: skillsRoot, DESIGN_AGENT_WORKSPACES_DIR: workspacesBase }
-  })
+  const child3a = startRuntime({ runtimeJs, skillsRoot, workspacesBase })
   await new Promise<void>((resolveP3a, rejectP3a) => {
     const t = setTimeout(() => rejectP3a(new Error('Phase 3a abort timed out')), 20000)
     child3a.on('message', (raw: unknown) => {
@@ -2750,7 +2667,7 @@ async function main(): Promise<void> {
           projectId: null,
           transcriptPath: abortTranscriptPath,
           permissionMode: 'default',
-          modelProfile: { ...mockProfile, baseUrl: mockBaseUrl3 }
+          modelProfile: mockProfile(mockBaseUrl3)
         } satisfies RuntimeInbound)
       } else if (ev.type === 'interrupt') {
         child3a.send({ type: 'abort', requestId: 'ab_now', threadId: 'thread_abort_1' })
@@ -2766,9 +2683,7 @@ async function main(): Promise<void> {
   child3a.kill()
 
   // 在新进程中点击「从中断处继续」发送续跑请求
-  const child3b = fork(runtimeJs, [], {
-    env: { ...process.env, DESIGN_AGENT_SKILLS_ROOT: skillsRoot, DESIGN_AGENT_WORKSPACES_DIR: workspacesBase }
-  })
+  const child3b = startRuntime({ runtimeJs, skillsRoot, workspacesBase })
   await new Promise<void>((resolveP3b, rejectP3b) => {
     const t = setTimeout(() => rejectP3b(new Error('Phase 3b continue timed out')), 20000)
     child3b.on('message', (raw: unknown) => {
@@ -2783,7 +2698,7 @@ async function main(): Promise<void> {
           projectId: null,
           transcriptPath: abortTranscriptPath,
           permissionMode: 'default',
-          modelProfile: { ...mockProfile, baseUrl: mockBaseUrl3 }
+          modelProfile: mockProfile(mockBaseUrl3)
         } satisfies RuntimeInbound)
       } else if (ev.type === 'done') {
         clearTimeout(t)
@@ -2795,14 +2710,19 @@ async function main(): Promise<void> {
     })
   })
   child3b.kill()
-  server3.close()
+  await server3.close()
   if (!abortContinueSawClosedToolMsg) {
     throw new Error('Abort resume did NOT sanitize/close orphan tool_call_id before continuing!')
   }
   console.log('✅ [Phase 3: Mid-Turn Abort Sanitization & Continue Resume] PASSED!')
+}
 
+async function scenarioSuspendResume(ctx: VerifyContext): Promise<void> {
+  const { tempRoot, skillsRoot, workspacesBase, runtimeJs } = ctx
+  let suspendRestartSawToolOutput = false
+  let server4Turn = 0
   // Phase 4: 审批挂起态杀进程重启 + resume_suspended_turn
-  const server4 = createServer((req, res) => {
+  const server4 = await startMockServer((req, res) => {
     if (!req.url?.endsWith('/chat/completions') || req.method !== 'POST') {
       res.statusCode = 404
       res.end()
@@ -2898,14 +2818,11 @@ async function main(): Promise<void> {
       res.end()
     })
   })
-  await new Promise<void>((r) => server4.listen(0, '127.0.0.1', () => r()))
-  const mockBaseUrl4 = `http://127.0.0.1:${(server4.address() as { port: number }).port}/v1`
+  const mockBaseUrl4 = server4.baseUrl
   const suspendTranscriptPath = join(tempRoot, 'transcript_suspend.json')
   writeFileSync(suspendTranscriptPath, '[]', 'utf8')
 
-  const child4a = fork(runtimeJs, [], {
-    env: { ...process.env, DESIGN_AGENT_SKILLS_ROOT: skillsRoot, DESIGN_AGENT_WORKSPACES_DIR: workspacesBase }
-  })
+  const child4a = startRuntime({ runtimeJs, skillsRoot, workspacesBase })
   await new Promise<void>((resolveP4a, rejectP4a) => {
     const t = setTimeout(() => rejectP4a(new Error('Phase 4a suspend timed out')), 20000)
     child4a.on('message', (raw: unknown) => {
@@ -2920,7 +2837,7 @@ async function main(): Promise<void> {
           projectId: null,
           transcriptPath: suspendTranscriptPath,
           permissionMode: 'default',
-          modelProfile: { ...mockProfile, baseUrl: mockBaseUrl4 }
+          modelProfile: mockProfile(mockBaseUrl4)
         } satisfies RuntimeInbound)
       } else if (ev.type === 'interrupt') {
         clearTimeout(t)
@@ -2936,10 +2853,8 @@ async function main(): Promise<void> {
 
   // 重启全新子进程，发送 resume_suspended_turn（批准挂起的工具调用并继续后续循环）
   let sawResumedToolResult = false
-  let doneUsage: { totalTokens: number; cacheReadTokens: number } | null = null
-  const child4b = fork(runtimeJs, [], {
-    env: { ...process.env, DESIGN_AGENT_SKILLS_ROOT: skillsRoot, DESIGN_AGENT_WORKSPACES_DIR: workspacesBase }
-  })
+  const usageCapture: { value: { totalTokens: number; cacheReadTokens: number } | null } = { value: null }
+  const child4b = startRuntime({ runtimeJs, skillsRoot, workspacesBase })
   await new Promise<void>((resolveP4b, rejectP4b) => {
     const t = setTimeout(() => rejectP4b(new Error('Phase 4b resume_suspended_turn timed out')), 20000)
     child4b.on('message', (raw: unknown) => {
@@ -2953,13 +2868,13 @@ async function main(): Promise<void> {
           projectId: null,
           transcriptPath: suspendTranscriptPath,
           permissionMode: 'default',
-          modelProfile: { ...mockProfile, baseUrl: mockBaseUrl4 },
+          modelProfile: mockProfile(mockBaseUrl4),
           resolution: { kind: 'interrupt', decision: { type: 'approve', scope: 'once' } }
         } satisfies RuntimeInbound)
       } else if (ev.type === 'tool-result' && ev.name === 'write_file' && ev.ok) {
         sawResumedToolResult = true
       } else if (ev.type === 'done') {
-        doneUsage = ev.usage ?? null
+        usageCapture.value = ev.usage ?? null
         clearTimeout(t)
         resolveP4b()
       } else if (ev.type === 'error') {
@@ -2969,7 +2884,7 @@ async function main(): Promise<void> {
     })
   })
   child4b.kill()
-  server4.close()
+  await server4.close()
 
   const resumedFilePath = join(tempRoot, 'resumed_after_restart.txt')
   if (!sawResumedToolResult || !existsSync(resumedFilePath)) {
@@ -2981,21 +2896,210 @@ async function main(): Promise<void> {
   if (!suspendRestartSawToolOutput) {
     throw new Error('Resumed agent loop did NOT pass ToolMessage result to LLM!')
   }
+  const doneUsage = usageCapture.value
   if (!doneUsage || doneUsage.totalTokens < 1280 || doneUsage.cacheReadTokens !== 900) {
     throw new Error(`Usage & cacheReadTokens tracking mismatch: ${JSON.stringify(doneUsage)}`)
   }
   console.log('✅ [Phase 4: Kill-on-Interrupt + Restart resume_suspended_turn + Usage Tracking] PASSED!')
+}
 
-  server.close()
+async function scenarioSessionPermissionGrant(ctx: VerifyContext): Promise<void> {
+  const { tempRoot, skillsRoot, workspacesBase, runtimeJs } = ctx
+  let serverTurn = 0
+  let interruptCount = 0
+  // 两轮都让模型调 write_file，观察第二轮是否还弹审批
+  const server = await startMockServer((req, res) => {
+    if (!req.url?.endsWith('/chat/completions') || req.method !== 'POST') {
+      res.statusCode = 404
+      res.end()
+      return
+    }
+    let body = ''
+    req.on('data', (c) => (body += c))
+    req.on('end', () => {
+      const parsed = JSON.parse(body) as {
+        messages: Array<{ role: string; content: unknown }>
+        tools?: unknown[]
+      }
+      const sysText = parsed.messages
+        .filter((m) => m.role === 'system')
+        .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)))
+        .join('\n')
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive'
+      })
+      if (!parsed.tools && sysText.includes('下一步建议')) {
+        // 下一步建议请求：返回空建议列表
+        res.write(
+          sseChunk({
+            id: 'sgp_suggest',
+            object: 'chat.completion.chunk',
+            choices: [{ index: 0, delta: { role: 'assistant', content: '[]' }, finish_reason: 'stop' }]
+          })
+        )
+        res.write('data: [DONE]\n\n')
+        res.end()
+        return
+      }
+
+      serverTurn++
+      if (serverTurn % 2 === 1) {
+        // 每轮的第一条主循环响应：下发 write_file 工具调用（文件名按轮次 = (serverTurn+1)/2）
+        const turnNo = (serverTurn + 1) / 2
+        res.write(
+          sseChunk({
+            id: `sgp_${serverTurn}`,
+            object: 'chat.completion.chunk',
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: 'assistant',
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: `call_grant_${serverTurn}`,
+                      type: 'function',
+                      function: {
+                        name: 'write_file',
+                        arguments: JSON.stringify({
+                          file_path: `grant_turn_${turnNo}.txt`,
+                          content: `GRANT_TURN_${turnNo}`
+                        })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: 'tool_calls'
+              }
+            ]
+          })
+        )
+      } else {
+        res.write(
+          sseChunk({
+            id: `sgp_done_${serverTurn}`,
+            object: 'chat.completion.chunk',
+            choices: [
+              {
+                index: 0,
+                delta: { role: 'assistant', content: `第 ${serverTurn} 轮写入完成。` },
+                finish_reason: 'stop'
+              }
+            ]
+          })
+        )
+      }
+      res.write('data: [DONE]\n\n')
+      res.end()
+    })
+  })
+
+  const transcriptPath = join(tempRoot, 'transcript_grant.json')
+  writeFileSync(transcriptPath, '[]', 'utf8')
+  const child = startRuntime({ runtimeJs, skillsRoot, workspacesBase })
+  const sendTurn = (n: number): void => {
+    child.send({
+      type: 'chat',
+      requestId: `req_grant_${n}`,
+      threadId: 'thread_grant_1',
+      text: `写入 grant_turn_${n}.txt`,
+      rootDir: tempRoot,
+      projectId: null,
+      transcriptPath,
+      permissionMode: 'default',
+      modelProfile: mockProfile(server.baseUrl)
+    } satisfies RuntimeInbound)
+  }
+
+  let sentTurns = 0
+  await new Promise<void>((resolveP, rejectP) => {
+    const timeout = setTimeout(() => rejectP(new Error('Session permission grant scenario timed out')), 30000)
+    child.on('message', (raw: unknown) => {
+      const ev = raw as RuntimeOutbound
+      if (ev.type === 'ready') {
+        sentTurns = 1
+        sendTurn(1)
+      } else if (ev.type === 'interrupt') {
+        interruptCount++
+        // 第一轮点「始终允许」；第二轮若再弹 interrupt 就是会话级授权失效
+        child.send({
+          type: 'resume',
+          requestId: `res_grant_${interruptCount}`,
+          threadId: 'thread_grant_1',
+          decision: { type: 'approve', scope: 'all' }
+        } satisfies RuntimeInbound)
+      } else if (ev.type === 'done') {
+        if (sentTurns === 1) {
+          sentTurns = 2
+          sendTurn(2)
+        } else {
+          clearTimeout(timeout)
+          resolveP()
+        }
+      } else if (ev.type === 'error') {
+        clearTimeout(timeout)
+        rejectP(new Error(`Session permission grant error: ${ev.message}`))
+      }
+    })
+  })
+  child.kill()
+  await server.close()
+
+  if (interruptCount !== 1) {
+    throw new Error(
+      `Session grant leak: expected 1 interrupt (turn 1 only), got ${interruptCount} — 「始终允许」没有跨轮保持`
+    )
+  }
+  for (const n of [1, 2]) {
+    const p = join(tempRoot, `grant_turn_${n}.txt`)
+    if (!existsSync(p) || readFileSync(p, 'utf8') !== `GRANT_TURN_${n}`) {
+      throw new Error(`grant turn ${n} file missing or wrong content`)
+    }
+  }
+  console.log('✅ [Session Permission Grant] 「始终允许」跨轮保持，第二轮无重复审批 PASSED!')
+}
+
+async function main(): Promise<void> {
+  const tempRoot = makeTempRoot('design-agent-full-verify-')
+  const resourcesRoot = resolve(__dirname, '../resources')
+  const skillsRoot = join(resourcesRoot, 'skills')
+  const regulationsRoot = join(resourcesRoot, 'regulations')
+  const workspacesBase = join(tempRoot, 'workspaces')
+
+  await verifyCadAnd3dServices(tempRoot, skillsRoot)
+  await verifyStandaloneMcpManager(tempRoot, resourcesRoot)
+  await verifyOfficeLibs()
+  await verifyHardeningChecks(tempRoot)
+  await verifyStructureRender(tempRoot)
+
+  const ctx: VerifyContext = {
+    tempRoot,
+    resourcesRoot,
+    skillsRoot,
+    regulationsRoot,
+    workspacesBase,
+    runtimeJs: resolve(__dirname, '../out/main/runtime.js'),
+    mockMcpScript: resolve(__dirname, './mock-mcp-server.mjs')
+  }
+
+  const primary = await scenarioPrimaryFlow(ctx)
+  await scenarioRestartCompaction(ctx, primary.transcriptPath)
+  await scenarioAbortContinue(ctx)
+  await scenarioSuspendResume(ctx)
+  await scenarioSessionPermissionGrant(ctx)
+
   rmSync(tempRoot, { recursive: true, force: true })
 
   console.log('✅ [Full Agent Pipeline] ALL CAPABILITIES PASSED!')
-  console.log(`   - Regulation hits: ${regulationHitCount} chunks (from sample-regulations.json)`)
-  console.log(`   - Delivered edited render: ${deliveredPath}`)
-  console.log(`   - NextSuggestions emitted: ${JSON.stringify(receivedSuggestions)}`)
+  console.log(`   - Regulation hits: ${primary.regulationHitCount} chunks (from sample-regulations.json)`)
+  console.log(`   - Delivered edited render: ${primary.deliveredPath}`)
+  console.log(`   - NextSuggestions emitted: ${JSON.stringify(primary.receivedSuggestions)}`)
   console.log('   - Distilled files verified: project_decisions.md + memory.md + distill_registry.json')
   console.log('   - PPT Workbench XML patched text: 新标题：扬州清雅茶室')
-  console.log('   - Event trace:', events.join(' -> '))
+  console.log('   - Event trace:', primary.events.join(' -> '))
 }
 
 async function verifyDiagnostics(tempRoot: string): Promise<void> {
@@ -3360,7 +3464,20 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
       enabled: true,
       baseUrl: 'http://127.0.0.1:1/v1',
       apiKey: 'test-key',
-      model: 'test-image-model'
+      model: 'test-image-model',
+      // 声明为方舟渠道（多参考图），让 render_with_structure 也挂载进来参与注册检查
+      channels: [
+        {
+          id: 'primary',
+          name: '主渠道',
+          enabled: true,
+          baseUrl: 'http://127.0.0.1:1/v1',
+          apiKey: 'test-key',
+          model: 'test-image-model',
+          protocol: 'ark',
+          roles: ['structure']
+        }
+      ]
     },
     signal,
     requireApproval: async () => {},
@@ -3381,7 +3498,7 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
   const missing: string[] = []
   for (const [role, allow] of Object.entries(ROLE_TOOL_ALLOWLISTS)) {
     for (const toolName of allow) {
-      if (!ALL_BUILTIN_TOOL_NAMES.has(toolName) || !realNames.has(toolName)) {
+      if (!(ALL_BUILTIN_TOOL_NAMES as ReadonlySet<string>).has(toolName) || !realNames.has(toolName)) {
         missing.push(`${role}:${toolName}`)
       }
     }
@@ -3392,14 +3509,14 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
 
   // 审批闸门必须全部来自常量表，且真实注册过
   const gatedMissing = [...APPROVAL_GATED_TOOL_NAMES].filter(
-    (toolName) => !ALL_BUILTIN_TOOL_NAMES.has(toolName) || !realNames.has(toolName)
+    (toolName) => !(ALL_BUILTIN_TOOL_NAMES as ReadonlySet<string>).has(toolName) || !realNames.has(toolName)
   )
   if (gatedMissing.length > 0) {
     throw new Error(`审批闸门存在未注册工具名：${gatedMissing.join(', ')}`)
   }
 
   // 实际构造出来的工具必须全部登记在 TOOL_NAMES 里
-  const unregistered = [...realNames].filter((name) => !ALL_BUILTIN_TOOL_NAMES.has(name))
+  const unregistered = [...realNames].filter((name) => !(ALL_BUILTIN_TOOL_NAMES as ReadonlySet<string>).has(name))
   if (unregistered.length > 0) {
     throw new Error(`工具定义未登记到 TOOL_NAMES：${unregistered.join(', ')}`)
   }

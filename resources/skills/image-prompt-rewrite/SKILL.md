@@ -64,6 +64,7 @@ Step 5: 调用 生图工具 生成图片
 | `colorplan` | 平面填彩 | 上传平面图 / 平面线稿 / 平面 CAD 图并且文字含"彩平图""填彩""上色""3D渲染平面图""写实平面图""彩色总图""P 总平""绘制彩平" | 以下场景不得判为`colorplan`：平面图输入但目标是效果图；**上传的平面图内部为空（仅有用地边界/红线轮廓，内部无路径、植物、铺装、功能区等任何设计内容），即使文字含"彩色/填彩/总平"等词，也应判为`plan_layout`**； |
 | `moodboard` | 情绪板生成 | 文字含情绪板、材料板、材质板、材质拼贴、mood board、material board、材料情绪板、材料展示、材质展示、设计灵感板、风格板、配色方案 | 无 |
 | `realistic_precise_render` | 写实精准渲染 | 上传**非鸟瞰、非鱼眼圆柱投影图、非360度全景图**的含有精细设计信息的精模/手绘/低质量效果图/透视线稿/高质量效果图，若为室内空间则画面中**必须已包含明确的家具、软装、陈设等完整设计信息**，并要求生成效果图 | 以下场景不得判为`realistic_precise_render`：上传平面图但目标是效果图；上传的是空房间或者房间内仅有极少量家具的草模应该判为`empty_room_design`；仅做局部移除、替换、增加等修改场景；仅要求图片美化或者风格变换的场景；底图类型为`鱼眼圆柱投影图`或360度全景图应该判为`panorama_render` |
+| `structure_lock_render` | 结构锁定出图 | 同时提供**白模线稿/视口截图 + 深度图**（或明确要求「按白模结构出效果图」「锁住墙体门窗」），调用 `render_with_structure` 多参考图出图 | 只有单张参考图时按原有场景判断，不得判为本场景；没有深度图也可，但参考图至少 2 张 |
 | `real_renovation` | 实景改造 | 上传**非毛坯/非空房间的实景照片**，并且文字中明确要求或者潜在要求全场景改造/局部改造设计 | 以下场景不得判为`real_renovation`：仅要求图片美化或者风格变换的场景；上传的是空房间或者房间内仅有极少量家具应该判为`empty_room_design` |
 | `empty_room_design` | 空房设计 | 上传**空房间**实景照片/毛坯实景照片或者无任何家具软装或者仅有极少量家具的白模/草模，并且要求生成效果图 | 无 |
 | `plan2aerial_view` | 平面转鸟瞰 | 上传建筑或景观的平面图并且要求生成鸟瞰图、生成鸟瞰真实摄影照片、真实俯视效果图 | 以下场景不得判为`plan2aerial_view`：上传的图片不是平面图，例如已经是鸟瞰图，倾向为`aerial_render`；**用户上传平面图但未明确说要生成鸟瞰图或俯视效果图时，不得默认推断为此场景，应优先考虑`plan_layout`或者`colorplan`**；**用户说"构思景观方案/根据布局构思方案"等措辞，若未点名鸟瞰图/三维效果，应判为`plan_layout`而非本场景** |
@@ -96,6 +97,7 @@ Step 5: 调用 生图工具 生成图片
 | colorplan | 全领域共用 | `colorplan.md` |
 | moodboard | 全领域共用 | `moodboard.md` |
 | realistic_precise_render | 全领域共用 | `realistic_precise_render.md` |
+| structure_lock_render | 全领域共用 | `structure_lock_render.md` |
 | real_renovation | 全领域共用 | `real_renovation.md` |
 | empty_room_design | `home`/`commercial` | `empty_room_design.md` |
 | plan2aerial_view | `architecture`/`landscape` | `plan2aerial_view.md` |

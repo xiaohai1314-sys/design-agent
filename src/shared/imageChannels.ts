@@ -7,8 +7,14 @@ import type {
 
 export const PRIMARY_IMAGE_CHANNEL_ID = 'primary'
 
-const VALID_PROTOCOLS: ImageChannelProtocol[] = ['auto', 'chat-first', 'images-first']
-const VALID_ROLES: ImageChannelRole[] = ['generate', 'edit']
+const VALID_PROTOCOLS: ImageChannelProtocol[] = [
+  'auto',
+  'chat-first',
+  'images-first',
+  'ark',
+  'controlnet'
+]
+const VALID_ROLES: ImageChannelRole[] = ['generate', 'edit', 'structure']
 
 function sanitizeProtocol(raw: unknown): ImageChannelProtocol {
   return VALID_PROTOCOLS.includes(raw as ImageChannelProtocol)
@@ -37,6 +43,9 @@ function sanitizeChannel(raw: Partial<ImageGenChannel>, index: number): ImageGen
     protocol: sanitizeProtocol(raw.protocol),
     defaultSize: typeof raw.defaultSize === 'string' ? raw.defaultSize : undefined,
     roles: sanitizeRoles(raw.roles),
+    ...(typeof raw.maxRefImages === 'number' && raw.maxRefImages > 0
+      ? { maxRefImages: Math.floor(raw.maxRefImages) }
+      : {}),
     // 从 CC Switch 导入时记录的 uid：保留下来，脱敏 Key 才能反查到真实 Key
     ...(typeof raw.ccUid === 'string' && raw.ccUid.trim() ? { ccUid: raw.ccUid.trim() } : {})
   }

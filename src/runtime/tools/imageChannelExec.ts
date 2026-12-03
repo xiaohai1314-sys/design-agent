@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { basename, extname } from 'node:path'
 import type { ImageGenChannel } from '@shared/protocol'
+import { runImageOnArkChannel } from './arkImageChannel'
+import { runImageOnComfyChannel } from './comfyImageChannel'
 
 /**
  * 单个生图渠道的实际出图执行（协议顺序、端点兜底、响应解析）。
@@ -70,21 +72,23 @@ export async function tryChatCompletionsImageFallback(params: {
   apiKey: string
   model: string
   prompt: string
-  refPath?: string
+  refPaths?: string[]
   signal: AbortSignal
 }): Promise<Buffer | null> {
   const endpoint = `${params.baseUrl}/chat/completions`
-  const userContent: unknown = params.refPath
-    ? [
-        { type: 'text', text: params.prompt },
-        {
-          type: 'image_url',
-          image_url: {
-            url: `data:${mimeForExt(params.refPath)};base64,${readFileSync(params.refPath).toString('base64')}`
-          }
-        }
-      ]
-    : params.prompt
+  const refs = (params.refPaths ?? []).filter(Boolean)
+  const userContent: unknown =
+    refs.length > 0
+      ? [
+          { type: 'text', text: params.prompt },
+          ...refs.map((p) => ({
+            type: 'image_url',
+            image_url: {
+              url: `data:${mimeForExt(p)};base64,${readFileSync(p).toString('base64')}`
+            }
+          }))
+        ]
+      : params.prompt
 
   let resp: Response
   try {
@@ -155,9 +159,19 @@ export async function tryChatCompletionsImageFallback(params: {
 export interface ImageRunRequest {
   kind: 'generate' | 'edit'
   prompt: string
+  /** 单参考图（兼容旧调用方） */
   refPath?: string
+  /** 多参考图，按语义顺序传入；设置后优先于 refPath */
+  refPaths?: string[]
   fileBuf?: Buffer
   size?: string
+}
+
+/** 该渠道单次最多能接受的参考图数量 */
+export function channelMaxRefImages(channel: ImageGenChannel): number {
+  if (channel.maxRefImages && channel.maxRefImages > 0) return channel.maxRefImages
+  if (channel.protocol === 'ark') return 10
+  return 1
 }
 
 /**
@@ -172,6 +186,31 @@ export async function runImageOnChannel(params: {
   fallbackDefaultSize?: string
 }): Promise<{ buf: Buffer; model: string }> {
   const { channel, req, signal } = params
+  if (channel.protocol === 'controlnet') {
+    return runImageOnComfyChannel({
+      channel,
+      req: {
+        prompt: req.prompt,
+        refPaths: req.refPaths ?? (req.refPath ? [req.refPath] : []),
+        size: req.size
+      },
+      signal,
+      fallbackDefaultSize: params.fallbackDefaultSize
+    })
+  }
+  if (channel.protocol === 'ark') {
+    return runImageOnArkChannel({
+      channel,
+      req: {
+        kind: req.kind,
+        prompt: req.prompt,
+        refPaths: req.refPaths ?? (req.refPath ? [req.refPath] : []),
+        size: req.size
+      },
+      signal,
+      fallbackDefaultSize: params.fallbackDefaultSize
+    })
+  }
   const baseUrl = normalizeOpenAiBaseUrl(channel.baseUrl)
   const targetModel = (
     req.kind === 'edit'
@@ -180,6 +219,7 @@ export async function runImageOnChannel(params: {
   ).trim()
   const size = req.size || channel.defaultSize || params.fallbackDefaultSize || '1024x1024'
   const unsupportedLabel = req.kind === 'edit' ? '不支持图生图或响应超时' : '不支持生图或响应超时'
+  const refPaths = req.refPaths ?? (req.refPath ? [req.refPath] : [])
   const chatFirst =
     channel.protocol === 'chat-first'
       ? true
@@ -208,11 +248,21 @@ export async function runImageOnChannel(params: {
     try {
       if (req.kind === 'edit') {
         const form = new FormData()
-        form.append(
-          'image',
-          new Blob([new Uint8Array(req.fileBuf!)], { type: mimeForExt(req.refPath!) }),
-          basename(req.refPath!)
-        )
+        const paths = refPaths.length > 0 ? refPaths : req.refPath ? [req.refPath] : []
+        if (paths.length === 1) {
+          const p = paths[0]
+          const buf = req.fileBuf ?? readFileSync(p)
+          form.append('image', new Blob([new Uint8Array(buf)], { type: mimeForExt(p) }), basename(p))
+        } else {
+          // OpenAI 多图编辑用重复的 image[] 字段
+          for (const p of paths) {
+            form.append(
+              'image[]',
+              new Blob([new Uint8Array(readFileSync(p))], { type: mimeForExt(p) }),
+              basename(p)
+            )
+          }
+        }
         form.append('prompt', req.prompt)
         form.append('model', targetModel)
         form.append('n', '1')
@@ -252,7 +302,7 @@ export async function runImageOnChannel(params: {
         apiKey: channel.apiKey,
         model: targetModel,
         prompt: req.prompt,
-        refPath: req.refPath,
+        refPaths: refPaths.length > 0 ? refPaths : undefined,
         signal
       })
     } catch (err) {

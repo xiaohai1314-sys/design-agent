@@ -47,6 +47,7 @@ export const TOOL_NAMES = {
   DELIVER: 'deliver',
   GENERATE_IMAGE: 'generate_image',
   EDIT_IMAGE_WITH_REF: 'edit_image_with_ref',
+  RENDER_WITH_STRUCTURE: 'render_with_structure',
   ASK_IMAGE_EDIT: 'ask_image_edit',
   REVIEW_IMAGE: 'review_image',
   PPT_WORKBENCH: 'ppt_workbench',
@@ -70,5 +71,6 @@ export const APPROVAL_GATED_TOOL_NAMES: ReadonlySet<BuiltinToolName> = new Set([
   TOOL_NAMES.EDIT_FILE,
   TOOL_NAMES.EXECUTE,
   TOOL_NAMES.GENERATE_IMAGE,
-  TOOL_NAMES.EDIT_IMAGE_WITH_REF
+  TOOL_NAMES.EDIT_IMAGE_WITH_REF,
+  TOOL_NAMES.RENDER_WITH_STRUCTURE
 ])
