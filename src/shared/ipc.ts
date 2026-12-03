@@ -24,6 +24,7 @@ import type {
   PptProposal,
   PptWorkbenchSelection,
   RegulationConfig,
+  RegulationClauseContextResult,
   VisionConfig,
   RuntimeOutbound,
   SceneParam,
@@ -144,6 +145,7 @@ export const IPC_CHANNELS = {
   SkillsSyncNow: 'skills:sync-now',
   DiagnosticsRecent: 'diagnostics:recent',
   RegulationStats: 'regulations:stats',
+  RegulationClauseContext: 'regulations:clause-context',
   RegulationCorpusStatus: 'regulations:corpus-status',
   RegulationCorpusCheck: 'regulations:corpus-check',
   RegulationCorpusUpdate: 'regulations:corpus-update',
@@ -935,6 +937,8 @@ export interface DesignAgentBridgeApi {
   }
   regulations: {
     stats: () => Promise<RegulationStatsResult>
+    /** 按 cite 读取条文原文与同标准的前后条文（本地 JSON 语料） */
+    clauseContext: (cite: string) => Promise<RegulationClauseContextResult>
     /** 当前生效的语料版本、来源与覆盖范围 */
     corpusStatus: () => Promise<RegulationCorpusStatus>
     /** 拉取远端清单并与本地版本比较；manifestUrl 为空时使用设置里的地址 */

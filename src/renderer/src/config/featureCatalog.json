@@ -1521,5 +1521,38 @@
     "templates": [
       "design-domain/references/cross-discipline.md"
     ]
+  },
+  {
+    "featureCode": "B5.9",
+    "title": "全套方案交付",
+    "category": "汇报",
+    "description": "从项目资料和图纸出发，一条流水线产出平面与分析图、工程量、效果图和汇报 PPT 或单文件网页，带阶段检查点，可直接交付甲方；报价按需。",
+    "cover": {
+      "kind": "single",
+      "single": "B5.9_全套方案交付.jpg",
+      "input": null,
+      "generated": null
+    },
+    "order": 56,
+    "searchAlias": [
+      "全套交付",
+      "成套交付",
+      "方案汇报包",
+      "从图纸到汇报",
+      "一条龙",
+      "全流程交付",
+      "方案包"
+    ],
+    "recommendTab": true,
+    "skills": [
+      "report-pack",
+      "cad",
+      "image-prompt-rewrite",
+      "ppt-master",
+      "xlsx"
+    ],
+    "templates": [
+      "report-pack/templates/汇报交付形式.md"
+    ]
   }
 ]

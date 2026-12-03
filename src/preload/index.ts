@@ -190,6 +190,7 @@ const api: DesignAgentBridgeApi = {
   },
   regulations: {
     stats: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationStats),
+    clauseContext: (cite) => ipcRenderer.invoke(IPC_CHANNELS.RegulationClauseContext, cite),
     corpusStatus: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationCorpusStatus),
     corpusCheck: (manifestUrl) => ipcRenderer.invoke(IPC_CHANNELS.RegulationCorpusCheck, manifestUrl),
     corpusUpdate: (manifestUrl) => ipcRenderer.invoke(IPC_CHANNELS.RegulationCorpusUpdate, manifestUrl)

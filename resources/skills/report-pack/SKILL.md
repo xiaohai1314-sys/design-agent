@@ -1,6 +1,6 @@
 ---
 name: report-pack
-description: 一键方案汇报包：把读图、平面数据、项目档案、规范初查、工程量报价、情绪板、效果图串成一套带检查点的流程，最后组装成汇报 PPT。用户要“出一套方案汇报”“做方案汇报包 / 提案 PPT”“从图纸到汇报全流程”时使用；只做其中单项（只出图、只算量）时直接用对应技能，不走本流程。
+description: 一键方案汇报包：把读图、平面数据、项目档案、规范初查、工程量、情绪板、效果图串成一套带检查点的流程，最后组装成汇报 PPT（报价为可选步骤）。用户要“出一套方案汇报”“做方案汇报包 / 提案 PPT”“从图纸到汇报全流程”时使用；只做其中单项（只出图、只算量）时直接用对应技能，不走本流程。
 ---
 
 # 方案汇报包
@@ -16,12 +16,44 @@ description: 一键方案汇报包：把读图、平面数据、项目档案、�
 | 1 | 资料与档案 | 读 `project_profile(action="get")`；缺少类型、面积、风格方向、预算、硬约束时用 `ask_user` 一次问齐，确认后 `update` 写回 | 档案内容是否正确 |
 | 2 | 平面数据 | 有 DWG / DXF 时用 cad 技能的 `plan_extract.py` 生成 plan.json，把墙、门窗、房间面积和“需确认”的默认值告诉用户；确认后 `project_profile(action="import_plan")` | 识别结果与层高、门高等默认值 |
 | 3 | 规范初查 | `plan_codecheck.py --plan …`，得到问题清单和标注图。对“不满足”的条目，用 `retrieve_regulation_chunks` 检索现行条文核对后再下结论 | 问题是否要调整平面，或在汇报中标注为待解决 |
-| 4 | 工程量与报价 | `plan_quantity.py --plan … --prices <单价表> --out .design-agent/report/quote.json`，同时再输出一份 `.xlsx` 给用户。没有单价表时先问用户；只能用示例单价表时必须在汇报里注明“示例单价” | 吊顶后净高、单价表、造价是否在预算内 |
+| 4 | 工程量（报价可选） | **默认出工程量**：`plan_quantity.py --plan … --out .design-agent/report/quantity.json`。用户明确要报价时再加 `--prices <单价表>` 并输出 `.xlsx`；没有单价表先问用户，只能用示例单价表时必须在汇报里注明“示例单价” | 工程量与净高是否合理；要报价时再确认单价表 |
 | 5 | 风格意向 | 按 image-prompt-rewrite 技能出一张情绪板（moodboard），风格、主材、否决项以项目档案为准；用 `review_image` 审查 | 风格方向 |
 | 6 | 效果图 | 选 3–5 个关键空间（默认客厅、餐厅、主卧，按用户要求增减）。有 SketchUp 白模时用模型视图作底图 `edit_image_with_ref`，否则用平面与档案写提示词 `generate_image`。每张都 `review_image`，不通过按 `prompt_fix` 重出一次 | 是否满意、哪张要重出 |
 | 7 | 组装汇报 | 写 `.design-agent/report/deck.json`，按用户需求运行 `build_deck.py`（PPTX）和/或 `build_web_report.py`（单文件离线交互 HTML，含网页滚动/PPT 翻页双模式与离线 3D 体块漫游）并执行 `validate_web_report.py` 校验，最后 `deliver` 交付 | — |
 
 用户说“直接出，不用每步问我”时，可以跳过检查点连续执行，但第 2 步的“需确认”默认值和第 3 步的“不满足”条目仍要在最终回复里列出来。
+
+## 全套交付（一句话跑完整条）
+
+用户要的是「给一个项目，直接出能交甲方的成套东西」时（入口卡片「全套方案交付」），按下面的方式编排，不要只做单项：
+
+1. **先查断点**，不要凭记忆判断哪些做完了：
+
+   ```bash
+   python <技能目录>/scripts/pipeline_status.py --dir .design-agent/report --plan <plan.json> --profile <project.json>
+   ```
+
+   输出里的 `nextStage` 就是起点；已完成的阶段不要重做。中途重启后同样先跑这一步。默认出工程量、不出报价；用户要报价时在命令里加 `--with-quote`。
+
+2. **按 `nextStage` 顺序推进**，每个阶段的产物用固定文件名，检查脚本才认得出：
+
+   | 阶段 | 产物 |
+   |---|---|
+   | 1 资料与档案 | `project.json`（`project_profile` 维护） |
+   | 2 平面数据 | `plan.json` |
+   | 3 规范初查 | `*codecheck*.json` + 同名 `.png` |
+   | 4 工程量（报价可选） | `quantity.json`（要报价时另出 `quote*.xlsx`） |
+   | 5 风格意向 | `moodboard.png` |
+   | 6 效果图 | `renders/` 下的图片 |
+   | 7 组装汇报 | `deck.json` + `.pptx` / `.html` |
+
+   中间产物统一放在 `.design-agent/report/` 下。
+
+3. **交付物按用户要求裁剪**：默认出平面/分析图、工程量、3–5 张效果图和 PPT（或单文件网页）；用户明确要报价时才加 `--with-quote` 并向用户要单价表。没有规范核对需求时用 `--skip 3` 跳过第 3 阶段。跳过的阶段要在最终回复里说明。
+
+4. **检查点**：默认每阶段用 `ask_user` 确认；用户说「直接出」时连续执行，但第 2 阶段的默认值和第 3 阶段的不满足项必须写进最终回复。
+
+5. **交付前自检**：`pipeline_status.py --require-all`（默认含工程量、不含报价；要报价时加 `--with-quote`，跳了规范再加 `--skip 3`）退出码为 0 才 `deliver`；把交付物清单、规范初查的边界一并告诉用户。
 
 ## 组装 PPT：build_deck.py
 

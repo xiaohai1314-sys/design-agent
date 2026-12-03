@@ -2418,5 +2418,49 @@
         "order": 5
       }
     ]
+  },
+  "B5.9": {
+    "fields": [
+      {
+        "code": "B5.9.r0",
+        "label": "项目资料与图纸",
+        "widget": "textFile",
+        "required": true,
+        "placeholder": "上传项目资料、户型图或 DWG/DXF，并说明项目类型与面积",
+        "order": 1
+      },
+      {
+        "code": "B5.9.o0",
+        "label": "交付物",
+        "widget": "text",
+        "required": false,
+        "placeholder": "默认出平面与分析图、工程量、3–5 张效果图和 PPT；可指定只要其中几项，或加网页 / 3D 漫游；需要报价时在这里说明",
+        "order": 2
+      },
+      {
+        "code": "B5.9.o1",
+        "label": "检查点方式",
+        "widget": "text",
+        "required": false,
+        "placeholder": "逐步确认 / 一次出完；默认每阶段确认，填“直接出”时连续执行",
+        "order": 3
+      },
+      {
+        "code": "B5.9.o2",
+        "label": "单价表（仅需要报价时）",
+        "widget": "textFile",
+        "required": false,
+        "placeholder": "需要报价时上传单价表；没有时用示例单价并在汇报里注明，或填预算范围",
+        "order": 4
+      },
+      {
+        "code": "B5.9.extra",
+        "label": "其他明确要求",
+        "widget": "text",
+        "required": false,
+        "placeholder": "补充风格、保留项、汇报对象或交付格式",
+        "order": 5
+      }
+    ]
   }
 }

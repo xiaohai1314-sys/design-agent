@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react'
 import { BookCheck, Eye, FolderOpen, PackageCheck } from 'lucide-react'
 import type { PersistedTurnItem } from '@shared/ipc'
 import type { Deliverable, RegulationChunk, RegulationToolData } from '@shared/protocol'
+import { RegulationReaderModal } from './RegulationReaderModal'
 
 interface DeliveryPopoverProps {
   turns: PersistedTurnItem[]
@@ -15,6 +16,7 @@ export const DeliveryPopover: React.FC<DeliveryPopoverProps> = ({
   onOpenFilesManager
 }) => {
   const [open, setOpen] = useState(false)
+  const [readerChunk, setReaderChunk] = useState<RegulationChunk | null>(null)
 
   const { files, citations } = useMemo(() => {
     const fileMap = new Map<string, Deliverable>()
@@ -119,15 +121,20 @@ export const DeliveryPopover: React.FC<DeliveryPopoverProps> = ({
                         <span>本会话参考规范条文 ({citations.length})</span>
                       </div>
                       {citations.map((c, idx) => (
-                        <div
+                        <button
                           key={idx}
-                          className="px-2.5 py-1.5 rounded-lg bg-emerald-50/50 border border-emerald-100 text-xs"
+                          type="button"
+                          onClick={() => setReaderChunk(c)}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg bg-emerald-50/50 border border-emerald-100 text-xs hover:bg-emerald-50 cursor-pointer"
                         >
-                          <div className="font-medium text-ink">
-                            {c.standardNo} 第 {c.clauseId} 条
+                          <div className="font-medium text-ink flex items-center justify-between gap-2">
+                            <span>
+                              {c.standardNo} 第 {c.clauseId} 条
+                            </span>
+                            <span className="text-emerald-700 shrink-0">查看原文 →</span>
                           </div>
                           <div className="text-muted-ink line-clamp-2">{c.text}</div>
-                        </div>
+                        </button>
                       ))}
                     </div>
                   )}
@@ -149,6 +156,13 @@ export const DeliveryPopover: React.FC<DeliveryPopoverProps> = ({
             </div>
           </div>
         </>
+      )}
+      {readerChunk && (
+        <RegulationReaderModal
+          cite={readerChunk.cite}
+          fallback={readerChunk}
+          onClose={() => setReaderChunk(null)}
+        />
       )}
     </div>
   )

@@ -78,6 +78,7 @@ import {
 import { discoverSkills } from '../runtime/prompts'
 import { SkillSyncService } from './skillSyncService'
 import { RegulationCorpusService } from './regulationCorpusService'
+import { RegulationClauseService } from './regulationClauseService'
 import { importPriceLibraryFile, readPriceLibraryStatsFromPath } from './priceLibrary'
 import {
   capturePreEditSnapshot,
@@ -208,6 +209,7 @@ let mcpManager: McpConnectorManager
 let updateService: UpdateService | null = null
 let skillSyncService: SkillSyncService | null = null
 let regulationCorpusService: RegulationCorpusService | null = null
+let regulationClauseService: RegulationClauseService | null = null
 const pickedFiles = new Set<string>()
 const pickedFolders = new Set<string>()
 const pickedModelFolders = new Set<string>()
@@ -893,6 +895,26 @@ function registerIpcHandlers(): void {
     return { rootDir: root, entries: readRecentDiagnostics(root) }
   })
   ipcMain.handle(IPC_CHANNELS.RegulationStats, () => store.getRegulationStats())
+  ipcMain.handle(IPC_CHANNELS.RegulationClauseContext, (_e, cite?: string) => {
+    const value = typeof cite === 'string' ? cite.trim() : ''
+    if (!value) {
+      return {
+        ok: false,
+        cite: '',
+        standardNo: '',
+        standardName: '',
+        clauseId: '',
+        current: null,
+        before: [],
+        after: [],
+        error: '缺少条文标识'
+      }
+    }
+    regulationClauseService ??= new RegulationClauseService(() =>
+      store.resolveRegulationFolder()
+    )
+    return regulationClauseService.context(value)
+  })
   ipcMain.handle(
     IPC_CHANNELS.RegulationCorpusStatus,
     () =>

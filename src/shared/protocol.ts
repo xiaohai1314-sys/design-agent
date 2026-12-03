@@ -135,6 +135,19 @@ export interface RegulationToolData {
   retrievedChunks: RegulationChunk[]
 }
 
+/** 规范原文阅读：按 cite 定位条文，返回同标准的前后各 N 条 */
+export interface RegulationClauseContextResult {
+  ok: boolean
+  cite: string
+  standardNo: string
+  standardName: string
+  clauseId: string
+  current: RegulationChunk | null
+  before: RegulationChunk[]
+  after: RegulationChunk[]
+  error?: string
+}
+
 export interface TodoItem {
   content: string
   status: 'pending' | 'in_progress' | 'completed'

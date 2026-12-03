@@ -1,0 +1,162 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { extname, join } from 'node:path'
+import type { RegulationChunk, RegulationClauseContextResult } from '@shared/protocol'
+
+/**
+ * 规范原文上下文：按 cite 在本地 JSON 语料里定位条文，返回同标准的相邻条文。
+ *
+ * 只读，不改语料。语料是 PDF / Markdown 时没有条文级结构，直接返回未命中，
+ * 由界面退回工具结果里的正文。
+ */
+export class RegulationClauseService {
+  private cache: { folder: string; stamp: string; chunks: RegulationChunk[] } | null = null
+
+  constructor(private readonly getFolder: () => string) {}
+
+  context(cite: string, radius = 2): RegulationClauseContextResult {
+    const empty: RegulationClauseContextResult = {
+      ok: false,
+      cite,
+      standardNo: '',
+      standardName: '',
+      clauseId: '',
+      current: null,
+      before: [],
+      after: []
+    }
+    const folder = this.getFolder().trim()
+    if (!folder || !existsSync(folder)) {
+      return { ...empty, error: '规范库目录未配置或不存在' }
+    }
+
+    const chunks = this.load(folder)
+    if (chunks.length === 0) {
+      return { ...empty, error: '当前语料没有条文级结构（PDF / Markdown），无法定位上下文' }
+    }
+
+    const compact = (value: string): string => value.replace(/[\s第条]/g, '').toLowerCase()
+    const target = compact(cite)
+    const current =
+      chunks.find((c) => compact(c.cite) === target) ??
+      chunks.find(
+        (c) =>
+          c.standardNo &&
+          (compact(`${c.standardNo}-${c.clauseId}`) === target ||
+            compact(`${c.standardNo}${c.clauseId}`) === target)
+      )
+    if (!current) {
+      return { ...empty, error: `未在本地语料中找到条文：${cite}` }
+    }
+
+    const siblings = chunks
+      .filter((c) => c.standardNo === current.standardNo)
+      .sort((a, b) => compareClause(a.clauseId, b.clauseId))
+    const index = siblings.findIndex((c) => c.cite === current.cite)
+    const from = index < 0 ? 0 : index
+
+    return {
+      ok: true,
+      cite: current.cite,
+      standardNo: current.standardNo,
+      standardName: current.standardName,
+      clauseId: current.clauseId,
+      current,
+      before: siblings.slice(Math.max(0, from - radius), from),
+      after: siblings.slice(from + 1, from + 1 + radius)
+    }
+  }
+
+  private load(folder: string): RegulationChunk[] {
+    const files = collectJsonFiles(folder)
+    const stamp = files
+      .map((file) => {
+        try {
+          const s = statSync(file)
+          return `${file}:${s.size}:${s.mtimeMs}`
+        } catch {
+          return `${file}:?`
+        }
+      })
+      .join('|')
+    if (this.cache && this.cache.folder === folder && this.cache.stamp === stamp) {
+      return this.cache.chunks
+    }
+    const chunks: RegulationChunk[] = []
+    for (const file of files) chunks.push(...parseJsonFile(file))
+    this.cache = { folder, stamp, chunks }
+    return chunks
+  }
+}
+
+function collectJsonFiles(root: string, acc: string[] = []): string[] {
+  let entries
+  try {
+    entries = readdirSync(root, { withFileTypes: true })
+  } catch {
+    return acc
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue
+    const full = join(root, entry.name)
+    if (entry.isDirectory()) {
+      collectJsonFiles(full, acc)
+    } else if (entry.isFile() && extname(entry.name).toLowerCase() === '.json') {
+      acc.push(full)
+    }
+  }
+  return acc
+}
+
+function parseJsonFile(filePath: string): RegulationChunk[] {
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as
+      | Array<Record<string, unknown>>
+      | { citations?: Array<Record<string, unknown>>; chunks?: Array<Record<string, unknown>> }
+    const list = Array.isArray(parsed)
+      ? parsed
+      : (parsed.citations ?? parsed.chunks ?? [])
+    return list
+      .filter((item) => item && typeof item.text === 'string' && item.text.trim())
+      .map((item) => ({
+        cite: String(item.cite ?? `${String(item.standardNo ?? '')}-${String(item.clauseId ?? '')}`),
+        standardName: String(item.standardName ?? item.guifanName ?? ''),
+        standardNo: String(item.standardNo ?? ''),
+        clauseId: String(item.clauseId ?? ''),
+        ...(typeof item.pageNo === 'number' ? { pageNo: item.pageNo } : {}),
+        text: String(item.text ?? ''),
+        ...(typeof item.explanation === 'string' ? { explanation: item.explanation } : {}),
+        validityStatus: String(item.validityStatus ?? '现行'),
+        ...(typeof item.supersededBy === 'string' ? { supersededBy: item.supersededBy } : {}),
+        ...(typeof item.warningText === 'string' ? { warningText: item.warningText } : {}),
+        isMandatory: Boolean(item.isMandatory),
+        sourceFile: filePath
+      }))
+  } catch {
+    return []
+  }
+}
+
+function clauseOrder(id: string): (number | string)[] {
+  return id
+    .split(/[.\-]/)
+    .filter(Boolean)
+    .map((seg) => (/^\d+$/.test(seg) ? Number(seg) : seg))
+}
+
+function compareClause(a: string, b: string): number {
+  const pa = clauseOrder(a)
+  const pb = clauseOrder(b)
+  const n = Math.min(pa.length, pb.length)
+  for (let i = 0; i < n; i++) {
+    const x = pa[i]
+    const y = pb[i]
+    if (typeof x === 'number' && typeof y === 'number') {
+      if (x !== y) return x - y
+    } else {
+      const sx = String(x)
+      const sy = String(y)
+      if (sx !== sy) return sx < sy ? -1 : 1
+    }
+  }
+  return pa.length - pb.length
+}

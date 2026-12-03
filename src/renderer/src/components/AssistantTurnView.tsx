@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowRight,
   BookCheck,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -35,10 +36,12 @@ import type {
   GenerateImageToolData,
   InspirationToolData,
   PptWorkbenchToolData,
+  RegulationChunk,
   RegulationToolData,
   WebSearchToolData
 } from '@shared/protocol'
 import { MarkdownRenderer } from './MarkdownRenderer'
+import { RegulationReaderModal } from './RegulationReaderModal'
 
 function formatSize(size?: number): string {
   if (!size || size < 0) return ''
@@ -130,6 +133,7 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
   onPreviewDeliverable
 }) => {
   const [expanded, setExpanded] = useState(false)
+  const [readerChunk, setReaderChunk] = useState<RegulationChunk | null>(null)
 
   const askData =
     tc.toolData &&
@@ -337,6 +341,14 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                     </div>
                   )}
                   <div className="text-muted-ink line-clamp-3">{ch.text}</div>
+                  <button
+                    type="button"
+                    onClick={() => setReaderChunk(ch)}
+                    className="inline-flex items-center gap-1 text-xs text-emerald-700 hover:text-emerald-900 hover:underline cursor-pointer"
+                  >
+                    <BookOpen className="w-3 h-3" />
+                    <span>查看原文</span>
+                  </button>
                 </div>
               ))}
             </div>
@@ -426,6 +438,13 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
             </div>
           )}
         </div>
+      )}
+      {readerChunk && (
+        <RegulationReaderModal
+          cite={readerChunk.cite}
+          fallback={readerChunk}
+          onClose={() => setReaderChunk(null)}
+        />
       )}
     </div>
   )

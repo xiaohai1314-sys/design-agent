@@ -18,6 +18,7 @@ import { parseCcSwitchRow, parseCodexTomlConfig, testModelProfileConnection, vis
 import { LocalAppStore } from '../src/main/store'
 import { resolveSafeRelativePath } from '../src/main/skillSyncService'
 import { compareCorpusVersions } from '../src/main/regulationCorpusService'
+import { RegulationClauseService } from '../src/main/regulationClauseService'
 import { importPriceLibraryFile } from '../src/main/priceLibrary'
 import {
   FEATURE_CATALOG,
@@ -1330,10 +1331,10 @@ experimental_bearer_token = "sk-test-token"
     throw new Error(`Continuation done should settle inherited todos: ${JSON.stringify(contAsstAfterDone)}`)
   }
 
-  // 10. 验证 55 任务目录 + 动态表单 + composeFeatureSubmission 拼装逻辑
-  if (FEATURE_CATALOG.length !== 55 || Object.keys(FEATURE_FORMS).length !== 55) {
+  // 10. 验证 56 任务目录 + 动态表单 + composeFeatureSubmission 拼装逻辑
+  if (FEATURE_CATALOG.length !== 56 || Object.keys(FEATURE_FORMS).length !== 56) {
     throw new Error(
-      `Expected 55 catalog items & forms, got catalog=${FEATURE_CATALOG.length}, forms=${Object.keys(FEATURE_FORMS).length}`
+      `Expected 56 catalog items & forms, got catalog=${FEATURE_CATALOG.length}, forms=${Object.keys(FEATURE_FORMS).length}`
     )
   }
   const aliasHits = filterFeatures(FEATURE_CATALOG, '生图', '白模')
@@ -1496,6 +1497,37 @@ experimental_bearer_token = "sk-test-token"
     console.warn('⚠️ [Hardening] Native-only negative-term and page/supersession assertions skipped without the native indexer')
   }
 
+  // 11b. 规范原文上下文：JSON 语料按 cite 定位，返回同标准前后条文
+  const clauseDir = join(tempRoot, 'reg-clause-test')
+  mkdirSync(clauseDir, { recursive: true })
+  writeFileSync(
+    join(clauseDir, '规范库.json'),
+    JSON.stringify({
+      schema: 'design-agent/regulations@1',
+      citations: [
+        { cite: 'GB50096-2011-5.8.6', standardNo: 'GB 50096-2011', standardName: '住宅设计规范', clauseId: '5.8.6', text: '六', validityStatus: '现行' },
+        { cite: 'GB50096-2011-5.8.7', standardNo: 'GB 50096-2011', standardName: '住宅设计规范', clauseId: '5.8.7', text: '七', validityStatus: '现行', isMandatory: true },
+        { cite: 'GB50096-2011-5.8.8', standardNo: 'GB 50096-2011', standardName: '住宅设计规范', clauseId: '5.8.8', text: '八', validityStatus: '现行' },
+        { cite: 'GB50096-2011-5.8.10', standardNo: 'GB 50096-2011', standardName: '住宅设计规范', clauseId: '5.8.10', text: '十', validityStatus: '现行' }
+      ]
+    }),
+    'utf8'
+  )
+  const clauseSvc = new RegulationClauseService(() => clauseDir)
+  const clauseCtx = clauseSvc.context('GB 50096-2011 第5.8.7条')
+  if (
+    !clauseCtx.ok ||
+    clauseCtx.current?.clauseId !== '5.8.7' ||
+    clauseCtx.before.map((c) => c.clauseId).join(',') !== '5.8.6' ||
+    clauseCtx.after.map((c) => c.clauseId).join(',') !== '5.8.8,5.8.10'
+  ) {
+    throw new Error(`Regulation clause context failed: ${JSON.stringify(clauseCtx)}`)
+  }
+  const clauseMiss = clauseSvc.context('GB50096-2011-9.9.9')
+  if (clauseMiss.ok || !clauseMiss.error) {
+    throw new Error('Regulation clause context should report a miss for unknown cite')
+  }
+
   // 12. P2 Before/After 文件级快照、图生图血缘记录与可逆一键回滚校验
   const snapSandbox = join(tempRoot, 'snap-test')
   mkdirSync(snapSandbox, { recursive: true })
@@ -1540,7 +1572,7 @@ experimental_bearer_token = "sk-test-token"
   if (imgSnaps.length !== 1 || !imgSnaps[0].beforeRefPath?.endsWith('before_render.png')) {
     throw new Error(`Image lineage snapshot failed: ${JSON.stringify(imgSnaps)}`)
   }
-  console.log('✅ [Hardening] DESIGN-AGENT.md protection + Tool Output Offload + Anthropic Cache + MCP hostState + Subagent Role Scoping + CC Switch Multi-Model / Unified Image + Empty Preset Stripping + Todo Settlement + 55-Task Forms + P1 SU Preset & Drag Fix + Regulation Search (native FTS5 when available) + P2 Before/After Diff & Rollback PASSED!')
+  console.log('✅ [Hardening] DESIGN-AGENT.md protection + Tool Output Offload + Anthropic Cache + MCP hostState + Subagent Role Scoping + CC Switch Multi-Model / Unified Image + Empty Preset Stripping + Todo Settlement + 56-Task Forms + P1 SU Preset & Drag Fix + Regulation Search (native FTS5 when available) + P2 Before/After Diff & Rollback PASSED!')
 }
 
 async function main(): Promise<void> {
@@ -3040,7 +3072,7 @@ async function verifyFeatureSkills(): Promise<void> {
     templates?: string[]
   }>
 
-  if (catalog.length !== 55) throw new Error(`目录应为 55 条，实际 ${catalog.length}`)
+  if (catalog.length !== 56) throw new Error(`目录应为 56 条，实际 ${catalog.length}`)
 
   const noSkills: string[] = []
   const badSkill: string[] = []
@@ -3097,7 +3129,7 @@ async function verifyFeatureSkills(): Promise<void> {
   }
 
   console.log(
-    `✅ [FeatureSkills] 55 项全部绑定技能，${withTemplates} 项带子模板；image-prompt-rewrite 路由 ${routed.size} 条，无孤儿模板`
+    `✅ [FeatureSkills] 56 项全部绑定技能，${withTemplates} 项带子模板；image-prompt-rewrite 路由 ${routed.size} 条，无孤儿模板`
   )
 
   // 全局子文档孤儿检查：技能目录里每个 .md 都必须被技能内某个文件提到。

@@ -23,6 +23,8 @@ LAYOUT_SCRIPTS = ROOT / "resources" / "skills" / "residential-cad-planlayout" / 
 sys.path.insert(0, str(LAYOUT_SCRIPTS))
 REVIT_SCRIPTS = ROOT / "resources" / "skills" / "revit" / "scripts"
 sys.path.insert(0, str(REVIT_SCRIPTS))
+REPORT_SCRIPTS = ROOT / "resources" / "skills" / "report-pack" / "scripts"
+sys.path.insert(0, str(REPORT_SCRIPTS))
 
 import plan_quantity as pq  # noqa: E402
 import plan_codecheck as pc  # noqa: E402
@@ -31,6 +33,7 @@ import plan_roof as pr  # noqa: E402
 import plan_to_layout as ptl  # noqa: E402
 import plan_dxf as pdx  # noqa: E402
 import plan_to_revit as previt  # noqa: E402
+import pipeline_status as pstat  # noqa: E402
 
 PASS, FAIL = [], []
 
@@ -2814,6 +2817,75 @@ def test_plan_to_revit():
     check("building 楼板按层", multi["summary"]["floors"], 2)
 
 
+def test_pipeline_status():
+    section("report-pack 阶段检查")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        empty = pstat.inspect(folder, None, None)
+        check("空目录下一步", empty["nextStage"], 1)
+        check("空目录无 PPT", empty["deliverables"]["pptx"], False)
+
+        (folder / "project.json").write_text("{}", encoding="utf-8")
+        (folder / "plan.json").write_text("{}", encoding="utf-8")
+        (folder / "codecheck.json").write_text("{}", encoding="utf-8")
+        (folder / "quantity.json").write_text("{}", encoding="utf-8")
+        (folder / "moodboard.png").write_bytes(b"x")
+        (folder / "renders").mkdir()
+        (folder / "renders" / "客厅.png").write_bytes(b"x")
+        partial = pstat.inspect(folder, None, None)
+        check("前六阶段完成后的下一步", partial["nextStage"], 7)
+        check("工程量已识别", partial["deliverables"]["quantity"], True)
+        check("默认无报价", partial["deliverables"]["quote"], False)
+        check("效果图计数", len(next(s for s in partial["stages"] if s["stage"] == 6)["evidence"]), 1)
+
+        (folder / "deck.json").write_text("{}", encoding="utf-8")
+        (folder / "方案汇报.pptx").write_bytes(b"x")
+        done = pstat.inspect(folder, None, None)
+        check("全部完成后无下一步", done["nextStage"], None)
+        check("PPT 已识别", done["deliverables"]["pptx"], True)
+
+        skipdir = folder / "skip"
+        skipdir.mkdir()
+        (skipdir / "project.json").write_text("{}", encoding="utf-8")
+        (skipdir / "plan.json").write_text("{}", encoding="utf-8")
+        (skipdir / "moodboard.png").write_bytes(b"x")
+        (skipdir / "renders").mkdir()
+        (skipdir / "renders" / "客厅.png").write_bytes(b"x")
+        (skipdir / "deck.json").write_text("{}", encoding="utf-8")
+        (skipdir / "方案汇报.pptx").write_bytes(b"x")
+        skipped = pstat.inspect(skipdir, None, None, {3, 4})
+        check("跳过 3/4 后无下一步", skipped["nextStage"], None)
+        check(
+            "跳过阶段已标记",
+            [s["skipped"] for s in skipped["stages"] if s["stage"] in (3, 4)],
+            [True, True],
+        )
+        check(
+            "未跳过阶段未标记",
+            next(s for s in skipped["stages"] if s["stage"] == 5)["skipped"],
+            False,
+        )
+
+        default_state = pstat.inspect(skipdir, None, None)
+        check("默认下一步是规范", default_state["nextStage"], 3)
+        check(
+            "工程量默认未完成",
+            next(s for s in default_state["stages"] if s["stage"] == 4)["done"],
+            False,
+        )
+
+        (skipdir / "quantity.json").write_text("{}", encoding="utf-8")
+        with_qty = pstat.inspect(skipdir, None, None, {3})
+        check("补工程量后无下一步", with_qty["nextStage"], None)
+        check("工程量已识别（跳过规范）", with_qty["deliverables"]["quantity"], True)
+        with_quote = pstat.inspect(skipdir, None, None, {3}, with_quote=True)
+        check("要报价时下一步是工程量", with_quote["nextStage"], 4)
+        (skipdir / "quote.xlsx").write_bytes(b"x")
+        quoted = pstat.inspect(skipdir, None, None, {3}, with_quote=True)
+        check("补报价后无下一步", quoted["nextStage"], None)
+        check("报价已识别", quoted["deliverables"]["quote"], True)
+
+
 def main():
     test_quantity_bedroom()
     test_quantity_bathroom()
@@ -2867,6 +2939,7 @@ def main():
     test_curved_walls()
     test_curved_wall_downstream()
     test_plan_to_revit()
+    test_pipeline_status()
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")
     if FAIL:
