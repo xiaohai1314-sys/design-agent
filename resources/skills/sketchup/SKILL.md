@@ -106,6 +106,55 @@ DesignAgentPlanBuilder.build('<工作区>/.design-agent/plans/xxx.plan.json', {
 
 家具、软装仍可沿用客厅预置包的模块，或在 `DesignAgentPlan_Root` 之外另建组。
 
+## 自由创意建模：trace_manifest 保真闸门（无 CAD 源时必走）
+
+有 plan.json 数据流的建模靠 `plan_extract.py` → `plan_builder.rb` → `plan_verify.py` 保证保真；
+**没有图纸/plan.json、只凭参考图或口述的创意建模没有这条数据流**，改走清单闸门：动手建几何之前，
+先把"打算建什么"落成 trace_manifest.json 并跑校验，**所有 ERROR 修完才允许建几何**。
+
+1. 在 `<工作区>/<项目>/` 写 `trace_manifest.json`，格式 `design-agent/trace-manifest@1`（字段：
+   `source`（kind=reference-image 时必须给 path+sha256+description；creative 给 description）、
+   `scope`（workspace 工作区根 + layers 本任务要建的图层名）、`items[]`（每构件 id/kind/name/
+   placement 米制 x/y/z/size 米制 w/d/h/rotation_deg/source 依据来源/estimated）、
+   `assumptions[]` 估算与假设、`forbidden[]` 禁区）。依据来源必须可追溯：标注/用户原话/AI 估算
+   三选一口径，估算的标 `estimated: true`。
+2. 跑校验（路径正斜杠）：
+
+```bash
+python <技能目录>/scripts/trace_validate.py <trace_manifest.json 绝对路径>
+```
+
+   退出码 0=通过；1=有 ERROR，全部修完再建模。WARN 要在交付回执里说明接受理由。
+3. 建模完成后**对账**：把实建构件写进 `model_state.json`（见下一节），再跑一次：
+
+```bash
+python <技能目录>/scripts/trace_validate.py <trace_manifest.json> --model <model_state.json>
+```
+
+   清单内未建成（静默丢弃）或建成超出清单（越界）都会报 ERROR。
+4. 用户追加修改时改 manifest 再跑，不要绕开清单直接在模型里"顺手补一个"。
+
+## 续跑交接契约：model_state.json
+
+多轮建模任务每次收尾在 `<工作区>/<项目>/` 落 `model_state.json`，作为唯一交接契约——
+子任务每次调用相互独立，磁盘文件比主智能体的转述可信：
+
+```json
+{
+  "schema": "design-agent/model-state@1",
+  "project": "项目名",
+  "manifest": "<trace_manifest.json 绝对路径>",
+  "script": "<建模脚本或 plan.json 绝对路径>",
+  "skp": "<skp 绝对路径>", "preview": "<预览图绝对路径>",
+  "items": [ {"id": "W01", "name": "墙体_南侧_01", "layer": "DA_墙体", "status": "built"} ],
+  "params": { "层高_m": 2.8 },
+  "warnings": ["W3 建模失败：…"],
+  "how_to_modify": "改 trace_manifest.json 对应 item 后重建；勿手工拉伸"
+}
+```
+
+续跑时先读本文件与 manifest，在既有产物基础上改；出新版本用 v2 文件名，创建后不再写旧文件。
+
 ## 按需读取的二级文档
 
 - 建模依据里有平面参考图（户型图、总平面、楼层平面、CAD 导出图或照片等）时，先读取 [平面参考图读取](references/floor-plan-reading.md)，按其中的方法提取布局、对象、尺寸与方向并交接，再回到本文件的主流程建模。该文档只管读图；本图没有依据的内容仍按用户授权在主流程里处理。

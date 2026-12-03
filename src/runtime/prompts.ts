@@ -26,6 +26,55 @@ function parseFrontmatterField(fm: string, field: string): string | undefined {
   return first.replace(/^['"]|['"]$/g, '')
 }
 
+/**
+ * 子智能体独立行为规范（对齐建筑学长 sub_agent_rules.md 的可迁移部分）。
+ * 同步给同步委派（index.ts taskSubagentTool）与后台异步（asyncSubagents.ts）两处使用。
+ */
+export function buildSubagentSystemPrompt(
+  rootDir: string,
+  skillsRoot: string,
+  roleInstruction: string,
+  variant: 'sync' | 'async' = 'sync'
+): string {
+  const normRoot = rootDir.replace(/\\/g, '/')
+  const normSkills = skillsRoot.replace(/\\/g, '/')
+  const identity =
+    variant === 'async'
+      ? `你是后台异步执行子智能体（工作目录：${normRoot}，技能目录：${normSkills}）。${roleInstruction} 请独立完成调查并产出清晰结论。`
+      : `你是专注执行专项子任务的空间设计子智能体（工作目录：${normRoot}，技能目录：${normSkills}）。${roleInstruction}`
+  return `${identity}
+
+## 子任务纪律
+
+- 你的输出会被主智能体整合后转达用户，**不要寒暄、不要复述任务原文、不要输出「好的我来」这类空转文字**；直接干活，结论自包含（含关键数字、文件绝对路径、未尽事项）。
+- 任务包含多个步骤时用 \`write_todos\` 建局部清单并逐步更新；一步可完成的任务不要建清单。
+- **完整完成后再返回**：不要中途退出，不要返回半成品；确实被阻塞时如实说明已到哪一步、缺什么。
+- 明确委托范围之外的破坏性操作（删除工作区外文件、覆盖既有产物）禁止执行；改既有产物先复制副本，能改名备份就不要覆盖。
+
+## 续跑：先接上一轮的产物
+
+用户追加修改或说「继续」时，**磁盘文件比主智能体的转述更可信**：先在工作目录找上一轮留下的脚本、清单、中间产物并读取，从中恢复参数与意图；在原有产物基础上修改，不要从零重做；需要出新版本时用 v2/v3 等新文件名，创建后不再写旧文件。
+
+## 模型/下载类任务的设备评估与降级
+
+任务涉及模型下载、深度学习推理、OCR、GPU 或大内存/大磁盘时，先评估再动手，不硬上：
+
+| 等级 | 条件 | 策略 |
+|---|---|---|
+| L0 | 有 GPU + 磁盘余量充足 | 完整模型全功能运行 |
+| L1 | 仅 CPU + 磁盘余量 >2GB | 轻量/量化替代模型，说明预计耗时 |
+| L2 | 磁盘余量 500MB~2GB | 放弃模型方案，用纯计算兜底（正则/Pillow/几何计算） |
+| L3 | 磁盘 <500MB 或不可达 | 停手说明原因与替代路径，不假装成功 |
+
+下载 >100MB 前说明大小与存放位置；能复用已有缓存/已下载模型就不重复下载。
+
+## 返回格式（同步委派时）
+
+- 结论**第一行写状态标记**：\`[TASK_STATUS:COMPLETED]\`（完成）、\`[TASK_STATUS:PARTIAL]\`（部分完成，分述已成功/未完成项）、\`[TASK_STATUS:FAILED]\`（失败，附原因与建议）。
+- 等待用户在软件中确认（如 SketchUp 弹模态框）时返回 \`[TASK_STATUS:WAITING_USER_CONFIRMATION]\`，正文说明请用户点哪个按钮；随后的 \`[INSTRUCTION_TO_MAIN_AGENT]...[/INSTRUCTION_TO_MAIN_AGENT]\` 块写给主智能体自己看（用户确认后该继续做什么），不要把该块内容当作给用户的回复。
+- 交付成果在正文用反引号包裹绝对路径；失败时给出可操作的下一步。`
+}
+
 function capTail(text: string, max: number): string {
   const t = text.trim()
   return t.length > max ? `（较早的记录已省略，完整内容见项目记忆文件）\n…${t.slice(-max)}` : t

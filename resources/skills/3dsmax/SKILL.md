@@ -47,3 +47,25 @@ description: 操作用户本机正在运行的 Autodesk 3ds Max（2023–2027）
 | MAXScript 语法与常用模式 | [maxscript-core-syntax.md](references/maxscript-core-syntax.md)、[maxscript-common-patterns.md](references/maxscript-common-patterns.md) |
 | 节点/多边形/样条/材质/渲染/动画 | [maxscript-3dsmax-objects.md](references/maxscript-3dsmax-objects.md)、[maxscript-mesh-poly-ops.md](references/maxscript-mesh-poly-ops.md)、[maxscript-splines-shapes.md](references/maxscript-splines-shapes.md)、[maxscript-materials-textures.md](references/maxscript-materials-textures.md)、[maxscript-rendering-cameras.md](references/maxscript-rendering-cameras.md)、[maxscript-animation-controllers.md](references/maxscript-animation-controllers.md) |
 | 程序化图 / tyFlow / 脚本插件 / UI | [procedural-graphs.md](references/procedural-graphs.md)、[tyflow-graphs.md](references/tyflow-graphs.md)、[maxscript-scripted-plugins.md](references/maxscript-scripted-plugins.md)、[maxscript-ui-rollouts.md](references/maxscript-ui-rollouts.md) |
+
+## 续跑交接契约：model_state.json
+
+多轮建模/改场景任务每次收尾，在 `<工作区>/<项目>/` 落 `model_state.json`（格式 `design-agent/model-state@1`），
+作为唯一交接契约——每轮调用相互独立，**磁盘文件比主智能体的转述可信**：
+
+```json
+{
+  "schema": "design-agent/model-state@1",
+  "project": "项目名",
+  "max_file": "<max 绝对路径，未保存写 null>",
+  "preview": "<验收截图绝对路径>",
+  "objects": [ {"id": "W01", "name": "墙体_南侧_01", "node": "Max 节点名或 handle", "status": "built"} ],
+  "params": { "关键参数名": 值 },
+  "warnings": ["失败/跳过项"],
+  "how_to_modify": "改哪里重跑；勿手工挪动已验收对象"
+}
+```
+
+- `objects[].id` 用稳定编号（`构件类型_功能_编号`），跨轮次不变；Max 侧同时给对象设同名节点名，靠名字定位。
+- 续跑（用户说「继续」「再调整」）先读本文件，在既有对象上改；出新版本用 v2 文件名，创建后不再写旧文件。
+- 破坏性清理只删本文件 `objects` 里登记的对象，绝不按通配符猜范围。

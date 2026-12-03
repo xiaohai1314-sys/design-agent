@@ -110,3 +110,25 @@ runpy.run_path(
 - 脚本临时改渲染设置（引擎 / Freestyle / 合成器 / 世界），渲染完全部还原，不动场景物体和材质。
 - 场景必须有相机；没有就先建相机再跑。
 - 出图时把线稿作为第 1 张、深度图作为第 2 张参考传给 `render_with_structure`，提示词只写材质、光影、时间，不描述结构。
+
+## 续跑交接契约：model_state.json
+
+多轮建模任务每次收尾，在 `<工作区>/<项目>/` 落 `model_state.json`（格式 `design-agent/model-state@1`），
+作为唯一交接契约——每轮调用相互独立，**磁盘文件比主智能体的转述可信**：
+
+```json
+{
+  "schema": "design-agent/model-state@1",
+  "project": "项目名",
+  "blend_file": "<blend 绝对路径，未保存写 null>",
+  "preview": "<视口截图绝对路径>",
+  "objects": [ {"id": "W01", "name": "墙体_南侧_01", "object": "Blender 物体名", "status": "built"} ],
+  "params": { "关键参数名": 值 },
+  "warnings": ["失败/跳过项"],
+  "how_to_modify": "改哪里重跑；勿手工挪动已验收对象"
+}
+```
+
+- `objects[].id` 用稳定编号（`构件类型_功能_编号`），跨轮次不变；Blender 侧物体同名命名，靠名字定位。
+- 续跑（用户说「继续」「再调整」）先读本文件，在既有物体上改；出新版本用 v2 文件名，创建后不再写旧文件。
+- 破坏性清理只删本文件 `objects` 里登记的物体，绝不按通配符猜范围。

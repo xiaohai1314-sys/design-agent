@@ -4,6 +4,7 @@ import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import type { ModelProviderProfile } from '@shared/protocol'
 import { createChatModel } from '../modelFactory'
+import { buildSubagentSystemPrompt } from '../prompts'
 import { subagentModelProfile } from './imageTools'
 import { TOOL_NAMES, type BuiltinToolName } from './toolNames'
 // 仅类型引用：编译后擦除，运行期不会形成 index → asyncSubagents 的循环依赖
@@ -163,7 +164,12 @@ export function createAsyncSubagentTools(params: {
       const { tools: scopedTools, roleInstruction } = selectToolsForSubagentRole(role, params.subTools)
       const subModel = createChatModel(params.modelProfile, { thinking: false, isSubagent: true })
       const subHistory: BaseMessage[] = [new HumanMessage(prompt)]
-      const sys = `你是后台异步执行子智能体（工作目录：${params.rootDir.replace(/\\/g, '/')}，技能目录：${params.skillsRoot.replace(/\\/g, '/')}）。${roleInstruction} 请独立完成调查并产出清晰结论。`
+      const sys = buildSubagentSystemPrompt(
+        params.rootDir,
+        params.skillsRoot,
+        roleInstruction,
+        'async'
+      )
 
       void params
         .runLoop({

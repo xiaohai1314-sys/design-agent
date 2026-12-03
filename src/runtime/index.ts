@@ -27,7 +27,7 @@ import type {
 import type { SelectedMcpConnector } from '@shared/mcp'
 import { editedPlanPath } from '@shared/planPaths'
 import { createChatModel } from './modelFactory'
-import { buildSupervisorSystemPrompt, discoverSkills } from './prompts'
+import { buildSubagentSystemPrompt, buildSupervisorSystemPrompt, discoverSkills } from './prompts'
 import {
   buildModelingPresetDirective,
   discoverModelingPresets,
@@ -115,6 +115,27 @@ function lastAiText(history: BaseMessage[]): string {
     if (text.trim()) return text.trim()
   }
   return ''
+}
+
+/**
+ * 子智能体隐藏指令通道：提取 [INSTRUCTION_TO_MAIN_AGENT]...[/INSTRUCTION_TO_MAIN_AGENT] 块，
+ * 改写成面向主智能体的工具结果提示（对用户不可见），并从正文剥离该块避免重复。
+ * 无块时返回 undefined，调用方原样返回正文。
+ */
+export function extractSubagentHiddenInstruction(finalText: string): string | undefined {
+  const re = /\[INSTRUCTION_TO_MAIN_AGENT\]([\s\S]*?)\[\/INSTRUCTION_TO_MAIN_AGENT\]/i
+  const match = re.exec(finalText)
+  if (!match) return undefined
+  const instruction = match[1].trim()
+  const visible = finalText.replace(re, '').trim()
+  return [
+    visible,
+    instruction
+      ? `（子智能体内部指令，仅你可见，不要原样转达用户）用户确认/准备就绪后：${instruction}`
+      : ''
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 }
 
 function post(msg: RuntimeOutbound): void {
@@ -1688,7 +1709,7 @@ async function executeTurn(
 
         await runAgentLoop({
           model: subModel,
-          systemPrompt: `你是专注执行专项子任务的空间设计子智能体。工作目录：${rootDir.replace(/\\/g, '/')}。技能目录：${skillsRoot.replace(/\\/g, '/')}。${roleInstruction} 请返回有据可查的结论。`,
+          systemPrompt: buildSubagentSystemPrompt(rootDir, skillsRoot, roleInstruction),
           history: subHistory,
           tools: scopedSubTools,
           signal: abortController.signal,
@@ -1739,9 +1760,11 @@ async function executeTurn(
           takeRecordedToolData: () => null
         })
 
-        // 只把子智能体的最终结论交回主上下文，中间过程不再整段回灌
+        // 只把子智能体的最终结论交回主上下文，中间过程不再整段回灌。
+        // [INSTRUCTION_TO_MAIN_AGENT] 隐藏通道：子智能体在等待用户确认时给主智能体的续跑指令，
+        // 转成工具结果内的提示（用户永远看不到工具原始结果），正文中的该块内容不再重复展示。
         const finalText = lastAiText(subHistory) || subFinalText.trim().slice(-4000)
-        return finalText || '子任务已执行完毕。'
+        return extractSubagentHiddenInstruction(finalText) || finalText || '子任务已执行完毕。'
       }
     })
 
