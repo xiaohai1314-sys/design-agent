@@ -3,6 +3,8 @@
 > 审核对象：`F:\design-agengt` 项目 `src/renderer/` 渲染层界面（38 个 `.tsx` 组件 + `globals.css`）
 > 审核方式：结合源码静态统计与空间设计类桌面软件交互特征逐项复核
 > 更新日期：2026-11-29
+>
+> **执行状态（2026-12-03 核对）**：Phase 1 的语义 Token（`bg-canvas / bg-surface / text-ink / text-brand` 等）、5 个基础组件（Button / Badge / FeatureCover / EmptyState 等）、石墨青品牌色均已在后续开发中落地，文中"38 个组件 / 43 项卡片 / 216 处 bg-white"等静态数据已过时（卡片现 56 张，组件层已全面语义化）。仍有参考价值的残留：**暗色模式必须先完成语义 Token 全覆盖**的纠偏（第三节关键提示，现在依然成立）、`build/icon.ico` 应用图标（如未补齐仍是缺口）、Phase 3 暗色模式的推进顺序。其余作为历史方案存档。
 
 ---
 
