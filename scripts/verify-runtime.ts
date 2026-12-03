@@ -11,6 +11,7 @@ import { z } from 'zod'
 import type { PptProposal, RuntimeInbound, RuntimeOutbound } from '../src/shared/protocol'
 import { parsePptxDeck } from '../src/shared/pptParser'
 import { applyPptProposalToFile, applyPptOperationsToFile } from '../src/main/pptPatcher'
+import { PptEditService } from '../src/main/pptEditService'
 import { CadPreviewService } from '../src/main/cadService'
 import { McpConnectorManager } from '../src/main/mcpManager'
 import { ModelPreviewService } from '../src/main/modelService'
@@ -1628,6 +1629,68 @@ experimental_bearer_token = "sk-test-token"
     ) {
       throw new Error('PPT reorder/delete element failed')
     }
+  }
+
+  // 11d. PptEditService：内存撤销、磁盘快照兜底、栈耗尽不回跳、失败回滚、快照上限
+  const undoSandbox = join(tempRoot, 'ppt-undo-test')
+  mkdirSync(undoSandbox, { recursive: true })
+  const undoFile = join(undoSandbox, 'sample.pptx')
+  copyFileSync(join(process.cwd(), 'scripts', 'fixtures', 'ppt', 'sample.pptx'), undoFile)
+  const draftsDir = join(undoSandbox, 'drafts')
+  const originalBytes = readFileSync(undoFile)
+  const bgOp = [{ op: 'set_background' as const, slideId: 'slide-1', colorHex: '00FF00' }]
+
+  const editSvc = new PptEditService(draftsDir)
+  const apply1 = await editSvc.apply(undoFile, bgOp)
+  const changedBytes = readFileSync(undoFile)
+  const undo1 = editSvc.undo(undoFile)
+  const restoredBytes = readFileSync(undoFile)
+  if (
+    !apply1.ok ||
+    !apply1.canUndo ||
+    changedBytes.equals(originalBytes) ||
+    !undo1.ok ||
+    !restoredBytes.equals(originalBytes)
+  ) {
+    throw new Error('PptEditService in-memory undo failed')
+  }
+
+  // 重启（新实例、内存栈为空）后从磁盘快照恢复
+  await editSvc.apply(undoFile, bgOp)
+  const restarted = new PptEditService(draftsDir)
+  const undoRestart = restarted.undo(undoFile)
+  if (!undoRestart.ok || !readFileSync(undoFile).equals(originalBytes)) {
+    throw new Error('PptEditService disk snapshot recovery after restart failed')
+  }
+
+  // 内存栈撤销到底后，再撤销应失败，不能回跳磁盘里的较新版本
+  const svc2 = new PptEditService(draftsDir)
+  await svc2.apply(undoFile, bgOp)
+  const undoA = svc2.undo(undoFile)
+  const undoB = svc2.undo(undoFile)
+  if (!undoA.ok || undoB.ok || !readFileSync(undoFile).equals(originalBytes)) {
+    throw new Error('PptEditService should stop at memory-stack exhaustion')
+  }
+
+  // 写回失败时回滚内存栈，文件保持原样
+  const failedApply = await svc2.apply(undoFile, [
+    { op: 'insert_image', slideId: 'slide-1', dataUrl: 'data:image/png;base64,@@@' }
+  ])
+  if (failedApply.ok || failedApply.canUndo || !readFileSync(undoFile).equals(originalBytes)) {
+    throw new Error('PptEditService should roll back on failed apply')
+  }
+
+  // 磁盘快照按文件保留最近 10 份
+  const capDir = join(undoSandbox, 'drafts-cap')
+  const capSvc = new PptEditService(capDir)
+  for (let i = 0; i < 12; i++) {
+    await capSvc.apply(undoFile, [
+      { op: 'set_background', slideId: 'slide-1', colorHex: i % 2 === 0 ? 'FF0000' : '00FF00' }
+    ])
+  }
+  const draftCount = readdirSync(capDir).filter((f) => f.endsWith('.pptx')).length
+  if (draftCount !== 10) {
+    throw new Error(`PptEditService should keep 10 drafts, got ${draftCount}`)
   }
 
   // 12. P2 Before/After 文件级快照、图生图血缘记录与可逆一键回滚校验

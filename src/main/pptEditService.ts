@@ -28,6 +28,8 @@ export interface PptUndoResult {
  */
 export class PptEditService {
   private readonly undoStacks = new Map<string, Buffer[]>()
+  /** 内存栈已撤销到底的文件：本次会话不再回退磁盘快照，避免跳回较新的版本 */
+  private readonly exhausted = new Set<string>()
 
   constructor(private readonly draftsDir: string) {}
 
@@ -51,6 +53,7 @@ export class PptEditService {
     stack.push(before)
     while (stack.length > MAX_UNDO) stack.shift()
     this.undoStacks.set(pptPath, stack)
+    this.exhausted.delete(pptPath)
     this.persistDraft(pptPath, before)
 
     const result = await applyPptOperationsToFile(pptPath, operations)
@@ -63,16 +66,37 @@ export class PptEditService {
 
   undo(pptPath: string): PptUndoResult {
     const stack = this.undoStacks.get(pptPath) ?? []
-    let previous = stack.pop()
-    if (!previous) previous = this.popLatestDraft(pptPath)
-    if (!previous) return { ok: false, canUndo: false, error: '没有可撤销的版本' }
+    if (stack.length > 0) {
+      const previous = stack.pop()!
+      try {
+        writeFileSync(pptPath, previous)
+        if (stack.length === 0) this.exhausted.add(pptPath)
+        return { ok: true, canUndo: stack.length > 0 }
+      } catch (err) {
+        stack.push(previous)
+        return {
+          ok: false,
+          canUndo: stack.length > 0,
+          error: err instanceof Error ? err.message : String(err)
+        }
+      }
+    }
+    // 内存栈为空：只有本次会话从未撤销过（例如重启后）才用磁盘快照兜底
+    if (this.exhausted.has(pptPath)) {
+      return { ok: false, canUndo: false, error: '没有可撤销的版本' }
+    }
+    const draft = this.popLatestDraft(pptPath)
+    if (!draft) {
+      this.exhausted.add(pptPath)
+      return { ok: false, canUndo: false, error: '没有可撤销的版本' }
+    }
     try {
-      writeFileSync(pptPath, previous)
-      return { ok: true, canUndo: stack.length > 0 }
+      writeFileSync(pptPath, draft)
+      return { ok: true, canUndo: false }
     } catch (err) {
       return {
         ok: false,
-        canUndo: stack.length > 0,
+        canUndo: false,
         error: err instanceof Error ? err.message : String(err)
       }
     }
