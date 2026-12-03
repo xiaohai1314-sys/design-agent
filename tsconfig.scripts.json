@@ -3,12 +3,18 @@
   "compilerOptions": {
     "composite": false,
     "noEmit": true,
-    "types": ["node", "vitest/globals"]
+    "types": ["node", "vitest/globals"],
+    "jsx": "react-jsx",
+    "paths": {
+      "@shared/*": ["./src/shared/*"],
+      "@renderer/*": ["./src/renderer/src/*"]
+    }
   },
   "include": [
     "scripts/**/*",
     "tests/**/*",
     "vitest.config.ts",
-    "src/shared/**/*.d.ts"
+    "src/shared/**/*",
+    "src/renderer/src/env.d.ts"
   ]
 }

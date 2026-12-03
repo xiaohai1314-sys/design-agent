@@ -108,9 +108,11 @@ export function validateFeatureDraft(
   draft: FeatureFormDraft
 ): string[] {
   const missing: string[] = []
+  // 空草稿（{} / 初始化前的瞬态）按全部必填未填处理，不抛错
+  const fieldValues = draft?.fields ?? {}
   for (const field of fields) {
     if (!field.required) continue
-    const fd = draft.fields[field.code]
+    const fd = fieldValues[field.code]
     const hasText = Boolean(fd?.text?.trim())
     const hasFiles = Boolean(fd?.attachments && fd.attachments.length > 0)
     if (field.widget === 'file' && !hasFiles) {

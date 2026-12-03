@@ -36,7 +36,7 @@ describe('QUICK_CHIPS 静态配置校验', () => {
 
   it('同一 preset 内参数名不重复（否则 FunctionToolChips 下拉会互相覆盖取值）', () => {
     for (const chip of QUICK_CHIPS) {
-      const names = chip.preset.params.map((p) => p.name)
+      const names = chip.preset.params.map((p: { name: string }) => p.name)
       expect(new Set(names).size).toBe(names.length)
     }
   })
