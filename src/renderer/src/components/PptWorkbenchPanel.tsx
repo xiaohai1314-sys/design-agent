@@ -216,18 +216,30 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
     return map
   }, [pendingProposal, activeSlide])
 
+  // PPT 工作台并发防护（对齐知末协议）：记住主进程返回的 revision，下次编辑带上做乐观锁；
+  // operationId 用「文件 + 序号」本地生成，重试/双击重放不会把同一次编辑应用两遍
+  const revisionRef = useRef<number | undefined>(undefined)
+  const opSeqRef = useRef(0)
+
   const applyOps = async (ops: PptOperation[]): Promise<boolean> => {
     if (ops.length === 0) return false
     setBusy(true)
     try {
       const res = await window.designAgent.pptWorkbench.applyEdits({
         pptPath: filePath,
-        operations: ops
+        operations: ops,
+        operationId: `${filePath}:${Date.now()}:${opSeqRef.current++}`,
+        expectedRevision: revisionRef.current
       })
       if (!res.ok) {
         setError(res.error || '编辑写回失败')
+        // stale 时同步到最新 revision，下一次编辑可以正常提交
+        if (res.error?.startsWith('stale') && typeof res.revision === 'number') {
+          revisionRef.current = res.revision
+        }
         return false
       }
+      revisionRef.current = res.revision
       setCanUndo(res.canUndo)
       setReloadNonce((n) => n + 1)
       return true

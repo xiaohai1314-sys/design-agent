@@ -21,6 +21,8 @@
 
 CAD 技能会调用 `resources/skills/cad/vendor/win64/` 下的 dwg2dxf / LibreDWG（目录已在本机放置，不在 Git 中，通过资源包同步）。LibreDWG 以 **GPL-3.0** 发布。随应用分发其二进制时，需要遵守 GPL 的条款（提供对应源码或获取方式、附带许可证文本等），并评估对整体分发方式的影响。
 
+**2026-12-03 回补：** `resources/skills/cad/vendor/web/`（`@mlightcad/libredwg-web` 0.7.9，约 9.9 MB，GPL-3.0）已放入，作为「原生 exe → DLL → WASM」三级回退的第三级。同为 GPL-3.0，分发要求与上面 dwg2dxf 一致。
+
 ### 3. 代码与内容来源
 
 代码注释中多处出现“对齐原版”及原始函数名（如 `ARr`、`YKs`、`U1s`、`QAr`、`npt`），`resources/skills/_profiles/ai-scheme/SKILL.md` 曾出现某第三方产品的方案入口描述，`ensure_sketchup.py` 引用了本仓库中不存在的 `windowsUtf8Shell.ts`。这些迹象表明部分实现、提示词、技能或预设内容可能参照或来源于其他产品。商用或公开发布前，请确认相关内容的授权。

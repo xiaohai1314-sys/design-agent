@@ -1,18 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  BookOpenCheck,
-  Box,
   ChevronDown,
   Compass,
   FolderPlus,
-  Image as ImageIcon,
+  FolderKanban,
   KeyRound,
   LayoutGrid,
   Library,
+  ListTodo,
   MessageSquarePlus,
   MoreHorizontal,
   Pencil,
-  Presentation,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -22,6 +20,8 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import type { ProjectSummary, TaskSummary } from '@shared/ipc'
+import type { TaskSnapshot } from '@shared/taskSnapshot'
+import { MODE_CONFIG } from '../../modeConfig'
 import { FEATURE_CATALOG } from '../../features/taskForm/compose'
 import { Badge } from '../ui/Badge'
 
@@ -38,6 +38,7 @@ export interface WorkspaceSidebarProps {
   onOpenLibrary: () => void
   onOpenCanvas: () => void
   onOpenToolbox: () => void
+  onOpenProjects: () => void
 
   projects: ProjectSummary[]
   activeProjectId: string | null
@@ -50,6 +51,8 @@ export interface WorkspaceSidebarProps {
 
   tasks: TaskSummary[]
   activeTaskId: string | null
+  /** 任务终态快照：任务行显示完成/中止徽标与上一轮结论摘要 */
+  taskSnapshots: Record<string, TaskSnapshot>
   isTaskRunning: (id: string) => boolean
   searchInputRef: React.RefObject<HTMLInputElement | null>
   onSelectTask: (id: string) => void
@@ -61,12 +64,13 @@ export interface WorkspaceSidebarProps {
   onOpenSettings: () => void
 }
 
-const NAV_ITEMS = [
-  { mode: 'image' as const, label: 'AI 生图', icon: ImageIcon },
-  { mode: 'modeling' as const, label: 'AI 建模', icon: Box },
-  { mode: 'report' as const, label: 'AI 汇报', icon: Presentation, tag: 'PPT' },
-  { mode: 'regulation' as const, label: 'AI 查规范', icon: BookOpenCheck }
-]
+/** 左侧导航的模式条目：从 MODE_CONFIG 单一来源取图标与标签（不含 general，首页胶囊承担） */
+const NAV_ITEMS = (['image', 'modeling', 'report', 'regulation'] as const).map((mode) => ({
+  mode,
+  label: MODE_CONFIG[mode].label,
+  icon: MODE_CONFIG[mode].icon,
+  ...(mode === 'report' ? { tag: 'PPT' } : {})
+}))
 
 /** 左侧导航栏：场景导航 + 项目空间 + 任务记录 + 底部权限/模型入口 */
 export function WorkspaceSidebar({
@@ -80,6 +84,7 @@ export function WorkspaceSidebar({
   onOpenLibrary,
   onOpenCanvas,
   onOpenToolbox,
+  onOpenProjects,
   projects,
   activeProjectId,
   taskCount,
@@ -90,6 +95,7 @@ export function WorkspaceSidebar({
   onRenameProject,
   tasks,
   activeTaskId,
+  taskSnapshots,
   isTaskRunning,
   searchInputRef,
   onSelectTask,
@@ -111,26 +117,37 @@ export function WorkspaceSidebar({
       return false
     }
   })
-  const [moreFlyoutOpen, setMoreFlyoutOpen] = useState(false)
+  const [railFlyout, setRailFlyout] = useState<'projects' | 'tasks' | 'more' | null>(null)
   const moreActive = activeView === 'toolbox' || activeView === 'canvas'
-  const moreRef = useRef<HTMLDivElement | null>(null)
+  const railFlyoutRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (moreActive && !collapsed) setMoreOpen(true)
   }, [moreActive, collapsed])
 
   useEffect(() => {
-    if (!collapsed) setMoreFlyoutOpen(false)
+    if (!collapsed) setRailFlyout(null)
   }, [collapsed])
 
   useEffect(() => {
-    if (!moreFlyoutOpen || !collapsed) return
+    if (!railFlyout || !collapsed) return
     const onDown = (event: MouseEvent): void => {
-      if (moreRef.current && !moreRef.current.contains(event.target as Node)) setMoreFlyoutOpen(false)
+      if (railFlyoutRef.current && !railFlyoutRef.current.contains(event.target as Node)) {
+        setRailFlyout(null)
+      }
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
-  }, [moreFlyoutOpen, collapsed])
+  }, [railFlyout, collapsed])
+
+  useEffect(() => {
+    if (!railFlyout) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setRailFlyout(null)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [railFlyout])
 
   const toggleMore = (): void => {
     setMoreOpen((prev) => {
@@ -152,7 +169,7 @@ export function WorkspaceSidebar({
 
   if (collapsed) {
     return (
-      <aside className="w-12 shrink-0 border-r border-line bg-sidebar flex flex-col items-center py-2.5 gap-1 select-none">
+      <aside className="w-12 shrink-0 border-r border-line bg-sidebar flex flex-col items-center py-2.5 gap-1 select-none transition-[width] duration-200">
         <button
           type="button"
           onClick={onNewTask}
@@ -205,59 +222,188 @@ export function WorkspaceSidebar({
         >
           <Library className="w-4 h-4" />
         </button>
-        <div ref={moreRef} className="relative">
-          <button
-            type="button"
-            onClick={() => setMoreFlyoutOpen((v) => !v)}
-            title="更多"
-            className={clsx(
-              'w-8 h-8 rounded-control flex items-center justify-center cursor-pointer transition-colors relative',
-              moreActive
-                ? 'bg-surface text-brand shadow-2xs border border-brand-border/80'
-                : 'text-muted-ink hover:bg-surface/70 hover:text-ink'
-            )}
-          >
-            <MoreHorizontal className="w-4 h-4" />
-            {moreActive && !moreFlyoutOpen && (
-              <span className="absolute right-1 top-1 w-1.5 h-1.5 rounded-full bg-brand" />
-            )}
-          </button>
-          {moreFlyoutOpen && (
-            <div className="absolute left-full top-0 ml-2 z-50 w-40 rounded-card border border-line bg-surface shadow-modal p-1 space-y-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreFlyoutOpen(false)
-                  onOpenToolbox()
-                }}
-                className={clsx(
-                  'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-control text-xs cursor-pointer',
-                  activeView === 'toolbox'
-                    ? 'bg-surface-hover text-brand font-medium'
-                    : 'text-secondary-ink hover:bg-surface-hover'
+        <div ref={railFlyoutRef} className="flex flex-col items-center gap-1">
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setRailFlyout((v) => (v === 'projects' ? null : 'projects'))}
+              title="项目"
+              className={clsx(
+                'w-8 h-8 rounded-control flex items-center justify-center cursor-pointer transition-colors',
+                railFlyout === 'projects'
+                  ? 'bg-surface text-brand shadow-2xs border border-brand-border/80'
+                  : 'text-muted-ink hover:bg-surface/70 hover:text-ink'
+              )}
+            >
+              <FolderKanban className="w-4 h-4" />
+            </button>
+            {railFlyout === 'projects' && (
+              <div className="absolute left-full top-0 ml-2 z-50 w-56 rounded-card border border-line bg-surface shadow-modal p-1 space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRailFlyout(null)
+                    onOpenProjects()
+                  }}
+                  className={clsx(
+                    'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-control text-xs font-medium cursor-pointer',
+                    activeView === 'projects'
+                      ? 'bg-surface-hover text-brand'
+                      : 'text-brand hover:bg-brand-soft'
+                  )}
+                >
+                  <FolderKanban className="w-3.5 h-3.5" />
+                  项目列表页
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRailFlyout(null)
+                    onCreateProject()
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-control text-xs text-brand font-medium hover:bg-brand-soft cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  新建项目
+                </button>
+                <div className="h-px bg-line my-1" />
+                {projects.length === 0 ? (
+                  <div className="px-2.5 py-2 text-xs text-muted-ink">还没有项目</div>
+                ) : (
+                  projects.slice(0, 10).map((proj) => (
+                    <button
+                      key={proj.id}
+                      type="button"
+                      onClick={() => {
+                        setRailFlyout(null)
+                        onSelectProject(proj.id)
+                      }}
+                      className={clsx(
+                        'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-control text-xs cursor-pointer',
+                        activeProjectId === proj.id
+                          ? 'bg-surface-hover text-brand font-medium'
+                          : 'text-secondary-ink hover:bg-surface-hover'
+                      )}
+                    >
+                      <span className="truncate">{proj.name}</span>
+                    </button>
+                  ))
                 )}
-              >
-                <Wrench className="w-3.5 h-3.5" />
-                工具箱
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreFlyoutOpen(false)
-                  onOpenCanvas()
-                }}
-                className={clsx(
-                  'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-control text-xs cursor-pointer',
-                  activeView === 'canvas'
-                    ? 'bg-surface-hover text-brand font-medium'
-                    : 'text-secondary-ink hover:bg-surface-hover'
+              </div>
+            )}
+          </div>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setRailFlyout((v) => (v === 'tasks' ? null : 'tasks'))}
+              title="任务"
+              className={clsx(
+                'w-8 h-8 rounded-control flex items-center justify-center cursor-pointer transition-colors',
+                railFlyout === 'tasks'
+                  ? 'bg-surface text-brand shadow-2xs border border-brand-border/80'
+                  : 'text-muted-ink hover:bg-surface/70 hover:text-ink'
+              )}
+            >
+              <ListTodo className="w-4 h-4" />
+            </button>
+            {railFlyout === 'tasks' && (
+              <div className="absolute left-full top-0 ml-2 z-50 w-64 rounded-card border border-line bg-surface shadow-modal p-1 space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRailFlyout(null)
+                    onNewTask()
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-control text-xs text-brand font-medium hover:bg-brand-soft cursor-pointer"
+                >
+                  <MessageSquarePlus className="w-3.5 h-3.5" />
+                  新建任务
+                </button>
+                <div className="h-px bg-line my-1" />
+                {filteredTasks.length === 0 ? (
+                  <div className="px-2.5 py-2 text-xs text-muted-ink">还没有任务</div>
+                ) : (
+                  filteredTasks.slice(0, 12).map((task) => (
+                    <button
+                      key={task.id}
+                      type="button"
+                      onClick={() => {
+                        setRailFlyout(null)
+                        onSelectTask(task.id)
+                      }}
+                      className={clsx(
+                        'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-control text-xs cursor-pointer',
+                        activeTaskId === task.id
+                          ? 'bg-surface-hover text-brand font-medium'
+                          : 'text-secondary-ink hover:bg-surface-hover'
+                      )}
+                    >
+                      <span className="truncate flex-1 text-left">{task.title}</span>
+                      {isTaskRunning(task.id) && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                      )}
+                    </button>
+                  ))
                 )}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                AI 画布
-              </button>
-            </div>
-          )}
+              </div>
+            )}
+          </div>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setRailFlyout((v) => (v === 'more' ? null : 'more'))}
+              title="更多"
+              className={clsx(
+                'w-8 h-8 rounded-control flex items-center justify-center cursor-pointer transition-colors relative',
+                moreActive
+                  ? 'bg-surface text-brand shadow-2xs border border-brand-border/80'
+                  : 'text-muted-ink hover:bg-surface/70 hover:text-ink'
+              )}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+              {moreActive && railFlyout !== 'more' && (
+                <span className="absolute right-1 top-1 w-1.5 h-1.5 rounded-full bg-brand" />
+              )}
+            </button>
+            {railFlyout === 'more' && (
+              <div className="absolute left-full top-0 ml-2 z-50 w-40 rounded-card border border-line bg-surface shadow-modal p-1 space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRailFlyout(null)
+                    onOpenToolbox()
+                  }}
+                  className={clsx(
+                    'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-control text-xs cursor-pointer',
+                    activeView === 'toolbox'
+                      ? 'bg-surface-hover text-brand font-medium'
+                      : 'text-secondary-ink hover:bg-surface-hover'
+                  )}
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  工具箱
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRailFlyout(null)
+                    onOpenCanvas()
+                  }}
+                  className={clsx(
+                    'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-control text-xs cursor-pointer',
+                    activeView === 'canvas'
+                      ? 'bg-surface-hover text-brand font-medium'
+                      : 'text-secondary-ink hover:bg-surface-hover'
+                  )}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  AI 画布
+                </button>
+              </div>
+            )}
+          </div>
         </div>
         <div className="flex-1" />
         <button
@@ -442,17 +588,32 @@ export function WorkspaceSidebar({
         </div>
       </div>
 
-      <div className="px-2.5 pt-3 pb-1.5">
+        <div className="px-2.5 pt-3 pb-1.5">
         <div className="flex items-center justify-between px-1.5 mb-1.5">
           <span className="text-xs font-semibold tracking-wide text-muted-ink">项目空间</span>
-          <button
-            type="button"
-            onClick={onCreateProject}
-            title="绑定本地项目文件夹"
-            className="p-0.5 rounded text-muted-ink hover:text-brand cursor-pointer transition-colors"
-          >
-            <FolderPlus className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onOpenProjects}
+              title="项目列表页"
+              className={clsx(
+                'p-0.5 rounded cursor-pointer transition-colors',
+                activeView === 'projects'
+                  ? 'text-brand'
+                  : 'text-muted-ink hover:text-brand'
+              )}
+            >
+              <FolderKanban className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onCreateProject}
+              title="绑定本地项目文件夹"
+              className="p-0.5 rounded text-muted-ink hover:text-brand cursor-pointer transition-colors"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
         <div className="space-y-0.5 max-h-28 overflow-y-auto">
           <button
@@ -576,10 +737,19 @@ export function WorkspaceSidebar({
           filteredTasks.map((t) => {
             const isSelected = t.id === activeTaskId
             const isEditing = editingTaskId === t.id
+            const snap = taskSnapshots[t.id]
+            const snapHint = snap
+              ? snap.status === 'completed'
+                ? `✅ 已完成 · ${snap.lastTurn.contentPreview.slice(0, 120)}`
+                : snap.status === 'aborted'
+                  ? '⏹ 上次任务被中止'
+                  : `⚠ 上次任务出错：${snap.lastTurn.contentPreview.slice(0, 100)}`
+              : undefined
             return (
               <div
                 key={t.id}
                 onClick={() => !isEditing && onSelectTask(t.id)}
+                title={snapHint ?? t.title}
                 className={clsx(
                   'group flex items-center gap-1.5 px-2.5 py-2 rounded-control text-[13px] cursor-pointer transition-all',
                   isSelected
@@ -587,9 +757,13 @@ export function WorkspaceSidebar({
                     : 'text-secondary-ink hover:bg-surface/70 hover:text-ink border border-transparent'
                 )}
               >
-                {isTaskRunning(t.id) && (
+                {isTaskRunning(t.id) ? (
                   <span className="w-1.5 h-1.5 rounded-full bg-brand animate-ping shrink-0" />
-                )}
+                ) : snap?.status === 'completed' ? (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="上次任务已完成" />
+                ) : snap?.status === 'error' ? (
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" title="上次任务出错" />
+                ) : null}
                 {isEditing ? (
                   <input
                     autoFocus

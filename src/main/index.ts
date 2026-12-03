@@ -821,6 +821,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.ProjectsReadProfile, (_e, projectId: string) =>
     store.readProjectProfile(requireKnownProjectId(projectId))
   )
+  ipcMain.handle(IPC_CHANNELS.ProjectsRecentDeliverables, (_e, projectId: string) =>
+    store.projectRecentDeliverables(requireKnownProjectId(projectId))
+  )
   ipcMain.handle(
     IPC_CHANNELS.ProjectsSaveProfile,
     (_e, payload: { projectId: string; profile: ProjectProfile }) => {
@@ -861,6 +864,7 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle(IPC_CHANNELS.TasksList, () => store.listTasks())
+  ipcMain.handle(IPC_CHANNELS.TasksSnapshots, () => store.listTaskSnapshots())
   ipcMain.handle(
     IPC_CHANNELS.TasksCreate,
     (_e, payload: { title?: string; projectId?: string | null; rootDir?: string }) => {
@@ -874,6 +878,14 @@ function registerIpcHandlers(): void {
     // 通知运行时释放该会话的上下文缓存（运行中则不打扰，退出后自然回收）
     if (runtimeHost.running) runtimeHost.send({ type: 'forget_thread', threadId: id })
   })
+  ipcMain.handle(
+    IPC_CHANNELS.TasksBranch,
+    (_e, payload: { sourceTaskId: string; turnId: string }) => {
+      const source = requireKnownTask(payload.sourceTaskId)
+      const created = store.branchTask(source.id, payload.turnId)
+      return created ?? null
+    }
+  )
   ipcMain.handle(IPC_CHANNELS.TasksReadTranscript, (_e, threadId: string) => {
     const task = requireKnownTask(threadId)
     return store.reconcileTranscriptOnRead(task.id, liveRuntimeThreads.has(task.id))
@@ -1649,13 +1661,21 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.PptWorkbenchApplyEdits,
-    (_e, payload: { pptPath: string; operations: PptOperation[] }) => {
+    (_e, payload: {
+      pptPath: string
+      operations: PptOperation[]
+      operationId?: string
+      expectedRevision?: number
+    }) => {
       const pptPath = assertWritableWorkspacePath(payload?.pptPath ?? '')
       if (!Array.isArray(payload?.operations) || payload.operations.length === 0) {
         return { ok: false, appliedCount: 0, canUndo: false, error: '没有要应用的编辑' }
       }
       pptEditService ??= new PptEditService(join(app.getPath('userData'), 'ppt-undo'))
-      return pptEditService.apply(pptPath, payload.operations)
+      return pptEditService.apply(pptPath, payload.operations, {
+        operationId: payload.operationId,
+        expectedRevision: payload.expectedRevision
+      })
     }
   )
 

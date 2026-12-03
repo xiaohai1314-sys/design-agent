@@ -52,6 +52,8 @@ import {
   ModeEcosystemPanel
 } from './components/WorkspaceModeHome'
 import { LocalLibraryView } from './components/LocalLibraryView'
+import { ProjectListView } from './components/ProjectListView'
+import { QUICK_CHIPS } from './quickChips'
 
 const QUICK_SCENES = [
   {
@@ -126,6 +128,8 @@ export const App: React.FC = () => {
     createProject,
     renameProject,
     deleteProject,
+    branchTask,
+    taskSnapshots,
     setActiveProjectId,
     closeTab,
     setActiveView,
@@ -190,16 +194,18 @@ export const App: React.FC = () => {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('design-agent:sidebar-collapsed') === '1'
+      // 首次启动默认收成窄条：首页已承担模式与新建入口，侧栏保留高频图标
+      const stored = window.localStorage.getItem('design-agent:sidebar-collapsed-v2')
+      return stored === null ? true : stored === '1'
     } catch {
-      return false
+      return true
     }
   })
   const toggleSidebarCollapsed = (): void => {
     setSidebarCollapsed((prev) => {
       const next = !prev
       try {
-        window.localStorage.setItem('design-agent:sidebar-collapsed', next ? '1' : '0')
+        window.localStorage.setItem('design-agent:sidebar-collapsed-v2', next ? '1' : '0')
       } catch {
         // ignore storage errors
       }
@@ -334,6 +340,27 @@ export const App: React.FC = () => {
     setActiveView('toolbox')
   }
 
+  // 快速工具芯片：把高频场景的参数预设直接激活到输入框（不开工具箱表单）
+  const handleQuickChip = (chipId: string): void => {
+    const chip = QUICK_CHIPS.find((c) => c.id === chipId)
+    if (!chip) return
+    setActiveScenePreset({ ...chip.preset })
+    setSceneParamValues(
+      Object.fromEntries(chip.preset.params.map((p) => [p.name, p.defaultValue]))
+    )
+    setInputText((prev) => (prev.trim() ? prev : chip.preset.prompt))
+  }
+
+  // 追问分支：从某轮回答分叉出继承上下文的新任务（源任务不变），并切换过去
+  const handleBranchTurn = async (turnId: string): Promise<void> => {
+    if (!activeTaskId) return
+    const created = await branchTask(activeTaskId, turnId)
+    if (!created) {
+      setSendError('分叉失败：没有找到对应的回答轮次')
+      return
+    }
+  }
+
   const switchLeftMode = async (mode: ComposerMode): Promise<void> => {
     setActiveView('chat')
     setComposerMode(mode)
@@ -352,6 +379,11 @@ export const App: React.FC = () => {
     if (!folder) return
     const folderName = folder.split(/[\\/]/).filter(Boolean).pop() || '新建设计项目'
     await createProject(folderName, folder)
+  }
+
+  // 项目列表页「资料导入」：在系统文件管理器中打开项目文件夹
+  const handleImportProjectAssets = async (project: ProjectSummary): Promise<void> => {
+    await window.designAgent.shell.openPath(project.folderPath)
   }
 
   const appendAttachedFiles = (items: AgentAttachment[]): void => {
@@ -582,7 +614,7 @@ export const App: React.FC = () => {
           if (sidebarCollapsed) {
             setSidebarCollapsed(false)
             try {
-              window.localStorage.setItem('design-agent:sidebar-collapsed', '0')
+              window.localStorage.setItem('design-agent:sidebar-collapsed-v2', '0')
             } catch {
               // ignore storage errors
             }
@@ -631,6 +663,7 @@ export const App: React.FC = () => {
           setInitialToolboxCode(null)
           setActiveView('toolbox')
         }}
+        onOpenProjects={() => setActiveView('projects')}
         projects={projects}
         activeProjectId={activeProjectId}
         taskCount={tasks.length}
@@ -641,6 +674,7 @@ export const App: React.FC = () => {
         onRenameProject={(id, name) => void renameProject(id, name)}
         tasks={tasks}
         activeTaskId={activeTaskId}
+        taskSnapshots={taskSnapshots}
         isTaskRunning={(id) => Boolean(slices[id]?.running)}
         searchInputRef={taskSearchInputRef}
         onSelectTask={(id) => void selectTask(id)}
@@ -672,6 +706,21 @@ export const App: React.FC = () => {
               if (att.kind === 'image') setComposerMode('image')
               appendAttachedFiles([att])
             }}
+          />
+        ) : activeView === 'projects' ? (
+          <ProjectListView
+            projects={projects}
+            onBack={() => setActiveView('chat')}
+            onCreateProject={() => void handleCreateProject()}
+            onSelectProject={(id) => {
+              setActiveProjectId(id)
+              setActiveView('chat')
+            }}
+            onRenameProject={(id, name) => void renameProject(id, name)}
+            onDeleteProject={(id) => void deleteProject(id)}
+            onOpenProjectMeta={handleOpenProjectMeta}
+            onImportAssets={(proj) => void handleImportProjectAssets(proj)}
+            onOpenFile={(path, title) => openFilePreview(path, title)}
           />
         ) : activeView === 'canvas' ? (
           <CanvasBoard
@@ -808,6 +857,7 @@ export const App: React.FC = () => {
               handlePaste={handlePaste}
               handlePickFiles={handlePickFiles}
               handleSend={handleSend}
+              onQuickChip={handleQuickChip}
               onOpenSettings={() => openSettingsAt('llm')}
             />
           ) : null
@@ -1121,6 +1171,7 @@ export const App: React.FC = () => {
                             })
                           }}
                           onShowDiagnostics={() => setDiagnosticsOpen(true)}
+                          onBranch={() => void handleBranchTurn(item.id)}
                         />
                       )
                     )}

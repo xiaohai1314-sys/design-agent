@@ -173,6 +173,9 @@ interface ActiveTurnState {
 }
 
 let globalPermissionMode: PermissionMode = 'default'
+/** 会话级授权：用户在某会话点过「始终允许」后，该会话后续轮次延续 auto，直到用户显式降回 default。
+ *  与 turnState.permissionMode 的区别：那个只提升当前轮，这个跨轮保持（对齐知末 session-permission-grants）。 */
+const sessionPermissionGrants = new Set<string>()
 const conversationHistories = new Map<string, BaseMessage[]>()
 const turnCounters = new Map<string, number>()
 const activeTurns = new Map<string, ActiveTurnState>()
@@ -1082,8 +1085,17 @@ async function executeTurn(
 
   if (msg.permissionMode) {
     globalPermissionMode = msg.permissionMode
+    // 注意：chat/resume 消息里的 permissionMode 是主进程回填的全局设置回显，不是用户当轮的显式
+    // 意图，不能在这里撤销会话级授权（否则全局 default 会把上一轮刚登记的「始终允许」立刻删掉）。
+    // 用户显式的降级/升级只走 set_permission_mode 消息，那里负责增删授权。
   }
   let initialPermissionMode: PermissionMode = msg.permissionMode ?? globalPermissionMode
+  // 会话级授权压过消息里带的全局设置：该会话点过「始终允许」后，后续轮次延续 auto。
+  // （主进程每轮都注入 store.getPermissionMode()，msg.permissionMode 几乎总是存在，
+  //   所以这里不能以「消息没带」为前提。）
+  if (sessionPermissionGrants.has(threadId)) {
+    initialPermissionMode = 'auto'
+  }
   // 任务上下文仅 chat 消息携带（恢复轮次无此字段）：提升到此处供生图渠道按任务路由使用
   const turnSceneParam: SceneParam | undefined =
     msg.type === 'chat' ? msg.sceneParam : undefined
@@ -1094,6 +1106,8 @@ async function executeTurn(
     msg.resolution.decision.scope === 'all'
   ) {
     initialPermissionMode = 'auto'
+    // 恢复轮次里点「始终允许」同样登记会话级授权
+    sessionPermissionGrants.add(threadId)
   }
 
   const abortController = new AbortController()
@@ -1220,6 +1234,8 @@ async function executeTurn(
       if (decision.type === 'approve') {
         if (decision.scope === 'all') {
           turnState.permissionMode = 'auto'
+          // 登记会话级授权：本会话后续轮次延续 auto，直到用户显式降回 default
+          sessionPermissionGrants.add(threadId)
         }
         return
       }
@@ -1987,6 +2003,8 @@ onInbound((msg) => {
     }
     case 'set_permission_mode':
       globalPermissionMode = msg.permissionMode
+      // 全局降回 default 时撤销所有会话级授权；升 auto 走全局模式，各会话授权由其「始终允许」自行登记
+      if (msg.permissionMode === 'default') sessionPermissionGrants.clear()
       for (const turn of activeTurns.values()) turn.permissionMode = msg.permissionMode
       break
     case 'forget_thread':

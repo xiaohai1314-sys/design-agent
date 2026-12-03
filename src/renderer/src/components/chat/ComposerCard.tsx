@@ -26,6 +26,7 @@ import type {
 } from '@shared/ipc'
 import type { AgentAttachment, ModelProviderProfile } from '@shared/protocol'
 import { FunctionToolChips, type SceneToolboxPreset } from '../SceneToolboxBar'
+import { QuickChipsRow } from './QuickChipsRow'
 import {
   MODE_PLACEHOLDER,
   ModelingMcpStrip,
@@ -79,6 +80,8 @@ export interface ComposerCardProps {
   handlePaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void
   handlePickFiles: (role?: 'project_material' | 'ppt_template') => Promise<void>
   handleSend: () => void | Promise<void>
+  /** 快速工具芯片被点击：激活对应场景预设（参数在 FunctionToolChips 里就地下拉） */
+  onQuickChip: (chipId: string) => void
   /** 打开设置弹窗（固定落在模型渠道页签） */
   onOpenSettings: () => void
 }
@@ -157,6 +160,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     handlePaste,
     handlePickFiles,
     handleSend,
+    onQuickChip,
     onOpenSettings
   } = props
 
@@ -323,6 +327,12 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                 </button>
               </div>
             )}
+            <QuickChipsRow
+              composerMode={composerMode}
+              hasActivePreset={Boolean(activeScenePreset)}
+              disabled={Boolean(pendingInterrupt) || running}
+              onPick={onQuickChip}
+            />
             <textarea
               rows={isHomeEmpty ? 3 : 2}
               value={inputText}

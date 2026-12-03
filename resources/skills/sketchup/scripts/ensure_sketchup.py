@@ -537,6 +537,38 @@ def _win_screen_windows(pid):
     return seen
 
 
+def _win_multi_instance_facts():
+    """READY 时若存在多个 SketchUp 进程，附上多实例事实：MCP 只连 PORT，其余进程可能开着用户的模型。
+
+    2026-11-20 真机事故：多开 SketchUp 时，先占住 PORT 的可能是空白页实例，脚本报 READY 后模型
+    会把文件 open 进这个空白页——而用户的模型在另一个进程里正开着同一文件，弹框卡死，最后把
+    SketchUp 弄死。只陈述进程数、监听者与各进程窗口，不归因、不给处理建议，判断交给模型。
+    """
+    try:
+        pids = _win_sketchup_pids()
+        if len(pids) < 2:
+            return ""
+        owner = _win_port_owner(PORT)
+        parts = ["当前有 %d 个 SketchUp 进程，MCP 只连 %d 端口" % (len(pids), PORT)]
+        parts.append("监听者：PID %d（窗口：%s）"
+                     % (owner, "、".join(_win_screen_windows(owner)) or "无")
+                     if owner is not None else "%d 端口无进程监听" % PORT)
+        others = []
+        for pid in pids:
+            if pid == owner:
+                continue
+            age = _win_process_age(pid)
+            others.append("PID %d（已运行 %.0f 秒，窗口：%s）"
+                          % (pid, age, "、".join(_win_screen_windows(pid)) or "无")
+                          if age is not None else
+                          "PID %d（窗口：%s）" % (pid, "、".join(_win_screen_windows(pid)) or "无"))
+        if others:
+            parts.append("其他进程：" + "；".join(others))
+        return "；".join(parts)
+    except Exception as exc:  # noqa: BLE001 — 事实查询失败不能吞掉原本的 READY
+        return "查询多实例情况失败：%s: %s" % (type(exc).__name__, exc)
+
+
 def _win_port_facts():
     """探针失败时附在 FAILED 后面的事实：谁在监听 PORT（程序、PID、运行时长、屏幕窗口），以及其他
     SketchUp 进程各有哪些窗口。只陈述，不归因、不给处理建议。
@@ -762,6 +794,8 @@ def run():
     line = one_line(out.getvalue())
     if IS_WIN and line.startswith("FAILED"):
         line = "%s；%s" % (line, one_line(_win_port_facts()))
+    if IS_WIN and line.startswith("READY"):
+        line = "%s；%s" % (line, one_line(_win_multi_instance_facts()))
     print(line)
     return code
 

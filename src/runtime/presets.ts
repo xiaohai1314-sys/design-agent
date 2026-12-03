@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { SceneParam } from '@shared/protocol'
 import type { SelectedMcpConnector } from '@shared/mcp'
@@ -30,7 +31,27 @@ interface RawPresetManifest {
     styles?: Record<string, string>
     defaultParams?: Record<string, unknown>
     description?: string
+    /** 文件相对路径 → sha256；存在时逐文件校验，不符的 preset 拒绝加载（防资产被替换/损坏） */
+    integrity?: Record<string, string>
   }>
+}
+
+/** 校验预置包文件完整性：返回第一个不匹配的描述，全部通过返回 null */
+export function verifyPresetIntegrity(
+  presetDir: string,
+  integrity: Record<string, string>
+): string | null {
+  for (const [rel, expected] of Object.entries(integrity)) {
+    const filePath = join(presetDir, rel)
+    if (!existsSync(filePath)) {
+      return `缺少文件：${rel}`
+    }
+    const actual = createHash('sha256').update(readFileSync(filePath)).digest('hex')
+    if (actual !== expected.toLowerCase()) {
+      return `文件哈希不匹配：${rel}（期望 ${expected.slice(0, 12)}…，实际 ${actual.slice(0, 12)}…）`
+    }
+  }
+  return null
 }
 
 export function resolvePresetsRoot(explicitRoot?: string, skillsRoot?: string): string {
@@ -58,6 +79,14 @@ export function discoverModelingPresets(explicitRoot?: string, skillsRoot?: stri
       const presetDir = join(root, item.id)
       const entryScriptPath = join(presetDir, item.entryScript)
       if (!existsSync(entryScriptPath)) continue
+      // sha256 清单校验：清单声明了 integrity 且校验不过 → 拒绝加载该预置包，不静默降级
+      if (item.integrity && typeof item.integrity === 'object') {
+        const violation = verifyPresetIntegrity(presetDir, item.integrity)
+        if (violation) {
+          console.warn(`[presets] 预置包 ${item.id} 完整性校验失败，已拒绝加载：${violation}`)
+          continue
+        }
+      }
       list.push({
         id: item.id,
         title: item.title || item.id,

@@ -63,6 +63,9 @@ const api: DesignAgentBridgeApi = {
   tasks: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.TasksList),
     create: (payload) => ipcRenderer.invoke(IPC_CHANNELS.TasksCreate, payload),
+    branch: (sourceTaskId, turnId) =>
+      ipcRenderer.invoke(IPC_CHANNELS.TasksBranch, { sourceTaskId, turnId }),
+    snapshots: () => ipcRenderer.invoke(IPC_CHANNELS.TasksSnapshots),
     rename: (threadId, title) => ipcRenderer.invoke(IPC_CHANNELS.TasksRename, { threadId, title }),
     delete: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.TasksDelete, threadId),
     readTranscript: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.TasksReadTranscript, threadId)
@@ -81,7 +84,9 @@ const api: DesignAgentBridgeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.ProjectsUpdateMeta, { projectId, meta }),
     readProfile: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.ProjectsReadProfile, projectId),
     saveProfile: (projectId, profile) =>
-      ipcRenderer.invoke(IPC_CHANNELS.ProjectsSaveProfile, { projectId, profile })
+      ipcRenderer.invoke(IPC_CHANNELS.ProjectsSaveProfile, { projectId, profile }),
+    recentDeliverables: (projectId) =>
+      ipcRenderer.invoke(IPC_CHANNELS.ProjectsRecentDeliverables, projectId)
   },
   models: {
     getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.ModelsGetSettings),

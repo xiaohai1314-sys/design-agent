@@ -31,6 +31,7 @@ import type {
   WriteTodosToolData
 } from '@shared/protocol'
 import type { SelectedMcpConnector } from '@shared/mcp'
+import type { TaskSnapshot } from '@shared/taskSnapshot'
 import { inheritInterruptedTodos, settleCompletedTodos } from '@shared/todoUtils'
 import { normalizeImageGenConfig } from '@shared/imageChannels'
 import { capturePreEditSnapshot } from '@shared/fileSnapshots'
@@ -608,6 +609,51 @@ export class LocalAppStore {
       .slice(0, 30)
   }
 
+  /** 项目列表页「最近交付物」：某项目下全部任务的 AI 交付成果，按时间倒序取前 N 项。 */
+  projectRecentDeliverables(projectId: string, limit = 12): LocalLibraryEntry[] {
+    const project = this.listProjects().find((p) => p.id === projectId)
+    if (!project) return []
+    const tasks = this.listTasks().filter((t) => t.projectId === projectId)
+    const rows: LocalLibraryEntry[] = []
+    const seen = new Set<string>()
+    for (const task of tasks) {
+      const turns = readJsonSafe<PersistedTurnItem[]>(this.transcriptPath(task.id, task.projectId ?? null), [])
+      for (const turn of turns) {
+        if (turn.role !== 'assistant' || !Array.isArray(turn.deliverables)) continue
+        for (const d of turn.deliverables) {
+          if (!d?.path || !existsSync(d.path)) continue
+          const key = d.path.toLowerCase()
+          if (seen.has(key)) continue
+          seen.add(key)
+          let size = d.size ?? 0
+          let updatedAt = 0
+          try {
+            const st = statSync(d.path)
+            size = st.size
+            updatedAt = st.mtimeMs
+          } catch {
+            continue
+          }
+          const ext = extname(d.path).toLowerCase()
+          const group: LocalLibraryEntry['group'] = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)
+            ? 'image'
+            : ['.docx', '.pptx', '.xlsx', '.pdf', '.md', '.txt'].includes(ext)
+              ? 'doc'
+              : 'cad3d'
+          rows.push({
+            path: d.path,
+            name: d.title || basename(d.path),
+            group,
+            sourceLabel: 'AI 交付成果',
+            size,
+            updatedAt
+          })
+        }
+      }
+    }
+    return rows.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
+  }
+
   addRecentFiles(entries: Array<Omit<RecentFileEntry, 'lastUsedAt'>>): void {
     if (entries.length === 0) return
     const now = Date.now()
@@ -890,6 +936,34 @@ export class LocalAppStore {
     }
   }
 
+  /**
+   * 追问分支（对齐知末 regulation:branch 的语义，推广到全部任务）：
+   * 新建一个任务，并把源任务到 turnId 为止的 transcript 前缀复制过去，
+   * 运行时首轮会从该 transcript 恢复完整上下文——「从当前回答分叉继续问」。
+   * 返回新任务；源任务不受影响。turnId 对不上时返回 undefined。
+   */
+  branchTask(sourceTaskId: string, turnId: string, titleSuffix = '（分支）'): TaskSummary | undefined {
+    const source = this.listTasks().find((t) => t.id === sourceTaskId)
+    if (!source) return undefined
+    const sourceTurns = readJsonSafe<PersistedTurnItem[]>(
+      this.transcriptPath(source.id, source.projectId ?? null),
+      []
+    )
+    const idx = sourceTurns.findIndex((t) => t.id === turnId)
+    if (idx < 0) return undefined
+    // 前缀含到该轮为止（含该回答本身），去掉任何未决交互状态
+    const prefix = sourceTurns.slice(0, idx + 1)
+    const created = this.createTask({
+      title: `${source.title}${titleSuffix}`,
+      projectId: source.projectId,
+      rootDir: source.rootDir
+    })
+    const dir = join(this.workspacesDir, created.projectId ?? '_default', 'conversations', created.id)
+    mkdirSync(dir, { recursive: true })
+    writeJsonAtomic(join(dir, 'transcript.json'), prefix, false)
+    return created
+  }
+
   touchTask(threadId: string): void {
     const list = readJsonSafe<TaskSummary[]>(this.tasksPath(), [])
     const target = list.find((t) => t.id === threadId)
@@ -1169,6 +1243,18 @@ export class LocalAppStore {
       event.type === 'usage' ||
       (event.type === 'subagent' && (event.event.type === 'token' || event.event.type === 'reasoning'))
     this.saveTranscript(threadId, items, !highFrequency)
+
+    // 终态即时落快照（done/aborted/error 三种终态都带 finishedAt）
+    if (
+      (event.type === 'done' || event.type === 'aborted' || event.type === 'error') &&
+      asst.finishedAt
+    ) {
+      this.captureTaskSnapshot(
+        threadId,
+        event.type === 'done' ? 'completed' : event.type,
+        asst.finishedAt
+      )
+    }
   }
 
   clearPendingInteraction(threadId: string): void {
@@ -1198,5 +1284,71 @@ export class LocalAppStore {
     }
     if (changed) this.saveTranscript(threadId, items)
     return items
+  }
+
+  // ── 终态快照（对齐知末「终态快照落库、前端可离线重放」）──
+  // 任务进入终态时提取一份结构化摘要单独落盘：
+  // 1. 任务列表/重开页面的即时摘要不必解析整个 transcript；
+  // 2. 跨进程重启后免读大 JSON 就能拿到上一轮结论与待办。
+  // 快照只是加速层，损坏/缺失时回退 transcript，不影响正确性。
+
+  private taskSnapshotPath(threadId: string): string {
+    const task = this.getTask(threadId)
+    const bucket = task?.projectId ?? '_default'
+    return join(this.workspacesDir, bucket, 'conversations', threadId, 'snapshot.json')
+  }
+
+  readTaskSnapshot(threadId: string): TaskSnapshot | null {
+    return readJsonSafe<TaskSnapshot | null>(this.taskSnapshotPath(threadId), null)
+  }
+
+  private writeTaskSnapshot(threadId: string, snapshot: TaskSnapshot): void {
+    try {
+      writeJsonAtomic(this.taskSnapshotPath(threadId), snapshot, false)
+    } catch (err) {
+      console.warn(`[store] 终态快照写入失败（${threadId}）：`, err)
+    }
+  }
+
+  /** 终态事件后提取快照；从当前内存 transcript 取最后一轮 assistant 的终态 */
+  private captureTaskSnapshot(
+    threadId: string,
+    status: 'completed' | 'aborted' | 'error',
+    finishedAt: number
+  ): void {
+    const items = this.transcriptCache.get(threadId)
+    if (!items || items.length === 0) return
+    const lastAssistant = [...items].reverse().find((t) => t.role === 'assistant')
+    if (!lastAssistant || lastAssistant.role !== 'assistant') return
+    const task = this.getTask(threadId)
+    const snapshot: TaskSnapshot = {
+      version: 1,
+      threadId,
+      taskTitle: task?.title ?? '',
+      projectId: task?.projectId ?? null,
+      status,
+      finishedAt,
+      turnCount: items.filter((t) => t.role === 'assistant').length,
+      lastTurn: {
+        id: lastAssistant.id,
+        requestId: lastAssistant.requestId,
+        contentPreview: lastAssistant.content.slice(0, 2000),
+        todos: lastAssistant.todos,
+        deliverables: lastAssistant.deliverables ?? [],
+        suggestions: lastAssistant.suggestions ?? [],
+        usage: lastAssistant.usage
+      }
+    }
+    this.writeTaskSnapshot(threadId, snapshot)
+  }
+
+  /** 任务列表摘要：有快照的任务返回快照，没有的返回 null（renderer 决定回退展示） */
+  listTaskSnapshots(): Record<string, TaskSnapshot> {
+    const out: Record<string, TaskSnapshot> = {}
+    for (const task of this.listTasks()) {
+      const snap = this.readTaskSnapshot(task.id)
+      if (snap) out[task.id] = snap
+    }
+    return out
   }
 }

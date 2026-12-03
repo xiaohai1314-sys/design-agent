@@ -11,29 +11,52 @@ export interface PptEditResult {
   ok: boolean
   appliedCount: number
   canUndo: boolean
+  /** 文件当前修订号：每次成功编辑/撤销递增；调用方下次携带 expectedRevision 做并发校验 */
+  revision?: number
   error?: string
 }
 
 export interface PptUndoResult {
   ok: boolean
   canUndo: boolean
+  revision?: number
   error?: string
 }
+
+interface IdempotencyRecord {
+  requestHash: string
+  result: PptEditResult
+}
+
+const MAX_IDEMPOTENCY = 128
 
 /**
  * PPT 手动编辑：写回 + 撤销栈 + 磁盘快照。
  *
  * 编辑直接写回原文件（没有未保存状态）；每次编辑前把旧版本压栈，同时落一份
  * 快照到用户数据目录，重启后撤销栈为空时仍能恢复最近一版。
+ *
+ * 借鉴知末 PPT 工作台协议的两个字段：
+ * - operationId 幂等：同一操作重放（重连、双击、网络层重试）且请求哈希一致 → 返回缓存结果，
+ *   不会把同一次编辑应用两遍；同 id 不同内容 → out_of_scope 拒绝。
+ * - expectedRevision 乐观锁：调用方基于旧 revision 发起编辑时拒绝（stale），防止两处同时改。
  */
 export class PptEditService {
   private readonly undoStacks = new Map<string, Buffer[]>()
   /** 内存栈已撤销到底的文件：本次会话不再回退磁盘快照，避免跳回较新的版本 */
   private readonly exhausted = new Set<string>()
+  /** 文件路径 → 当前修订号 */
+  private readonly revisions = new Map<string, number>()
+  /** 文件路径 → (operationId → 幂等记录)，FIFO 淘汰，上限 128 */
+  private readonly idempotency = new Map<string, Map<string, IdempotencyRecord>>()
 
   constructor(private readonly draftsDir: string) {}
 
-  async apply(pptPath: string, operations: PptOperation[]): Promise<PptEditResult> {
+  async apply(
+    pptPath: string,
+    operations: PptOperation[],
+    options?: { operationId?: string; expectedRevision?: number }
+  ): Promise<PptEditResult> {
     if (!existsSync(pptPath)) {
       return { ok: false, appliedCount: 0, canUndo: false, error: `PPT 文件不存在：${pptPath}` }
     }
@@ -49,6 +72,43 @@ export class PptEditService {
       }
     }
 
+    const requestHash = createHash('sha256')
+      .update(JSON.stringify({ command: 'apply', operations }))
+      .digest('hex')
+
+    // 幂等重放：同 operationId 同内容 → 返回上次结果，不再应用
+    const opId = options?.operationId
+    if (opId) {
+      const records = this.idempotency.get(pptPath)
+      const prior = records?.get(opId)
+      if (prior) {
+        if (prior.requestHash !== requestHash) {
+          return {
+            ok: false,
+            appliedCount: 0,
+            canUndo: this.canUndo(pptPath),
+            revision: this.revisionOf(pptPath),
+            error: 'out_of_scope：operationId 与此前请求相同但内容不同'
+          }
+        }
+        return prior.result
+      }
+    }
+
+    // 乐观锁：调用方声明基于哪个修订号编辑，不符即拒绝
+    if (typeof options?.expectedRevision === 'number') {
+      const current = this.revisionOf(pptPath)
+      if (current !== options.expectedRevision) {
+        return {
+          ok: false,
+          appliedCount: 0,
+          canUndo: this.canUndo(pptPath),
+          revision: current,
+          error: `stale：文件已被其他编辑更新（期望 revision ${options.expectedRevision}，当前 ${current}），请刷新后重试`
+        }
+      }
+    }
+
     const stack = this.undoStacks.get(pptPath) ?? []
     stack.push(before)
     while (stack.length > MAX_UNDO) stack.shift()
@@ -61,7 +121,10 @@ export class PptEditService {
       stack.pop()
       return { ...result, canUndo: stack.length > 0 }
     }
-    return { ...result, canUndo: stack.length > 0 }
+    const revision = this.bumpRevision(pptPath)
+    const withRevision = { ...result, canUndo: stack.length > 0, revision }
+    if (opId) this.rememberIdempotency(pptPath, opId, requestHash, withRevision)
+    return withRevision
   }
 
   undo(pptPath: string): PptUndoResult {
@@ -71,7 +134,7 @@ export class PptEditService {
       try {
         writeFileSync(pptPath, previous)
         if (stack.length === 0) this.exhausted.add(pptPath)
-        return { ok: true, canUndo: stack.length > 0 }
+        return { ok: true, canUndo: stack.length > 0, revision: this.bumpRevision(pptPath) }
       } catch (err) {
         stack.push(previous)
         return {
@@ -92,13 +155,46 @@ export class PptEditService {
     }
     try {
       writeFileSync(pptPath, draft)
-      return { ok: true, canUndo: false }
+      return { ok: true, canUndo: false, revision: this.bumpRevision(pptPath) }
     } catch (err) {
       return {
         ok: false,
         canUndo: false,
         error: err instanceof Error ? err.message : String(err)
       }
+    }
+  }
+
+  private revisionOf(pptPath: string): number {
+    return this.revisions.get(pptPath) ?? 0
+  }
+
+  private bumpRevision(pptPath: string): number {
+    const next = this.revisionOf(pptPath) + 1
+    this.revisions.set(pptPath, next)
+    return next
+  }
+
+  private canUndo(pptPath: string): boolean {
+    return (this.undoStacks.get(pptPath)?.length ?? 0) > 0
+  }
+
+  private rememberIdempotency(
+    pptPath: string,
+    operationId: string,
+    requestHash: string,
+    result: PptEditResult
+  ): void {
+    let records = this.idempotency.get(pptPath)
+    if (!records) {
+      records = new Map()
+      this.idempotency.set(pptPath, records)
+    }
+    records.set(operationId, { requestHash, result })
+    while (records.size > MAX_IDEMPOTENCY) {
+      const oldest = records.keys().next().value
+      if (oldest === undefined) break
+      records.delete(oldest)
     }
   }
 

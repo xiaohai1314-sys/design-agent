@@ -379,6 +379,8 @@ export function ImageGenTab({
             <option value="auto">自动（按模型名判断）</option>
             <option value="chat-first">对话接口优先（Nano/Gemini 类中转）</option>
             <option value="images-first">图片接口优先（/images/*）</option>
+            <option value="ark">火山方舟（Doubao Seedream，多参考图）</option>
+            <option value="controlnet">本地 ComfyUI（ControlNet）</option>
           </select>
         </div>
 
@@ -557,12 +559,15 @@ export function ImageGenTab({
                   <option value="auto">协议：自动判断</option>
                   <option value="chat-first">协议：对话接口优先</option>
                   <option value="images-first">协议：图片接口优先</option>
+                  <option value="ark">协议：火山方舟（多参考图）</option>
+                  <option value="controlnet">协议：本地 ComfyUI（ControlNet）</option>
                 </select>
                 <div className="flex items-center gap-3 px-1">
                   {(
                     [
                       ['generate', '文生图'],
-                      ['edit', '图生图']
+                      ['edit', '图生图'],
+                      ['structure', '结构锁定']
                     ] as Array<[ImageChannelRole, string]>
                   ).map(([role, label]) => (
                     <label key={role} className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -576,6 +581,22 @@ export function ImageGenTab({
                     </label>
                   ))}
                 </div>
+                <label className="flex items-center gap-2 px-1 text-xs text-subtle-ink">
+                  <span>多图上限</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={channel.maxRefImages ?? (channel.protocol === 'ark' ? 10 : 1)}
+                    onChange={(e) =>
+                      onUpdateChannel(channel.id, {
+                        maxRefImages: Math.min(10, Math.max(1, Number(e.target.value) || 1))
+                      })
+                    }
+                    className="w-16 px-2 py-1 rounded-md border border-line bg-surface outline-none focus:border-brand"
+                  />
+                  <span>张（结构锁定出图用）</span>
+                </label>
               </div>
 
               <div className="space-y-2">

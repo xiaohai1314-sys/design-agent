@@ -12,6 +12,7 @@ import type {
   SkillInfo,
   TaskSummary
 } from '@shared/ipc'
+import type { TaskSnapshot } from '@shared/taskSnapshot'
 import { applyThemeMode } from '../lib/theme'
 import type {
   AgentAttachment,
@@ -194,6 +195,8 @@ interface PreviewTarget {
 interface WorkspaceState {
   initialized: boolean
   tasks: TaskSummary[]
+  /** 任务终态快照（taskId → 快照）：列表/摘要即时展示，终态事件时就地更新 */
+  taskSnapshots: Record<string, TaskSnapshot>
   projects: ProjectSummary[]
   skills: SkillInfo[]
   mcpConnectors: McpConnectorInfo[]
@@ -204,7 +207,7 @@ interface WorkspaceState {
   activeProjectId: string | null
   activeTaskId: string | null
   openTabIds: string[]
-  activeView: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas'
+  activeView: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas' | 'projects'
   composerMode: ComposerMode
   recentFiles: RecentFileEntry[]
   regulationStats: RegulationStatsResult | null
@@ -228,6 +231,8 @@ interface WorkspaceState {
     projectId?: string | null
     rootDir?: string
   }) => Promise<TaskSummary>
+  /** 追问分支：从源任务某轮回答分叉出新任务（继承上下文），失败返回 null */
+  branchTask: (sourceTaskId: string, turnId: string) => Promise<TaskSummary | null>
   renameTask: (taskId: string, title: string) => Promise<void>
   deleteTask: (taskId: string) => Promise<void>
   createProject: (name: string, folderPath: string) => Promise<ProjectSummary>
@@ -235,7 +240,7 @@ interface WorkspaceState {
   deleteProject: (projectId: string) => Promise<void>
   setActiveProjectId: (projectId: string | null) => void
   closeTab: (taskId: string) => void
-  setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas') => void
+  setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas' | 'projects') => void
   setComposerMode: (mode: ComposerMode) => void
   refreshRecentFiles: () => Promise<void>
   refreshRegulationStats: () => Promise<void>
@@ -382,6 +387,7 @@ let offNotificationOpen: (() => void) | null = null
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   initialized: false,
   tasks: [],
+  taskSnapshots: {},
   projects: [],
   skills: [],
   mcpConnectors: [],
@@ -414,7 +420,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (initInFlight) return initInFlight
 
     initInFlight = (async () => {
-      const [tasks, projects, modelSettings, permissionMode, skills, mcpConnectors, recentFiles, generalSettings, regulationStats] =
+      const [tasks, projects, modelSettings, permissionMode, skills, mcpConnectors, recentFiles, generalSettings, regulationStats, taskSnapshots] =
         await Promise.all([
           window.designAgent.tasks.list(),
           window.designAgent.projects.list(),
@@ -424,7 +430,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           window.designAgent.mcp.listConnectors(),
           window.designAgent.recentFiles.list(),
           window.designAgent.settings.getGeneral(),
-          window.designAgent.regulations.stats()
+          window.designAgent.regulations.stats(),
+          window.designAgent.tasks.snapshots()
         ])
 
       offAgentEvents?.()
@@ -441,6 +448,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       set({
         initialized: true,
         tasks,
+        taskSnapshots,
         projects,
         modelSettings,
         permissionMode,
@@ -523,6 +531,28 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         [created.id]: emptySlice()
       }
     }))
+    return created
+  },
+
+  /** 追问分支：从源任务某轮回答分叉出新任务（继承对话上下文），并切换过去 */
+  branchTask: async (sourceTaskId, turnId) => {
+    const created = await window.designAgent.tasks.branch(sourceTaskId, turnId)
+    if (!created) return null
+    const tasks = await window.designAgent.tasks.list()
+    set((state) => ({
+      tasks,
+      activeTaskId: created.id,
+      activeView: 'chat',
+      openTabIds: state.openTabIds.includes(created.id)
+        ? state.openTabIds
+        : [...state.openTabIds, created.id],
+      slices: {
+        ...state.slices,
+        [created.id]: emptySlice()
+      }
+    }))
+    // 分叉出的任务带着继承的 transcript，走 selectTask 把轮次读进 slice
+    await get().selectTask(created.id)
     return created
   },
 
@@ -1124,7 +1154,35 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           break
       }
 
+      // 终态事件：就地更新任务快照缓存（主进程同时落盘 snapshot.json，此处保持 renderer 一致）
+      const isTerminal = event.type === 'done' || event.type === 'aborted' || event.type === 'error'
+      const nextSnapshots = isTerminal
+        ? { ...state.taskSnapshots }
+        : state.taskSnapshots
+      if (isTerminal && asst) {
+        const task = state.tasks.find((t) => t.id === threadId)
+        nextSnapshots[threadId] = {
+          version: 1,
+          threadId,
+          taskTitle: task?.title ?? '',
+          projectId: task?.projectId ?? null,
+          status: event.type === 'done' ? 'completed' : event.type,
+          finishedAt: asst.finishedAt ?? Date.now(),
+          turnCount: turns.filter((t) => t.role === 'assistant').length,
+          lastTurn: {
+            id: asst.id,
+            requestId: asst.requestId,
+            contentPreview: asst.content.slice(0, 2000),
+            todos: asst.todos,
+            deliverables: asst.deliverables ?? [],
+            suggestions: asst.suggestions ?? [],
+            ...(asst.usage ? { usage: asst.usage } : {})
+          }
+        }
+      }
+
       return {
+        ...(isTerminal ? { taskSnapshots: nextSnapshots } : {}),
         slices: {
           ...state.slices,
           [threadId]: {

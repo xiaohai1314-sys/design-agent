@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Copy,
   Quote,
+  GitFork,
   FileSpreadsheet,
   FileText,
   Globe,
@@ -42,6 +43,7 @@ import type {
 } from '@shared/protocol'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { RegulationReaderModal } from './RegulationReaderModal'
+import { useWindowPresence } from '../hooks/useWindowPresence'
 
 function formatSize(size?: number): string {
   if (!size || size < 0) return ''
@@ -600,6 +602,8 @@ interface AssistantTurnViewProps {
   onPickSuggestion: (text: string) => void
   onContinueInterrupted?: () => void
   onRetry?: () => void
+  /** 追问分支：从当前回答分叉出一个继承上下文的新任务继续问 */
+  onBranch?: () => void
   /** 打开错误诊断面板（读取工作区里落盘的结构化诊断） */
   onShowDiagnostics?: () => void
 }
@@ -612,6 +616,7 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
   onPickSuggestion,
   onContinueInterrupted,
   onRetry,
+  onBranch,
   onShowDiagnostics
 }) => {
   const [traceOpen, setTraceOpen] = useState(false)
@@ -632,11 +637,14 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
   const hasProcess = turn.toolCalls.length > 0 || hasReasoning
   const processOpen = isStreaming || traceOpen
 
+  // 流式秒表：窗口隐藏/失焦时暂停跳动（presence），回到前台立即恢复；耗时按 createdAt 计算，不受暂停影响
+  const presence = useWindowPresence()
   useEffect(() => {
-    if (!isStreaming) return
+    if (!isStreaming || presence !== 'active') return
+    setNowTs(Date.now())
     const timer = setInterval(() => setNowTs(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [isStreaming])
+  }, [isStreaming, presence])
 
   useEffect(() => {
     if (isStreaming) setTraceOpen(false)
@@ -877,6 +885,17 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
               {copiedRef ? <Check className="w-4 h-4 text-emerald-600" /> : <Quote className="w-4 h-4" />}
             </button>
           ) : null}
+          {onBranch && (
+            <button
+              type="button"
+              onClick={onBranch}
+              title="从这条回答分叉出新任务继续追问（继承此前的对话上下文）"
+              aria-label="追问分支"
+              className="p-1.5 rounded-lg hover:bg-surface-hover hover:text-secondary-ink cursor-pointer transition-colors"
+            >
+              <GitFork className="w-4 h-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => toggleFeedback('up')}

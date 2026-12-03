@@ -62,6 +62,8 @@ export const IPC_CHANNELS = {
 
   TasksList: 'tasks:list',
   TasksCreate: 'tasks:create',
+  TasksBranch: 'tasks:branch',
+  TasksSnapshots: 'tasks:snapshots',
   TasksRename: 'tasks:rename',
   TasksDelete: 'tasks:delete',
   TasksReadTranscript: 'tasks:read-transcript',
@@ -78,6 +80,7 @@ export const IPC_CHANNELS = {
   ProjectsUpdateMeta: 'projects:update-meta',
   ProjectsReadProfile: 'projects:read-profile',
   ProjectsSaveProfile: 'projects:save-profile',
+  ProjectsRecentDeliverables: 'projects:recent-deliverables',
 
   SettingsGetGeneral: 'settings:get-general',
   SettingsSaveGeneral: 'settings:save-general',
@@ -769,6 +772,10 @@ export interface DesignAgentBridgeApi {
   tasks: {
     list: () => Promise<TaskSummary[]>
     create: (payload: { title?: string; projectId?: string | null; rootDir?: string }) => Promise<TaskSummary>
+    /** 追问分支：新建任务并继承源任务到 turnId 为止的对话上下文（源任务不变） */
+    branch: (sourceTaskId: string, turnId: string) => Promise<TaskSummary | null>
+    /** 终态快照：taskId → 快照（仅含有快照的任务）；用于列表摘要与重开加速 */
+    snapshots: () => Promise<Record<string, import('./taskSnapshot').TaskSnapshot>>
     rename: (threadId: string, title: string) => Promise<TaskSummary[]>
     delete: (threadId: string) => Promise<void>
     readTranscript: (threadId: string) => Promise<PersistedTurnItem[]>
@@ -786,6 +793,8 @@ export interface DesignAgentBridgeApi {
     /** 读取完整项目档案 project.json（不存在时返回空档案） */
     readProfile: (projectId: string) => Promise<ProjectProfile>
     saveProfile: (projectId: string, profile: ProjectProfile) => Promise<ProjectProfile>
+    /** 项目列表页：该项目下全部任务的最近 AI 交付物（按时间倒序） */
+    recentDeliverables: (projectId: string) => Promise<LocalLibraryEntry[]>
   }
   models: {
     getSettings: () => Promise<ModelSettingsState>
@@ -926,11 +935,15 @@ export interface DesignAgentBridgeApi {
   }
   pptWorkbench: {
     applyProposal: (proposal: PptProposal) => Promise<{ ok: boolean; appliedCount: number; error?: string }>
-    /** 手动编辑：写回一组操作，返回是否还能继续撤销 */
+    /** 手动编辑：写回一组操作，返回是否还能继续撤销；带 operationId 幂等重放、expectedRevision 乐观锁 */
     applyEdits: (payload: {
       pptPath: string
       operations: PptOperation[]
-    }) => Promise<{ ok: boolean; appliedCount: number; canUndo: boolean; error?: string }>
+      /** 本次编辑的幂等键：重放同 id 同内容直接返回缓存结果，不重复应用 */
+      operationId?: string
+      /** 调用方持有的修订号：与当前不符时拒绝（stale），防止两处同时改 */
+      expectedRevision?: number
+    }) => Promise<{ ok: boolean; appliedCount: number; canUndo: boolean; revision?: number; error?: string }>
     /** 撤销上一版（内存栈为空时尝试恢复磁盘快照） */
     undo: (pptPath: string) => Promise<{ ok: boolean; canUndo: boolean; error?: string }>
   }

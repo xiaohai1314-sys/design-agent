@@ -38,7 +38,21 @@
         "include_furniture": true,
         "include_decor": true
       },
-      "description": "包含架构墙体/吊顶灯槽/阳台推拉门、模块化沙发茶几电视墙、软装挂画绿植、材质贴图、图层归类与双机位场景的完整 SketchUp Ruby 工程包。"
+      "description": "包含架构墙体/吊顶灯槽/阳台推拉门、模块化沙发茶几电视墙、软装挂画绿植、材质贴图、图层归类与双机位场景的完整 SketchUp Ruby 工程包。",
+      "integrity": {
+        "scripts/architecture.rb": "49d3a39a7b04e3f73da9082bf9d6dfd3e2a0558f2df545ecfe8fd7c06312c6a6",
+        "scripts/decor.rb": "4d24d10b19e18096f1b18aa0f28ab09e73df2c39e996a202b723545e09bcc72c",
+        "scripts/finish.rb": "15e41cf9594ced72d50138310a63027e42fd2d6d974cc141ad7d2fcafb787493",
+        "scripts/furniture.rb": "442de26e2c0c2a45531627c774817f0da65b799c8f4d368c499480a8c02cb3f7",
+        "scripts/refine.rb": "bfdb44e435dd4c5578b144a104be1047c61a96bdd04be5f565fe8cd5af3232ba",
+        "scripts/run.rb": "01b620b1b4cb6567ac91e674e0507452ee6a4393ca2d3cf7c74e9562df4ee9b3",
+        "textures/boucle_rug.png": "de50582f9c8db165c02865914d2898ee30219a59aae12ab6bfb0f4e5da001c79",
+        "textures/linen_fabric.png": "1b40a2310a9256c4422284aa3785d5b562e108560cf92bc0844216f4b4a829cd",
+        "textures/microcement_plaster.png": "c1bee3f690018e81d46011861e5e340f98e2b1bb436fda0f48b41bd5ac3a130a",
+        "textures/oak_wood.png": "a8e75c5c140f1d93b5ecff3e25c77f5ffc82423fea475a94ea6d9a792fa86dbf",
+        "textures/terrazzo_stone.png": "509fbe06daf9e5fc3b6c3f59013bce3dfc869c0b87fdeb081c2f3570433cdb9f",
+        "textures/walnut_wood.png": "ca53b215e7869a22ca14bd213154912fd66db265e3f6169232d7f600407bc89a"
+      }
     },
     {
       "id": "cad-plan-modeling-v1",
@@ -82,7 +96,12 @@
           "A-DIMS"
         ]
       },
-      "description": "面向 AutoCAD（multicad 连接器）的住宅两室两厅户型平面种子图工程包：含 1:1 实测种子 DXF（11400×9000mm，8 个房间，30 条标注、双轴尺寸链闭合）、操作规范 run.json（打开副本→复核→另存 DWG→绘制→再复核→交付，附保护规则）与尺寸链对账笔记。种子原件只读，成果另存唯一输出目录。"
+      "description": "面向 AutoCAD（multicad 连接器）的住宅两室两厅户型平面种子图工程包：含 1:1 实测种子 DXF（11400×9000mm，8 个房间，30 条标注、双轴尺寸链闭合）、操作规范 run.json（打开副本→复核→另存 DWG→绘制→再复核→交付，附保护规则）与尺寸链对账笔记。种子原件只读，成果另存唯一输出目录。",
+      "integrity": {
+        "notes/dimension-audit.md": "4d891d9037f0dcdf3b0941d93d40e68444c1bbb314350e637393e700e749d8f7",
+        "scripts/run.json": "c6ae53929d2b96ae3f35670c68294af5316de2685780065ffccfed0fb9577c08",
+        "seed/plan.dxf": "09ab6c2d7313732abf6bf00f1fc8de40fc19057255ce94c635e036f93f727e5d"
+      }
     }
   ]
 }
