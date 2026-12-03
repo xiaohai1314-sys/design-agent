@@ -27,7 +27,7 @@ import type {
 import type { SelectedMcpConnector } from '@shared/mcp'
 import { editedPlanPath } from '@shared/planPaths'
 import { createChatModel } from './modelFactory'
-import { buildSubagentSystemPrompt, buildSupervisorSystemPrompt, discoverSkills } from './prompts'
+import { buildSubagentSystemPrompt, buildSupervisorSystemPrompt, discoverSkills, extractSubagentHiddenInstruction } from './prompts'
 import {
   buildModelingPresetDirective,
   discoverModelingPresets,
@@ -117,26 +117,10 @@ function lastAiText(history: BaseMessage[]): string {
   return ''
 }
 
-/**
- * 子智能体隐藏指令通道：提取 [INSTRUCTION_TO_MAIN_AGENT]...[/INSTRUCTION_TO_MAIN_AGENT] 块，
- * 改写成面向主智能体的工具结果提示（对用户不可见），并从正文剥离该块避免重复。
- * 无块时返回 undefined，调用方原样返回正文。
- */
-export function extractSubagentHiddenInstruction(finalText: string): string | undefined {
-  const re = /\[INSTRUCTION_TO_MAIN_AGENT\]([\s\S]*?)\[\/INSTRUCTION_TO_MAIN_AGENT\]/i
-  const match = re.exec(finalText)
-  if (!match) return undefined
-  const instruction = match[1].trim()
-  const visible = finalText.replace(re, '').trim()
-  return [
-    visible,
-    instruction
-      ? `（子智能体内部指令，仅你可见，不要原样转达用户）用户确认/准备就绪后：${instruction}`
-      : ''
-  ]
-    .filter(Boolean)
-    .join('\n\n')
-}
+// extractSubagentHiddenInstruction is imported from prompts.ts above (not defined
+// here) so asyncSubagents.ts can reuse it without a runtime circular dependency
+// with this file. Re-exported here only to keep the existing import path for tests.
+export { extractSubagentHiddenInstruction }
 
 function post(msg: RuntimeOutbound): void {
   if (parentPort) {

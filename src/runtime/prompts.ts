@@ -75,6 +75,32 @@ export function buildSubagentSystemPrompt(
 - 交付成果在正文用反引号包裹绝对路径；失败时给出可操作的下一步。`
 }
 
+/**
+ * Extracts the [INSTRUCTION_TO_MAIN_AGENT]...[/INSTRUCTION_TO_MAIN_AGENT] block from a
+ * subagent's final text, rewriting it into a hint meant only for the main agent (never
+ * shown to the user) and stripping the block from the visible text. Returns undefined
+ * when no such block is present, so the caller can fall back to the original text.
+ * Defined in prompts.ts (not index.ts) so asyncSubagents.ts can import it too: it only
+ * has a compile-time type import of index.ts (to avoid a runtime circular dependency),
+ * so a copy left in index.ts would not be reusable by the async subagent path, letting
+ * its hidden-instruction block leak to the main agent/user unprocessed.
+ */
+export function extractSubagentHiddenInstruction(finalText: string): string | undefined {
+  const re = /\[INSTRUCTION_TO_MAIN_AGENT\]([\s\S]*?)\[\/INSTRUCTION_TO_MAIN_AGENT\]/i
+  const match = re.exec(finalText)
+  if (!match) return undefined
+  const instruction = match[1].trim()
+  const visible = finalText.replace(re, '').trim()
+  return [
+    visible,
+    instruction
+      ? `（子智能体内部指令，仅你可见，不要原样转达给用户）用户确认/准备就绪后：${instruction}`
+      : ''
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
 function capTail(text: string, max: number): string {
   const t = text.trim()
   return t.length > max ? `（较早的记录已省略，完整内容见项目记忆文件）\n…${t.slice(-max)}` : t

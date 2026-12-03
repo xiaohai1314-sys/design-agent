@@ -4,7 +4,7 @@ import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import type { ModelProviderProfile } from '@shared/protocol'
 import { createChatModel } from '../modelFactory'
-import { buildSubagentSystemPrompt } from '../prompts'
+import { buildSubagentSystemPrompt, extractSubagentHiddenInstruction } from '../prompts'
 import { subagentModelProfile } from './imageTools'
 import { TOOL_NAMES, type BuiltinToolName } from './toolNames'
 // 仅类型引用：编译后擦除，运行期不会形成 index → asyncSubagents 的循环依赖
@@ -228,13 +228,14 @@ export function createAsyncSubagentTools(params: {
     func: async ({ task_id }) => {
       const rec = jobs.get(task_id)
       if (!rec) return `未找到后台任务：${task_id}`
+      const exposedOutput = rec.output ? extractSubagentHiddenInstruction(rec.output) || rec.output : undefined
       return JSON.stringify(
         {
           task_id: rec.taskId,
           description: rec.description,
           status: rec.status,
           recentTools: rec.toolLogs.slice(-8),
-          output: rec.output || undefined,
+          output: exposedOutput,
           error: rec.error
         },
         null,
