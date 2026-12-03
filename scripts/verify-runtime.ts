@@ -1,6 +1,6 @@
 import { fork } from 'node:child_process'
 import { createServer } from 'node:http'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import JSZip from 'jszip'
@@ -10,7 +10,7 @@ import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import type { PptProposal, RuntimeInbound, RuntimeOutbound } from '../src/shared/protocol'
 import { parsePptxDeck } from '../src/shared/pptParser'
-import { applyPptProposalToFile } from '../src/main/pptPatcher'
+import { applyPptProposalToFile, applyPptOperationsToFile } from '../src/main/pptPatcher'
 import { CadPreviewService } from '../src/main/cadService'
 import { McpConnectorManager } from '../src/main/mcpManager'
 import { ModelPreviewService } from '../src/main/modelService'
@@ -1526,6 +1526,108 @@ experimental_bearer_token = "sk-test-token"
   const clauseMiss = clauseSvc.context('GB50096-2011-9.9.9')
   if (clauseMiss.ok || !clauseMiss.error) {
     throw new Error('Regulation clause context should report a miss for unknown cite')
+  }
+
+  // 11c. PPT 手动编辑：文字/样式/几何/背景/插入/删页/层级/删元素
+  const pptSandbox = join(tempRoot, 'ppt-edit-test')
+  mkdirSync(pptSandbox, { recursive: true })
+  const pptFixture = join(pptSandbox, 'sample.pptx')
+  copyFileSync(join(process.cwd(), 'scripts', 'fixtures', 'ppt', 'sample.pptx'), pptFixture)
+  const pptBefore = await parsePptxDeck(readFileSync(pptFixture), true)
+  const firstSlide = pptBefore.slides[0]
+  const titleEl = firstSlide?.elements.find((e) => e.kind === 'text')
+  if (!firstSlide || !titleEl) throw new Error('PPT fixture has no text element')
+  const pngB64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+  const pptOps = [
+    { op: 'set_background' as const, slideId: firstSlide.slideId, colorHex: 'FF0000' },
+    {
+      op: 'insert_text' as const,
+      slideId: firstSlide.slideId,
+      text: '测试插入',
+      xPct: 10,
+      yPct: 10,
+      wPct: 30,
+      hPct: 12,
+      fontSizePt: 20
+    },
+    {
+      op: 'update_text' as const,
+      slideId: firstSlide.slideId,
+      elementId: titleEl.elementId,
+      text: `${titleEl.text || '文字'}改`
+    },
+    {
+      op: 'update_style' as const,
+      slideId: firstSlide.slideId,
+      elementId: titleEl.elementId,
+      fontSizePt: 24,
+      bold: true,
+      colorHex: '00FF00',
+      align: 'center' as const
+    },
+    {
+      op: 'update_geometry' as const,
+      slideId: firstSlide.slideId,
+      elementId: titleEl.elementId,
+      xPct: 10,
+      yPct: 20,
+      wPct: 35,
+      hPct: 12
+    },
+    {
+      op: 'insert_image' as const,
+      slideId: firstSlide.slideId,
+      dataUrl: `data:image/png;base64,${pngB64}`,
+      xPct: 60,
+      yPct: 60,
+      wPct: 20,
+      hPct: 20
+    },
+    ...(pptBefore.slides.length > 1
+      ? [{ op: 'delete_slide' as const, slideId: pptBefore.slides[1].slideId }]
+      : [])
+  ]
+  const pptRes = await applyPptOperationsToFile(pptFixture, pptOps)
+  const pptAfter = await parsePptxDeck(readFileSync(pptFixture), true)
+  const afterSlide = pptAfter.slides[0]
+  const changedEl = afterSlide?.elements.find((e) => e.text.endsWith('改'))
+  if (
+    !pptRes.ok ||
+    pptAfter.slides.length !== 1 ||
+    afterSlide?.backgroundHex !== '#FF0000' ||
+    !afterSlide.elements.some((e) => e.text.includes('测试插入')) ||
+    afterSlide.elements.filter((e) => e.kind === 'image').length < 1 ||
+    !changedEl ||
+    Math.abs(changedEl.xPct - 10) > 1 ||
+    Math.abs(changedEl.wPct - 35) > 1 ||
+    changedEl.paragraphs[0]?.runs[0]?.fontSizePt !== 24 ||
+    changedEl.paragraphs[0]?.runs[0]?.bold !== true ||
+    changedEl.paragraphs[0]?.align !== 'center'
+  ) {
+    throw new Error(
+      `PPT manual edit failed: ${JSON.stringify({
+        pptRes,
+        slides: pptAfter.slides.length,
+        bg: afterSlide?.backgroundHex
+      })}`
+    )
+  }
+  const otherEl = afterSlide.elements.find((e) => e.elementId !== changedEl.elementId && e.kind !== 'image')
+  if (otherEl) {
+    const secondRes = await applyPptOperationsToFile(pptFixture, [
+      { op: 'reorder', slideId: afterSlide.slideId, elementId: changedEl.elementId, direction: 'front' },
+      { op: 'delete_element', slideId: afterSlide.slideId, elementId: otherEl.elementId }
+    ])
+    const after2 = await parsePptxDeck(readFileSync(pptFixture), true)
+    const els = after2.slides[0]?.elements ?? []
+    if (
+      !secondRes.ok ||
+      els.some((e) => e.elementId === otherEl.elementId) ||
+      els[els.length - 1]?.elementId !== changedEl.elementId
+    ) {
+      throw new Error('PPT reorder/delete element failed')
+    }
   }
 
   // 12. P2 Before/After 文件级快照、图生图血缘记录与可逆一键回滚校验

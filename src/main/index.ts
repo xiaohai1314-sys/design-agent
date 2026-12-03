@@ -54,6 +54,7 @@ import type {
   ImageGenChannel,
   ModelProviderProfile,
   PermissionMode,
+  PptOperation,
   PptProposal,
   RuntimeInbound,
   RuntimeMcpServerSpec,
@@ -68,6 +69,7 @@ import { ModelPreviewService } from './modelService'
 import { McpConnectorManager } from './mcpManager'
 import { UpdateService } from './updateService'
 import { applyPptProposalToFile } from './pptPatcher'
+import { PptEditService } from './pptEditService'
 import { discoverCcSwitchCandidates, fetchChannelModels, testModelProfileConnection, testVisionProfileConnection } from './ccSwitchService'
 import { testImageChannelConnection } from './imageChannelTestService'
 import {
@@ -210,6 +212,7 @@ let updateService: UpdateService | null = null
 let skillSyncService: SkillSyncService | null = null
 let regulationCorpusService: RegulationCorpusService | null = null
 let regulationClauseService: RegulationClauseService | null = null
+let pptEditService: PptEditService | null = null
 const pickedFiles = new Set<string>()
 const pickedFolders = new Set<string>()
 const pickedModelFolders = new Set<string>()
@@ -1642,6 +1645,24 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.PptWorkbenchApplyProposal, (_e, proposal: PptProposal) => {
     proposal.pptPath = assertWritableWorkspacePath(proposal.pptPath)
     return applyPptProposalToFile(proposal)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.PptWorkbenchApplyEdits,
+    (_e, payload: { pptPath: string; operations: PptOperation[] }) => {
+      const pptPath = assertWritableWorkspacePath(payload?.pptPath ?? '')
+      if (!Array.isArray(payload?.operations) || payload.operations.length === 0) {
+        return { ok: false, appliedCount: 0, canUndo: false, error: '没有要应用的编辑' }
+      }
+      pptEditService ??= new PptEditService(join(app.getPath('userData'), 'ppt-undo'))
+      return pptEditService.apply(pptPath, payload.operations)
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.PptWorkbenchUndo, (_e, pptPath: string) => {
+    const target = assertWritableWorkspacePath(pptPath)
+    pptEditService ??= new PptEditService(join(app.getPath('userData'), 'ppt-undo'))
+    return pptEditService.undo(target)
   })
 
   ipcMain.handle(

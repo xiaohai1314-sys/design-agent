@@ -473,15 +473,40 @@ export interface PptWorkbenchSelection {
   referenceLabels?: string[]
 }
 
+export type PptAlign = 'left' | 'center' | 'right' | 'justify'
+
+export type PptOperationKind =
+  | 'update_text'
+  | 'update_style'
+  | 'add_note'
+  | 'update_geometry'
+  | 'reorder'
+  | 'delete_element'
+  | 'delete_slide'
+  | 'set_background'
+  | 'insert_text'
+  | 'insert_image'
+
 export interface PptOperation {
-  op: 'update_text' | 'update_style' | 'add_note'
+  op: PptOperationKind
   slideId: string
   elementId?: string
   text?: string
   colorHex?: string
   fontSizePt?: number
   bold?: boolean
+  align?: PptAlign
+  fontFace?: string
   note?: string
+  /** 几何：相对页面的百分比（0–100） */
+  xPct?: number
+  yPct?: number
+  wPct?: number
+  hPct?: number
+  /** 层级：置顶 / 置底 */
+  direction?: 'front' | 'back'
+  /** 插入图片：data:image/...;base64,... */
+  dataUrl?: string
 }
 
 export interface PptProposal {

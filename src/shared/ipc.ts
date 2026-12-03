@@ -22,6 +22,7 @@ import type {
   PermissionMode,
   PersistedPendingInteraction,
   PptProposal,
+  PptOperation,
   PptWorkbenchSelection,
   RegulationConfig,
   RegulationClauseContextResult,
@@ -138,6 +139,8 @@ export const IPC_CHANNELS = {
   FilesRestoreSnapshot: 'files:restore-snapshot',
   ClipboardWriteImage: 'clipboard:write-image',
   PptWorkbenchApplyProposal: 'ppt-workbench:apply-proposal',
+  PptWorkbenchApplyEdits: 'ppt-workbench:apply-edits',
+  PptWorkbenchUndo: 'ppt-workbench:undo',
   ShellOpenPath: 'shell:open-path',
   ShellShowItemInFolder: 'shell:show-item-in-folder',
   SkillsList: 'skills:list',
@@ -923,6 +926,13 @@ export interface DesignAgentBridgeApi {
   }
   pptWorkbench: {
     applyProposal: (proposal: PptProposal) => Promise<{ ok: boolean; appliedCount: number; error?: string }>
+    /** 手动编辑：写回一组操作，返回是否还能继续撤销 */
+    applyEdits: (payload: {
+      pptPath: string
+      operations: PptOperation[]
+    }) => Promise<{ ok: boolean; appliedCount: number; canUndo: boolean; error?: string }>
+    /** 撤销上一版（内存栈为空时尝试恢复磁盘快照） */
+    undo: (pptPath: string) => Promise<{ ok: boolean; canUndo: boolean; error?: string }>
   }
   skills: {
     list: () => Promise<SkillInfo[]>

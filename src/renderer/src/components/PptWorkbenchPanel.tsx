@@ -1,8 +1,29 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import { Check, CheckSquare, LoaderCircle, Sparkles, X } from 'lucide-react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  Check,
+  CheckSquare,
+  ImagePlus,
+  LoaderCircle,
+  Sparkles,
+  Trash2,
+  Type,
+  Undo2,
+  X
+} from 'lucide-react'
 import clsx from 'clsx'
 import { parsePptxDeck, type PptDeckModel, type PptElementModel } from '@shared/pptParser'
-import type { PptProposal, PptReference, PptWorkbenchSelection } from '@shared/protocol'
+import type {
+  PptAlign,
+  PptOperation,
+  PptProposal,
+  PptReference,
+  PptWorkbenchSelection
+} from '@shared/protocol'
 
 function decodeBase64ToUint8(b64: string): Uint8Array {
   const bin = atob(b64)
@@ -13,6 +34,32 @@ function decodeBase64ToUint8(b64: string): Uint8Array {
 
 function normPath(p: string): string {
   return p.replace(/\\/g, '/').toLowerCase()
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+function previewFontPx(pt?: number): number {
+  return Math.max(8, Math.min(40, (pt ?? 11) * 0.55))
+}
+
+interface Box {
+  xPct: number
+  yPct: number
+  wPct: number
+  hPct: number
+}
+
+interface DragState {
+  elementId: string
+  mode: 'move' | 'resize'
+  startX: number
+  startY: number
+  rectW: number
+  rectH: number
+  orig: Box
+  current: Box
 }
 
 interface PptWorkbenchPanelProps {
@@ -36,6 +83,18 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
   const [activeSlideId, setActiveSlideId] = useState<string>('slide-1')
   const [reloadNonce, setReloadNonce] = useState(0)
   const [resolving, setResolving] = useState(false)
+  const [selectedElementId, setSelectedElementId] = useState<string | null>(null)
+  const [editing, setEditing] = useState<{ elementId: string; text: string } | null>(null)
+  const [drag, setDrag] = useState<DragState | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [canUndo, setCanUndo] = useState(false)
+  const [menu, setMenu] = useState<{ elementId: string; x: number; y: number } | null>(null)
+  const [bgDraft, setBgDraft] = useState('#ffffff')
+  const [fontDraft, setFontDraft] = useState('18')
+  const [colorDraft, setColorDraft] = useState('#000000')
+
+  const slideCanvasRef = useRef<HTMLDivElement | null>(null)
+  const dragRef = useRef<DragState | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -73,6 +132,23 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
     if (!deck || deck.slides.length === 0) return null
     return deck.slides.find((s) => s.slideId === activeSlideId) ?? deck.slides[0]
   }, [deck, activeSlideId])
+
+  const selectedEl = useMemo(
+    () => activeSlide?.elements.find((e) => e.elementId === selectedElementId) ?? null,
+    [activeSlide, selectedElementId]
+  )
+  const firstRun = selectedEl?.paragraphs[0]?.runs[0]
+  const firstAlign = selectedEl?.paragraphs[0]?.align
+
+  useEffect(() => {
+    setBgDraft(activeSlide?.backgroundHex ?? '#ffffff')
+  }, [activeSlide?.slideId, activeSlide?.backgroundHex])
+
+  useEffect(() => {
+    if (!selectedEl) return
+    setFontDraft(String(firstRun?.fontSizePt ?? 18))
+    setColorDraft(firstRun?.colorHex ?? '#000000')
+  }, [selectedEl?.elementId, selectedEl?.paragraphs])
 
   const isSelectedRef = (ref: PptReference): boolean => {
     if (!selection || normPath(selection.documentPath) !== normPath(filePath)) return false
@@ -140,6 +216,200 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
     return map
   }, [pendingProposal, activeSlide])
 
+  const applyOps = async (ops: PptOperation[]): Promise<boolean> => {
+    if (ops.length === 0) return false
+    setBusy(true)
+    try {
+      const res = await window.designAgent.pptWorkbench.applyEdits({
+        pptPath: filePath,
+        operations: ops
+      })
+      if (!res.ok) {
+        setError(res.error || '编辑写回失败')
+        return false
+      }
+      setCanUndo(res.canUndo)
+      setReloadNonce((n) => n + 1)
+      return true
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const commitEdit = async (): Promise<void> => {
+    const cur = editing
+    if (!cur || !activeSlide) return
+    setEditing(null)
+    const el = activeSlide.elements.find((e) => e.elementId === cur.elementId)
+    if (!el || cur.text === el.text) return
+    await applyOps([
+      { op: 'update_text', slideId: activeSlide.slideId, elementId: cur.elementId, text: cur.text }
+    ])
+  }
+
+  const applyStyle = (patch: Partial<PptOperation>): void => {
+    if (!activeSlide || !selectedEl) return
+    void applyOps([
+      { op: 'update_style', slideId: activeSlide.slideId, elementId: selectedEl.elementId, ...patch }
+    ])
+  }
+
+  const startDrag = (
+    e: React.PointerEvent,
+    el: PptElementModel,
+    mode: 'move' | 'resize'
+  ): void => {
+    const rect = slideCanvasRef.current?.getBoundingClientRect()
+    if (!rect) return
+    e.stopPropagation()
+    setSelectedElementId(el.elementId)
+    const orig: Box = { xPct: el.xPct, yPct: el.yPct, wPct: el.wPct, hPct: el.hPct }
+    const state: DragState = {
+      elementId: el.elementId,
+      mode,
+      startX: e.clientX,
+      startY: e.clientY,
+      rectW: rect.width,
+      rectH: rect.height,
+      orig,
+      current: orig
+    }
+    dragRef.current = state
+    setDrag(state)
+
+    const onMove = (ev: PointerEvent): void => {
+      const cur = dragRef.current
+      if (!cur) return
+      const dx = ((ev.clientX - cur.startX) / cur.rectW) * 100
+      const dy = ((ev.clientY - cur.startY) / cur.rectH) * 100
+      const o = cur.orig
+      const current: Box =
+        cur.mode === 'move'
+          ? {
+              xPct: clamp(o.xPct + dx, 0, 100 - o.wPct),
+              yPct: clamp(o.yPct + dy, 0, 100 - o.hPct),
+              wPct: o.wPct,
+              hPct: o.hPct
+            }
+          : {
+              xPct: o.xPct,
+              yPct: o.yPct,
+              wPct: clamp(o.wPct + dx, 3, 100 - o.xPct),
+              hPct: clamp(o.hPct + dy, 3, 100 - o.yPct)
+            }
+      const next = { ...cur, current }
+      dragRef.current = next
+      setDrag(next)
+    }
+
+    const onUp = (): void => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      const cur = dragRef.current
+      dragRef.current = null
+      setDrag(null)
+      if (!cur) return
+      const moved =
+        Math.abs(cur.current.xPct - cur.orig.xPct) > 0.2 ||
+        Math.abs(cur.current.yPct - cur.orig.yPct) > 0.2 ||
+        Math.abs(cur.current.wPct - cur.orig.wPct) > 0.2 ||
+        Math.abs(cur.current.hPct - cur.orig.hPct) > 0.2
+      if (moved) {
+        void applyOps([
+          {
+            op: 'update_geometry',
+            slideId: activeSlide?.slideId ?? cur.elementId.split('-el-')[0],
+            elementId: cur.elementId,
+            ...cur.current
+          }
+        ])
+      } else if (cur.mode === 'move') {
+        toggleElementSelection(el)
+      }
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  const undo = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      const res = await window.designAgent.pptWorkbench.undo(filePath)
+      if (!res.ok) {
+        setError(res.error || '没有可撤销的版本')
+        return
+      }
+      setCanUndo(res.canUndo)
+      setReloadNonce((n) => n + 1)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const insertText = (): void => {
+    if (!activeSlide) return
+    void applyOps([
+      {
+        op: 'insert_text',
+        slideId: activeSlide.slideId,
+        text: '双击编辑文字',
+        xPct: 30,
+        yPct: 30,
+        wPct: 40,
+        hPct: 15,
+        fontSizePt: 18,
+        colorHex: '18181B',
+        align: 'left'
+      }
+    ])
+  }
+
+  const insertImage = async (): Promise<void> => {
+    if (!activeSlide) return
+    try {
+      const picked = await window.designAgent.agent.pickFiles()
+      const image = picked.find((f) => /\.(png|jpe?g|webp|gif)$/i.test(f.path))
+      if (!image) return
+      const res = await window.designAgent.files.readBytes(image.path)
+      if (!res.ok || !res.base64) {
+        setError(res.error || '读取图片失败')
+        return
+      }
+      const ext = image.path.split('.').pop()?.toLowerCase() ?? 'png'
+      const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`
+      await applyOps([
+        {
+          op: 'insert_image',
+          slideId: activeSlide.slideId,
+          dataUrl: `data:${mime};base64,${res.base64}`,
+          xPct: 30,
+          yPct: 30,
+          wPct: 40,
+          hPct: 40
+        }
+      ])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const deleteSlide = async (slideId: string): Promise<void> => {
+    if (!deck || deck.slides.length <= 1) return
+    if (!window.confirm('删除这一页？删除后可以用工具栏的「撤销」恢复。')) return
+    await applyOps([{ op: 'delete_slide', slideId }])
+  }
+
+  const applyBackground = (): void => {
+    if (!activeSlide) return
+    void applyOps([{ op: 'set_background', slideId: activeSlide.slideId, colorHex: bgDraft }])
+  }
+
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center gap-2 text-xs text-subtle-ink py-12">
@@ -149,76 +419,148 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
     )
   }
 
-  if (error || !deck) {
+  if (error && !deck) {
     return <div className="p-6 text-xs text-rose-600 text-center">{error || '无法解析 PPTX'}</div>
   }
+  if (!deck) return <div className="p-6 text-xs text-rose-600 text-center">无法解析 PPTX</div>
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2">
-      {/* 顶部工具与选中状态条 */}
+      {/* 顶部：AI 选区状态 */}
       <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-surface-hover text-xs shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-semibold text-secondary-ink">
-            PPT 工作台 ({deck.slides.length} 页)
-          </span>
-          <span className="text-xs text-subtle-ink truncate">
-            点击画布内文本框或元素可选中作为 AI 局改范围
-          </span>
-        </div>
-        {activeSlide && (
+          <span className="font-semibold text-secondary-ink">PPT 工作台 ({deck.slides.length} 页)</span>
           <button
             type="button"
             onClick={selectWholeSlide}
             className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors shrink-0',
-              isSelectedRef({ kind: 'slide', slideId: activeSlide.slideId })
-                ? 'bg-brand text-white'
-                : 'bg-surface border border-line text-secondary-ink hover:bg-surface-hover'
+              'inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs cursor-pointer',
+              activeSlide && isSelectedRef({ kind: 'slide', slideId: activeSlide.slideId })
+                ? 'border-brand bg-brand-soft text-brand'
+                : 'border-line bg-surface text-secondary-ink hover:bg-surface-hover'
             )}
           >
             <CheckSquare className="w-3 h-3" />
-            <span>选中整页 {activeSlide.index}</span>
+            <span>选中整页 {activeSlide?.index}</span>
           </button>
-        )}
+          {selection && normPath(selection.documentPath) === normPath(filePath) && (
+            <span className="text-subtle-ink truncate">
+              AI 选区：{selection.referenceLabels?.join('、') ?? ''}
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* 待审核修改提案横幅 */}
-      {pendingProposal && pendingProposal.status === 'pending' && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2 shrink-0">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
-                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                <span>AI 局改提案待确认 ({pendingProposal.operations.length} 处改动)</span>
-              </div>
-              <p className="text-xs text-amber-800 mt-0.5">{pendingProposal.summary}</p>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={resolving}
-                onClick={async () => {
-                  setResolving(true)
-                  await onResolveProposal(filePath, true)
-                  setResolving(false)
-                  setReloadNonce((n) => n + 1)
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 cursor-pointer"
-              >
-                <Check className="w-3 h-3" />
-                <span>接受并写回 PPTX</span>
-              </button>
-              <button
-                type="button"
-                disabled={resolving}
-                onClick={() => void onResolveProposal(filePath, false)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface border border-line-strong text-secondary-ink text-xs hover:bg-surface-hover cursor-pointer"
-              >
-                <X className="w-3 h-3" />
-                <span>拒绝</span>
-              </button>
-            </div>
-          </div>
+      {/* 顶部：手动编辑工具 */}
+      <div className="flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-xl bg-surface border border-line text-xs shrink-0">
+        <button
+          type="button"
+          onClick={() => void undo()}
+          disabled={busy}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
+          title={canUndo ? '撤销上一版' : '撤销（会尝试恢复磁盘快照）'}
+        >
+          <Undo2 className="w-3.5 h-3.5" />
+          <span>撤销</span>
+        </button>
+        <span className="w-px h-4 bg-line" />
+        <button
+          type="button"
+          onClick={insertText}
+          disabled={busy || !activeSlide}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
+        >
+          <Type className="w-3.5 h-3.5" />
+          <span>文本框</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void insertImage()}
+          disabled={busy || !activeSlide}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
+        >
+          <ImagePlus className="w-3.5 h-3.5" />
+          <span>图片</span>
+        </button>
+        <span className="w-px h-4 bg-line" />
+        <label className="inline-flex items-center gap-1 text-muted-ink">
+          <span>背景</span>
+          <input
+            type="color"
+            value={bgDraft}
+            onChange={(e) => setBgDraft(e.target.value)}
+            onBlur={applyBackground}
+            className="w-6 h-5 rounded border border-line bg-transparent cursor-pointer"
+          />
+        </label>
+        {busy && <LoaderCircle className="w-3.5 h-3.5 animate-spin text-brand ml-1" />}
+        {error && <span className="text-rose-600 truncate max-w-[240px]">{error}</span>}
+      </div>
+
+      {/* 属性栏：单选文字元素时出现 */}
+      {selectedEl && selectedEl.kind === 'text' && (
+        <div className="flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-xl bg-surface border border-line text-xs shrink-0">
+          <span className="text-muted-ink">字号</span>
+          <input
+            type="number"
+            min={6}
+            max={96}
+            value={fontDraft}
+            onChange={(e) => setFontDraft(e.target.value)}
+            onBlur={() => {
+              const n = Number(fontDraft)
+              if (Number.isFinite(n) && n >= 6 && n <= 96) applyStyle({ fontSizePt: n })
+            }}
+            className="w-14 px-1.5 py-0.5 rounded border border-line bg-surface text-ink"
+          />
+          <button
+            type="button"
+            onClick={() => applyStyle({ bold: !firstRun?.bold })}
+            className={clsx(
+              'p-1 rounded border cursor-pointer',
+              firstRun?.bold
+                ? 'border-brand bg-brand-soft text-brand'
+                : 'border-line bg-surface text-secondary-ink hover:bg-surface-hover'
+            )}
+            title="加粗"
+          >
+            <Bold className="w-3.5 h-3.5" />
+          </button>
+          <label className="inline-flex items-center gap-1 text-muted-ink">
+            <span>颜色</span>
+            <input
+              type="color"
+              value={colorDraft}
+              onChange={(e) => setColorDraft(e.target.value)}
+              onBlur={() => applyStyle({ colorHex: colorDraft })}
+              className="w-6 h-5 rounded border border-line bg-transparent cursor-pointer"
+            />
+          </label>
+          <span className="w-px h-4 bg-line" />
+          {(
+            [
+              ['left', AlignLeft],
+              ['center', AlignCenter],
+              ['right', AlignRight],
+              ['justify', AlignJustify]
+            ] as const
+          ).map(([align, Icon]) => (
+            <button
+              key={align}
+              type="button"
+              onClick={() => applyStyle({ align: align as PptAlign })}
+              className={clsx(
+                'p-1 rounded border cursor-pointer',
+                firstAlign === align
+                  ? 'border-brand bg-brand-soft text-brand'
+                  : 'border-line bg-surface text-secondary-ink hover:bg-surface-hover'
+              )}
+              title={align}
+            >
+              <Icon className="w-3.5 h-3.5" />
+            </button>
+          ))}
+          <span className="text-subtle-ink ml-1">拖动元素移动，右下角手柄缩放</span>
         </div>
       )}
 
@@ -229,25 +571,40 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
             const isCur = activeSlide?.slideId === sl.slideId
             const hasProposal = pendingProposal?.operations.some((op) => op.slideId === sl.slideId)
             return (
-              <button
-                key={sl.slideId}
-                type="button"
-                onClick={() => setActiveSlideId(sl.slideId)}
-                className={clsx(
-                  'w-full rounded-lg border p-1.5 text-left transition-all cursor-pointer',
-                  isCur
-                    ? 'border-brand bg-brand-soft ring-1 ring-brand'
-                    : 'border-line bg-surface hover:border-line-strong'
+              <div key={sl.slideId} className="relative group">
+                <button
+                  type="button"
+                  onClick={() => setActiveSlideId(sl.slideId)}
+                  className={clsx(
+                    'w-full rounded-lg border p-1.5 text-left transition-all cursor-pointer',
+                    isCur
+                      ? 'border-brand bg-brand-soft ring-1 ring-brand'
+                      : 'border-line bg-surface hover:border-line-strong'
+                  )}
+                >
+                  <div className="flex items-center justify-between text-xs font-semibold text-secondary-ink">
+                    <span>第 {sl.index} 页</span>
+                    {hasProposal && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
+                  </div>
+                  <div className="text-xs text-subtle-ink truncate mt-0.5">
+                    {sl.elements.find((e) => e.text)?.text.slice(0, 18) ||
+                      `${sl.elements.length} 元素`}
+                  </div>
+                </button>
+                {deck.slides.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void deleteSlide(sl.slideId)
+                    }}
+                    className="absolute top-1 right-1 p-0.5 rounded text-subtle-ink opacity-0 group-hover:opacity-100 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    title="删除这一页"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
                 )}
-              >
-                <div className="flex items-center justify-between text-xs font-semibold text-secondary-ink">
-                  <span>第 {sl.index} 页</span>
-                  {hasProposal && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
-                </div>
-                <div className="text-xs text-subtle-ink truncate mt-0.5">
-                  {sl.elements.find((e) => e.text)?.text.slice(0, 18) || `${sl.elements.length} 元素`}
-                </div>
-              </button>
+              </div>
             )
           })}
         </div>
@@ -256,58 +613,102 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
           {activeSlide && (
             <>
               <div
-                className="relative w-full bg-surface shadow-md rounded-lg overflow-hidden border border-line-strong shrink-0"
+                ref={slideCanvasRef}
+                className="relative w-full bg-surface shadow-md rounded-lg overflow-hidden border border-line-strong shrink-0 select-none"
                 style={{
                   aspectRatio: String(deck.aspectRatio || 16 / 9),
                   backgroundColor: activeSlide.backgroundHex || '#ffffff'
                 }}
+                onClick={() => setSelectedElementId(null)}
               >
                 {activeSlide.elements.map((el) => {
-                  const selected = isSelectedRef({
+                  const aiSelected = isSelectedRef({
                     kind: 'element',
                     slideId: activeSlide.slideId,
                     elementId: el.elementId
                   })
+                  const selected = selectedElementId === el.elementId
                   const proposedText = pendingOpsForSlide.get(el.elementId)
+                  const box: Box = drag?.elementId === el.elementId ? drag.current : el
+                  const isEditing = editing?.elementId === el.elementId
 
                   return (
                     <div
                       key={el.elementId}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        toggleElementSelection(el)
+                      onPointerDown={(e) => {
+                        if (!isEditing) startDrag(e, el, 'move')
                       }}
-                      title={`${el.name} (${el.elementId}) — 点击切换 AI 局改选区`}
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation()
+                        if (el.kind !== 'text') return
+                        setSelectedElementId(el.elementId)
+                        setEditing({ elementId: el.elementId, text: el.text })
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        setSelectedElementId(el.elementId)
+                        setMenu({ elementId: el.elementId, x: e.clientX, y: e.clientY })
+                      }}
+                      title={`${el.name} — 双击改字 / 拖动移动 / 右键更多`}
                       style={{
-                        left: `${el.xPct}%`,
-                        top: `${el.yPct}%`,
-                        width: `${el.wPct}%`,
-                        height: `${el.hPct}%`,
+                        left: `${box.xPct}%`,
+                        top: `${box.yPct}%`,
+                        width: `${box.wPct}%`,
+                        height: `${box.hPct}%`,
                         backgroundColor: el.fillHex || undefined,
                         borderColor: el.strokeHex || undefined,
                         borderWidth: el.strokeHex ? 1 : undefined,
-                        borderStyle: el.strokeHex ? 'solid' : undefined
+                        borderStyle: el.strokeHex ? 'solid' : undefined,
+                        touchAction: 'none'
                       }}
                       className={clsx(
-                        'absolute overflow-hidden cursor-pointer transition-all p-1',
+                        'absolute overflow-hidden cursor-move transition-shadow p-1',
                         selected
-                          ? 'ring-2 ring-brand bg-brand-soft/30 z-20'
-                          : proposedText
-                            ? 'ring-2 ring-amber-500 bg-amber-50/30 z-20'
-                            : 'hover:ring-1 hover:ring-brand/60 z-10'
+                          ? 'ring-2 ring-brand bg-brand-soft/20 z-30'
+                          : aiSelected
+                            ? 'ring-2 ring-sky-500 bg-sky-50/20 z-20'
+                            : proposedText
+                              ? 'ring-2 ring-amber-500 bg-amber-50/30 z-20'
+                              : 'hover:ring-1 hover:ring-brand/60 z-10'
                       )}
                     >
-                      {el.kind === 'image' && el.imageDataUrl ? (
+                      {isEditing && editing ? (
+                        <textarea
+                          autoFocus
+                          value={editing.text}
+                          onChange={(e) =>
+                            setEditing({ elementId: editing.elementId, text: e.target.value })
+                          }
+                          onBlur={() => void commitEdit()}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.preventDefault()
+                              setEditing(null)
+                            } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                              e.preventDefault()
+                              void commitEdit()
+                            }
+                          }}
+                          className="absolute inset-0 w-full h-full resize-none bg-white/95 text-ink p-1 outline-none border border-brand rounded-sm"
+                          style={{ fontSize: `${previewFontPx(firstRun?.fontSizePt)}px` }}
+                        />
+                      ) : el.kind === 'image' && el.imageDataUrl ? (
                         <img
                           src={el.imageDataUrl}
                           alt={el.name}
+                          draggable={false}
                           className="w-full h-full object-contain pointer-events-none"
                         />
                       ) : el.kind === 'table' && el.tableRows ? (
-                        <table className="w-full h-full border-collapse text-[9px] bg-surface/90">
+                        <table className="w-full h-full border-collapse text-[9px] bg-surface/90 pointer-events-none">
                           <tbody>
                             {el.tableRows.slice(0, 8).map((r, ri) => (
-                              <tr key={ri} className={ri === 0 ? 'bg-surface-hover font-semibold' : 'border-t border-line'}>
+                              <tr
+                                key={ri}
+                                className={ri === 0 ? 'bg-surface-hover font-semibold' : 'border-t border-line'}
+                              >
                                 {r.slice(0, 6).map((c, ci) => (
                                   <td key={ci} className="px-1 py-0.5 border-r border-line truncate">
                                     {c}
@@ -318,7 +719,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                           </tbody>
                         </table>
                       ) : (
-                        <div className="w-full h-full overflow-hidden">
+                        <div className="w-full h-full overflow-hidden pointer-events-none">
                           {proposedText ? (
                             <div className="text-xs leading-snug text-amber-950 font-medium whitespace-pre-wrap">
                               <span className="inline-block px-1 rounded bg-amber-200 text-[9px] mr-1">
@@ -337,9 +738,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                                   <span
                                     key={ri}
                                     style={{
-                                      fontSize: run.fontSizePt
-                                        ? `${Math.max(8, Math.min(24, run.fontSizePt * 0.55))}px`
-                                        : '11px',
+                                      fontSize: `${previewFontPx(run.fontSizePt)}px`,
                                       color: run.colorHex || '#18181b',
                                       fontWeight: run.bold ? 700 : 400
                                     }}
@@ -351,6 +750,13 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                             ))
                           )}
                         </div>
+                      )}
+                      {selected && !isEditing && el.kind === 'text' && (
+                        <div
+                          onPointerDown={(e) => startDrag(e, el, 'resize')}
+                          className="absolute right-1 bottom-1 w-3 h-3 rounded-sm bg-brand cursor-nwse-resize z-40"
+                          title="拖动缩放"
+                        />
                       )}
                     </div>
                   )
@@ -367,6 +773,95 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
           )}
         </div>
       </div>
+
+      {menu && activeSlide && (
+        <div
+          className="fixed z-50 min-w-[120px] rounded-lg border border-line bg-surface shadow-lg py-1 text-xs"
+          style={{ left: menu.x, top: menu.y }}
+          onMouseLeave={() => setMenu(null)}
+        >
+          {[
+            ['置顶', 'front'],
+            ['置底', 'back']
+          ].map(([label, direction]) => (
+            <button
+              key={direction}
+              type="button"
+              onClick={() => {
+                void applyOps([
+                  {
+                    op: 'reorder',
+                    slideId: activeSlide.slideId,
+                    elementId: menu.elementId,
+                    direction: direction as 'front' | 'back'
+                  }
+                ])
+                setMenu(null)
+              }}
+              className="w-full text-left px-3 py-1.5 hover:bg-surface-hover cursor-pointer"
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              void applyOps([
+                {
+                  op: 'delete_element',
+                  slideId: activeSlide.slideId,
+                  elementId: menu.elementId
+                }
+              ])
+              setMenu(null)
+            }}
+            className="w-full text-left px-3 py-1.5 text-rose-600 hover:bg-rose-50 cursor-pointer"
+          >
+            删除元素
+          </button>
+        </div>
+      )}
+
+      {/* AI 局改提案确认条 */}
+      {pendingProposal && normPath(pendingProposal.pptPath) === normPath(filePath) && (
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Sparkles className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <span className="font-medium text-amber-900 truncate">
+              AI 局改提案待确认 ({pendingProposal.operations.length} 处改动)
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={resolving}
+              onClick={() => {
+                setResolving(true)
+                void onResolveProposal(filePath, true).finally(() => {
+                  setResolving(false)
+                  setReloadNonce((n) => n + 1)
+                })
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 text-white text-xs hover:bg-emerald-700 cursor-pointer"
+            >
+              <Check className="w-3 h-3" />
+              <span>接受</span>
+            </button>
+            <button
+              type="button"
+              disabled={resolving}
+              onClick={() => {
+                setResolving(true)
+                void onResolveProposal(filePath, false).finally(() => setResolving(false))
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface border border-line-strong text-secondary-ink text-xs hover:bg-surface-hover cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+              <span>拒绝</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
