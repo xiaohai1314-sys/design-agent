@@ -26,10 +26,8 @@ const LEGACY_OVERSIZED = new Set([
   'src/main/ccSwitchService.ts',          // 934
   'src/main/mcpManager.ts',               // 985
   'src/main/store.ts',                    // 1354
-  'src/renderer/src/App.tsx',             // 1353
   'src/renderer/src/components/AssistantTurnView.tsx',   // 962
   'src/renderer/src/components/CadViewerPanel.tsx',      // 983
-  'src/renderer/src/components/CalibrationWorkbench.tsx', // 1812
   'src/renderer/src/components/chat/ComposerCard.tsx',   // 832
   'src/renderer/src/components/layout/WorkspaceSidebar.tsx', // 852
   'src/renderer/src/components/ModelSettingsModal.tsx',  // 862
