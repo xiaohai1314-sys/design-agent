@@ -21,7 +21,7 @@ const NEXT_SUGGESTIONS_SYSTEM_PROMPT = `你是「下一步建议」生成器，�
 4. 不要重复最后一轮已经完成的事；不要问句；不要客套或评价（如「谢谢」「很好」）；不要用智能体口吻（如「我来」「让我」）。
 5. 严格以 JSON 字符串数组输出，例如 ["生成一份给甲方汇报的PPT方案", "把客厅部分拆成三个备选布局对比"]。不要输出 Markdown 代码块或任何多余解释。`
 
-function parseSuggestionsList(raw: string): string[] {
+export function parseSuggestionsList(raw: string): string[] {
   const cleaned = raw.trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim()
   try {
     const arr = JSON.parse(cleaned) as unknown
@@ -41,7 +41,7 @@ function parseSuggestionsList(raw: string): string[] {
     .slice(0, 3)
 }
 
-function extractMessagePlainText(msg: BaseMessage): string {
+export function extractMessagePlainText(msg: BaseMessage): string {
   if (typeof msg.content === 'string') return msg.content
   if (Array.isArray(msg.content)) {
     return msg.content
