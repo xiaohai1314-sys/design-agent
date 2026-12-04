@@ -19,7 +19,6 @@ import type {
 import { ccCandidateProfileId, candidateToProfile, filterActiveRecognizedCandidates } from './ccSwitchHelpers'
 export { ccCandidateProfileId, candidateToProfile, filterActiveRecognizedCandidates }
 import type { ComposerMode, ThreadSlice, WorkspaceState } from './workspaceState'
-import { emptySlice } from './workspaceHelpers'
 export type { ComposerMode, ThreadSlice, WorkspaceState }
 import { createAgentSlice } from './slices/agentSlice'
 import { createComposerSlice } from './slices/composerSlice'
