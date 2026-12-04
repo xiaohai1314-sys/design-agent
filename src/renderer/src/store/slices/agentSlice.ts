@@ -1,0 +1,411 @@
+import type { WorkspaceState } from '../workspaceState'
+import type { StateSliceCreator } from '../sliceTypes'
+import type { PersistedTurnItem } from '@shared/ipc'
+import type { WriteTodosToolData } from '@shared/protocol'
+import type { RuntimeOutbound, TodoItem } from '@shared/protocol'
+import { inheritInterruptedTodos, settleCompletedTodos } from '@shared/todoUtils'
+import { emptySlice } from '../workspaceHelpers'
+
+// 智能体通信切片：发送、挂起回复、中断与运行时事件归约（handleRuntimeEvent）
+// 每个方法体逐行原样外移，行为不变；set/get 仍是完整 WorkspaceState 的句柄。
+export const createAgentSlice: StateSliceCreator = (set, get) => ({
+
+  sendMessage: async ({ text, attachments, annotations, conversationRefs, sceneParam }) => {
+    let taskId: string = get().activeTaskId ?? ''
+    if (!taskId) {
+      const created = await get().createNewTask()
+      taskId = created.id
+    }
+
+    const activeTask = get().tasks.find((t) => t.id === taskId)
+    const enabledMcp = get()
+      .mcpConnectors.filter((c) => c.enabled)
+      .map((c) => ({ name: c.name, label: c.label }))
+
+    const res = await window.designAgent.agent.send({
+      threadId: taskId,
+      text,
+      rootDir: activeTask?.rootDir,
+      projectId: activeTask?.projectId ?? get().activeProjectId,
+      attachments,
+      annotations,
+      conversationRefs,
+      pptSelection: get().pptSelection ?? undefined,
+      mcp: enabledMcp.length > 0 ? enabledMcp : undefined,
+      sceneParam,
+      thinking: get().thinkingEnabled,
+      profileId: get().modelSettings?.activeProfileId,
+      profile: get().aiSchemeMode ? 'ai-scheme-v1' : 'default'
+    })
+
+    if (!res.ok) {
+      if (res.error?.includes('API Key')) {
+        set({ settingsModalOpen: true })
+      }
+      return { ok: false, error: res.error }
+    }
+
+    const requestId = res.requestId!
+    const now = Date.now()
+
+    set((state) => {
+      const slice = state.slices[taskId!] ?? emptySlice()
+      const inheritedTodos = inheritInterruptedTodos(slice.turns)
+      const nextTurns: PersistedTurnItem[] = [
+        ...slice.turns,
+        {
+          id: `user_${requestId}`,
+          role: 'user',
+          text,
+          attachments,
+          annotations,
+          conversationRefs,
+          mcp: enabledMcp.length > 0 ? enabledMcp : undefined,
+          sceneParam,
+          createdAt: now
+        },
+        {
+          id: `asst_${requestId}`,
+          role: 'assistant',
+          requestId,
+          reasoning: '',
+          content: '',
+          toolCalls: [],
+          todos: inheritedTodos,
+          deliverables: [],
+          status: 'streaming',
+          createdAt: now + 1
+        }
+      ]
+      return {
+        slices: {
+          ...state.slices,
+          [taskId!]: {
+            ...slice,
+            turns: nextTurns,
+            running: true,
+            pendingInterrupt: null,
+            pendingAskUser: null,
+            pendingImageEdit: null,
+            pendingPlanReview: null,
+            latestTodos: inheritedTodos
+          }
+        }
+      }
+    })
+
+    return { ok: true }
+  },
+
+  resolveInterrupt: async (threadId, decision) => {
+    // 「全部允许」只对当前这一轮生效（运行时按轮处理），不改写全局权限设置，
+    // 否则徽章会显示「完全访问」而下一轮仍然逐条拦截
+    set((state) => {
+      const slice = state.slices[threadId]
+      if (!slice) return state
+      return {
+        slices: {
+          ...state.slices,
+          [threadId]: { ...slice, running: true, pendingInterrupt: null }
+        }
+      }
+    })
+    await window.designAgent.agent.resume({ threadId, decision })
+  },
+
+  submitUserAnswer: async (threadId, answers) => {
+    set((state) => {
+      const slice = state.slices[threadId]
+      if (!slice) return state
+      return {
+        slices: {
+          ...state.slices,
+          [threadId]: { ...slice, running: true, pendingAskUser: null }
+        }
+      }
+    })
+    await window.designAgent.agent.userAnswer({ threadId, answers })
+  },
+
+  submitImageEditAnswer: async (threadId, id, answer) => {
+    set((state) => {
+      const slice = state.slices[threadId]
+      if (!slice) return state
+      return {
+        slices: {
+          ...state.slices,
+          [threadId]: { ...slice, running: true, pendingImageEdit: null }
+        }
+      }
+    })
+    await window.designAgent.agent.imageEditAnswer({ threadId, id, answer })
+  },
+
+  submitPlanReviewAnswer: async (threadId, id, answer) => {
+    set((state) => {
+      const slice = state.slices[threadId]
+      if (!slice) return state
+      return {
+        slices: {
+          ...state.slices,
+          [threadId]: { ...slice, running: true, pendingPlanReview: null }
+        }
+      }
+    })
+    await window.designAgent.agent.planReviewAnswer({ threadId, id, answer })
+  },
+
+  stopTask: async (threadId) => {
+    await window.designAgent.agent.stop(threadId)
+  },
+
+  handleRuntimeEvent: (event) => {
+    if (!('threadId' in event)) return
+    const { threadId } = event
+
+    if (event.type === 'newchat') {
+      void window.designAgent.tasks.list().then((tasks) => set({ tasks }))
+      return
+    }
+
+    if (event.type === 'ppt_proposal') {
+      const key = event.proposal.pptPath.replace(/\\/g, '/').toLowerCase()
+      const name = event.proposal.pptPath.split(/[\\/]/).pop() || '演示文稿.pptx'
+      set((state) => ({
+        pendingPptProposals: { ...state.pendingPptProposals, [key]: event.proposal },
+        workbenchOpen: true,
+        workbenchTab: 'preview',
+        previewTarget: { path: event.proposal.pptPath, title: name }
+      }))
+      return
+    }
+
+    set((state) => {
+      const slice = state.slices[threadId] ?? emptySlice()
+      const turns = [...slice.turns]
+      const findLastAssistantIdx = (): number => {
+        for (let i = turns.length - 1; i >= 0; i--) {
+          const item = turns[i]
+          if (
+            item.role === 'assistant' &&
+            ('requestId' in event ? item.requestId === event.requestId : true)
+          ) {
+            return i
+          }
+        }
+        return -1
+      }
+
+      const idx = findLastAssistantIdx()
+      const asst =
+        idx >= 0 ? { ...(turns[idx] as Extract<PersistedTurnItem, { role: 'assistant' }>) } : null
+      if (asst && idx >= 0) {
+        asst.toolCalls = [...asst.toolCalls]
+        turns[idx] = asst
+      }
+
+      let nextRunning = slice.running
+      let nextInterrupt = slice.pendingInterrupt
+      let nextAskUser = slice.pendingAskUser
+      let nextImageEdit = slice.pendingImageEdit
+      let nextPlanReview = slice.pendingPlanReview
+      let nextTodos = slice.latestTodos
+
+      switch (event.type) {
+        case 'token':
+          if (asst) asst.content += event.delta
+          break
+        case 'reasoning':
+          if (asst) asst.reasoning += event.delta
+          break
+        case 'tool':
+          if (asst) {
+            const id = event.id ?? `tc_${asst.toolCalls.length}`
+            if (!asst.toolCalls.some((t) => t.id === id)) {
+              asst.toolCalls.push({
+                id,
+                name: event.name,
+                message: event.message,
+                delta: event.delta,
+                args: event.args,
+                status: 'running',
+                subagentEvents: []
+              })
+            }
+          }
+          break
+        case 'tool-result':
+          if (asst) {
+            const tcIdx = event.id
+              ? asst.toolCalls.findIndex((t) => t.id === event.id)
+              : asst.toolCalls.findIndex((t) => t.name === event.name && t.status === 'running')
+            if (tcIdx >= 0) {
+              asst.toolCalls[tcIdx] = {
+                ...asst.toolCalls[tcIdx],
+                status: event.ok ? 'success' : 'error',
+                toolData: event.toolData,
+                ...(event.delta ? { delta: event.delta } : {})
+              }
+            }
+            if (
+              event.toolData &&
+              typeof event.toolData === 'object' &&
+              (event.toolData as { kind?: string }).kind === 'write_todos'
+            ) {
+              const td = event.toolData as WriteTodosToolData
+              asst.todos = td.todos
+              nextTodos = td.todos
+            }
+          }
+          break
+        case 'subagent':
+          if (asst) {
+            const pIdx = asst.toolCalls.findIndex((t) => t.id === event.parentToolCallId)
+            if (pIdx >= 0) {
+              const prevSub = asst.toolCalls[pIdx].subagentEvents ?? []
+              asst.toolCalls[pIdx] = {
+                ...asst.toolCalls[pIdx],
+                subagentEvents: [...prevSub, event.event]
+              }
+            }
+          }
+          break
+        case 'interrupt':
+          nextInterrupt = {
+            requestId: event.requestId,
+            actions: event.actions,
+            authorization: event.authorization,
+            message: event.message,
+            delta: event.delta
+          }
+          break
+        case 'ask_user':
+          nextAskUser = {
+            requestId: event.requestId,
+            id: event.id,
+            questions: event.questions,
+            interaction: event.interaction
+          }
+          break
+        case 'ask_image_edit':
+          nextImageEdit = {
+            requestId: event.requestId,
+            id: event.id,
+            hint: event.hint,
+            imagePath: event.imagePath
+          }
+          break
+        case 'ask_plan_review':
+          nextPlanReview = {
+            requestId: event.requestId,
+            id: event.id,
+            hint: event.hint,
+            planPath: event.planPath,
+            prepPath: event.prepPath
+          }
+          break
+        case 'suggestions':
+          if (asst) {
+            asst.suggestions = event.items
+          }
+          break
+        case 'usage':
+          if (asst) {
+            asst.usage = event.usage
+          }
+          break
+        case 'done':
+          if (asst) {
+            asst.status = 'completed'
+            asst.deliverables = event.deliverables
+            asst.finishedAt = Date.now()
+            if (event.usage) asst.usage = event.usage
+            if (asst.todos.length > 0) {
+              asst.todos = settleCompletedTodos(asst.todos)
+              nextTodos = asst.todos
+            } else if (nextTodos.length > 0) {
+              nextTodos = settleCompletedTodos(nextTodos)
+            }
+          }
+          void window.designAgent.recentFiles.list().then((rf) => set({ recentFiles: rf }))
+          nextRunning = false
+          nextInterrupt = null
+          nextAskUser = null
+          nextImageEdit = null
+          nextPlanReview = null
+          break
+        case 'aborted':
+          if (asst) {
+            asst.status = 'aborted'
+            asst.deliverables = event.deliverables
+            asst.finishedAt = Date.now()
+            if (event.usage) asst.usage = event.usage
+          }
+          nextRunning = false
+          nextInterrupt = null
+          nextAskUser = null
+          nextImageEdit = null
+          nextPlanReview = null
+          break
+        case 'error':
+          if (asst) {
+            asst.status = 'error'
+            asst.errorMessage = event.userMessage || event.message
+            asst.finishedAt = Date.now()
+            if (event.deliverables) asst.deliverables = event.deliverables
+            if (event.usage) asst.usage = event.usage
+          }
+          nextRunning = false
+          nextInterrupt = null
+          nextAskUser = null
+          nextImageEdit = null
+          nextPlanReview = null
+          break
+      }
+
+      // 终态事件：就地更新任务快照缓存（主进程同时落盘 snapshot.json，此处保持 renderer 一致）
+      const isTerminal = event.type === 'done' || event.type === 'aborted' || event.type === 'error'
+      const nextSnapshots = isTerminal
+        ? { ...state.taskSnapshots }
+        : state.taskSnapshots
+      if (isTerminal && asst) {
+        const task = state.tasks.find((t) => t.id === threadId)
+        nextSnapshots[threadId] = {
+          version: 1,
+          threadId,
+          taskTitle: task?.title ?? '',
+          projectId: task?.projectId ?? null,
+          status: event.type === 'done' ? 'completed' : event.type,
+          finishedAt: asst.finishedAt ?? Date.now(),
+          turnCount: turns.filter((t) => t.role === 'assistant').length,
+          lastTurn: {
+            id: asst.id,
+            requestId: asst.requestId,
+            contentPreview: asst.content.slice(0, 2000),
+            todos: asst.todos,
+            deliverables: asst.deliverables ?? [],
+            suggestions: asst.suggestions ?? [],
+            ...(asst.usage ? { usage: asst.usage } : {})
+          }
+        }
+      }
+
+      return {
+        ...(isTerminal ? { taskSnapshots: nextSnapshots } : {}),
+        slices: {
+          ...state.slices,
+          [threadId]: {
+            turns,
+            running: nextRunning,
+            pendingInterrupt: nextInterrupt,
+            pendingAskUser: nextAskUser,
+            pendingImageEdit: nextImageEdit,
+            pendingPlanReview: nextPlanReview,
+            latestTodos: nextTodos
+          }
+        }
+      }
+    })
+  }
+})
+

@@ -1,0 +1,57 @@
+import type { WorkspaceState } from '../workspaceState'
+import type { StateSliceCreator } from '../sliceTypes'
+
+// 草稿装配切片：标注/会话引用附件、PPT 选择与提案处置
+// 每个方法体逐行原样外移，行为不变；set/get 仍是完整 WorkspaceState 的句柄。
+export const createComposerSlice: StateSliceCreator = (set, get) => ({
+
+  attachAnnotationRef: (ref) => {
+    set((state) => {
+      const rest = state.draftAnnotations.filter((a) => a.path !== ref.path)
+      return { draftAnnotations: [...rest, ref] }
+    })
+  },
+
+  removeAnnotationRef: (path) => {
+    set((state) => ({
+      draftAnnotations: state.draftAnnotations.filter((a) => a.path !== path)
+    }))
+  },
+
+  clearDraftAnnotations: () => set({ draftAnnotations: [] }),
+
+  attachConversationRef: (ref) => {
+    set((state) => {
+      if (state.draftConversationRefs.some((c) => c.path === ref.path)) return state
+      return { draftConversationRefs: [...state.draftConversationRefs, ref] }
+    })
+  },
+
+  removeConversationRef: (path) => {
+    set((state) => ({
+      draftConversationRefs: state.draftConversationRefs.filter((c) => c.path !== path)
+    }))
+  },
+
+  clearDraftConversationRefs: () => set({ draftConversationRefs: [] }),
+
+  setPptSelection: (sel) => set({ pptSelection: sel }),
+
+  resolvePptProposal: async (pptPath, accept) => {
+    const key = pptPath.replace(/\\/g, '/').toLowerCase()
+    const prop = get().pendingPptProposals[key]
+    if (!prop) return
+    if (accept) {
+      const res = await window.designAgent.pptWorkbench.applyProposal(prop)
+      if (!res.ok) {
+        console.error('Failed to apply PPT proposal:', res.error)
+        return
+      }
+    }
+    set((state) => {
+      const next = { ...state.pendingPptProposals }
+      delete next[key]
+      return { pendingPptProposals: next }
+    })
+  },
+})

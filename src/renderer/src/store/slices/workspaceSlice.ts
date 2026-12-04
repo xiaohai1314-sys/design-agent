@@ -1,0 +1,180 @@
+import type { WorkspaceState } from '../workspaceState'
+import type { StateSliceCreator } from '../sliceTypes'
+import { applyThemeMode } from '../../lib/theme'
+import { emptySlice, extractLatestTodos, extractPendingFromTurns } from '../workspaceHelpers'
+import type { AppThemeMode, TaskSummary } from '@shared/ipc'
+
+// 工作区导航切片：任务/项目 CRUD、页签、视图与工作台预览
+// 每个方法体逐行原样外移，行为不变；set/get 仍是完整 WorkspaceState 的句柄。
+export const createWorkspaceSlice: StateSliceCreator = (set, get) => ({
+
+  selectTask: async (taskId) => {
+    if (!taskId) {
+      set({ activeTaskId: null })
+      return
+    }
+    const transcript = await window.designAgent.tasks.readTranscript(taskId)
+    set((state) => {
+      const prev = state.slices[taskId] ?? emptySlice()
+      const restoredPending = prev.running ? null : extractPendingFromTurns(transcript)
+      const hasRestoredPending = Boolean(
+        restoredPending &&
+          (restoredPending.pendingInterrupt ||
+            restoredPending.pendingAskUser ||
+            restoredPending.pendingImageEdit ||
+            restoredPending.pendingPlanReview)
+      )
+      const openTabIds = state.openTabIds.includes(taskId)
+        ? state.openTabIds
+        : [...state.openTabIds, taskId]
+      return {
+        activeTaskId: taskId,
+        activeView: 'chat',
+        openTabIds,
+        slices: {
+          ...state.slices,
+          [taskId]: {
+            ...prev,
+            turns: transcript,
+            running: prev.running || hasRestoredPending,
+            ...(restoredPending ?? {}),
+            latestTodos:
+              prev.running && prev.latestTodos.length > 0
+                ? prev.latestTodos
+                : extractLatestTodos(transcript)
+          }
+        }
+      }
+    })
+  },
+
+  createNewTask: async (options) => {
+    const projectId = options?.projectId !== undefined ? options.projectId : get().activeProjectId
+    const created = await window.designAgent.tasks.create({
+      title: options?.title?.trim() || '新建设计对话',
+      projectId,
+      rootDir: options?.rootDir
+    })
+    const tasks = await window.designAgent.tasks.list()
+    set((state) => ({
+      tasks,
+      activeTaskId: created.id,
+      activeView: 'chat',
+      openTabIds: state.openTabIds.includes(created.id)
+        ? state.openTabIds
+        : [...state.openTabIds, created.id],
+      slices: {
+        ...state.slices,
+        [created.id]: emptySlice()
+      }
+    }))
+    return created
+  },
+  /** 追问分支：从源任务某轮回答分叉出新任务（继承对话上下文），并切换过去 */
+  branchTask: async (sourceTaskId, turnId) => {
+    const created = await window.designAgent.tasks.branch(sourceTaskId, turnId)
+    if (!created) return null
+    const tasks = await window.designAgent.tasks.list()
+    set((state) => ({
+      tasks,
+      activeTaskId: created.id,
+      activeView: 'chat',
+      openTabIds: state.openTabIds.includes(created.id)
+        ? state.openTabIds
+        : [...state.openTabIds, created.id],
+      slices: {
+        ...state.slices,
+        [created.id]: emptySlice()
+      }
+    }))
+    // 分叉出的任务带着继承的 transcript，走 selectTask 把轮次读进 slice
+    await get().selectTask(created.id)
+    return created
+  },
+
+  renameTask: async (taskId, title) => {
+    const cleaned = title.trim()
+    if (!cleaned) return
+    const tasks = await window.designAgent.tasks.rename(taskId, cleaned)
+    set({ tasks })
+  },
+
+  deleteTask: async (taskId) => {
+    await window.designAgent.tasks.delete(taskId)
+    const tasks = await window.designAgent.tasks.list()
+    const currentActive = get().activeTaskId
+    set((state) => {
+      const nextSlices = { ...state.slices }
+      delete nextSlices[taskId]
+      const nextTabs = state.openTabIds.filter((id) => id !== taskId)
+      return {
+        tasks,
+        openTabIds: nextTabs,
+        slices: nextSlices,
+        activeTaskId:
+          currentActive === taskId ? (nextTabs[0] ?? tasks[0]?.id ?? null) : currentActive
+      }
+    })
+    const nextActive = get().activeTaskId
+    if (nextActive) {
+      await get().selectTask(nextActive)
+    }
+  },
+
+  createProject: async (name, folderPath) => {
+    const created = await window.designAgent.projects.create({ name, folderPath })
+    const projects = await window.designAgent.projects.list()
+    set({ projects, activeProjectId: created.id })
+    await get().createNewTask({ projectId: created.id, rootDir: created.folderPath })
+    return created
+  },
+
+  renameProject: async (projectId, name) => {
+    const cleaned = name.trim()
+    if (!cleaned) return
+    const projects = await window.designAgent.projects.rename(projectId, cleaned)
+    set({ projects })
+  },
+
+  deleteProject: async (projectId) => {
+    await window.designAgent.projects.delete(projectId)
+    const projects = await window.designAgent.projects.list()
+    set((state) => ({
+      projects,
+      activeProjectId: state.activeProjectId === projectId ? null : state.activeProjectId
+    }))
+  },
+
+  setActiveProjectId: (projectId) => set({ activeProjectId: projectId }),
+
+  closeTab: (taskId) => {
+    set((state) => {
+      const nextTabs = state.openTabIds.filter((id) => id !== taskId)
+      const nextActive =
+        state.activeTaskId === taskId ? (nextTabs[nextTabs.length - 1] ?? null) : state.activeTaskId
+      return { openTabIds: nextTabs, activeTaskId: nextActive }
+    })
+  },
+
+  setActiveView: (view) => set({ activeView: view }),
+  setComposerMode: (mode) => set({ composerMode: mode }),
+
+  setWorkbenchOpen: (open) => set({ workbenchOpen: open }),
+  setWorkbenchTab: (tab) => set({ workbenchTab: tab }),
+  refreshSkills: async () => {
+    const skills = await window.designAgent.skills.list()
+    set({ skills })
+  },
+  openFilePreview: (path, title, options) => {
+    set({
+      workbenchOpen: true,
+      workbenchTab: 'preview',
+      previewTarget: {
+        path,
+        title,
+        ...(options?.compareBeforePath ? { compareBeforePath: options.compareBeforePath } : {}),
+        ...(options?.compareMode ? { compareMode: options.compareMode } : {})
+      }
+    })
+  },
+})
