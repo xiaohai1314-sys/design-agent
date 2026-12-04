@@ -108,7 +108,14 @@ function composeStore(set: (partial: Partial<WorkspaceState> | ((state: Workspac
   ccSwitchCandidates: [],
   ccSwitchLoading: false,
   settingsModalOpen: false,
-  workbenchOpen: true,
+  // 右侧工作台默认收起：读用户上次的手动开关（setWorkbenchOpen 持久化），无记录则收起
+  workbenchOpen: (() => {
+    try {
+      return window.localStorage.getItem('design-agent:workbench-open') === '1'
+    } catch {
+      return false
+    }
+  })(),
   workbenchTab: 'files',
   previewTarget: null,
 

@@ -48,9 +48,19 @@ step('断言打包产物结构')
 const exe = join(winUnpacked, 'DesignAgentDesktop.exe')
 if (!existsSync(exe)) fail(`未找到主程序：${exe}`)
 const resourcesDir = join(winUnpacked, 'resources')
+// out/ 在 asar 内（electron-builder 默认 files 打包），断言 asar 存在且包含 out/main 入口
+const asarPath = join(resourcesDir, 'app.asar')
+let asarHasMain = false
+try {
+  const { execFileSync } = await import('node:child_process')
+  const listing = execFileSync('npx', ['asar', 'list', asarPath], { cwd: root, encoding: 'utf8', shell: true, maxBuffer: 64 * 1024 * 1024 })
+  asarHasMain = /\\out\\main\\index\.js(\r|\n|$)/.test(listing)
+} catch (err) {
+  fail(`无法读取 app.asar 清单：${err.message}`)
+}
+if (!asarHasMain) fail(`app.asar 内缺少 out/main/index.js（主进程入口）：${asarPath}`)
 const required = [
-  join(winUnpacked, 'out'),
-  join(resourcesDir, 'skills'),
+  asarPath,
   join(resourcesDir, 'presets'),
   join(resourcesDir, 'regulations'),
   join(resourcesDir, 'runtime', 'python', 'python.exe'),
@@ -60,7 +70,7 @@ for (const p of required) {
   if (!existsSync(p)) fail(`打包产物缺少：${p}`)
 }
 const skillsCount = readdirSync(join(resourcesDir, 'skills')).length
-console.log(`  主程序 ✓  out/ ✓  skills(${skillsCount}) ✓  presets ✓  regulations ✓  runtime(python + reg-indexer) ✓`)
+console.log(`  主程序 ✓  asar(out/main) ✓  skills(${skillsCount}) ✓  presets ✓  regulations ✓  runtime(python + reg-indexer) ✓`)
 
 // ── 3. 启动冒烟 ──
 step('启动打包产物（--design-agent-smoke）')

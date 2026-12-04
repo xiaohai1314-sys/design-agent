@@ -159,7 +159,16 @@ export const createWorkspaceSlice: StateSliceCreator = (set, get) => ({
   setActiveView: (view) => set({ activeView: view }),
   setComposerMode: (mode) => set({ composerMode: mode }),
 
-  setWorkbenchOpen: (open) => set({ workbenchOpen: open }),
+  // 手动开关持久化：用户关掉的右侧框，下次启动不再自动弹出（知末「打开状态由显式交互决定」）。
+  // openFilePreview / ppt_proposal 等事件驱动路径直接 set，不经这里，行为不变。
+  setWorkbenchOpen: (open) => {
+    try {
+      window.localStorage.setItem('design-agent:workbench-open', open ? '1' : '0')
+    } catch {
+      // storage 不可用时退化为仅会话内生效
+    }
+    set({ workbenchOpen: open })
+  },
   setWorkbenchTab: (tab) => set({ workbenchTab: tab }),
   refreshSkills: async () => {
     const skills = await window.designAgent.skills.list()
