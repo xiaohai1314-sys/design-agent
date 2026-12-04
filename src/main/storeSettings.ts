@@ -1,0 +1,317 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { extname, join } from 'node:path'
+import type {
+  AppGeneralSettings,
+  ModelSettingsState,
+  RegulationStatsResult
+} from '@shared/ipc'
+import type {
+  ImageGenConfig,
+  InspirationConfig,
+  RegulationConfig,
+  VisionConfig,
+  WebSearchConfig,
+  PermissionMode
+} from '@shared/protocol'
+import { normalizeImageGenConfig } from '@shared/imageChannels'
+import { readJsonSafe, writeJsonAtomic, mapApiKeys, encryptSecret, decryptSecret, getSafeStorage, hasPlaintextKeys } from './storeInternals'
+
+/**
+ * 设置域（权限模式 / 通用设置 / 模型设置 / 规范目录）从 LocalAppStore 拆出（ADR #13 拆分纪律）。
+ * 只搬家不改行为：方法体与原 store.ts 逐行一致；原实例字段经 this.store 访问。
+ */
+export class SettingsDomain {
+  constructor(private store: {
+    baseDir: string
+    defaultRegulationDir: string
+    managedRegulationDir: string
+    defaultDocumentsDir: string
+    defaultInspirationDir: string
+    defaultClipModelDir: string
+    regIndexerExe: string
+  }) {}
+
+  settingsPath(): string {
+    return join(this.store.baseDir, 'app-settings.json')
+  }
+
+  getPermissionMode(): PermissionMode {
+    const data = readJsonSafe<{ permissionMode?: PermissionMode }>(this.settingsPath(), {})
+    return data.permissionMode === 'auto' ? 'auto' : 'default'
+  }
+
+  setPermissionMode(mode: PermissionMode): PermissionMode {
+    const cur = readJsonSafe<Record<string, unknown>>(this.settingsPath(), {})
+    writeJsonAtomic(this.settingsPath(), { ...cur, permissionMode: mode })
+    return mode
+  }
+
+  getGeneralSettings(): AppGeneralSettings {
+    const cur = readJsonSafe<{ general?: Partial<AppGeneralSettings> }>(this.settingsPath(), {})
+    const rawTheme = cur.general?.themeMode
+    const themeMode =
+      rawTheme === 'dark' || rawTheme === 'system' || rawTheme === 'light' ? rawTheme : 'light'
+    return {
+      closeToTray: cur.general?.closeToTray ?? false,
+      desktopNotifications: cur.general?.desktopNotifications ?? true,
+      themeMode,
+      eyedropperShortcutEnabled: cur.general?.eyedropperShortcutEnabled ?? true
+    }
+  }
+
+  saveGeneralSettings(next: AppGeneralSettings): AppGeneralSettings {
+    const cur = readJsonSafe<Record<string, unknown>>(this.settingsPath(), {})
+    const rawTheme = next.themeMode
+    const themeMode =
+      rawTheme === 'dark' || rawTheme === 'system' || rawTheme === 'light' ? rawTheme : 'light'
+    const normalized: AppGeneralSettings = {
+      closeToTray: Boolean(next.closeToTray),
+      desktopNotifications: Boolean(next.desktopNotifications),
+      themeMode,
+      eyedropperShortcutEnabled: next.eyedropperShortcutEnabled !== false
+    }
+    writeJsonAtomic(this.settingsPath(), { ...cur, general: normalized })
+    return normalized
+  }
+
+  modelSettingsPath(): string {
+    return join(this.store.baseDir, 'model-settings.json')
+  }
+
+  writeModelSettings(settings: ModelSettingsState): void {
+    writeJsonAtomic(this.modelSettingsPath(), mapApiKeys(settings, encryptSecret))
+  }
+
+  getModelSettings(): ModelSettingsState {
+    const defaultImageGen: ImageGenConfig = {
+      enabled: false,
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      apiKey: process.env.IMAGE_GEN_API_KEY ?? '',
+      model: 'Kwai-Kolors/Kolors',
+      editModel: '',
+      defaultSize: '1024x1024'
+    }
+    const defaultRegulation: RegulationConfig = {
+      folderPath: this.store.defaultRegulationDir,
+      corpusManifestUrl: ''
+    }
+    const defaultDocuments: RegulationConfig = {
+      folderPath: this.store.defaultDocumentsDir
+    }
+    const defaultInspiration: InspirationConfig = {
+      folderPath: this.store.defaultInspirationDir,
+      clipModelDir: this.store.defaultClipModelDir
+    }
+    const defaultWebSearch: WebSearchConfig = {
+      enabled: true,
+      provider: 'duckduckgo',
+      apiKey: ''
+    }
+    const defaultVision: VisionConfig = {
+      enabled: false,
+      protocol: 'openai',
+      baseUrl: '',
+      apiKey: '',
+      model: ''
+    }
+    // 启动时不再预置未填写 Key 的默认模型模板，仅保留通过环境变量显式配置的内置渠道
+    const builtinTemplateIds = new Set([
+      'deepseek-default',
+      'dashscope-qwen',
+      'openai-compatible',
+      'anthropic-claude'
+    ])
+    const envProfiles: ModelSettingsState['profiles'] = [
+      {
+        id: 'deepseek-default',
+        label: 'DeepSeek (OpenAI 兼容)',
+        protocol: 'openai' as const,
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: process.env.DEEPSEEK_API_KEY ?? '',
+        model: 'deepseek-chat',
+        subagentModel: 'deepseek-chat',
+        supportsThinking: true,
+        maxOutputTokens: 8192
+      },
+      {
+        id: 'dashscope-qwen',
+        label: '通义千问 DashScope',
+        protocol: 'openai' as const,
+        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        apiKey: process.env.DASHSCOPE_API_KEY ?? '',
+        model: 'qwen-plus',
+        subagentModel: 'qwen-turbo',
+        supportsThinking: true,
+        maxOutputTokens: 16384
+      },
+      {
+        id: 'openai-compatible',
+        label: 'OpenAI / 自定义中转站',
+        protocol: 'openai' as const,
+        baseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
+        apiKey: process.env.OPENAI_API_KEY ?? '',
+        model: 'gpt-4o',
+        subagentModel: 'gpt-4o-mini',
+        supportsThinking: false,
+        maxOutputTokens: 16384
+      },
+      {
+        id: 'anthropic-claude',
+        label: 'Anthropic Claude',
+        protocol: 'anthropic' as const,
+        baseUrl: process.env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com',
+        apiKey: process.env.ANTHROPIC_API_KEY ?? '',
+        model: '',
+        subagentModel: '',
+        supportsThinking: true,
+        maxOutputTokens: 16384
+      }
+    ].filter((p) => Boolean(p.apiKey.trim()))
+
+    const defaultProfiles: ModelSettingsState = {
+      activeProfileId: envProfiles[0]?.id ?? '',
+      imageGen: defaultImageGen,
+      regulation: defaultRegulation,
+      documents: defaultDocuments,
+      inspiration: defaultInspiration,
+      webSearch: defaultWebSearch,
+      vision: defaultVision,
+      profiles: envProfiles
+    }
+    const savedRaw = readJsonSafe<ModelSettingsState | null>(this.modelSettingsPath(), null)
+    if (!savedRaw || !Array.isArray(savedRaw.profiles)) {
+      this.writeModelSettings(defaultProfiles)
+      return defaultProfiles
+    }
+    const saved = mapApiKeys(savedRaw, decryptSecret)
+    // 旧版本留下的明文 Key：加密可用时就地迁移为密文
+    const needsEncryptMigration = Boolean(getSafeStorage()) && hasPlaintextKeys(savedRaw)
+    const cleanedProfiles = saved.profiles.filter(
+      (p) => !(builtinTemplateIds.has(p.id) && !p.apiKey?.trim())
+    )
+    const resolvedActiveId = cleanedProfiles.some((p) => p.id === saved.activeProfileId)
+      ? saved.activeProfileId
+      : (cleanedProfiles[0]?.id ?? '')
+    // 生图配置迁移：旧版单槽 imageGen 自动规范化为多渠道（channels[0] 镜像平铺字段），值不丢失
+    const rawImageGen = saved.imageGen ?? defaultImageGen
+    const migratedImageGen = normalizeImageGenConfig(rawImageGen)
+    const next: ModelSettingsState = {
+      ...saved,
+      activeProfileId: resolvedActiveId,
+      profiles: cleanedProfiles,
+      imageGen: migratedImageGen,
+      regulation: saved.regulation ?? defaultRegulation,
+      documents: saved.documents ?? defaultDocuments,
+      vision: saved.vision ?? defaultVision,
+      inspiration: {
+        folderPath: saved.inspiration?.folderPath ?? defaultInspiration.folderPath,
+        clipModelDir: saved.inspiration?.clipModelDir ?? defaultInspiration.clipModelDir
+      },
+      webSearch: saved.webSearch ?? defaultWebSearch
+    }
+    if (
+      cleanedProfiles.length !== saved.profiles.length ||
+      resolvedActiveId !== saved.activeProfileId ||
+      JSON.stringify(migratedImageGen) !== JSON.stringify(rawImageGen) ||
+      needsEncryptMigration
+    ) {
+      this.writeModelSettings(next)
+    }
+    return next
+  }
+
+  saveModelSettings(settings: ModelSettingsState): ModelSettingsState {
+    const normalized: ModelSettingsState = {
+      ...settings,
+      imageGen: normalizeImageGenConfig(settings.imageGen)
+    }
+    this.writeModelSettings(normalized)
+    return normalized
+  }
+
+  /** 实际生效的规范目录：用户自定义目录 > 在线更新的托管语料 > 内置示例 */
+  resolveRegulationFolder(): string {
+    const custom = this.getModelSettings().regulation?.folderPath?.trim()
+    if (custom && custom !== this.store.defaultRegulationDir) return custom
+    if (existsSync(join(this.store.managedRegulationDir, '.corpus-meta.json'))) return this.store.managedRegulationDir
+    return this.store.defaultRegulationDir
+  }
+
+  /** 应用默认的规范目录（内置资源或用户数据目录），用于区分「用户自定义」 */
+  getDefaultRegulationDir(): string {
+    return this.store.defaultRegulationDir
+  }
+
+  getRegulationStats(): RegulationStatsResult {
+    const folderPath = this.resolveRegulationFolder()
+    const sampleFiles: string[] = []
+    let fileCount = 0
+    let chunkCount = 0
+    let latestMtime = 0
+
+    const walk = (dir: string): void => {
+      if (!dir || !existsSync(dir)) return
+      try {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          if (entry.name.startsWith('.')) continue
+          const full = join(dir, entry.name)
+          if (entry.isDirectory()) {
+            walk(full)
+          } else if (entry.isFile()) {
+            const ext = extname(entry.name).toLowerCase()
+            if (['.json', '.md', '.txt', '.pdf'].includes(ext)) {
+              fileCount += 1
+              if (sampleFiles.length < 12) sampleFiles.push(entry.name)
+              try {
+                const mtime = statSync(full).mtimeMs
+                if (mtime > latestMtime) latestMtime = mtime
+              } catch {
+                // 忽略单个文件的时间读取失败
+              }
+              if (ext === '.json') {
+                const parsed = readJsonSafe<unknown>(full, null)
+                if (Array.isArray(parsed)) {
+                  chunkCount += parsed.length
+                } else if (parsed && typeof parsed === 'object') {
+                  const obj = parsed as { citations?: unknown[]; chunks?: unknown[] }
+                  if (Array.isArray(obj.citations)) chunkCount += obj.citations.length
+                  else if (Array.isArray(obj.chunks)) chunkCount += obj.chunks.length
+                }
+              } else {
+                chunkCount += 1
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore unreadable dir
+      }
+    }
+    walk(folderPath)
+
+    const dbPath = join(folderPath, '.design-agent-reg-index.db')
+    if (existsSync(dbPath) && existsSync(this.store.regIndexerExe)) {
+      try {
+        const raw = execFileSync(this.store.regIndexerExe, ['stats', '--db', dbPath], {
+          timeout: 2500,
+          encoding: 'utf8',
+          windowsHide: true
+        })
+        const dbStats = JSON.parse(raw) as { totalPages?: number }
+        if (typeof dbStats.totalPages === 'number' && dbStats.totalPages > chunkCount) {
+          chunkCount = dbStats.totalPages
+        }
+      } catch {
+        // fallback to file-walk count
+      }
+    }
+    return {
+      folderPath,
+      fileCount,
+      chunkCount,
+      sampleFiles,
+      ...(latestMtime > 0 ? { updatedAt: new Date(latestMtime).toISOString() } : {})
+    }
+  }
+}

@@ -25,7 +25,6 @@ const DEFAULT_MAX_LINES = 800
 const LEGACY_OVERSIZED = new Set([
   'src/main/ccSwitchService.ts',          // 934
   'src/main/mcpManager.ts',               // 985
-  'src/main/store.ts',                    // 1354
   'src/renderer/src/components/AssistantTurnView.tsx',   // 962
   'src/renderer/src/components/CadViewerPanel.tsx',      // 983
   'src/renderer/src/components/chat/ComposerCard.tsx',   // 832
