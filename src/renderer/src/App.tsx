@@ -291,15 +291,6 @@ export const App: React.FC = () => {
     }
   }
 
-  const switchLeftMode = async (mode: ComposerMode): Promise<void> => {
-    setActiveView('chat')
-    setComposerMode(mode)
-    if (turns.length > 0) {
-      await createNewTask()
-      setComposerMode(mode)
-    }
-  }
-
   const handleOpenProjectMeta = async (proj: ProjectSummary): Promise<void> => {
     setProjectMetaTarget(proj)
   }
@@ -599,7 +590,6 @@ export const App: React.FC = () => {
           setActiveView('chat')
           void createNewTask()
         }}
-        onSwitchMode={(mode) => void switchLeftMode(mode)}
         onOpenCalibration={() => setActiveView('calibration')}
         onOpenLibrary={() => {
           void refreshRecentFiles()

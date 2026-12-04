@@ -21,11 +21,8 @@ import {
 import clsx from 'clsx'
 import type { ProjectSummary, TaskSummary } from '@shared/ipc'
 import type { TaskSnapshot } from '@shared/taskSnapshot'
-import { MODE_CONFIG } from '../../modeConfig'
 import { FEATURE_CATALOG } from '../../features/taskForm/compose'
 import { Badge } from '../ui/Badge'
-
-export type LeftNavMode = 'image' | 'modeling' | 'report' | 'regulation'
 
 export interface WorkspaceSidebarProps {
   activeView: string
@@ -33,7 +30,6 @@ export interface WorkspaceSidebarProps {
   collapsed: boolean
   onToggleCollapsed: () => void
   onNewTask: () => void
-  onSwitchMode: (mode: LeftNavMode) => void
   onOpenCalibration: () => void
   onOpenLibrary: () => void
   onOpenCanvas: () => void
@@ -64,14 +60,6 @@ export interface WorkspaceSidebarProps {
   onOpenSettings: () => void
 }
 
-/** 左侧导航的模式条目：从 MODE_CONFIG 单一来源取图标与标签（不含 general，首页胶囊承担） */
-const NAV_ITEMS = (['image', 'modeling', 'report', 'regulation'] as const).map((mode) => ({
-  mode,
-  label: MODE_CONFIG[mode].label,
-  icon: MODE_CONFIG[mode].icon,
-  ...(mode === 'report' ? { tag: 'PPT' } : {})
-}))
-
 /** 左侧导航栏：场景导航 + 项目空间 + 任务记录 + 底部权限/模型入口 */
 export function WorkspaceSidebar({
   activeView,
@@ -79,7 +67,6 @@ export function WorkspaceSidebar({
   collapsed,
   onToggleCollapsed,
   onNewTask,
-  onSwitchMode,
   onOpenCalibration,
   onOpenLibrary,
   onOpenCanvas,
@@ -189,26 +176,6 @@ export function WorkspaceSidebar({
         >
           <Compass className="w-4 h-4" />
         </button>
-        {NAV_ITEMS.map((nav) => {
-          const Icon = nav.icon
-          const isNavActive = activeView === 'chat' && composerMode === nav.mode
-          return (
-            <button
-              key={nav.mode}
-              type="button"
-              onClick={() => onSwitchMode(nav.mode)}
-              title={nav.label}
-              className={clsx(
-                'w-8 h-8 rounded-control flex items-center justify-center cursor-pointer transition-colors',
-                isNavActive
-                  ? 'bg-surface text-brand shadow-2xs border border-brand-border/80'
-                  : 'text-muted-ink hover:bg-surface/70 hover:text-ink'
-              )}
-            >
-              <Icon className="w-4 h-4" />
-            </button>
-          )
-        })}
         <button
           type="button"
           onClick={onOpenLibrary}
@@ -468,34 +435,6 @@ export function WorkspaceSidebar({
             主入口
           </Badge>
         </button>
-
-        {NAV_ITEMS.map((nav) => {
-          const Icon = nav.icon
-          const isNavActive = activeView === 'chat' && composerMode === nav.mode
-          return (
-            <button
-              key={nav.mode}
-              type="button"
-              onClick={() => onSwitchMode(nav.mode)}
-              className={clsx(
-                'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-control text-[14px] transition-all cursor-pointer',
-                isNavActive
-                  ? 'bg-surface text-brand font-semibold shadow-2xs border border-brand-border/80'
-                  : 'text-secondary-ink hover:bg-surface/75 hover:text-ink border border-transparent'
-              )}
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <Icon className={clsx('w-4 h-4 shrink-0', isNavActive ? 'text-brand' : 'text-muted-ink')} />
-                <span className="truncate">{nav.label}</span>
-              </span>
-              {'tag' in nav && nav.tag && (
-                <Badge tone="warning" className="shrink-0">
-                  {nav.tag}
-                </Badge>
-              )}
-            </button>
-          )
-        })}
 
         <button
           type="button"
