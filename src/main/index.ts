@@ -13,7 +13,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { IPC_CHANNELS, type AppGeneralSettings, type DiagnosticEntry, type PriceLibraryStats } from '@shared/ipc'
-import type { RuntimeOutbound } from '@shared/protocol'
+import type { RuntimeInbound, RuntimeOutbound } from '@shared/protocol'
 import { LocalAppStore } from './store'
 import { AgentRuntimeHost } from './runtimeHost'
 import { CadPreviewService } from './cadService'
@@ -28,6 +28,8 @@ import { RegulationCorpusService } from './regulationCorpusService'
 import { RegulationClauseService } from './regulationClauseService'
 import { readPriceLibraryStatsFromPath } from './priceLibrary'
 import { appLog, initAppLogger } from './appLogger'
+import { isSmokeMode } from './smokeMode'
+import { runSmoke } from './smokeRunner'
 import { isPathWithinRoot, samePath } from '@shared/workspacePaths'
 import {
   isSafeExternalUrl,
@@ -518,6 +520,17 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   createMainWindow()
   applyEyedropperShortcutSetting(mainIpcDeps)
   updateService?.startAutoCheck()
+
+  // 打包冒烟模式：完整启动链路就绪后跑首轮对话并输出 JSON 摘要退出（scripts/smoke-packaged.mjs 编排）
+  if (isSmokeMode()) {
+    void runSmoke({
+      runtimeHost,
+      getStore: () => store,
+      resourcesDir: resolveResourcesDir(),
+      mainWindowReady: () => Boolean(mainWindow && !mainWindow.isDestroyed())
+    })
+    return
+  }
 
   tray = new Tray(buildAppIcon())
   tray.setToolTip('空间设计智能体工作台')

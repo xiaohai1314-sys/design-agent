@@ -32,6 +32,11 @@ export class AgentRuntimeHost extends EventEmitter {
     return Boolean(this.child) && !this.disposing
   }
 
+  /** runtime worker 是否已完成 ready 握手（打包冒烟模式用） */
+  isReady(): boolean {
+    return this.ready
+  }
+
   ensureStarted(): void {
     if (this.child || this.disposing) return
     const runtimeEntry = join(__dirname, 'runtime.js')
