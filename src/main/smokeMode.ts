@@ -34,6 +34,8 @@ function emit(result: SmokeResult): void {
 export async function runSmokeMode(
   hooks: {
     resourcesDir: string
+    /** 启动体检报告（resourceProvision）：与日志同源；缺省时退回逐项 existsSync */
+    resourceReport?: import('./resourceProvision').ResourceProvisionReport
     ensureRuntime: () => Promise<boolean>
     sendFirstMessage: () => Promise<{ ok: boolean; gotStreamEvents: boolean; error?: string }>
     mainWindowReady: () => boolean
@@ -45,18 +47,24 @@ export async function runSmokeMode(
     checks.push({ name, ok, detail })
   }
 
-  // 1. 资源包完整性
+  // 1. 资源包完整性：优先用启动体检报告（含降级去向），无报告则退回 existsSync 逐项
   const { existsSync } = await import('node:fs')
   const { join } = await import('node:path')
   const res = hooks.resourcesDir
-  const required = [
-    join(res, 'skills'),
-    join(res, 'presets'),
-    join(res, 'runtime', 'python', 'python.exe'),
-    join(res, 'runtime', 'reg-indexer.exe')
-  ]
-  for (const p of required) {
-    check(`resource:${p.slice(res.length + 1)}`, existsSync(p))
+  if (hooks.resourceReport) {
+    for (const c of hooks.resourceReport.checks) {
+      check(`resource:${c.rel}`, c.ok, c.fallback)
+    }
+  } else {
+    const required = [
+      join(res, 'skills'),
+      join(res, 'presets'),
+      join(res, 'runtime', 'python', 'python.exe'),
+      join(res, 'runtime', 'reg-indexer.exe')
+    ]
+    for (const p of required) {
+      check(`resource:${p.slice(res.length + 1)}`, existsSync(p))
+    }
   }
 
   // 2. 主窗口

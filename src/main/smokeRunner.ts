@@ -1,5 +1,6 @@
 import type { AgentRuntimeHost } from './runtimeHost'
 import type { LocalAppStore } from './store'
+import type { ResourceProvisionReport } from './resourceProvision'
 import { runSmokeMode } from './smokeMode'
 import type { RuntimeInbound, RuntimeOutbound } from '@shared/protocol'
 
@@ -11,12 +12,15 @@ export function runSmoke(deps: {
   runtimeHost: AgentRuntimeHost
   getStore: () => LocalAppStore
   resourcesDir: string
+  /** 启动体检已产出的报告：直接进冒烟摘要，资源判定与日志同源 */
+  resourceReport?: ResourceProvisionReport
   mainWindowReady: () => boolean
 }): void {
-  const { runtimeHost, getStore, resourcesDir, mainWindowReady } = deps
+  const { runtimeHost, getStore, resourcesDir, resourceReport, mainWindowReady } = deps
   void runSmokeMode({
     resourcesDir,
     mainWindowReady,
+    resourceReport,
     ensureRuntime: () =>
       new Promise<boolean>((resolve, reject) => {
         if (!runtimeHost.running) {

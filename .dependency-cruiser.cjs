@@ -7,7 +7,7 @@ module.exports = {
     // 1. 禁环：拆分时父子组件互导（PlanSidePanel ← PlanReviewModal）的教训
     {
       name: 'no-circular',
-      severity: 'warn',
+      severity: 'error',
       comment: '禁止循环依赖。组件间共享类型走 shared 模块（planReviewShared / workspaceState 等），禁止从父组件导入。',
       from: {},
       to: {}

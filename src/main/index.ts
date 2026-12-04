@@ -30,6 +30,7 @@ import { readPriceLibraryStatsFromPath } from './priceLibrary'
 import { appLog, initAppLogger } from './appLogger'
 import { isSmokeMode } from './smokeMode'
 import { runSmoke } from './smokeRunner'
+import { provisionResources, emptyResourceReport, type ResourceProvisionReport } from './resourceProvision'
 import { isPathWithinRoot, samePath } from '@shared/workspacePaths'
 import {
   isSafeExternalUrl,
@@ -381,6 +382,15 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   initAppLogger(userData)
   appLog.info('main', 'app starting', { version: app.getVersion(), electron: process.versions.electron })
   const resourcesDir = resolveResourcesDir()
+  // 自带资源体检 + 版本戳：缺失逐条落日志（降级去向），结果供冒烟/诊断包引用
+  let resourceReport: ResourceProvisionReport
+  try {
+    resourceReport = provisionResources(resourcesDir, userData, app.getVersion())
+  } catch (err) {
+    // 体检自身异常不阻断启动：按全未知处理，仅落日志
+    appLog.warn('resources', `资源体检异常（继续启动）: ${err instanceof Error ? err.message : String(err)}`)
+    resourceReport = emptyResourceReport(resourcesDir, app.getVersion())
+  }
   const skillsRoot = join(resourcesDir, 'skills')
   const skillsOverlayRoot = join(userData, 'skills-overlay')
   const presetsRoot = join(resourcesDir, 'presets')
@@ -527,6 +537,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
       runtimeHost,
       getStore: () => store,
       resourcesDir: resolveResourcesDir(),
+      resourceReport,
       mainWindowReady: () => Boolean(mainWindow && !mainWindow.isDestroyed())
     })
     return
