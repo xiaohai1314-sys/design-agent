@@ -18,7 +18,7 @@ import {
   Ungroup,
   Unlock
 } from 'lucide-react'
-import { baseName, type CanvasNode, type NoteTone } from './canvasModel'
+import { baseName, isImagePath, type CanvasNode, type NoteTone } from './canvasModel'
 import { CompareSliderCard, NOTE_TONE_STYLES, Thumb } from './CanvasParts'
 
 export interface CanvasNodeViewProps {
@@ -50,11 +50,9 @@ export interface CanvasNodeViewProps {
   makeCompare: () => void
 }
 
+/** 文件节点图标：图片类用图片图标，其余用文档图标（与 canvasModel.isImagePath 的判定保持一致） */
 function fileIconFor(path: string): React.ReactNode {
-  const ext = path.split('.').pop()?.toLowerCase() ?? ''
-  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg'].includes(ext)) {
-    return <ImageIcon className="w-4 h-4" />
-  }
+  if (isImagePath(path)) return <ImageIcon className="w-4 h-4" />
   return <FileText className="w-4 h-4" />
 }
 

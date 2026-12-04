@@ -34,6 +34,9 @@ jobs:
 
       - run: npm ci
 
+      - name: 结构约束（冻结线 / 类型单一来源 / 依赖方向）
+        run: npm run check:structure && npm run check:deps
+
       - name: 类型检查
         run: npm run typecheck
 

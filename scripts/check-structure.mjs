@@ -1,0 +1,182 @@
+#!/usr/bin/env node
+// 结构约束检查（ADR #13 的机器落地）：文件体积预算 + 类型单一来源 + 提取即删除防线。
+// 用法：npm run check:structure
+// 冻结线表只能收紧不能放松——想改预算必须改本文件并在提交说明里给出理由。
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+
+// ---------------- 1. 冻结线：点名文件 + 通用兜底 ----------------
+const EXACT_BUDGETS = [
+  // fn: 'executeTurn' 表示测的是该函数体行数（ADR #13 冻结的是函数不是文件）
+  { path: 'src/runtime/index.ts', maxLines: 500, fn: 'executeTurn', note: 'executeTurn 冻结线：只减不增，新逻辑进 turn* 模块' },
+  { path: 'src/main/index.ts', maxLines: 600, note: '新 IPC handler 进 src/main/ipc/ 域模块' },
+  { path: 'src/renderer/src/store/useWorkspaceStore.ts', maxLines: 450, note: '新方法进 slices/ 对应切片' },
+  { path: 'src/renderer/src/components/PlanReviewModal.tsx', maxLines: 1200, note: '新 UI 进 PlanCanvas / PlanSidePanel / planReviewWidgets' },
+  { path: 'src/renderer/src/components/canvas/CanvasBoard.tsx', maxLines: 1700, note: '新交互进 useCanvasDrag / canvasModel，新渲染进 CanvasNodeView / CanvasParts' }
+]
+const DEFAULT_MAX_LINES = 800
+// 既有超限文件登记（整改前遗留，逐步消化；新文件不得进入此表，超限即报错）
+// 消化时把该文件行数降到 800 以下后从此表移除
+const LEGACY_OVERSIZED = new Set([
+  'src/main/ccSwitchService.ts',          // 934
+  'src/main/mcpManager.ts',               // 985
+  'src/main/store.ts',                    // 1354
+  'src/renderer/src/App.tsx',             // 1353
+  'src/renderer/src/components/AssistantTurnView.tsx',   // 962
+  'src/renderer/src/components/CadViewerPanel.tsx',      // 983
+  'src/renderer/src/components/CalibrationWorkbench.tsx', // 1812
+  'src/renderer/src/components/chat/ComposerCard.tsx',   // 832
+  'src/renderer/src/components/layout/WorkspaceSidebar.tsx', // 852
+  'src/renderer/src/components/ModelSettingsModal.tsx',  // 862
+  'src/renderer/src/components/PlanSidePanel.tsx',       // 822
+  'src/renderer/src/components/PptWorkbenchPanel.tsx',   // 879
+  'src/renderer/src/components/RightWorkbench.tsx',      // 875
+  'src/shared/ipc.ts'                                    // 1018（类型声明文件，121 通道）
+])
+const SCAN_DIRS = ['src/runtime', 'src/main', 'src/renderer/src', 'src/preload', 'src/shared']
+const EXTS = new Set(['.ts', '.tsx'])
+
+const lineCount = (p) => readFileSync(p, 'utf8').split('\n').filter((l, i, arr) => i < arr.length - 1 || l !== '').length
+
+let violations = 0
+const report = (ok, label, detail) => {
+  console.log(`${ok ? '✅' : '❌'} ${label}${detail ? ` ${detail}` : ''}`)
+  if (!ok) violations++
+}
+
+console.log('结构约束检查（ADR #13）\n')
+console.log('—— 冻结线（点名文件）——')
+function fnLineCount(abs, fnName) {
+  const lines = readFileSync(abs, 'utf8').split('\n')
+  const start = lines.findIndex((l) => new RegExp(`^(export )?(async )?function ${fnName}\\b`).test(l))
+  if (start < 0) return -1
+  // 函数体以首个行首为 '}' 的行结束（本项目 prettier 风格保证顶层闭合一律顶格）
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i] === '}') return i - start + 1
+  }
+  return -1
+}
+
+for (const b of EXACT_BUDGETS) {
+  const abs = join(root, b.path)
+  if (!existsSync(abs)) {
+    // 点名文件被删除/改名：预算表需要同步更新，不算违规但提示
+    report(true, b.path, '（文件不存在，请同步更新预算表）')
+    continue
+  }
+  const n = b.fn ? fnLineCount(abs, b.fn) : lineCount(abs)
+  const label = b.fn ? `${b.path} 的 ${b.fn}()` : b.path
+  if (n < 0) {
+    report(true, label, '（未找到定义，请同步更新预算表）')
+    continue
+  }
+  const ok = n <= b.maxLines
+  report(ok, label, `${n} / ${b.maxLines} 行${ok ? '' : ` —— ${b.note}`}`)
+}
+
+console.log(`\n—— 通用兜底（所有源文件 ≤ ${DEFAULT_MAX_LINES} 行）——`)
+const oversized = []
+const walk = (dir) => {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'out') continue
+      walk(full)
+    } else if (EXTS.has(entry.name.slice(entry.name.lastIndexOf('.')))) {
+      const n = lineCount(full)
+      if (n > DEFAULT_MAX_LINES) {
+        const rel = relative(root, full).replace(/\\/g, '/')
+        // 点名文件已在上面按自己的预算检查过，这里跳过
+        if (!EXACT_BUDGETS.some((b) => b.path === rel) && !LEGACY_OVERSIZED.has(rel)) oversized.push({ rel, n })
+      }
+    }
+  }
+}
+for (const d of SCAN_DIRS) walk(join(root, d))
+console.log(`（既有超限豁免 ${LEGACY_OVERSIZED.size} 个历史文件，逐步消化中）`)
+if (oversized.length === 0) {
+  report(true, `新文件全部 ≤ ${DEFAULT_MAX_LINES} 行`)
+} else {
+  report(false, `${oversized.length} 个文件超出 ${DEFAULT_MAX_LINES} 行：`)
+  for (const f of oversized) console.log(`    ${f.rel}（${f.n} 行）—— 请拆分或在此登记点名预算并说明理由`)
+}
+
+// ---------------- 2. 类型单一来源（防 WorkspaceState 副本类残留） ----------------
+console.log('\n—— 类型单一来源 ——')
+const UNIQUE_TYPES = [
+  { name: 'WorkspaceState', owner: 'src/renderer/src/store/workspaceState.ts' },
+  { name: 'ThreadSlice', owner: 'src/renderer/src/store/workspaceState.ts' },
+  { name: 'DragState', owner: 'src/renderer/src/components/canvas/canvasModel.ts', scope: 'src/renderer/src/components/canvas' },
+  { name: 'RoofDraw', owner: 'src/renderer/src/components/planReviewShared.ts' },
+  { name: 'SiteDraw', owner: 'src/renderer/src/components/planReviewShared.ts' },
+  { name: 'SideTab', owner: 'src/renderer/src/components/planReviewShared.ts' }
+]
+for (const t of UNIQUE_TYPES) {
+  const dups = []
+  const scanDirs = t.scope ? [t.scope] : SCAN_DIRS
+  for (const d of scanDirs) {
+    const walkTypes = (dir) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name)
+        if (entry.isDirectory()) walkTypes(full)
+        else if (EXTS.has(entry.name.slice(entry.name.lastIndexOf('.')))) {
+          const rel = relative(root, full).replace(/\\/g, '/')
+          if (rel === t.owner) continue
+          const src = readFileSync(full, 'utf8')
+          const re = new RegExp(`^(?:export )?(?:interface|type) ${t.name}[ =<{]`, 'm')
+          if (re.test(src)) dups.push(rel)
+        }
+      }
+    }
+    walkTypes(join(root, d))
+  }
+  if (dups.length === 0) report(true, `${t.name}`, `唯一定义 ${t.owner}`)
+  else {
+    report(false, `${t.name} 存在 ${dups.length} 份额外定义（唯一来源应为 ${t.owner}）：`)
+    for (const d of dups) console.log(`    ${d}`)
+  }
+}
+
+// ---------------- 3. 提取即删除防线：跨文件重复的顶层函数体 ----------------
+// 粗粒度：同一顶层函数名在两个文件都有 function 定义 → 报错（WorkspaceState 案例的函数版）。
+console.log('\n—— 函数重复定义（提取即删除）——')
+const fnMap = new Map()
+for (const d of SCAN_DIRS) {
+  const walkFns = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) walkFns(full)
+      else if (EXTS.has(entry.name.slice(entry.name.lastIndexOf('.')))) {
+        const rel = relative(root, full).replace(/\\/g, '/')
+        const src = readFileSync(full, 'utf8')
+        for (const m of src.matchAll(/^(?:export )?function (\w+)/gm)) {
+          if (!fnMap.has(m[1])) fnMap.set(m[1], [])
+          fnMap.get(m[1]).push(rel)
+        }
+      }
+    }
+  }
+  walkFns(join(root, d))
+}
+// 既有小工具重复登记（语义各不相同的小函数，归并属独立工作项；新出现的重复不在清单即报错）
+const FN_ALLOWLIST = new Set([
+  'withTimeout',        // ark/comfy 两个图片通道各自的超时包装
+  'tokenizeQuery',      // 灵感检索与全文检索各自的分词实现
+  'sha256Buffer',       // 规范语料与技能同步各自的哈希
+  'formatBytes',        // 画布模型与三处列表视图的字节数展示
+  'decodeBase64ToUint8', // office / ppt 两个预览器的解码
+  'normPath'            // ppt 面板与文件快照的路径归一
+])
+const dupFns = [...fnMap.entries()].filter(([name, files]) => files.length > 1 && !/^(S|_|min|max)$/.test(name) && !FN_ALLOWLIST.has(name))
+if (dupFns.length === 0) {
+  report(true, '无跨文件重复的顶层 function 定义')
+} else {
+  report(false, `${dupFns.length} 个函数名在多个文件重复定义（提取后忘了删旧份）：`)
+  for (const [name, files] of dupFns) console.log(`    ${name}: ${files.join(', ')}`)
+}
+
+console.log(violations === 0 ? '\n结构约束全部通过。' : `\n共 ${violations} 项违规，详见 ADR #13。`)
+process.exitCode = violations === 0 ? 0 : 1

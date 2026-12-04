@@ -108,11 +108,6 @@ interface PendingAiJob {
   startedAt: number
 }
 
-function fileIconFor(path: string): React.ReactNode {
-  if (isImagePath(path)) return <ImageIcon className="w-4 h-4" />
-  return <FileText className="w-4 h-4" />
-}
-
 export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   activeTaskId,
   activeTaskTitle,
