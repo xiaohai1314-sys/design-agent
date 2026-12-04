@@ -150,6 +150,7 @@ export const IPC_CHANNELS = {
   SkillsSyncState: 'skills:sync-state',
   SkillsSyncNow: 'skills:sync-now',
   DiagnosticsRecent: 'diagnostics:recent',
+  LogsExport: 'logs:export',
   RegulationStats: 'regulations:stats',
   RegulationClauseContext: 'regulations:clause-context',
   RegulationCorpusStatus: 'regulations:corpus-status',
@@ -579,6 +580,14 @@ export interface DiagnosticEntry {
   message: string
 }
 
+/** 一键导出用户现场日志包（appLogger.exportLogsBundle） */
+export interface LogsExportResult {
+  ok: boolean
+  exportPath?: string
+  fileCount?: number
+  error?: string
+}
+
 export interface WorkspaceEntry {
   name: string
   path: string
@@ -957,6 +966,8 @@ export interface DesignAgentBridgeApi {
   diagnostics: {
     /** 读取某工作区最近的结构化错误诊断（不传 rootDir 时用默认工作区） */
     recent: (rootDir?: string) => Promise<{ rootDir: string; entries: DiagnosticEntry[] }>
+    /** 一键导出日志包（主进程 logs + 内存缓冲 + 各任务 diagnostics），完成后自动在文件管理器定位 */
+    exportBundle: () => Promise<LogsExportResult>
   }
   regulations: {
     stats: () => Promise<RegulationStatsResult>

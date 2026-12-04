@@ -2,6 +2,7 @@ import { utilityProcess, type UtilityProcess } from 'electron'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { appLog, logRuntimePipe } from './appLogger'
 import type { RuntimeInbound, RuntimeMcpServerSpec, RuntimeOutbound } from '@shared/protocol'
 
 export class AgentRuntimeHost extends EventEmitter {
@@ -61,10 +62,14 @@ export class AgentRuntimeHost extends EventEmitter {
     this.ready = false
 
     proc.stdout?.on('data', (chunk: Buffer) => {
-      process.stdout.write(`[runtime] ${chunk.toString('utf8')}`)
+      const text = chunk.toString('utf8')
+      process.stdout.write(`[runtime] ${text}`)
+      logRuntimePipe('stdout', text)
     })
     proc.stderr?.on('data', (chunk: Buffer) => {
-      process.stderr.write(`[runtime:err] ${chunk.toString('utf8')}`)
+      const text = chunk.toString('utf8')
+      process.stderr.write(`[runtime:err] ${text}`)
+      logRuntimePipe('stderr', text)
     })
 
     proc.on('message', (data: unknown) => {
@@ -100,6 +105,7 @@ export class AgentRuntimeHost extends EventEmitter {
         cb({ ok: false, reason: '智能体进程已退出' })
       }
       if (!this.disposing) {
+        appLog.error('runtimeHost', `agent-runtime exited with code ${code}, will respawn on next message.`, { code })
         console.warn(`[main] agent-runtime exited with code ${code}, will respawn on next message.`)
         // R5：通知主进程把仍在运行中的任务标记为中断，避免界面一直停在“运行中”
         this.emit('crashed', code)

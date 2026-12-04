@@ -27,6 +27,7 @@ import { SkillSyncService } from './skillSyncService'
 import { RegulationCorpusService } from './regulationCorpusService'
 import { RegulationClauseService } from './regulationClauseService'
 import { readPriceLibraryStatsFromPath } from './priceLibrary'
+import { appLog, initAppLogger } from './appLogger'
 import { isPathWithinRoot, samePath } from '@shared/workspacePaths'
 import {
   isSafeExternalUrl,
@@ -375,6 +376,8 @@ if (!gotSingleInstanceLock) {
 
 if (gotSingleInstanceLock) app.whenReady().then(() => {
   const userData = app.getPath('userData')
+  initAppLogger(userData)
+  appLog.info('main', 'app starting', { version: app.getVersion(), electron: process.versions.electron })
   const resourcesDir = resolveResourcesDir()
   const skillsRoot = join(resourcesDir, 'skills')
   const skillsOverlayRoot = join(userData, 'skills-overlay')
@@ -490,6 +493,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   })
 
   runtimeHost.on('crashed', () => {
+    appLog.error('main', 'runtime crashed; marking live threads as errored', { live: [...liveRuntimeThreads] })
     // R5：runtime 意外退出，把所有仍在运行的会话标记为出错并通知界面
     for (const threadId of [...liveRuntimeThreads]) {
       const event: RuntimeOutbound = {
@@ -548,6 +552,7 @@ let runtimeDisposedForQuit = false
 
 app.on('before-quit', (event) => {
   isQuitting = true
+  appLog.info('main', 'app quitting')
   store?.flushTranscripts()
   updateService?.dispose()
   if (!runtimeDisposedForQuit && runtimeHost?.running) {

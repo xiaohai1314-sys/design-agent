@@ -7,6 +7,7 @@ import { importPriceLibraryFile } from '../priceLibrary'
 import { capturePreEditSnapshot, listFileSnapshots, restoreFileSnapshot } from '@shared/fileSnapshots'
 import type { MainIpcDeps } from './types'
 import { dialog, shell, app } from 'electron'
+import { exportLogsBundle } from '../appLogger'
 import { RegulationClauseService } from '../regulationClauseService'
 import type { SkillSyncStateInfo } from '@shared/ipc'
 
@@ -63,6 +64,13 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
   ipcMain.handle(IPC_CHANNELS.DiagnosticsRecent, (_e, rootDir?: string) => {
     const root = rootDir?.trim() ? guards().assertWorkspaceRoot(rootDir) : store.getDefaultWorkspaceRoot()
     return { rootDir: root, entries: readRecentDiagnostics(root) }
+  })
+  ipcMain.handle(IPC_CHANNELS.LogsExport, () => {
+    // 归集所有已登记工作区（默认 + 项目 + 任务）的 diagnostics，日志打包后自动定位
+    const roots = [...new Set([store.getDefaultWorkspaceRoot(), ...store.listProjects().map((p) => p.folderPath), ...store.listTasks().map((t) => t.rootDir)].filter(Boolean))]
+    const res = exportLogsBundle(roots)
+    if (res.ok && res.exportPath) void shell.showItemInFolder(res.exportPath)
+    return res
   })
   ipcMain.handle(IPC_CHANNELS.RegulationStats, () => store.getRegulationStats())
   ipcMain.handle(IPC_CHANNELS.RegulationClauseContext, (_e, cite?: string) => {

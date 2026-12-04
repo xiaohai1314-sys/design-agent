@@ -193,7 +193,8 @@ const api: DesignAgentBridgeApi = {
     syncNow: () => ipcRenderer.invoke(IPC_CHANNELS.SkillsSyncNow)
   },
   diagnostics: {
-    recent: (rootDir) => ipcRenderer.invoke(IPC_CHANNELS.DiagnosticsRecent, rootDir)
+    recent: (rootDir) => ipcRenderer.invoke(IPC_CHANNELS.DiagnosticsRecent, rootDir),
+    exportBundle: () => ipcRenderer.invoke(IPC_CHANNELS.LogsExport)
   },
   regulations: {
     stats: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationStats),

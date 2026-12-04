@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { RefreshCw, Stethoscope, X } from 'lucide-react'
-import type { DiagnosticEntry } from '@shared/ipc'
+import { FileDown, Loader2, RefreshCw, Stethoscope, X } from 'lucide-react'
+import type { DiagnosticEntry, LogsExportResult } from '@shared/ipc'
 import { EmptyState, SkeletonLines } from './ui/EmptyState'
 import { Button } from './ui/Button'
 import { Badge } from './ui/Badge'
@@ -15,6 +15,8 @@ export function DiagnosticsModal({ rootDir, onClose }: DiagnosticsModalProps): R
   const [entries, setEntries] = useState<DiagnosticEntry[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
+  const [exporting, setExporting] = useState(false)
+  const [exportResult, setExportResult] = useState<LogsExportResult | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -44,6 +46,28 @@ export function DiagnosticsModal({ rootDir, onClose }: DiagnosticsModalProps): R
             </span>
           </div>
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => {
+                setExporting(true)
+                setExportResult(null)
+                window.designAgent.diagnostics
+                  .exportBundle()
+                  .then((res) => {
+                    setExportResult(res)
+                    setTick((t) => t + 1)
+                  })
+                  .catch((err: unknown) => {
+                    setExportResult({ ok: false, error: err instanceof Error ? err.message : String(err) })
+                  })
+                  .finally(() => setExporting(false))
+              }}
+              title="打包主进程日志、运行时输出与各任务诊断，导出后在文件管理器中定位（随报障一并发回）"
+              className="p-1.5 rounded-lg text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer transition-colors disabled:opacity-40"
+            >
+              {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
+            </button>
             <button
               type="button"
               onClick={() => setTick((t) => t + 1)}
@@ -105,6 +129,19 @@ export function DiagnosticsModal({ rootDir, onClose }: DiagnosticsModalProps): R
           ))}
         </div>
 
+        {exportResult && (
+          <div
+            className={`px-5 py-2 border-t text-xs ${
+              exportResult.ok
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-rose-200 bg-rose-50 text-rose-700'
+            }`}
+          >
+            {exportResult.ok
+              ? `已导出 ${exportResult.fileCount ?? 0} 个文件到 ${exportResult.exportPath}，已在文件管理器中定位。`
+              : `导出失败：${exportResult.error}`}
+          </div>
+        )}
         <div className="px-5 py-3 border-t border-line bg-surface-muted/60 flex justify-end">
           <Button variant="secondary" size="sm" onClick={onClose}>
             关闭
