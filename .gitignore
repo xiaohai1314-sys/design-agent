@@ -46,3 +46,6 @@ gh-token.txt
 测试图纸/
 # 运行时产物：识别出的平面、审核底图、编辑稿、修订记录
 .design-agent/
+
+# vitest coverage output
+coverage/
