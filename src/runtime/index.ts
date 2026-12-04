@@ -27,6 +27,15 @@ import type {
 import type { SelectedMcpConnector } from '@shared/mcp'
 import { editedPlanPath } from '@shared/planPaths'
 import { createChatModel } from './modelFactory'
+import {
+  asAiMessage,
+  bindToolsToModel,
+  concatAiChunks,
+  extractStreamDeltas as extractAdapterStreamDeltas,
+  readAiMessageFacts,
+  toolInvokeConfig,
+  type ToolBoundModel
+} from './modelAdapter'
 import { buildSubagentSystemPrompt, buildSupervisorSystemPrompt, discoverSkills, extractSubagentHiddenInstruction } from './prompts'
 import {
   buildModelingPresetDirective,
@@ -209,38 +218,6 @@ function forgetThread(threadId: string): void {
   turnCounters.delete(threadId)
 }
 
-function extractStreamDeltas(chunk: AIMessage): { textDelta: string; reasoningDelta: string } {
-  let textDelta = ''
-  let reasoningDelta = ''
-
-  const addKw = (chunk as unknown as { additional_kwargs?: Record<string, unknown> }).additional_kwargs
-  if (addKw) {
-    if (typeof addKw.reasoning_content === 'string') {
-      reasoningDelta += addKw.reasoning_content
-    } else if (typeof addKw.reasoning === 'string') {
-      reasoningDelta += addKw.reasoning
-    }
-  }
-
-  if (typeof chunk.content === 'string') {
-    textDelta += chunk.content
-  } else if (Array.isArray(chunk.content)) {
-    for (const part of chunk.content) {
-      if (!part || typeof part !== 'object') continue
-      const p = part as Record<string, unknown>
-      if (p.type === 'text' && typeof p.text === 'string') {
-        textDelta += p.text
-      } else if (p.type === 'thinking' && typeof p.thinking === 'string') {
-        reasoningDelta += p.thinking
-      } else if (p.type === 'reasoning' && typeof p.summary === 'string') {
-        reasoningDelta += p.summary
-      }
-    }
-  }
-
-  return { textDelta, reasoningDelta }
-}
-
 /** 主模型能看图、但接口不允许工具结果带图片（OpenAI Chat Completions）时，每步最多补发几张图 */
 const MAX_FORWARDED_IMAGES_PER_STEP = 4
 
@@ -281,17 +258,16 @@ export async function runAgentLoop(params: {
   const toolMap = new Map(tools.map((t) => [t.name, t]))
   const diagnostics = params.diagnosticRecorder ?? new DiagnosticRecorder(params.diagnosticsRoot)
   let lastBoundCount = -1
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let boundModel: any = model
+  let boundModel: ToolBoundModel | null = null
   let completedNaturally = false
 
   for (let step = 0; step < maxIterations; step++) {
     signal.throwIfAborted()
 
     // 若 tool_search 动态加载了新 MCP 工具，即时重绑工具集
-    if (tools.length !== lastBoundCount) {
+    if (tools.length !== lastBoundCount || !boundModel) {
       for (const t of tools) toolMap.set(t.name, t)
-      boundModel = model.bindTools ? model.bindTools(tools) : model
+      boundModel = bindToolsToModel(model, tools)
       lastBoundCount = tools.length
     }
 
@@ -318,16 +294,16 @@ export async function runAgentLoop(params: {
         Boolean(params.enableAnthropicCache)
       )
       const messages: BaseMessage[] = [sysMsg, ...history.filter((m) => m._getType() !== 'system')]
-      const stream = await boundModel.stream(messages, { signal })
+      const stream = await boundModel!.stream(messages, { signal })
       let agg: AIMessage | null = null
       for await (const chunk of stream) {
         signal.throwIfAborted()
-        const aiChunk = chunk as AIMessage
-        const { textDelta, reasoningDelta } = extractStreamDeltas(aiChunk)
+        const aiChunk = asAiMessage(chunk)
+        if (!aiChunk) continue
+        const { textDelta, reasoningDelta } = extractAdapterStreamDeltas(aiChunk)
         if (reasoningDelta) params.onReasoning(reasoningDelta)
         if (textDelta) params.onToken(textDelta)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        agg = agg ? (agg as any).concat(aiChunk) : aiChunk
+        agg = concatAiChunks(agg, aiChunk)
       }
       return agg
     }
@@ -366,20 +342,9 @@ export async function runAgentLoop(params: {
     }
     history.push(aggregated)
 
-    const um = (aggregated as unknown as {
-      usage_metadata?: {
-        input_tokens?: number
-        output_tokens?: number
-        total_tokens?: number
-        input_token_details?: { cache_read?: number; cache_creation?: number }
-      }
-    }).usage_metadata
-    if (um && params.onUsage) {
-      const inp = Number(um.input_tokens ?? 0)
-      const outp = Number(um.output_tokens ?? 0)
-      const cacheRead = Number(um.input_token_details?.cache_read ?? 0)
-      const cacheCreate = Number(um.input_token_details?.cache_creation ?? 0)
-      const total = Number(um.total_tokens ?? inp + outp)
+    const facts = readAiMessageFacts(aggregated)
+    if (facts.usage && params.onUsage) {
+      const { inputTokens: inp, outputTokens: outp, cacheReadTokens: cacheRead, cacheCreationTokens: cacheCreate, totalTokens: total } = facts.usage
       if (inp > 0 || outp > 0 || total > 0) {
         params.onUsage({
           inputTokens: inp,
@@ -391,11 +356,8 @@ export async function runAgentLoop(params: {
       }
     }
 
-    const toolCalls = aggregated.tool_calls ?? []
-    const invalidCalls =
-      (aggregated as unknown as {
-        invalid_tool_calls?: Array<{ id?: string; name?: string; args?: string; error?: string }>
-      }).invalid_tool_calls ?? []
+    const toolCalls = facts.toolCalls
+    const invalidCalls = facts.invalidToolCalls
 
     if (toolCalls.length === 0 && invalidCalls.length === 0) {
       completedNaturally = true
@@ -428,7 +390,7 @@ export async function runAgentLoop(params: {
       signal.throwIfAborted()
       const callId = tc.id || `call_${randomUUID().slice(0, 8)}`
       const callName = tc.name
-      const callArgs = (tc.args ?? {}) as Record<string, unknown>
+      const callArgs = tc.args
 
       params.onToolStart(callId, callName, callArgs)
 
@@ -450,10 +412,7 @@ export async function runAgentLoop(params: {
       }
 
       try {
-        const rawOutput = await targetTool.invoke(callArgs, {
-          signal,
-          configurable: { toolCallId: callId }
-        } as Record<string, unknown>)
+        const rawOutput = await targetTool.invoke(callArgs, toolInvokeConfig(callId))
         const safeOutput = params.offloadRootDir
           ? offloadLargeToolOutput({
               rootDir: params.offloadRootDir,
@@ -697,10 +656,7 @@ async function applySuspendedResolution(params: {
     setApprovedSuspendedCallId(pendingSuspension.toolCallId)
     setCurrentActiveToolCallId(pendingSuspension.toolCallId)
     try {
-      const rawOutput = await targetTool.invoke(pendingSuspension.args, {
-        signal,
-        configurable: { toolCallId: pendingSuspension.toolCallId }
-      } as Record<string, unknown>)
+      const rawOutput = await targetTool.invoke(pendingSuspension.args, toolInvokeConfig(pendingSuspension.toolCallId))
       const safeOutput = offloadLargeToolOutput({
         rootDir,
         toolCallId: pendingSuspension.toolCallId,

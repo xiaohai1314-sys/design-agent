@@ -136,27 +136,20 @@ print("\\f".join(pages))
 }
 
 async function extractDocx(docxPath: string): Promise<string> {
-  const mammoth = (await import('mammoth')) as unknown as {
-    extractRawText: (opts: { path: string }) => Promise<{ value: string }>
-  }
+  // mammoth 无自带类型（package.json 无 types 字段），这里手动声明用到的唯一方法
+  const mammoth = (await import('mammoth')) as { extractRawText: (opts: { path: string }) => Promise<{ value: string }> }
   const res = await mammoth.extractRawText({ path: docxPath })
   return res.value ?? ''
 }
 
 async function extractXlsx(xlsxPath: string): Promise<string> {
-  const ExcelJS = (await import('exceljs')).default as unknown as {
-    Workbook: new () => {
-      xlsx: { readFile: (p: string) => Promise<unknown> }
-      eachSheet: (cb: (sheet: unknown, id: number) => void) => void
-    }
-  }
+  const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.readFile(xlsxPath)
   const lines: string[] = []
   wb.eachSheet((sheet) => {
-    const ws = sheet as { name: string; eachRow: (cb: (row: { values: unknown[] }) => void) => void }
-    lines.push(`## ${ws.name}`)
-    ws.eachRow((row) => {
+    lines.push(`## ${sheet.name}`)
+    sheet.eachRow((row) => {
       const cells = (row.values as unknown[])
         .slice(1)
         .map((v) => (v == null ? '' : String(v)))
