@@ -52,10 +52,14 @@ import {
   type CanvasEdge,
   type CanvasNode,
   type CanvasView,
+  type DragState,
   type NoteTone,
   type SnapGuide
 } from './canvasModel'
 import { renderCanvasToHiResPng } from './canvasExport'
+import { CanvasNodeView } from './CanvasNodeView'
+import { useCanvasDrag } from './useCanvasDrag'
+import { CanvasContextMenu, ToolbarButton } from './CanvasContextMenu'
 import {
   CanvasAiBar,
   CanvasAlignBar,
@@ -103,33 +107,6 @@ interface PendingAiJob {
   sawRunning: boolean
   startedAt: number
 }
-
-type DragState =
-  | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number; moved: boolean }
-  | { kind: 'marquee'; sx: number; sy: number; cx: number; cy: number; additive: boolean }
-  | {
-      kind: 'move'
-      sx: number
-      sy: number
-      origins: Array<{ id: string; x: number; y: number; w: number; h: number }>
-      movingIds: Set<string>
-      moved: boolean
-    }
-  | {
-      kind: 'resize'
-      sx: number
-      sy: number
-      id: string
-      dir: string
-      aspectRatio: number | null
-      origin: { x: number; y: number; w: number; h: number }
-      children: Array<{ id: string; x: number; y: number; w: number; h: number }>
-    }
-  | {
-      kind: 'connect'
-      fromId: string
-      toWorld: { x: number; y: number }
-    }
 
 function fileIconFor(path: string): React.ReactNode {
   if (isImagePath(path)) return <ImageIcon className="w-4 h-4" />
@@ -514,199 +491,6 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   }, [])
 
   // 拖动 / 框选 / 缩放 / 连线的全局指针处理
-  useEffect(() => {
-    const onMove = (event: PointerEvent): void => {
-      const drag = dragRef.current
-      if (!drag) return
-      if (drag.kind === 'pan') {
-        const dx = event.clientX - drag.sx
-        const dy = event.clientY - drag.sy
-        if (Math.abs(dx) + Math.abs(dy) > 3) {
-          drag.moved = true
-          if ((event.buttons & 2) === 2) rightPanRef.current = true
-        }
-        applyView({ ...viewRef.current, x: drag.vx + dx, y: drag.vy + dy })
-        return
-      }
-      if (drag.kind === 'marquee') {
-        drag.cx = event.clientX
-        drag.cy = event.clientY
-        const rect = viewportRef.current?.getBoundingClientRect()
-        if (!rect) return
-        setMarquee({
-          x: Math.min(drag.sx, event.clientX) - rect.left,
-          y: Math.min(drag.sy, event.clientY) - rect.top,
-          w: Math.abs(event.clientX - drag.sx),
-          h: Math.abs(event.clientY - drag.sy)
-        })
-        return
-      }
-      if (drag.kind === 'connect') {
-        const toWorld = clientToWorld(event.clientX, event.clientY)
-        drag.toWorld = toWorld
-        setConnecting({ fromId: drag.fromId, toWorld })
-        return
-      }
-      if (drag.kind === 'move') {
-        const scale = viewRef.current.scale
-        let dx = (event.clientX - drag.sx) / scale
-        let dy = (event.clientY - drag.sy) / scale
-        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-          if (!drag.moved) pushHistory()
-          drag.moved = true
-        }
-        // 智能吸附对齐（按住 Alt 临时关闭吸附）
-        if (!event.altKey && drag.origins.length > 0) {
-          const minX = Math.min(...drag.origins.map((o) => o.x + dx))
-          const minY = Math.min(...drag.origins.map((o) => o.y + dy))
-          const maxX = Math.max(...drag.origins.map((o) => o.x + o.w + dx))
-          const maxY = Math.max(...drag.origins.map((o) => o.y + o.h + dy))
-          const snap = computeSnap(
-            { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
-            drag.movingIds,
-            nodesRef.current,
-            6 / scale
-          )
-          dx += snap.dx
-          dy += snap.dy
-          setSnapGuides(snap.guides)
-        } else {
-          setSnapGuides([])
-        }
-        const byId = new Map(drag.origins.map((o) => [o.id, o]))
-        applyGraph(
-          nodesRef.current.map((node) => {
-            const origin = byId.get(node.id)
-            return origin ? { ...node, x: origin.x + dx, y: origin.y + dy } : node
-          })
-        )
-        return
-      }
-
-      // 缩放节点：图片默认保持等比缩放，按住 Shift 可自由比例
-      const scale = viewRef.current.scale
-      const dx = (event.clientX - drag.sx) / scale
-      const dy = (event.clientY - drag.sy) / scale
-      const { origin, dir, aspectRatio } = drag
-      let x = origin.x
-      let y = origin.y
-      let w = origin.w
-      let h = origin.h
-
-      if (dir.includes('e')) w = Math.max(CANVAS_MIN_SIZE.w, origin.w + dx)
-      if (dir.includes('s')) h = Math.max(CANVAS_MIN_SIZE.h, origin.h + dy)
-      if (dir.includes('w')) {
-        w = Math.max(CANVAS_MIN_SIZE.w, origin.w - dx)
-        x = origin.x + origin.w - w
-      }
-      if (dir.includes('n')) {
-        h = Math.max(CANVAS_MIN_SIZE.h, origin.h - dy)
-        y = origin.y + origin.h - h
-      }
-
-      if (aspectRatio && !event.shiftKey) {
-        const dw = Math.abs(w - origin.w)
-        const dh = Math.abs(h - origin.h)
-        if (dw >= dh) {
-          h = Math.max(CANVAS_MIN_SIZE.h, w / aspectRatio)
-          if (dir.includes('n')) y = origin.y + origin.h - h
-        } else {
-          w = Math.max(CANVAS_MIN_SIZE.w, h * aspectRatio)
-          if (dir.includes('w')) x = origin.x + origin.w - w
-        }
-      }
-
-      const sx = origin.w > 0 ? w / origin.w : 1
-      const sy = origin.h > 0 ? h / origin.h : 1
-      const childById = new Map(drag.children.map((c) => [c.id, c]))
-      applyGraph(
-        nodesRef.current.map((node) => {
-          if (node.id === drag.id) return { ...node, x, y, w, h, autoSized: false }
-          const child = childById.get(node.id)
-          if (!child) return node
-          return {
-            ...node,
-            x: x + (child.x - origin.x) * sx,
-            y: y + (child.y - origin.y) * sy,
-            w: Math.max(CANVAS_MIN_SIZE.w, child.w * sx),
-            h: Math.max(CANVAS_MIN_SIZE.h, child.h * sy)
-          }
-        })
-      )
-    }
-
-    const onUp = (event: PointerEvent): void => {
-      const drag = dragRef.current
-      dragRef.current = null
-      setMarquee(null)
-      setSnapGuides([])
-      setConnecting(null)
-      if (!drag) return
-
-      if (drag.kind === 'connect') {
-        const pt = clientToWorld(event.clientX, event.clientY)
-        const target = [...nodesRef.current]
-          .sort((a, b) => b.z - a.z)
-          .find(
-            (n) =>
-              n.id !== drag.fromId &&
-              n.type !== 'group' &&
-              pt.x >= n.x &&
-              pt.x <= n.x + n.w &&
-              pt.y >= n.y &&
-              pt.y <= n.y + n.h
-          )
-        if (target) {
-          const exists = edgesRef.current.some(
-            (e) => (e.from === drag.fromId && e.to === target.id) || (e.from === target.id && e.to === drag.fromId)
-          )
-          if (!exists) {
-            pushHistory()
-            applyGraph(nodesRef.current, [
-              ...edgesRef.current,
-              { id: newEdgeId(), from: drag.fromId, to: target.id, kind: 'manual' }
-            ])
-            setNotice('已建立节点连线（点击连线按 Delete 可删除）')
-          }
-        }
-        return
-      }
-
-      if (drag.kind !== 'marquee') return
-      const rect = viewportRef.current?.getBoundingClientRect()
-      if (!rect) return
-      const worldA = {
-        x: (Math.min(drag.sx, drag.cx) - rect.left - viewRef.current.x) / viewRef.current.scale,
-        y: (Math.min(drag.sy, drag.cy) - rect.top - viewRef.current.y) / viewRef.current.scale
-      }
-      const worldB = {
-        x: (Math.max(drag.sx, drag.cx) - rect.left - viewRef.current.x) / viewRef.current.scale,
-        y: (Math.max(drag.sy, drag.cy) - rect.top - viewRef.current.y) / viewRef.current.scale
-      }
-      const hit = nodesRef.current
-        .filter(
-          (node) =>
-            node.x < worldB.x &&
-            node.x + node.w > worldA.x &&
-            node.y < worldB.y &&
-            node.y + node.h > worldA.y
-        )
-        .map((node) => node.id)
-      const next = new Set(drag.additive ? selectionRef.current : [])
-      for (const id of hit) next.add(id)
-      setSelection(next)
-      setSelectedEdgeId(null)
-    }
-
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
-    return () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
-    }
-  }, [applyGraph, applyView, clientToWorld, pushHistory])
 
   // 右键菜单点击外部关闭
   useEffect(() => {
@@ -1538,6 +1322,14 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   }
 
   const commitRename = (): void => {
+  useCanvasDrag({
+    applyGraph, applyView, clientToWorld, pushHistory,
+    setMarquee, setSnapGuides, setConnecting, setSelection,
+    setSelectedEdgeId, setMenu, deleteSelected, toggleLockSelected,
+    startRename,
+    setNotice,
+    refs: { dragRef, nodesRef, edgesRef, viewRef, selectionRef, selectedEdgeRef, rightPanRef, viewportRef }
+  })
     const id = renamingId
     if (!id) return
     const next = renameValue.trim() || '分组'
@@ -1715,233 +1507,37 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
 
           <CanvasSnapGuides guides={snapGuides} />
 
-          {sortedNodes.map((node) => {
-            const isSelected = selection.has(node.id)
-            const toneStyle = NOTE_TONE_STYLES[node.tone ?? 'amber']
-            return (
-              <div
-                key={node.id}
-                data-canvas-node={node.id}
-                className={clsx(
-                  'group/node absolute select-none',
-                  node.type === 'group'
-                    ? 'rounded-2xl border-2 border-dashed border-brand-border bg-brand-soft/20'
-                    : ''
-                )}
-                style={{ left: node.x, top: node.y, width: node.w, height: node.h, zIndex: node.z + 2 }}
-                onPointerDown={(event) => onNodePointerDown(event, node)}
-                onDoubleClick={() => {
-                  if (node.status === 'generating') return
-                  if (node.type === 'group') {
-                    startRename(node)
-                    return
-                  }
-                  if (node.compare) onOpenPreview(node.compare.afterPath, node.compare.afterTitle || '前后对比')
-                  else if (node.path) onOpenPreview(node.path, node.title || baseName(node.path))
-                }}
-                onContextMenu={(event) => openMenu(event, node.id)}
-              >
-                {node.status === 'generating' ? (
-                  <div className="w-full h-full rounded-card border-2 border-dashed border-brand bg-surface/95 px-4 py-3 flex flex-col items-center justify-center gap-2 text-center shadow-card">
-                    <span className="w-9 h-9 rounded-full bg-brand-soft text-brand flex items-center justify-center">
-                      <LoaderCircle className="w-5 h-5 animate-spin" />
-                    </span>
-                    <div className="text-xs font-semibold text-ink flex items-center gap-1">
-                      <Sparkles className="w-3.5 h-3.5 text-brand" />
-                      <span>AI 正在生成成果…</span>
-                    </div>
-                    {node.aiPrompt && (
-                      <div className="text-xs text-muted-ink line-clamp-2 max-w-full">
-                        {node.aiPrompt}
-                      </div>
-                    )}
-                  </div>
-                ) : node.type === 'group' ? (
-                  <div className="w-full h-full p-2">
-                    {renamingId === node.id ? (
-                      <input
-                        autoFocus
-                        value={renameValue}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onChange={(event) => setRenameValue(event.target.value)}
-                        onBlur={commitRename}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') commitRename()
-                          if (event.key === 'Escape') setRenamingId(null)
-                        }}
-                        className="w-44 text-xs text-brand-deep bg-surface border border-brand-border rounded-chip px-2 py-0.5 outline-none"
-                      />
-                    ) : (
-                      <div
-                        className="inline-flex items-center gap-1 text-xs font-medium text-brand-deep bg-surface/85 border border-brand-border rounded-chip px-2 py-0.5"
-                        title="双击重命名分组"
-                      >
-                        <GroupIcon className="w-3 h-3" />
-                        {node.title || '方案分组'}
-                      </div>
-                    )}
-                  </div>
-                ) : node.compare ? (
-                  <CompareSliderCard
-                    beforePath={node.compare.beforePath}
-                    afterPath={node.compare.afterPath}
-                    beforeTitle={node.compare.beforeTitle}
-                    afterTitle={node.compare.afterTitle}
-                  />
-                ) : node.type === 'note' ? (
-                  <div
-                    className={clsx(
-                      'w-full h-full rounded-card border flex flex-col overflow-hidden shadow-2xs',
-                      toneStyle.wrap
-                    )}
-                  >
-                    <div
-                      className={clsx(
-                        'h-7 shrink-0 px-2.5 flex items-center justify-between gap-2 text-xs font-medium border-b',
-                        toneStyle.header
-                      )}
-                    >
-                      <span className="inline-flex items-center gap-1 truncate">
-                        <StickyNote className="w-3 h-3 shrink-0" />
-                        <span className="truncate">{node.title || '设计备注'}</span>
-                      </span>
-                      <span
-                        className="flex items-center gap-1 opacity-0 group-hover/node:opacity-100 transition-opacity"
-                        onPointerDown={(e) => e.stopPropagation()}
-                      >
-                        {(['amber', 'paper', 'teal', 'sage'] as NoteTone[]).map((tone) => (
-                          <button
-                            key={tone}
-                            type="button"
-                            onClick={() => updateNoteTone(node.id, tone)}
-                            title={NOTE_TONE_STYLES[tone].label}
-                            className={clsx(
-                              'w-2.5 h-2.5 rounded-full cursor-pointer transition-transform hover:scale-125',
-                              NOTE_TONE_STYLES[tone].swatch,
-                              (node.tone ?? 'amber') === tone && 'ring-1 ring-offset-1 ring-ink'
-                            )}
-                          />
-                        ))}
-                      </span>
-                    </div>
-                    <textarea
-                      value={node.note ?? ''}
-                      readOnly={Boolean(node.locked)}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onFocus={() => pushHistory()}
-                      onChange={(event) => updateNote(node.id, event.target.value)}
-                      placeholder="记录设计思路、材质说明或业主意见…"
-                      className="flex-1 resize-none bg-transparent outline-none text-xs text-ink p-2.5 leading-relaxed"
-                    />
-                  </div>
-                ) : node.type === 'image' ? (
-                  <div className="w-full h-full rounded-card border border-line bg-surface overflow-hidden relative shadow-2xs">
-                    <Thumb
-                      path={node.path}
-                      className="w-full h-full"
-                      alt={node.title}
-                      onDimensions={(w, h) => handleImageDimensions(node.id, w, h)}
-                    />
-                    <div className="absolute inset-x-0 bottom-0 px-2.5 py-1.5 bg-gradient-to-t from-black/65 via-black/30 to-transparent flex items-center justify-between gap-2">
-                      <span className="text-xs text-white truncate">
-                        {node.title || (node.path ? baseName(node.path) : '')}
-                      </span>
-                      {node.naturalWidth && node.naturalHeight && (
-                        <span className="text-xs text-white/75 font-mono shrink-0 opacity-0 group-hover/node:opacity-100 transition-opacity">
-                          {node.naturalWidth}×{node.naturalHeight}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="w-full h-full rounded-card border border-line bg-surface px-3 py-2 flex flex-col justify-center gap-1 shadow-2xs">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-8 h-8 rounded-lg bg-surface-hover flex items-center justify-center text-brand shrink-0">
-                        {fileIconFor(node.path ?? '')}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-ink truncate">
-                          {node.title || (node.path ? baseName(node.path) : '')}
-                        </div>
-                        <div className="text-xs text-subtle-ink truncate">
-                          {node.path ? node.path.split('.').pop()?.toUpperCase() : ''}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* 左上角来源标签 + 锁定标记 */}
-                <div className="absolute -top-3 left-2 flex items-center gap-1">
-                  {node.taskId && node.turnNumber ? (
-                    <button
-                      type="button"
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={() => onSelectTask?.(node.taskId!)}
-                      className="text-xs px-1.5 py-0.5 rounded-chip bg-surface border border-line text-muted-ink hover:text-brand shadow-2xs cursor-pointer"
-                      title={node.aiPrompt ? `指令：${node.aiPrompt}\n点击回到对话` : '回到对应任务'}
-                    >
-                      {node.aiPrompt ? '✦ ' : ''}第 {node.turnNumber} 轮
-                    </button>
-                  ) : null}
-                  {node.locked && (
-                    <span
-                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-surface border border-line text-amber-600 shadow-2xs"
-                      title="已锁定（右键解锁）"
-                    >
-                      <Lock className="w-3 h-3" />
-                    </span>
-                  )}
-                </div>
-
-                {/* 悬停左右连接端口：拖拽拉出节点连线 */}
-                {node.type !== 'group' && node.status !== 'generating' && (
-                  <>
-                    <button
-                      type="button"
-                      title="拖动拉出关联连线"
-                      onPointerDown={(e) => startConnect(e, node)}
-                      className="opacity-0 group-hover/node:opacity-100 absolute -right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-surface border-2 border-brand shadow-xs hover:scale-125 transition-all cursor-crosshair z-20"
-                    />
-                    <button
-                      type="button"
-                      title="拖动拉出关联连线"
-                      onPointerDown={(e) => startConnect(e, node)}
-                      className="opacity-0 group-hover/node:opacity-100 absolute -left-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-surface border-2 border-brand shadow-xs hover:scale-125 transition-all cursor-crosshair z-20"
-                    />
-                  </>
-                )}
-
-                {/* 选中框与四角缩放手柄 */}
-                {isSelected && (
-                  <>
-                    <div
-                      className={clsx(
-                        'absolute inset-0 rounded-card ring-2 pointer-events-none',
-                        node.locked ? 'ring-amber-500/80' : 'ring-brand'
-                      )}
-                    />
-                    {!node.locked &&
-                      (['nw', 'ne', 'sw', 'se'] as const).map((dir) => (
-                        <div
-                          key={dir}
-                          onPointerDown={(event) => onResizePointerDown(event, node, dir)}
-                          title={node.type === 'image' ? '等比缩放（按住 Shift 自由拉伸）' : '调整大小'}
-                          className="absolute w-2.5 h-2.5 bg-surface border-2 border-brand rounded-sm z-20"
-                          style={{
-                            left: dir.includes('w') ? -5 : undefined,
-                            right: dir.includes('e') ? -5 : undefined,
-                            top: dir.includes('n') ? -5 : undefined,
-                            bottom: dir.includes('s') ? -5 : undefined,
-                            cursor: `${dir}-resize`
-                          }}
-                        />
-                      ))}
-                  </>
-                )}
-              </div>
-            )
-          })}
+          {sortedNodes.map((node) => (
+            <CanvasNodeView
+              key={node.id}
+              node={node}
+              isSelected={selection.has(node.id)}
+              renamingId={renamingId}
+              renameValue={renameValue}
+              onNodePointerDown={onNodePointerDown}
+              onResizePointerDown={onResizePointerDown}
+              startConnect={startConnect}
+              openMenu={openMenu}
+              startRename={startRename}
+              commitRename={commitRename}
+              setRenameValue={setRenameValue}
+              setRenamingId={setRenamingId}
+              updateNote={updateNote}
+              updateNoteTone={updateNoteTone}
+              pushHistory={pushHistory}
+              handleImageDimensions={handleImageDimensions}
+              onOpenPreview={onOpenPreview}
+              onSelectTask={onSelectTask}
+              sendSelected={sendSelected}
+              deleteSelected={deleteSelected}
+              duplicateSelected={duplicateSelected}
+              toggleLockSelected={toggleLockSelected}
+              groupSelected={groupSelected}
+              ungroupSelected={ungroupSelected}
+              bringToFront={bringToFront}
+              makeCompare={makeCompare}
+            />
+          ))}
         </div>
 
         {/* 拉框多选遮罩 */}
@@ -1966,107 +1562,44 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
 
         {/* 右键菜单 */}
         {menu && (
-          <div
-            className="absolute z-50 min-w-44 rounded-card border border-line bg-surface shadow-modal py-1 text-xs"
-            style={{ left: menu.x, top: menu.y }}
-            onPointerDown={(event) => event.stopPropagation()}
-          >
-            {menuNode?.path && (
-              <MenuItem
-                icon={<ExternalLink className="w-3.5 h-3.5" />}
-                label="打开预览"
-                onClick={() => {
-                  onOpenPreview(menuNode.path!, menuNode.title || baseName(menuNode.path!))
-                  setMenu(null)
-                }}
-              />
-            )}
-            {menuNode?.path && (
-              <MenuItem
-                icon={<FolderOpen className="w-3.5 h-3.5" />}
-                label="在文件夹中显示"
-                onClick={() => {
-                  void window.designAgent.shell.showItemInFolder(menuNode.path!)
-                  setMenu(null)
-                }}
-              />
-            )}
-            {canCompare && (
-              <MenuItem
-                icon={<Columns2 className="w-3.5 h-3.5" />}
-                label="生成拉幕前后对比"
-                onClick={() => {
-                  makeCompare()
-                  setMenu(null)
-                }}
-              />
-            )}
-            {selection.size > 0 && (
-              <MenuItem
-                icon={<Copy className="w-3.5 h-3.5" />}
-                label="复制节点 (Ctrl+D)"
-                onClick={() => {
-                  duplicateSelected()
-                  setMenu(null)
-                }}
-              />
-            )}
-            {selection.size > 0 && (
-              <MenuItem
-                icon={menuNode?.locked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                label={menuNode?.locked ? '解锁位置' : '锁定防误拖'}
-                onClick={() => {
-                  toggleLockSelected(menuNode?.id)
-                  setMenu(null)
-                }}
-              />
-            )}
-            <MenuItem
-              icon={<GroupIcon className="w-3.5 h-3.5" />}
-              label="分组 (Ctrl+G)"
-              onClick={() => {
-                groupSelected()
-                setMenu(null)
-              }}
-            />
-            {selectedNodes.some((node) => node.type === 'group') && (
-              <MenuItem
-                icon={<Ungroup className="w-3.5 h-3.5" />}
-                label="解组"
-                onClick={() => {
-                  ungroupSelected()
-                  setMenu(null)
-                }}
-              />
-            )}
-            <MenuItem
-              icon={<LayoutGrid className="w-3.5 h-3.5" />}
-              label="置顶"
-              onClick={() => {
-                bringToFront(menuNode?.id)
-                setMenu(null)
-              }}
-            />
-            {selectedNodes.some((node) => node.path || node.compare) && (
-              <MenuItem
-                icon={<Send className="w-3.5 h-3.5" />}
-                label="送入对话输入框"
-                onClick={() => {
-                  sendSelected()
-                  setMenu(null)
-                }}
-              />
-            )}
-            <MenuItem
-              icon={<Trash2 className="w-3.5 h-3.5" />}
-              label="删除"
-              danger
-              onClick={() => {
-                deleteSelected()
-                setMenu(null)
-              }}
-            />
-          </div>
+          <CanvasContextMenu
+            menu={menu}
+            menuNode={menuNode}
+            selectedNodes={selectedNodes}
+            closeMenu={() => setMenu(null)}
+            onOpenPreview={onOpenPreview}
+            sendSelected={sendSelected}
+            deleteSelected={() => {
+              deleteSelected()
+              setMenu(null)
+            }}
+            duplicateSelected={() => {
+              duplicateSelected()
+              setMenu(null)
+            }}
+            toggleLockSelected={() => {
+              toggleLockSelected()
+              setMenu(null)
+            }}
+            groupSelected={() => {
+              groupSelected()
+              setMenu(null)
+            }}
+            ungroupSelected={() => {
+              ungroupSelected()
+              setMenu(null)
+            }}
+            bringToFront={(id) => {
+              bringToFront(id)
+              setMenu(null)
+            }}
+            makeCompare={() => {
+              makeCompare()
+              setMenu(null)
+            }}
+            canCompare={canCompare}
+            selection={selection}
+          />
         )}
 
         {/* 顶部轻提示 */}
@@ -2145,38 +1678,3 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     </div>
   )
 }
-
-const ToolbarButton: React.FC<{ icon: React.ReactNode; label: string; onClick: () => void }> = ({
-  icon,
-  label,
-  onClick
-}) => (
-  <button
-    type="button"
-    onClick={onClick}
-    title={label}
-    className="inline-flex items-center gap-1 px-2 py-1 rounded-control text-muted-ink hover:text-ink hover:bg-surface-hover text-xs cursor-pointer transition-colors"
-  >
-    {icon}
-    <span className="hidden sm:inline">{label}</span>
-  </button>
-)
-
-const MenuItem: React.FC<{
-  icon: React.ReactNode
-  label: string
-  onClick: () => void
-  danger?: boolean
-}> = ({ icon, label, onClick, danger }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    className={clsx(
-      'w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-surface-hover cursor-pointer',
-      danger ? 'text-rose-600' : 'text-secondary-ink'
-    )}
-  >
-    {icon}
-    {label}
-  </button>
-)

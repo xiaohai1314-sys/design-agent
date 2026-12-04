@@ -1,0 +1,296 @@
+import React from 'react'
+import clsx from 'clsx'
+import {
+  Columns2,
+  FileText,
+  Image as ImageIcon,
+  Copy,
+  ExternalLink,
+  FolderOpen,
+  Group as GroupIcon,
+  LayoutGrid,
+  LoaderCircle,
+  Lock,
+  Send,
+  Sparkles,
+  StickyNote,
+  Trash2,
+  Ungroup,
+  Unlock
+} from 'lucide-react'
+import { baseName, type CanvasNode, type NoteTone } from './canvasModel'
+import { CompareSliderCard, NOTE_TONE_STYLES, Thumb } from './CanvasParts'
+
+export interface CanvasNodeViewProps {
+  node: CanvasNode
+  isSelected: boolean
+  renamingId: string | null
+  renameValue: string
+  onNodePointerDown: (event: React.PointerEvent, node: CanvasNode) => void
+  onResizePointerDown: (event: React.PointerEvent, node: CanvasNode, dir: string) => void
+  startConnect: (event: React.PointerEvent, node: CanvasNode) => void
+  openMenu: (event: React.MouseEvent, nodeId: string) => void
+  startRename: (node: CanvasNode) => void
+  commitRename: () => void
+  setRenameValue: (v: string) => void
+  setRenamingId: (id: string | null) => void
+  updateNote: (id: string, note: string) => void
+  updateNoteTone: (id: string, tone: NoteTone) => void
+  pushHistory: () => void
+  handleImageDimensions: (nodeId: string, natW: number, natH: number) => void
+  onOpenPreview: (path: string, title: string) => void
+  onSelectTask?: (taskId: string) => void
+  sendSelected: () => void
+  deleteSelected: () => void
+  duplicateSelected: () => void
+  toggleLockSelected: () => void
+  groupSelected: () => void
+  ungroupSelected: () => void
+  bringToFront: (id?: string) => void
+  makeCompare: () => void
+}
+
+function fileIconFor(path: string): React.ReactNode {
+  const ext = path.split('.').pop()?.toLowerCase() ?? ''
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg'].includes(ext)) {
+    return <ImageIcon className="w-4 h-4" />
+  }
+  return <FileText className="w-4 h-4" />
+}
+
+/** 画布节点渲染：generating / group / note / image / file 五分支 + 来源标签 + 连接端口 + 选中手柄（自 CanvasBoard 原样外移） */
+export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
+  const { node } = props
+  const {
+    renamingId, renameValue,
+    onNodePointerDown, onResizePointerDown, startConnect, openMenu,
+    startRename, commitRename, setRenameValue, setRenamingId,
+    updateNote, updateNoteTone, pushHistory, handleImageDimensions,
+    onOpenPreview, onSelectTask
+  } = props
+  const isSelected = props.isSelected
+  const toneStyle = NOTE_TONE_STYLES[node.tone ?? 'amber']
+  return (
+              <div
+                key={node.id}
+                data-canvas-node={node.id}
+                className={clsx(
+                  'group/node absolute select-none',
+                  node.type === 'group'
+                    ? 'rounded-2xl border-2 border-dashed border-brand-border bg-brand-soft/20'
+                    : ''
+                )}
+                style={{ left: node.x, top: node.y, width: node.w, height: node.h, zIndex: node.z + 2 }}
+                onPointerDown={(event) => onNodePointerDown(event, node)}
+                onDoubleClick={() => {
+                  if (node.status === 'generating') return
+                  if (node.type === 'group') {
+                    startRename(node)
+                    return
+                  }
+                  if (node.compare) onOpenPreview(node.compare.afterPath, node.compare.afterTitle || '前后对比')
+                  else if (node.path) onOpenPreview(node.path, node.title || baseName(node.path))
+                }}
+                onContextMenu={(event) => openMenu(event, node.id)}
+              >
+                {node.status === 'generating' ? (
+                  <div className="w-full h-full rounded-card border-2 border-dashed border-brand bg-surface/95 px-4 py-3 flex flex-col items-center justify-center gap-2 text-center shadow-card">
+                    <span className="w-9 h-9 rounded-full bg-brand-soft text-brand flex items-center justify-center">
+                      <LoaderCircle className="w-5 h-5 animate-spin" />
+                    </span>
+                    <div className="text-xs font-semibold text-ink flex items-center gap-1">
+                      <Sparkles className="w-3.5 h-3.5 text-brand" />
+                      <span>AI 正在生成成果…</span>
+                    </div>
+                    {node.aiPrompt && (
+                      <div className="text-xs text-muted-ink line-clamp-2 max-w-full">
+                        {node.aiPrompt}
+                      </div>
+                    )}
+                  </div>
+                ) : node.type === 'group' ? (
+                  <div className="w-full h-full p-2">
+                    {renamingId === node.id ? (
+                      <input
+                        autoFocus
+                        value={renameValue}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onChange={(event) => setRenameValue(event.target.value)}
+                        onBlur={commitRename}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') commitRename()
+                          if (event.key === 'Escape') setRenamingId(null)
+                        }}
+                        className="w-44 text-xs text-brand-deep bg-surface border border-brand-border rounded-chip px-2 py-0.5 outline-none"
+                      />
+                    ) : (
+                      <div
+                        className="inline-flex items-center gap-1 text-xs font-medium text-brand-deep bg-surface/85 border border-brand-border rounded-chip px-2 py-0.5"
+                        title="双击重命名分组"
+                      >
+                        <GroupIcon className="w-3 h-3" />
+                        {node.title || '方案分组'}
+                      </div>
+                    )}
+                  </div>
+                ) : node.compare ? (
+                  <CompareSliderCard
+                    beforePath={node.compare.beforePath}
+                    afterPath={node.compare.afterPath}
+                    beforeTitle={node.compare.beforeTitle}
+                    afterTitle={node.compare.afterTitle}
+                  />
+                ) : node.type === 'note' ? (
+                  <div
+                    className={clsx(
+                      'w-full h-full rounded-card border flex flex-col overflow-hidden shadow-2xs',
+                      toneStyle.wrap
+                    )}
+                  >
+                    <div
+                      className={clsx(
+                        'h-7 shrink-0 px-2.5 flex items-center justify-between gap-2 text-xs font-medium border-b',
+                        toneStyle.header
+                      )}
+                    >
+                      <span className="inline-flex items-center gap-1 truncate">
+                        <StickyNote className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{node.title || '设计备注'}</span>
+                      </span>
+                      <span
+                        className="flex items-center gap-1 opacity-0 group-hover/node:opacity-100 transition-opacity"
+                        onPointerDown={(e) => e.stopPropagation()}
+                      >
+                        {(['amber', 'paper', 'teal', 'sage'] as NoteTone[]).map((tone) => (
+                          <button
+                            key={tone}
+                            type="button"
+                            onClick={() => updateNoteTone(node.id, tone)}
+                            title={NOTE_TONE_STYLES[tone].label}
+                            className={clsx(
+                              'w-2.5 h-2.5 rounded-full cursor-pointer transition-transform hover:scale-125',
+                              NOTE_TONE_STYLES[tone].swatch,
+                              (node.tone ?? 'amber') === tone && 'ring-1 ring-offset-1 ring-ink'
+                            )}
+                          />
+                        ))}
+                      </span>
+                    </div>
+                    <textarea
+                      value={node.note ?? ''}
+                      readOnly={Boolean(node.locked)}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onFocus={() => pushHistory()}
+                      onChange={(event) => updateNote(node.id, event.target.value)}
+                      placeholder="记录设计思路、材质说明或业主意见…"
+                      className="flex-1 resize-none bg-transparent outline-none text-xs text-ink p-2.5 leading-relaxed"
+                    />
+                  </div>
+                ) : node.type === 'image' ? (
+                  <div className="w-full h-full rounded-card border border-line bg-surface overflow-hidden relative shadow-2xs">
+                    <Thumb
+                      path={node.path}
+                      className="w-full h-full"
+                      alt={node.title}
+                      onDimensions={(w, h) => handleImageDimensions(node.id, w, h)}
+                    />
+                    <div className="absolute inset-x-0 bottom-0 px-2.5 py-1.5 bg-gradient-to-t from-black/65 via-black/30 to-transparent flex items-center justify-between gap-2">
+                      <span className="text-xs text-white truncate">
+                        {node.title || (node.path ? baseName(node.path) : '')}
+                      </span>
+                      {node.naturalWidth && node.naturalHeight && (
+                        <span className="text-xs text-white/75 font-mono shrink-0 opacity-0 group-hover/node:opacity-100 transition-opacity">
+                          {node.naturalWidth}×{node.naturalHeight}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="w-full h-full rounded-card border border-line bg-surface px-3 py-2 flex flex-col justify-center gap-1 shadow-2xs">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-8 h-8 rounded-lg bg-surface-hover flex items-center justify-center text-brand shrink-0">
+                        {fileIconFor(node.path ?? '')}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-ink truncate">
+                          {node.title || (node.path ? baseName(node.path) : '')}
+                        </div>
+                        <div className="text-xs text-subtle-ink truncate">
+                          {node.path ? node.path.split('.').pop()?.toUpperCase() : ''}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 左上角来源标签 + 锁定标记 */}
+                <div className="absolute -top-3 left-2 flex items-center gap-1">
+                  {node.taskId && node.turnNumber ? (
+                    <button
+                      type="button"
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={() => onSelectTask?.(node.taskId!)}
+                      className="text-xs px-1.5 py-0.5 rounded-chip bg-surface border border-line text-muted-ink hover:text-brand shadow-2xs cursor-pointer"
+                      title={node.aiPrompt ? `指令：${node.aiPrompt}\n点击回到对话` : '回到对应任务'}
+                    >
+                      {node.aiPrompt ? '✦ ' : ''}第 {node.turnNumber} 轮
+                    </button>
+                  ) : null}
+                  {node.locked && (
+                    <span
+                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-surface border border-line text-amber-600 shadow-2xs"
+                      title="已锁定（右键解锁）"
+                    >
+                      <Lock className="w-3 h-3" />
+                    </span>
+                  )}
+                </div>
+
+                {/* 悬停左右连接端口：拖拽拉出节点连线 */}
+                {node.type !== 'group' && node.status !== 'generating' && (
+                  <>
+                    <button
+                      type="button"
+                      title="拖动拉出关联连线"
+                      onPointerDown={(e) => startConnect(e, node)}
+                      className="opacity-0 group-hover/node:opacity-100 absolute -right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-surface border-2 border-brand shadow-xs hover:scale-125 transition-all cursor-crosshair z-20"
+                    />
+                    <button
+                      type="button"
+                      title="拖动拉出关联连线"
+                      onPointerDown={(e) => startConnect(e, node)}
+                      className="opacity-0 group-hover/node:opacity-100 absolute -left-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-surface border-2 border-brand shadow-xs hover:scale-125 transition-all cursor-crosshair z-20"
+                    />
+                  </>
+                )}
+
+                {/* 选中框与四角缩放手柄 */}
+                {isSelected && (
+                  <>
+                    <div
+                      className={clsx(
+                        'absolute inset-0 rounded-card ring-2 pointer-events-none',
+                        node.locked ? 'ring-amber-500/80' : 'ring-brand'
+                      )}
+                    />
+                    {!node.locked &&
+                      (['nw', 'ne', 'sw', 'se'] as const).map((dir) => (
+                        <div
+                          key={dir}
+                          onPointerDown={(event) => onResizePointerDown(event, node, dir)}
+                          title={node.type === 'image' ? '等比缩放（按住 Shift 自由拉伸）' : '调整大小'}
+                          className="absolute w-2.5 h-2.5 bg-surface border-2 border-brand rounded-sm z-20"
+                          style={{
+                            left: dir.includes('w') ? -5 : undefined,
+                            right: dir.includes('e') ? -5 : undefined,
+                            top: dir.includes('n') ? -5 : undefined,
+                            bottom: dir.includes('s') ? -5 : undefined,
+                            cursor: `${dir}-resize`
+                          }}
+                        />
+                      ))}
+                  </>
+                )}
+              </div>
+  )
+}

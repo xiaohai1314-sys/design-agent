@@ -493,3 +493,31 @@ export function formatBytes(size?: number): string {
   if (size < 1024 * 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`
   return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
+
+/** 拖动中的操作状态（自 CanvasBoard.tsx 外移，P1-2 CanvasBoard 拆分） */
+export type DragState =
+  | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number; moved: boolean }
+  | { kind: 'marquee'; sx: number; sy: number; cx: number; cy: number; additive: boolean }
+  | {
+      kind: 'move'
+      sx: number
+      sy: number
+      origins: Array<{ id: string; x: number; y: number; w: number; h: number }>
+      movingIds: Set<string>
+      moved: boolean
+    }
+  | {
+      kind: 'resize'
+      sx: number
+      sy: number
+      id: string
+      dir: string
+      aspectRatio: number | null
+      origin: { x: number; y: number; w: number; h: number }
+      children: Array<{ id: string; x: number; y: number; w: number; h: number }>
+    }
+  | {
+      kind: 'connect'
+      fromId: string
+      toWorld: { x: number; y: number }
+    }
