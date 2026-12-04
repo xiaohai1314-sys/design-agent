@@ -50,6 +50,53 @@ console.log(missing === 0 ? `\n${checks.length} 项资源全部就位。` : `\n�
 
 let bad = missing
 
+// ---------------- P2-1：vendored 资源台账校验 ----------------
+// resources/skills 与 resources/mcp 下每个一级目录都必须在 vendor-ledger.json 登记过
+// （自研组件也要登记，标注"本项目自研"），防止引入新的第三方目录时漏记来源与授权。
+const ledgerChecks = () => {
+  const ledgerPath = res('vendor-ledger.json')
+  if (!existsSync(ledgerPath)) {
+    console.log('\n台账校验：❌ resources/vendor-ledger.json 不存在（P2-1 台账缺失）。')
+    return 1
+  }
+  let ledger
+  try {
+    ledger = JSON.parse(readFileSync(ledgerPath, 'utf8'))
+  } catch (err) {
+    console.log(`\n台账校验：❌ 台账 JSON 无法解析：${err instanceof Error ? err.message : err}`)
+    return 1
+  }
+  const entries = [...(ledger.skills ?? []), ...(ledger.mcpConnectors ?? [])]
+  const covered = new Set(entries.map((e) => e.dir?.replace(/\\/g, '/')).filter(Boolean))
+  const SKILL_SELFOWNED = new Set() // 自研技能如已作为自有代码维护，可在此豁免登记
+  const gaps = []
+  for (const kind of ['skills', 'mcp']) {
+    const base = res(kind)
+    let dirs = []
+    try {
+      dirs = readdirSync(base, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => `${kind}/${d.name}`)
+    } catch {
+      continue
+    }
+    for (const rel of dirs) {
+      const coveredBy = [...covered].find((c) => c === rel || c.startsWith(`${rel}/`))
+      if (!coveredBy && !SKILL_SELFOWNED.has(rel)) gaps.push(rel)
+    }
+  }
+  if (gaps.length === 0) {
+    console.log(`\n台账校验：✅ ${entries.length} 条登记覆盖 skills/ 与 mcp/ 全部一级目录。`)
+    return 0
+  }
+  console.log(`\n台账校验：❌ ${gaps.length} 个目录未在 vendor-ledger.json 登记：`)
+  for (const g of gaps) console.log(`    ${g}`)
+  console.log('  新增第三方目录时必须在台账补 upstream/version/license；自研目录也请登记（标注"本项目自研"）。')
+  return gaps.length
+}
+
+bad += ledgerChecks()
+
 if (verify) {
   const manifestFile = join(root, MANIFEST_PATH)
   if (!existsSync(manifestFile)) {

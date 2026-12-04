@@ -1,0 +1,302 @@
+{
+  "version": 1,
+  "$comment": "P2-1 vendored 资源台账：随安装包分发的第三方上游组件清单。每条 upstream 记录来源仓库/发布渠道，version 记录打包时的上游版本，license 记录该上游的授权。技能目录未列出的为本项目自有代码（自行编写，无上游）。MCP 连接器 lib/ 内的 Python/Node 传递依赖由各自 dist-info / package-lock 声明，此处只登记连接器主包。",
+  "skills": [
+    {
+      "dir": "skills/docx",
+      "upstream": "anthropics/skills (github.com/anthropics/skills)，官方 document-skills",
+      "version": "2025 版快照",
+      "license": "Proprietary（Anthropic 使用条款，见目录内 LICENSE.txt）",
+      "modified": "SKILL.md description 译为中文；脚本按本项目工作区约定调整"
+    },
+    {
+      "dir": "skills/pdf",
+      "upstream": "anthropics/skills (github.com/anthropics/skills)，官方 document-skills",
+      "version": "2025 版快照",
+      "license": "Proprietary（Anthropic 使用条款，见目录内 LICENSE.txt）",
+      "modified": "SKILL.md description 译为中文"
+    },
+    {
+      "dir": "skills/pptx",
+      "upstream": "anthropics/skills (github.com/anthropics/skills)，官方 document-skills",
+      "version": "2025 版快照",
+      "license": "Proprietary（Anthropic 使用条款，见目录内 LICENSE.txt）",
+      "modified": "SKILL.md description 译为中文"
+    },
+    {
+      "dir": "skills/xlsx",
+      "upstream": "anthropics/skills (github.com/anthropics/skills)，官方 document-skills",
+      "version": "2025 版快照",
+      "license": "Proprietary（Anthropic 使用条款，见目录内 LICENSE.txt）",
+      "modified": "SKILL.md description 译为中文；含公式规则等本地增补"
+    },
+    {
+      "dir": "skills/frontend-design",
+      "upstream": "anthropics/skills (github.com/anthropics/skills)",
+      "version": "2025 版快照",
+      "license": "Anthropic 使用条款（见目录内 LICENSE.txt）",
+      "modified": "description 译为中文"
+    },
+    {
+      "dir": "skills/ppt-master",
+      "upstream": "hugohe3/ppt-master (github.com/hugohe3/ppt-master)",
+      "version": "6.6.0（SKILL.md metadata.version）",
+      "license": "MIT（copyright Hugo He，见 SKILL.md metadata）",
+      "modified": "description 译为中文；按本项目交付目录约定调整输出路径"
+    },
+    {
+      "dir": "skills/cad/vendor/win64",
+      "upstream": "LibreDWG (libredwg.org / github.com/LibreDWG/libredwg) 原生工具集（dwg2dxf.exe 等）",
+      "version": "随构建注入，见原 apps/agent-runtime/scripts/fetch-cad-runtime.mjs 的固定版本",
+      "license": "GPL-3.0-or-later（LibreDWG 上游授权；以独立进程调用，不修改其源码）",
+      "modified": "未修改；仅打包分发"
+    },
+    {
+      "dir": "skills/cad/vendor/web",
+      "upstream": "LibreDWG WASM 构建产物",
+      "version": "同上",
+      "license": "GPL-3.0-or-later",
+      "modified": "未修改；仅打包分发"
+    },
+    {
+      "dir": "skills/3dsmax",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/ai-scheme",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/arch-image-downloader",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/blender",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/computer-use",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/design-domain",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/document-kb",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/error-recovery",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/illustrator",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/image-prompt-rewrite",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/indesign",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/inspiration-search",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/interior-3d-web",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/multicad",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/photoshop",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/regulation-consultation",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/remotion-video",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/report-pack",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/residential-2d-planlayout",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/residential-cad-planlayout",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/revit",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/rhino",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/site-planning-3d-web",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/sketchup",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "skills/skill-authoring",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    }
+  ],
+  "mcpConnectors": [
+    {
+      "dir": "mcp/sketchup/lib",
+      "upstream": "sketchup_mcp（PyPI 包）",
+      "version": "0.1.17（dist-info）",
+      "license": "以包内 METADATA 为准",
+      "modified": "随 resources 包分发的依赖闭包，未改上游代码"
+    },
+    {
+      "dir": "mcp/blender/lib",
+      "upstream": "mcp_for_blender（PyPI 包）",
+      "version": "2.0.0（dist-info）",
+      "license": "以包内 METADATA 为准",
+      "modified": "依赖闭包，未改上游代码"
+    },
+    {
+      "dir": "mcp/3dsmax/lib",
+      "upstream": "3dsmax_mcp（PyPI 包，MIT）",
+      "version": "1.7.6（dist-info）",
+      "license": "MIT",
+      "modified": "依赖闭包，未改上游代码"
+    },
+    {
+      "dir": "mcp/multicad/lib",
+      "upstream": "multicad_mcp（PyPI 包）",
+      "version": "0.2.0（dist-info）",
+      "license": "以包内 METADATA 为准",
+      "modified": "依赖闭包，未改上游代码"
+    },
+    {
+      "dir": "mcp/illustrator/lib",
+      "upstream": "illustrator-mcp-server（npm 包）",
+      "version": "1.6.2（package.json）",
+      "license": "以包内声明为准",
+      "modified": "依赖闭包，未改上游代码"
+    },
+    {
+      "dir": "mcp/photoshop/node_modules",
+      "upstream": "npm 依赖闭包（连接器自研，node_modules 为其运行依赖）",
+      "version": "见目录内 .package-lock.json",
+      "license": "以各包 package.json 为准",
+      "modified": "由 npm install 生成"
+    },
+    {
+      "dir": "mcp/revit/build",
+      "upstream": "本项目自研 Revit 连接器（RPS/插件构建产物）",
+      "version": "随构建",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "mcp/indesign/lib",
+      "upstream": "本项目自研 InDesign 连接器（pywin32 COM 桥）",
+      "version": "随构建",
+      "license": "本项目私有（pywin32 为其依赖，MIT/BSD 系）",
+      "modified": "自有代码"
+    },
+    {
+      "dir": "mcp/computer-use",
+      "upstream": "本项目自研 CUA 驱动（cua-driver.exe 等）",
+      "version": "随构建",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    }
+  ]
+}
