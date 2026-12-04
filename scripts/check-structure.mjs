@@ -16,8 +16,8 @@ const EXACT_BUDGETS = [
   { path: 'src/renderer/src/store/useWorkspaceStore.ts', maxLines: 450, note: '新方法进 slices/ 对应切片' },
   { path: 'src/renderer/src/components/PlanReviewModal.tsx', maxLines: 1200, note: '新 UI 进 PlanCanvas / PlanSidePanel / planReviewWidgets' },
   { path: 'src/renderer/src/components/canvas/CanvasBoard.tsx', maxLines: 1700, note: '新交互进 useCanvasDrag / canvasModel，新渲染进 CanvasNodeView / CanvasParts' },
-  { path: 'src/renderer/src/components/CalibrationWorkbench.tsx', maxLines: 1812, note: '存量巨石冻结线：只减不增（拆分属后续工作项），改动期间只许缩小' },
-  { path: 'src/renderer/src/App.tsx', maxLines: 1353, note: '存量巨石冻结线：只减不增，新视图分支进独立组件' }
+  { path: 'src/renderer/src/components/CalibrationWorkbench.tsx', maxLines: 750, note: '存量巨石已按向导步骤拆入 calibration/（2026-12-04）；新视图进 calibration/ 对应步骤组件' },
+  { path: 'src/renderer/src/App.tsx', maxLines: 900, note: '已拆出 ChatView/HomeView/useQueuedSend（2026-12-04）；新视图分支进独立组件，新状态进对应 hook' }
 ]
 const DEFAULT_MAX_LINES = 800
 // 既有超限文件登记（整改前遗留，逐步消化；新文件不得进入此表，超限即报错）
