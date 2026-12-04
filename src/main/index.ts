@@ -88,6 +88,16 @@ import {
   restoreFileSnapshot
 } from '@shared/fileSnapshots'
 import { isPathWithinRoot, resolvePathWithinRoot, samePath } from '@shared/workspacePaths'
+import {
+  isSafeExternalUrl,
+  isMaskedKey,
+  maskKey,
+  maskSecrets,
+  restoreSecrets,
+  isBlockedOpenExtension,
+  createWorkspaceGuards,
+  type WorkspaceGuards
+} from './security'
 
 let mainWindow: BrowserWindow | null = null
 let nativeThemeListenerAttached = false
@@ -102,16 +112,6 @@ const liveRequestIds = new Map<string, string>()
 const threadModelChoice = new Map<string, { profileId: string; thinking?: boolean }>()
 
 // ---------------- S1：发给界面的模型配置只带脱敏后的 Key ----------------
-const MASKED_KEY_PREFIX = '••••••••'
-
-function maskKey(key: string): string {
-  return key ? `${MASKED_KEY_PREFIX}${key.slice(-4)}` : ''
-}
-
-function isMaskedKey(value: unknown): boolean {
-  return typeof value === 'string' && value.startsWith(MASKED_KEY_PREFIX)
-}
-
 // ---------------- S5：CC Switch 候选的真实 Key 只保留在主进程 ----------------
 let ccSwitchCandidatesCache: CcSwitchCandidate[] = []
 
@@ -149,61 +149,9 @@ async function fillCcSwitchKeys(settings: ModelSettingsState): Promise<ModelSett
   return { ...settings, profiles, imageGen }
 }
 
-function maskSecrets<T>(value: T): T {
-  if (Array.isArray(value)) return value.map((v) => maskSecrets(v)) as unknown as T
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = k === 'apiKey' && typeof v === 'string' ? maskKey(v) : maskSecrets(v)
-    }
-    return out as T
-  }
-  return value
-}
+// ---------------- 密钥脱敏与安全断言：实现在 src/main/security.ts（有单测），此处仅接线 ----------------
 
-/** 界面回传的配置里，仍是脱敏值的 Key 用当前保存的真实值替换（数组按 id 对应，没有 id 时按位置） */
-function restoreSecrets<T>(next: T, current: unknown): T {
-  if (Array.isArray(next)) {
-    const curArr = Array.isArray(current) ? current : []
-    return next.map((item, idx) => {
-      const id = item && typeof item === 'object' ? (item as { id?: unknown }).id : undefined
-      const match =
-        id !== undefined
-          ? curArr.find((c) => c && typeof c === 'object' && (c as { id?: unknown }).id === id)
-          : curArr[idx]
-      return restoreSecrets(item, match)
-    }) as unknown as T
-  }
-  if (next && typeof next === 'object') {
-    const cur = current && typeof current === 'object' ? (current as Record<string, unknown>) : {}
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(next as Record<string, unknown>)) {
-      if (k === 'apiKey' && isMaskedKey(v)) {
-        out[k] = typeof cur.apiKey === 'string' ? cur.apiKey : ''
-      } else {
-        out[k] = restoreSecrets(v, cur[k])
-      }
-    }
-    return out as T
-  }
-  return next
-}
-
-// ---------------- S2 / S3：打开文件与外链的安全限制 ----------------
-const BLOCKED_OPEN_EXTS = new Set([
-  '.exe', '.com', '.bat', '.cmd', '.ps1', '.psm1', '.psd1', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh',
-  '.msi', '.msp', '.scr', '.lnk', '.url', '.reg', '.hta', '.cpl', '.jar', '.pif', '.application',
-  '.appref-ms', '.gadget', '.msc', '.scf', '.inf', '.sct', '.chm', '.sh'
-])
-
-function isSafeExternalUrl(raw: string): boolean {
-  try {
-    const url = new URL(raw)
-    return url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:'
-  } catch {
-    return false
-  }
-}
+// ---------------- S5：CC Switch 候选的真实 Key 只保留在主进程 ----------------
 let cadService: CadPreviewService
 let calibrationService: CalibrationService
 let modelService: ModelPreviewService
@@ -266,33 +214,14 @@ function workspaceRoots(): string[] {
   ].filter(Boolean)
 }
 
-function isApprovedPickedFolder(folderPath: string): boolean {
-  return [...pickedFolders].some((picked) => samePath(picked, folderPath))
-}
-
-function assertWorkspaceRoot(rootDir: string | undefined): string {
-  if (!rootDir?.trim()) throw new Error('缺少工作区根目录')
-  const candidate = resolve(rootDir)
-  if (!workspaceRoots().some((root) => isPathWithinRoot(root, candidate))) {
-    throw new Error(`工作区未获用户选择或登记：${candidate}`)
-  }
-  return candidate
-}
-
-function assertKnownProjectId(projectId: string | null | undefined): string | null | undefined {
-  if (projectId !== null && projectId !== undefined) {
-    if (!projectId.trim() || !store.listProjects().some((project) => project.id === projectId)) {
-      throw new Error(`项目未登记：${projectId}`)
-    }
-  }
-  return projectId
-}
-
-function requireKnownProjectId(projectId: string): string {
-  if (!projectId?.trim() || !store.listProjects().some((project) => project.id === projectId)) {
-    throw new Error(`项目未登记：${projectId}`)
-  }
-  return projectId
+// 工作区/项目/路径断言：纯逻辑在 security.ts（有单测），这里每次调用注入当前已登记状态
+function guards(): WorkspaceGuards {
+  return createWorkspaceGuards({
+    roots: workspaceRoots(),
+    knownProjectIds: new Set(store.listProjects().map((p) => p.id)),
+    pickedFolders,
+    pickedModelFolders
+  })
 }
 
 function requireKnownTask(threadId: string) {
@@ -300,27 +229,6 @@ function requireKnownTask(threadId: string) {
   const task = store.getTask(threadId)
   if (!task) throw new Error(`任务未登记：${threadId}`)
   return task
-}
-
-function assertWorkspacePath(targetPath: string, rootDir: string | undefined): string {
-  return resolvePathWithinRoot(assertWorkspaceRoot(rootDir), targetPath)
-}
-
-function assertWritableWorkspacePath(targetPath: string): string {
-  const candidate = resolve(targetPath)
-  for (const root of workspaceRoots()) {
-    if (isPathWithinRoot(root, candidate)) return resolvePathWithinRoot(root, candidate)
-  }
-  throw new Error(`写入目标不在已登记工作区内：${candidate}`)
-}
-
-function isApprovedModelFolder(folderPath: string): boolean {
-  if (!folderPath?.trim()) return false
-  const candidate = resolve(folderPath)
-  return (
-    [...pickedModelFolders].some((picked) => isPathWithinRoot(picked, candidate)) ||
-    workspaceRoots().some((root) => isPathWithinRoot(root, candidate))
-  )
 }
 
 function assertAuthorizedModelFolder(
@@ -331,7 +239,7 @@ function assertAuthorizedModelFolder(
   const candidate = resolve(folderPath)
   if (
     !(configuredPath?.trim() && samePath(configuredPath, candidate)) &&
-    !isApprovedModelFolder(candidate)
+    !guards().isApprovedModelFolder(candidate)
   ) {
     throw new Error(`模型或素材库目录必须是已配置、已选择或位于工作区内的目录：${candidate}`)
   }
@@ -639,7 +547,7 @@ function registerIpcHandlers(): void {
       if (!folder?.trim()) continue
       if (
         !configuredPath?.trim() ||
-        (!samePath(configuredPath, folder) && !isApprovedModelFolder(folder))
+        (!samePath(configuredPath, folder) && !guards().isApprovedModelFolder(folder))
       ) {
         throw new Error(`模型设置目录必须通过系统文件夹选择器选中：${folder}`)
       }
@@ -786,48 +694,48 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.ProjectsList, () => store.listProjects())
   ipcMain.handle(IPC_CHANNELS.ProjectsCreate, (_e, payload: { name: string; folderPath: string }) => {
-    const picked = isApprovedPickedFolder(payload.folderPath)
+    const picked = guards().isApprovedPickedFolder(payload.folderPath)
     const registered = workspaceRoots().some((root) => isPathWithinRoot(root, payload.folderPath))
     if (!picked && !registered) throw new Error('项目文件夹必须由系统文件夹选择器选中')
     return store.createProject(payload.name, resolve(payload.folderPath))
   })
   ipcMain.handle(IPC_CHANNELS.ProjectsDelete, (_e, projectId: string) => {
-    store.deleteProject(requireKnownProjectId(projectId))
+    store.deleteProject(guards().requireKnownProjectId(projectId))
   })
   ipcMain.handle(IPC_CHANNELS.ProjectsReadMemory, (_e, projectId: string) =>
-    store.readProjectMemory(requireKnownProjectId(projectId))
+    store.readProjectMemory(guards().requireKnownProjectId(projectId))
   )
   ipcMain.handle(IPC_CHANNELS.ProjectsReadCharter, (_e, rootDir: string) => {
-    const root = assertWorkspaceRoot(rootDir)
-    assertWorkspacePath(join(root, 'DESIGN-AGENT.md'), root)
+    const root = guards().assertWorkspaceRoot(rootDir)
+    guards().assertWorkspacePath(join(root, 'DESIGN-AGENT.md'), root)
     return store.readCharter(root)
   })
   ipcMain.handle(IPC_CHANNELS.ProjectsSaveCharter, (_e, payload: { rootDir: string; content: string }) => {
-    const root = assertWorkspaceRoot(payload.rootDir)
-    assertWorkspacePath(join(root, 'DESIGN-AGENT.md'), root)
+    const root = guards().assertWorkspaceRoot(payload.rootDir)
+    guards().assertWorkspacePath(join(root, 'DESIGN-AGENT.md'), root)
     store.saveCharter(root, payload.content)
   })
   ipcMain.handle(IPC_CHANNELS.ProjectsRename, (_e, payload: { projectId: string; name: string }) =>
-    store.renameProject(requireKnownProjectId(payload.projectId), payload.name)
+    store.renameProject(guards().requireKnownProjectId(payload.projectId), payload.name)
   )
   ipcMain.handle(IPC_CHANNELS.ProjectsReadMeta, (_e, projectId: string) =>
-    store.readProjectMeta(requireKnownProjectId(projectId))
+    store.readProjectMeta(guards().requireKnownProjectId(projectId))
   )
   ipcMain.handle(
     IPC_CHANNELS.ProjectsUpdateMeta,
     (_e, payload: { projectId: string; meta: ProjectMeta }) =>
-      store.updateProjectMeta(requireKnownProjectId(payload.projectId), payload.meta)
+      store.updateProjectMeta(guards().requireKnownProjectId(payload.projectId), payload.meta)
   )
   ipcMain.handle(IPC_CHANNELS.ProjectsReadProfile, (_e, projectId: string) =>
-    store.readProjectProfile(requireKnownProjectId(projectId))
+    store.readProjectProfile(guards().requireKnownProjectId(projectId))
   )
   ipcMain.handle(IPC_CHANNELS.ProjectsRecentDeliverables, (_e, projectId: string) =>
-    store.projectRecentDeliverables(requireKnownProjectId(projectId))
+    store.projectRecentDeliverables(guards().requireKnownProjectId(projectId))
   )
   ipcMain.handle(
     IPC_CHANNELS.ProjectsSaveProfile,
     (_e, payload: { projectId: string; profile: ProjectProfile }) => {
-      const id = requireKnownProjectId(payload.projectId)
+      const id = guards().requireKnownProjectId(payload.projectId)
       const profile = payload.profile
       if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
         throw new Error('项目档案格式不合法')
@@ -868,8 +776,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.TasksCreate,
     (_e, payload: { title?: string; projectId?: string | null; rootDir?: string }) => {
-      if (payload.rootDir) assertWorkspaceRoot(payload.rootDir)
-      return store.createTask({ ...payload, projectId: assertKnownProjectId(payload.projectId) })
+      if (payload.rootDir) guards().assertWorkspaceRoot(payload.rootDir)
+      return store.createTask({ ...payload, projectId: guards().assertKnownProjectId(payload.projectId) })
     }
   )
   ipcMain.handle(IPC_CHANNELS.TasksDelete, (_e, threadId: string) => {
@@ -906,7 +814,7 @@ function registerIpcHandlers(): void {
       Promise.resolve({ status: 'disabled', updatedFiles: [], updatedSkills: [], skippedFiles: 0 })
   )
   ipcMain.handle(IPC_CHANNELS.DiagnosticsRecent, (_e, rootDir?: string) => {
-    const root = rootDir?.trim() ? assertWorkspaceRoot(rootDir) : store.getDefaultWorkspaceRoot()
+    const root = rootDir?.trim() ? guards().assertWorkspaceRoot(rootDir) : store.getDefaultWorkspaceRoot()
     return { rootDir: root, entries: readRecentDiagnostics(root) }
   })
   ipcMain.handle(IPC_CHANNELS.RegulationStats, () => store.getRegulationStats())
@@ -1016,7 +924,7 @@ function registerIpcHandlers(): void {
       payload.sourcePath = assertAuthorizedReadPath(payload.sourcePath)
       const m = /^data:image\/[a-zA-Z0-9+.-]+;base64,(.+)$/.exec(payload.dataUrl)
       if (!m) throw new Error('无效的图片 DataURL')
-      const root = assertWorkspaceRoot(payload.rootDir || store.getDefaultWorkspaceRoot())
+      const root = guards().assertWorkspaceRoot(payload.rootDir || store.getDefaultWorkspaceRoot())
       const dir = resolvePathWithinRoot(root, join(root, 'annotations'))
       mkdirSync(dir, { recursive: true })
       const base = basename(payload.sourcePath, extname(payload.sourcePath))
@@ -1114,7 +1022,7 @@ function registerIpcHandlers(): void {
 
   // ---------------- 图纸校准台（独立全屏模式） ----------------
   const resolveCalibrationRoot = (rootDir?: string): string => {
-    if (rootDir?.trim()) return assertWorkspaceRoot(rootDir)
+    if (rootDir?.trim()) return guards().assertWorkspaceRoot(rootDir)
     const fallback = join(store.getWorkspacesDir(), '_calibration')
     mkdirSync(fallback, { recursive: true })
     return fallback
@@ -1203,7 +1111,7 @@ function registerIpcHandlers(): void {
       _e,
       payload: { outputPath: string; decisions: import('@shared/ipc').CalibrationDecisionPayload }
     ) => {
-      const target = assertWritableWorkspacePath(payload.outputPath)
+      const target = guards().assertWritableWorkspacePath(payload.outputPath)
       return calibrationService.applyDecisions(target, payload.decisions, dirname(dirname(target)))
     }
   )
@@ -1214,8 +1122,8 @@ function registerIpcHandlers(): void {
       _e,
       payload: { planPath: string; buildingPath?: string; level?: number; editedPlan: Record<string, unknown> }
     ) => {
-      const target = assertWritableWorkspacePath(payload.planPath)
-      const bPath = payload.buildingPath ? assertWritableWorkspacePath(payload.buildingPath) : undefined
+      const target = guards().assertWritableWorkspacePath(payload.planPath)
+      const bPath = payload.buildingPath ? guards().assertWritableWorkspacePath(payload.buildingPath) : undefined
       return calibrationService.reviseFloor(
         { ...payload, planPath: target, buildingPath: bPath },
         dirname(dirname(target))
@@ -1229,8 +1137,8 @@ function registerIpcHandlers(): void {
       _e,
       payload: { planPath: string; buildingPath?: string; level?: number; layers: Record<string, string[]> }
     ) => {
-      const target = assertWritableWorkspacePath(payload.planPath)
-      const bPath = payload.buildingPath ? assertWritableWorkspacePath(payload.buildingPath) : undefined
+      const target = guards().assertWritableWorkspacePath(payload.planPath)
+      const bPath = payload.buildingPath ? guards().assertWritableWorkspacePath(payload.buildingPath) : undefined
       return calibrationService.reextractFloor(
         { ...payload, planPath: target, buildingPath: bPath },
         dirname(dirname(target))
@@ -1241,7 +1149,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.CalibrationExportDxf,
     async (_e, payload: { outputPath: string; levels?: string }) => {
-      const target = assertWritableWorkspacePath(payload.outputPath)
+      const target = guards().assertWritableWorkspacePath(payload.outputPath)
       return calibrationService.exportDxf(target, dirname(dirname(target)), payload.levels)
     }
   )
@@ -1249,7 +1157,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.CalibrationExportGlb,
     async (_e, payload: { sourcePath: string }) => {
-      const source = assertWritableWorkspacePath(payload.sourcePath)
+      const source = guards().assertWritableWorkspacePath(payload.sourcePath)
       return calibrationService.exportGlb(source, dirname(dirname(source)))
     }
   )
@@ -1257,7 +1165,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.FilesListWorkspace,
     (_e, payload: { dirPath: string; rootDir: string }): WorkspaceEntry[] => {
-      const root = assertWorkspaceRoot(payload?.rootDir)
+      const root = guards().assertWorkspaceRoot(payload?.rootDir)
       const dirPath = resolvePathWithinRoot(root, payload?.dirPath)
       if (!existsSync(dirPath)) return []
       try {
@@ -1297,7 +1205,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.FilesAddLibraryFolder, (_e, folderPath: string) => {
     const alreadyAdded = store.getLibraryFolders().some((folder) => samePath(folder, folderPath))
-    if (!isApprovedPickedFolder(folderPath) && !alreadyAdded) {
+    if (!guards().isApprovedPickedFolder(folderPath) && !alreadyAdded) {
       throw new Error('文件库目录必须由系统文件夹选择器选中')
     }
     return store.addLibraryFolder(resolve(folderPath))
@@ -1433,7 +1341,7 @@ function registerIpcHandlers(): void {
     }
     const authorized = assertAuthorizedReadPath(targetPath)
     // S2：可执行文件与脚本不直接运行（否则会绕过 execute 的审批），改为在资源管理器中定位
-    if (BLOCKED_OPEN_EXTS.has(extname(authorized).toLowerCase())) {
+    if (isBlockedOpenExtension(authorized)) {
       shell.showItemInFolder(authorized)
       return '出于安全考虑，可执行文件和脚本不会被直接打开，已在资源管理器中定位该文件。'
     }
@@ -1495,7 +1403,7 @@ function registerIpcHandlers(): void {
 
   const resolveCanvasFilePath = (scope: 'task' | 'global', rootDir?: string): string => {
     if (scope === 'task' && rootDir?.trim()) {
-      const root = assertWorkspaceRoot(rootDir)
+      const root = guards().assertWorkspaceRoot(rootDir)
       return resolvePathWithinRoot(root, join(root, '.design-agent', 'canvas.json'))
     }
     return join(app.getPath('userData'), 'canvas', 'global.json')
@@ -1567,8 +1475,8 @@ function registerIpcHandlers(): void {
         const targetDir =
           payload.scope === 'task' && payload.rootDir?.trim()
             ? resolvePathWithinRoot(
-                assertWorkspaceRoot(payload.rootDir),
-                join(assertWorkspaceRoot(payload.rootDir), '.design-agent', 'canvas-assets')
+                guards().assertWorkspaceRoot(payload.rootDir),
+                join(guards().assertWorkspaceRoot(payload.rootDir), '.design-agent', 'canvas-assets')
               )
             : globalAssetsDir
         mkdirSync(targetDir, { recursive: true })
@@ -1606,7 +1514,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.AgentWriteTempImage,
     (_e, payload: { base64: string; name?: string; rootDir?: string }): AgentAttachment => {
-      const root = assertWorkspaceRoot(payload.rootDir || store.getDefaultWorkspaceRoot())
+      const root = guards().assertWorkspaceRoot(payload.rootDir || store.getDefaultWorkspaceRoot())
       const dir = resolvePathWithinRoot(root, join(root, 'uploads'))
       mkdirSync(dir, { recursive: true })
       const safeName = (payload.name || `paste_${Date.now()}.png`).replace(/[<>:"/\\|?*]/g, '_')
@@ -1655,7 +1563,7 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle(IPC_CHANNELS.PptWorkbenchApplyProposal, (_e, proposal: PptProposal) => {
-    proposal.pptPath = assertWritableWorkspacePath(proposal.pptPath)
+    proposal.pptPath = guards().assertWritableWorkspacePath(proposal.pptPath)
     return applyPptProposalToFile(proposal)
   })
 
@@ -1667,7 +1575,7 @@ function registerIpcHandlers(): void {
       operationId?: string
       expectedRevision?: number
     }) => {
-      const pptPath = assertWritableWorkspacePath(payload?.pptPath ?? '')
+      const pptPath = guards().assertWritableWorkspacePath(payload?.pptPath ?? '')
       if (!Array.isArray(payload?.operations) || payload.operations.length === 0) {
         return { ok: false, appliedCount: 0, canUndo: false, error: '没有要应用的编辑' }
       }
@@ -1680,7 +1588,7 @@ function registerIpcHandlers(): void {
   )
 
   ipcMain.handle(IPC_CHANNELS.PptWorkbenchUndo, (_e, pptPath: string) => {
-    const target = assertWritableWorkspacePath(pptPath)
+    const target = guards().assertWritableWorkspacePath(pptPath)
     pptEditService ??= new PptEditService(join(app.getPath('userData'), 'ppt-undo'))
     return pptEditService.undo(target)
   })
@@ -1689,7 +1597,7 @@ function registerIpcHandlers(): void {
     IPC_CHANNELS.FilesSaveText,
     (_e, payload: { filePath: string; content: string; rootDir?: string }) => {
       try {
-        const filePath = assertWorkspacePath(payload.filePath, payload.rootDir)
+        const filePath = guards().assertWorkspacePath(payload.filePath, payload.rootDir)
         capturePreEditSnapshot({
           targetPath: filePath,
           rootDir: payload.rootDir,
@@ -1708,7 +1616,7 @@ function registerIpcHandlers(): void {
     IPC_CHANNELS.FilesListSnapshots,
     (_e, payload: { filePath: string; rootDir?: string }) => {
       try {
-        const filePath = assertWorkspacePath(payload.filePath, payload.rootDir)
+        const filePath = guards().assertWorkspacePath(payload.filePath, payload.rootDir)
         return listFileSnapshots({ filePath, rootDir: payload.rootDir })
       } catch {
         // 只读预览（技能 / 规范库 / 文档库）不在工作区内，没有版本历史
@@ -1720,7 +1628,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.FilesRestoreSnapshot,
     (_e, payload: { filePath: string; snapshotId: string; rootDir?: string }) => {
-      const filePath = assertWorkspacePath(payload.filePath, payload.rootDir)
+      const filePath = guards().assertWorkspacePath(payload.filePath, payload.rootDir)
       return restoreFileSnapshot({
         filePath,
         snapshotId: payload.snapshotId,
@@ -1748,18 +1656,18 @@ function registerIpcHandlers(): void {
         return { ok: false, error: '任务标识不合法，无法创建本地对话文件' }
       }
       try {
-        const rootDir = payload.rootDir ? assertWorkspaceRoot(payload.rootDir) : undefined
+        const rootDir = payload.rootDir ? guards().assertWorkspaceRoot(payload.rootDir) : undefined
         task = store.createTask({
           id: payload.threadId,
           title: payload.text.slice(0, 28),
-          projectId: assertKnownProjectId(payload.projectId) ?? null,
+          projectId: guards().assertKnownProjectId(payload.projectId) ?? null,
           rootDir
         })
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : '任务创建失败' }
       }
     }
-    assertWorkspaceRoot(task.rootDir)
+    guards().assertWorkspaceRoot(task.rootDir)
 
     let attachments: AgentAttachment[] | undefined
     let conversationRefs = payload.conversationRefs
@@ -1934,7 +1842,7 @@ function registerIpcHandlers(): void {
     IPC_CHANNELS.AgentResume,
     (_e, payload: { threadId: string; decision: AgentDecision }) => {
       const task = requireKnownTask(payload.threadId)
-      assertWorkspaceRoot(task.rootDir)
+      guards().assertWorkspaceRoot(task.rootDir)
       // R10：「全部允许」只对当前这一轮生效（由 runtime 按轮处理），不再改写全局权限设置
       if (!liveRuntimeThreads.has(payload.threadId)) {
         void dispatchSuspendedResume(payload.threadId, { kind: 'interrupt', decision: payload.decision })
@@ -1954,7 +1862,7 @@ function registerIpcHandlers(): void {
     IPC_CHANNELS.AgentUserAnswer,
     (_e, payload: { threadId: string; answers: AskAnswer[] }) => {
       const task = requireKnownTask(payload.threadId)
-      assertWorkspaceRoot(task.rootDir)
+      guards().assertWorkspaceRoot(task.rootDir)
       if (!liveRuntimeThreads.has(payload.threadId)) {
         void dispatchSuspendedResume(payload.threadId, { kind: 'ask_user', answers: payload.answers })
         return
@@ -1973,9 +1881,9 @@ function registerIpcHandlers(): void {
     IPC_CHANNELS.AgentImageEditAnswer,
     (_e, payload: { threadId: string; id: string; answer: ImageEditAnswer }) => {
       const task = requireKnownTask(payload.threadId)
-      assertWorkspaceRoot(task.rootDir)
+      guards().assertWorkspaceRoot(task.rootDir)
       const answer: ImageEditAnswer = payload.answer.action === 'confirm'
-        ? { ...payload.answer, imagePath: assertWorkspacePath(payload.answer.imagePath, task.rootDir) }
+        ? { ...payload.answer, imagePath: guards().assertWorkspacePath(payload.answer.imagePath, task.rootDir) }
         : payload.answer
       if (!liveRuntimeThreads.has(payload.threadId)) {
         void dispatchSuspendedResume(payload.threadId, {
@@ -2000,7 +1908,7 @@ function registerIpcHandlers(): void {
     IPC_CHANNELS.AgentPlanReviewAnswer,
     (_e, payload: { threadId: string; id: string; answer: PlanReviewAnswer }) => {
       const task = requireKnownTask(payload.threadId)
-      assertWorkspaceRoot(task.rootDir)
+      guards().assertWorkspaceRoot(task.rootDir)
       const answer = sanitizePlanReviewAnswer(payload.answer)
       if (!liveRuntimeThreads.has(payload.threadId)) {
         void dispatchSuspendedResume(payload.threadId, {
@@ -2023,7 +1931,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.AgentAbort, (_e, threadId: string) => {
     const task = requireKnownTask(threadId)
-    assertWorkspaceRoot(task.rootDir)
+    guards().assertWorkspaceRoot(task.rootDir)
     store.clearPendingInteraction(threadId)
     if (!liveRuntimeThreads.has(threadId)) {
       store.reconcileTranscriptOnRead(threadId, false)
