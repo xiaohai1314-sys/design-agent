@@ -1,0 +1,1110 @@
+
+<!doctype html>
+<html lang="en">
+
+<head>
+    <title>Code coverage report for presets.ts</title>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="prettify.css" />
+    <link rel="stylesheet" href="base.css" />
+    <link rel="shortcut icon" type="image/x-icon" href="favicon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script src="theme.js"></script>
+    <style type='text/css'>
+        .coverage-summary .sorter {
+            background-image: url(sort-arrow-sprite.png);
+        }
+    </style>
+</head>
+    
+<body>
+<div class='wrapper'>
+    <div class='pad1'>
+        
+        <label class="theme-select quiet">
+            Theme
+            <select id="themeSelect" autocomplete="off">
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+                <option value="legacy">Legacy</option>
+            </select>
+        </label>
+
+        <h1><a href="index.html">All files</a> presets.ts</h1>
+        <div class='clearfix'>
+            
+            <div class='fl pad1y space-right2'>
+                <span class="strong">84.72% </span>
+                <span class="quiet">Statements</span>
+                <span class='fraction'>122/144</span>
+            </div>
+        
+            
+            <div class='fl pad1y space-right2'>
+                <span class="strong">79.27% </span>
+                <span class="quiet">Branches</span>
+                <span class='fraction'>153/193</span>
+            </div>
+        
+            
+            <div class='fl pad1y space-right2'>
+                <span class="strong">80% </span>
+                <span class="quiet">Functions</span>
+                <span class='fraction'>12/15</span>
+            </div>
+        
+            
+            <div class='fl pad1y space-right2'>
+                <span class="strong">88.61% </span>
+                <span class="quiet">Lines</span>
+                <span class='fraction'>109/123</span>
+            </div>
+        
+            
+        </div>
+        <p class="quiet">
+            Press <em>n</em> or <em>j</em> to go to the next uncovered block, <em>b</em>, <em>p</em> or <em>k</em> for the previous block.
+        </p>
+        <template id="filterTemplate">
+            <div class="quiet">
+                Filter:
+                <input type="search" id="fileSearch">
+            </div>
+        </template>
+    </div>
+    <div class='status-line high'></div>
+    <pre><table class="coverage">
+<tr><td class="line-count quiet"><a name='L1'></a><a href='#L1'>1</a>
+<a name='L2'></a><a href='#L2'>2</a>
+<a name='L3'></a><a href='#L3'>3</a>
+<a name='L4'></a><a href='#L4'>4</a>
+<a name='L5'></a><a href='#L5'>5</a>
+<a name='L6'></a><a href='#L6'>6</a>
+<a name='L7'></a><a href='#L7'>7</a>
+<a name='L8'></a><a href='#L8'>8</a>
+<a name='L9'></a><a href='#L9'>9</a>
+<a name='L10'></a><a href='#L10'>10</a>
+<a name='L11'></a><a href='#L11'>11</a>
+<a name='L12'></a><a href='#L12'>12</a>
+<a name='L13'></a><a href='#L13'>13</a>
+<a name='L14'></a><a href='#L14'>14</a>
+<a name='L15'></a><a href='#L15'>15</a>
+<a name='L16'></a><a href='#L16'>16</a>
+<a name='L17'></a><a href='#L17'>17</a>
+<a name='L18'></a><a href='#L18'>18</a>
+<a name='L19'></a><a href='#L19'>19</a>
+<a name='L20'></a><a href='#L20'>20</a>
+<a name='L21'></a><a href='#L21'>21</a>
+<a name='L22'></a><a href='#L22'>22</a>
+<a name='L23'></a><a href='#L23'>23</a>
+<a name='L24'></a><a href='#L24'>24</a>
+<a name='L25'></a><a href='#L25'>25</a>
+<a name='L26'></a><a href='#L26'>26</a>
+<a name='L27'></a><a href='#L27'>27</a>
+<a name='L28'></a><a href='#L28'>28</a>
+<a name='L29'></a><a href='#L29'>29</a>
+<a name='L30'></a><a href='#L30'>30</a>
+<a name='L31'></a><a href='#L31'>31</a>
+<a name='L32'></a><a href='#L32'>32</a>
+<a name='L33'></a><a href='#L33'>33</a>
+<a name='L34'></a><a href='#L34'>34</a>
+<a name='L35'></a><a href='#L35'>35</a>
+<a name='L36'></a><a href='#L36'>36</a>
+<a name='L37'></a><a href='#L37'>37</a>
+<a name='L38'></a><a href='#L38'>38</a>
+<a name='L39'></a><a href='#L39'>39</a>
+<a name='L40'></a><a href='#L40'>40</a>
+<a name='L41'></a><a href='#L41'>41</a>
+<a name='L42'></a><a href='#L42'>42</a>
+<a name='L43'></a><a href='#L43'>43</a>
+<a name='L44'></a><a href='#L44'>44</a>
+<a name='L45'></a><a href='#L45'>45</a>
+<a name='L46'></a><a href='#L46'>46</a>
+<a name='L47'></a><a href='#L47'>47</a>
+<a name='L48'></a><a href='#L48'>48</a>
+<a name='L49'></a><a href='#L49'>49</a>
+<a name='L50'></a><a href='#L50'>50</a>
+<a name='L51'></a><a href='#L51'>51</a>
+<a name='L52'></a><a href='#L52'>52</a>
+<a name='L53'></a><a href='#L53'>53</a>
+<a name='L54'></a><a href='#L54'>54</a>
+<a name='L55'></a><a href='#L55'>55</a>
+<a name='L56'></a><a href='#L56'>56</a>
+<a name='L57'></a><a href='#L57'>57</a>
+<a name='L58'></a><a href='#L58'>58</a>
+<a name='L59'></a><a href='#L59'>59</a>
+<a name='L60'></a><a href='#L60'>60</a>
+<a name='L61'></a><a href='#L61'>61</a>
+<a name='L62'></a><a href='#L62'>62</a>
+<a name='L63'></a><a href='#L63'>63</a>
+<a name='L64'></a><a href='#L64'>64</a>
+<a name='L65'></a><a href='#L65'>65</a>
+<a name='L66'></a><a href='#L66'>66</a>
+<a name='L67'></a><a href='#L67'>67</a>
+<a name='L68'></a><a href='#L68'>68</a>
+<a name='L69'></a><a href='#L69'>69</a>
+<a name='L70'></a><a href='#L70'>70</a>
+<a name='L71'></a><a href='#L71'>71</a>
+<a name='L72'></a><a href='#L72'>72</a>
+<a name='L73'></a><a href='#L73'>73</a>
+<a name='L74'></a><a href='#L74'>74</a>
+<a name='L75'></a><a href='#L75'>75</a>
+<a name='L76'></a><a href='#L76'>76</a>
+<a name='L77'></a><a href='#L77'>77</a>
+<a name='L78'></a><a href='#L78'>78</a>
+<a name='L79'></a><a href='#L79'>79</a>
+<a name='L80'></a><a href='#L80'>80</a>
+<a name='L81'></a><a href='#L81'>81</a>
+<a name='L82'></a><a href='#L82'>82</a>
+<a name='L83'></a><a href='#L83'>83</a>
+<a name='L84'></a><a href='#L84'>84</a>
+<a name='L85'></a><a href='#L85'>85</a>
+<a name='L86'></a><a href='#L86'>86</a>
+<a name='L87'></a><a href='#L87'>87</a>
+<a name='L88'></a><a href='#L88'>88</a>
+<a name='L89'></a><a href='#L89'>89</a>
+<a name='L90'></a><a href='#L90'>90</a>
+<a name='L91'></a><a href='#L91'>91</a>
+<a name='L92'></a><a href='#L92'>92</a>
+<a name='L93'></a><a href='#L93'>93</a>
+<a name='L94'></a><a href='#L94'>94</a>
+<a name='L95'></a><a href='#L95'>95</a>
+<a name='L96'></a><a href='#L96'>96</a>
+<a name='L97'></a><a href='#L97'>97</a>
+<a name='L98'></a><a href='#L98'>98</a>
+<a name='L99'></a><a href='#L99'>99</a>
+<a name='L100'></a><a href='#L100'>100</a>
+<a name='L101'></a><a href='#L101'>101</a>
+<a name='L102'></a><a href='#L102'>102</a>
+<a name='L103'></a><a href='#L103'>103</a>
+<a name='L104'></a><a href='#L104'>104</a>
+<a name='L105'></a><a href='#L105'>105</a>
+<a name='L106'></a><a href='#L106'>106</a>
+<a name='L107'></a><a href='#L107'>107</a>
+<a name='L108'></a><a href='#L108'>108</a>
+<a name='L109'></a><a href='#L109'>109</a>
+<a name='L110'></a><a href='#L110'>110</a>
+<a name='L111'></a><a href='#L111'>111</a>
+<a name='L112'></a><a href='#L112'>112</a>
+<a name='L113'></a><a href='#L113'>113</a>
+<a name='L114'></a><a href='#L114'>114</a>
+<a name='L115'></a><a href='#L115'>115</a>
+<a name='L116'></a><a href='#L116'>116</a>
+<a name='L117'></a><a href='#L117'>117</a>
+<a name='L118'></a><a href='#L118'>118</a>
+<a name='L119'></a><a href='#L119'>119</a>
+<a name='L120'></a><a href='#L120'>120</a>
+<a name='L121'></a><a href='#L121'>121</a>
+<a name='L122'></a><a href='#L122'>122</a>
+<a name='L123'></a><a href='#L123'>123</a>
+<a name='L124'></a><a href='#L124'>124</a>
+<a name='L125'></a><a href='#L125'>125</a>
+<a name='L126'></a><a href='#L126'>126</a>
+<a name='L127'></a><a href='#L127'>127</a>
+<a name='L128'></a><a href='#L128'>128</a>
+<a name='L129'></a><a href='#L129'>129</a>
+<a name='L130'></a><a href='#L130'>130</a>
+<a name='L131'></a><a href='#L131'>131</a>
+<a name='L132'></a><a href='#L132'>132</a>
+<a name='L133'></a><a href='#L133'>133</a>
+<a name='L134'></a><a href='#L134'>134</a>
+<a name='L135'></a><a href='#L135'>135</a>
+<a name='L136'></a><a href='#L136'>136</a>
+<a name='L137'></a><a href='#L137'>137</a>
+<a name='L138'></a><a href='#L138'>138</a>
+<a name='L139'></a><a href='#L139'>139</a>
+<a name='L140'></a><a href='#L140'>140</a>
+<a name='L141'></a><a href='#L141'>141</a>
+<a name='L142'></a><a href='#L142'>142</a>
+<a name='L143'></a><a href='#L143'>143</a>
+<a name='L144'></a><a href='#L144'>144</a>
+<a name='L145'></a><a href='#L145'>145</a>
+<a name='L146'></a><a href='#L146'>146</a>
+<a name='L147'></a><a href='#L147'>147</a>
+<a name='L148'></a><a href='#L148'>148</a>
+<a name='L149'></a><a href='#L149'>149</a>
+<a name='L150'></a><a href='#L150'>150</a>
+<a name='L151'></a><a href='#L151'>151</a>
+<a name='L152'></a><a href='#L152'>152</a>
+<a name='L153'></a><a href='#L153'>153</a>
+<a name='L154'></a><a href='#L154'>154</a>
+<a name='L155'></a><a href='#L155'>155</a>
+<a name='L156'></a><a href='#L156'>156</a>
+<a name='L157'></a><a href='#L157'>157</a>
+<a name='L158'></a><a href='#L158'>158</a>
+<a name='L159'></a><a href='#L159'>159</a>
+<a name='L160'></a><a href='#L160'>160</a>
+<a name='L161'></a><a href='#L161'>161</a>
+<a name='L162'></a><a href='#L162'>162</a>
+<a name='L163'></a><a href='#L163'>163</a>
+<a name='L164'></a><a href='#L164'>164</a>
+<a name='L165'></a><a href='#L165'>165</a>
+<a name='L166'></a><a href='#L166'>166</a>
+<a name='L167'></a><a href='#L167'>167</a>
+<a name='L168'></a><a href='#L168'>168</a>
+<a name='L169'></a><a href='#L169'>169</a>
+<a name='L170'></a><a href='#L170'>170</a>
+<a name='L171'></a><a href='#L171'>171</a>
+<a name='L172'></a><a href='#L172'>172</a>
+<a name='L173'></a><a href='#L173'>173</a>
+<a name='L174'></a><a href='#L174'>174</a>
+<a name='L175'></a><a href='#L175'>175</a>
+<a name='L176'></a><a href='#L176'>176</a>
+<a name='L177'></a><a href='#L177'>177</a>
+<a name='L178'></a><a href='#L178'>178</a>
+<a name='L179'></a><a href='#L179'>179</a>
+<a name='L180'></a><a href='#L180'>180</a>
+<a name='L181'></a><a href='#L181'>181</a>
+<a name='L182'></a><a href='#L182'>182</a>
+<a name='L183'></a><a href='#L183'>183</a>
+<a name='L184'></a><a href='#L184'>184</a>
+<a name='L185'></a><a href='#L185'>185</a>
+<a name='L186'></a><a href='#L186'>186</a>
+<a name='L187'></a><a href='#L187'>187</a>
+<a name='L188'></a><a href='#L188'>188</a>
+<a name='L189'></a><a href='#L189'>189</a>
+<a name='L190'></a><a href='#L190'>190</a>
+<a name='L191'></a><a href='#L191'>191</a>
+<a name='L192'></a><a href='#L192'>192</a>
+<a name='L193'></a><a href='#L193'>193</a>
+<a name='L194'></a><a href='#L194'>194</a>
+<a name='L195'></a><a href='#L195'>195</a>
+<a name='L196'></a><a href='#L196'>196</a>
+<a name='L197'></a><a href='#L197'>197</a>
+<a name='L198'></a><a href='#L198'>198</a>
+<a name='L199'></a><a href='#L199'>199</a>
+<a name='L200'></a><a href='#L200'>200</a>
+<a name='L201'></a><a href='#L201'>201</a>
+<a name='L202'></a><a href='#L202'>202</a>
+<a name='L203'></a><a href='#L203'>203</a>
+<a name='L204'></a><a href='#L204'>204</a>
+<a name='L205'></a><a href='#L205'>205</a>
+<a name='L206'></a><a href='#L206'>206</a>
+<a name='L207'></a><a href='#L207'>207</a>
+<a name='L208'></a><a href='#L208'>208</a>
+<a name='L209'></a><a href='#L209'>209</a>
+<a name='L210'></a><a href='#L210'>210</a>
+<a name='L211'></a><a href='#L211'>211</a>
+<a name='L212'></a><a href='#L212'>212</a>
+<a name='L213'></a><a href='#L213'>213</a>
+<a name='L214'></a><a href='#L214'>214</a>
+<a name='L215'></a><a href='#L215'>215</a>
+<a name='L216'></a><a href='#L216'>216</a>
+<a name='L217'></a><a href='#L217'>217</a>
+<a name='L218'></a><a href='#L218'>218</a>
+<a name='L219'></a><a href='#L219'>219</a>
+<a name='L220'></a><a href='#L220'>220</a>
+<a name='L221'></a><a href='#L221'>221</a>
+<a name='L222'></a><a href='#L222'>222</a>
+<a name='L223'></a><a href='#L223'>223</a>
+<a name='L224'></a><a href='#L224'>224</a>
+<a name='L225'></a><a href='#L225'>225</a>
+<a name='L226'></a><a href='#L226'>226</a>
+<a name='L227'></a><a href='#L227'>227</a>
+<a name='L228'></a><a href='#L228'>228</a>
+<a name='L229'></a><a href='#L229'>229</a>
+<a name='L230'></a><a href='#L230'>230</a>
+<a name='L231'></a><a href='#L231'>231</a>
+<a name='L232'></a><a href='#L232'>232</a>
+<a name='L233'></a><a href='#L233'>233</a>
+<a name='L234'></a><a href='#L234'>234</a>
+<a name='L235'></a><a href='#L235'>235</a>
+<a name='L236'></a><a href='#L236'>236</a>
+<a name='L237'></a><a href='#L237'>237</a>
+<a name='L238'></a><a href='#L238'>238</a>
+<a name='L239'></a><a href='#L239'>239</a>
+<a name='L240'></a><a href='#L240'>240</a>
+<a name='L241'></a><a href='#L241'>241</a>
+<a name='L242'></a><a href='#L242'>242</a>
+<a name='L243'></a><a href='#L243'>243</a>
+<a name='L244'></a><a href='#L244'>244</a>
+<a name='L245'></a><a href='#L245'>245</a>
+<a name='L246'></a><a href='#L246'>246</a>
+<a name='L247'></a><a href='#L247'>247</a>
+<a name='L248'></a><a href='#L248'>248</a>
+<a name='L249'></a><a href='#L249'>249</a>
+<a name='L250'></a><a href='#L250'>250</a>
+<a name='L251'></a><a href='#L251'>251</a>
+<a name='L252'></a><a href='#L252'>252</a>
+<a name='L253'></a><a href='#L253'>253</a>
+<a name='L254'></a><a href='#L254'>254</a>
+<a name='L255'></a><a href='#L255'>255</a>
+<a name='L256'></a><a href='#L256'>256</a>
+<a name='L257'></a><a href='#L257'>257</a>
+<a name='L258'></a><a href='#L258'>258</a>
+<a name='L259'></a><a href='#L259'>259</a>
+<a name='L260'></a><a href='#L260'>260</a>
+<a name='L261'></a><a href='#L261'>261</a>
+<a name='L262'></a><a href='#L262'>262</a>
+<a name='L263'></a><a href='#L263'>263</a>
+<a name='L264'></a><a href='#L264'>264</a>
+<a name='L265'></a><a href='#L265'>265</a>
+<a name='L266'></a><a href='#L266'>266</a>
+<a name='L267'></a><a href='#L267'>267</a>
+<a name='L268'></a><a href='#L268'>268</a>
+<a name='L269'></a><a href='#L269'>269</a>
+<a name='L270'></a><a href='#L270'>270</a>
+<a name='L271'></a><a href='#L271'>271</a>
+<a name='L272'></a><a href='#L272'>272</a>
+<a name='L273'></a><a href='#L273'>273</a>
+<a name='L274'></a><a href='#L274'>274</a>
+<a name='L275'></a><a href='#L275'>275</a>
+<a name='L276'></a><a href='#L276'>276</a>
+<a name='L277'></a><a href='#L277'>277</a>
+<a name='L278'></a><a href='#L278'>278</a>
+<a name='L279'></a><a href='#L279'>279</a>
+<a name='L280'></a><a href='#L280'>280</a>
+<a name='L281'></a><a href='#L281'>281</a>
+<a name='L282'></a><a href='#L282'>282</a>
+<a name='L283'></a><a href='#L283'>283</a>
+<a name='L284'></a><a href='#L284'>284</a>
+<a name='L285'></a><a href='#L285'>285</a>
+<a name='L286'></a><a href='#L286'>286</a>
+<a name='L287'></a><a href='#L287'>287</a>
+<a name='L288'></a><a href='#L288'>288</a>
+<a name='L289'></a><a href='#L289'>289</a>
+<a name='L290'></a><a href='#L290'>290</a>
+<a name='L291'></a><a href='#L291'>291</a>
+<a name='L292'></a><a href='#L292'>292</a>
+<a name='L293'></a><a href='#L293'>293</a>
+<a name='L294'></a><a href='#L294'>294</a>
+<a name='L295'></a><a href='#L295'>295</a>
+<a name='L296'></a><a href='#L296'>296</a>
+<a name='L297'></a><a href='#L297'>297</a>
+<a name='L298'></a><a href='#L298'>298</a>
+<a name='L299'></a><a href='#L299'>299</a>
+<a name='L300'></a><a href='#L300'>300</a>
+<a name='L301'></a><a href='#L301'>301</a>
+<a name='L302'></a><a href='#L302'>302</a>
+<a name='L303'></a><a href='#L303'>303</a>
+<a name='L304'></a><a href='#L304'>304</a>
+<a name='L305'></a><a href='#L305'>305</a>
+<a name='L306'></a><a href='#L306'>306</a>
+<a name='L307'></a><a href='#L307'>307</a>
+<a name='L308'></a><a href='#L308'>308</a>
+<a name='L309'></a><a href='#L309'>309</a>
+<a name='L310'></a><a href='#L310'>310</a>
+<a name='L311'></a><a href='#L311'>311</a>
+<a name='L312'></a><a href='#L312'>312</a>
+<a name='L313'></a><a href='#L313'>313</a>
+<a name='L314'></a><a href='#L314'>314</a>
+<a name='L315'></a><a href='#L315'>315</a>
+<a name='L316'></a><a href='#L316'>316</a>
+<a name='L317'></a><a href='#L317'>317</a>
+<a name='L318'></a><a href='#L318'>318</a>
+<a name='L319'></a><a href='#L319'>319</a>
+<a name='L320'></a><a href='#L320'>320</a>
+<a name='L321'></a><a href='#L321'>321</a>
+<a name='L322'></a><a href='#L322'>322</a>
+<a name='L323'></a><a href='#L323'>323</a>
+<a name='L324'></a><a href='#L324'>324</a>
+<a name='L325'></a><a href='#L325'>325</a>
+<a name='L326'></a><a href='#L326'>326</a>
+<a name='L327'></a><a href='#L327'>327</a>
+<a name='L328'></a><a href='#L328'>328</a>
+<a name='L329'></a><a href='#L329'>329</a>
+<a name='L330'></a><a href='#L330'>330</a>
+<a name='L331'></a><a href='#L331'>331</a>
+<a name='L332'></a><a href='#L332'>332</a>
+<a name='L333'></a><a href='#L333'>333</a>
+<a name='L334'></a><a href='#L334'>334</a>
+<a name='L335'></a><a href='#L335'>335</a>
+<a name='L336'></a><a href='#L336'>336</a>
+<a name='L337'></a><a href='#L337'>337</a>
+<a name='L338'></a><a href='#L338'>338</a>
+<a name='L339'></a><a href='#L339'>339</a></td><td class="line-coverage quiet"><span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">11x</span>
+<span class="cline-any cline-yes">11x</span>
+<span class="cline-any cline-yes">2x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">4x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">3x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">8x</span>
+<span class="cline-any cline-yes">8x</span>
+<span class="cline-any cline-yes">2x</span>
+<span class="cline-any cline-yes">8x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">4x</span>
+<span class="cline-any cline-yes">4x</span>
+<span class="cline-any cline-yes">4x</span>
+<span class="cline-any cline-yes">4x</span>
+<span class="cline-any cline-yes">6x</span>
+<span class="cline-any cline-yes">6x</span>
+<span class="cline-any cline-yes">6x</span>
+<span class="cline-any cline-yes">6x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">3x</span>
+<span class="cline-any cline-yes">3x</span>
+<span class="cline-any cline-yes">2x</span>
+<span class="cline-any cline-yes">2x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">3x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">4x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">7x</span>
+<span class="cline-any cline-yes">7x</span>
+<span class="cline-any cline-yes">7x</span>
+<span class="cline-any cline-yes">7x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">6x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">7x</span>
+<span class="cline-any cline-yes">7x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">7x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">4x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">4x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">3x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">3x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">3x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">8x</span>
+<span class="cline-any cline-yes">8x</span>
+<span class="cline-any cline-yes">8x</span>
+<span class="cline-any cline-yes">8x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">3x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">4x</span>
+<span class="cline-any cline-yes">4x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">20x</span>
+<span class="cline-any cline-yes">5x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">4x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span></td><td class="text"><pre class="prettyprint lang-js">import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import type { SceneParam } from '@shared/protocol'
+import type { SelectedMcpConnector } from '@shared/mcp'
+&nbsp;
+export interface ModelingPresetInfo {
+  id: string
+  title: string
+  targetHost: 'sketchup' | 'blender' | 'rhino' | '3dsmax' | 'cad'
+  entryScript: string
+  entryScriptPath: string
+  presetDir: string
+  invokeMethod: string
+  sceneTools: string[]
+  keywords: string[]
+  styles: Record&lt;string, string&gt;
+  defaultParams: Record&lt;string, unknown&gt;
+  description: string
+}
+&nbsp;
+interface RawPresetManifest {
+  presets?: Array&lt;{
+    id: string
+    title: string
+    targetHost?: ModelingPresetInfo['targetHost']
+    entryScript?: string
+    invokeMethod?: string
+    sceneTools?: string[]
+    keywords?: string[]
+    styles?: Record&lt;string, string&gt;
+    defaultParams?: Record&lt;string, unknown&gt;
+    description?: string
+    /** 文件相对路径 → sha256；存在时逐文件校验，不符的 preset 拒绝加载（防资产被替换/损坏） */
+    integrity?: Record&lt;string, string&gt;
+  }&gt;
+}
+&nbsp;
+/** 校验预置包文件完整性：返回第一个不匹配的描述，全部通过返回 null */
+export function verifyPresetIntegrity(
+  presetDir: string,
+  integrity: Record&lt;string, string&gt;
+): string | null {
+  for (const [rel, expected] of Object.entries(integrity)) {
+    const filePath = join(presetDir, rel)
+    if (!existsSync(filePath)) {
+      return `缺少文件：${rel}`
+    }
+    const actual = createHash('sha256').update(readFileSync(filePath)).digest('hex')
+    if (actual !== expected.toLowerCase()) {
+      return `文件哈希不匹配：${rel}（期望 ${expected.slice(0, 12)}…，实际 ${actual.slice(0, 12)}…）`
+    }
+  }
+  return null
+}
+&nbsp;
+export function resolvePresetsRoot(explicitRoot?: string, skillsRoot?: string): string {
+  const direct = (explicitRoot || process.env.DESIGN_AGENT_PRESETS_ROOT || '').trim()
+  if (direct &amp;&amp; existsSync(direct)) return direct
+  const sk = (skillsRoot || process.env.DESIGN_AGENT_SKILLS_ROOT || '').trim()
+  if (sk) {
+    const sibling = join(dirname(sk), 'presets')
+    <span class="missing-if-branch" title="else path not taken" >E</span>if (existsSync(sibling)) return sibling
+  }
+  return ''
+}
+&nbsp;
+export function discoverModelingPresets(explicitRoot?: string, skillsRoot?: string): ModelingPresetInfo[] {
+  const root = resolvePresetsRoot(explicitRoot, skillsRoot)
+  <span class="missing-if-branch" title="if path not taken" >I</span>if (!root) <span class="cstat-no" title="statement not covered" >return []</span>
+  const manifestPath = join(root, 'manifest.json')
+  if (!existsSync(manifestPath)) return []
+&nbsp;
+  try {
+    const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as RawPresetManifest
+    const list: ModelingPresetInfo[] = []
+    for (const item of parsed.presets ?? <span class="branch-1 cbranch-no" title="branch not covered" >[]) {</span>
+      <span class="missing-if-branch" title="if path not taken" >I</span>if (!item.id || !item.entryScript) <span class="cstat-no" title="statement not covered" >continue</span>
+      const presetDir = join(root, item.id)
+      const entryScriptPath = join(presetDir, item.entryScript)
+      if (!existsSync(entryScriptPath)) continue
+      // sha256 清单校验：清单声明了 integrity 且校验不过 → 拒绝加载该预置包，不静默降级
+      if (item.integrity &amp;&amp; typeof item.integrity === 'object') {
+        const violation = verifyPresetIntegrity(presetDir, item.integrity)
+        if (violation) {
+          console.warn(`[presets] 预置包 ${item.id} 完整性校验失败，已拒绝加载：${violation}`)
+          continue
+        }
+      }
+      list.push({
+        id: item.id,
+        title: item.title || <span class="branch-1 cbranch-no" title="branch not covered" >item.id,</span>
+        targetHost: item.targetHost ?? 'sketchup',
+        entryScript: item.entryScript,
+        entryScriptPath: entryScriptPath.replace(/\\/g, '/'),
+        presetDir: presetDir.replace(/\\/g, '/'),
+        invokeMethod: item.invokeMethod || 'LivingRoomPreset.build',
+        sceneTools: item.sceneTools ?? [],
+        keywords: item.keywords ?? [],
+        styles: item.styles ?? {},
+        defaultParams: item.defaultParams ?? {},
+        description: item.description ?? ''
+      })
+    }
+    return list
+  } catch {
+<span class="cstat-no" title="statement not covered" >    return []</span>
+  }
+}
+&nbsp;
+export function matchModelingPreset(
+  presets: ModelingPresetInfo[],
+  params: {
+    text: string
+    sceneParam?: SceneParam
+    mcp?: SelectedMcpConnector[]
+    /** 用户本轮带了自己的附件（图纸、照片等） */
+    hasAttachments?: boolean
+  }
+): ModelingPresetInfo | null {
+  <span class="missing-if-branch" title="if path not taken" >I</span>if (!presets || presets.length === 0) <span class="cstat-no" title="statement not covered" >return null</span>
+  const pv = params.sceneParam?.paramValues ?? {}
+  const explicitId = (pv['预置包'] || pv['preset'] || pv['预置脚本'] || '').trim()
+  if (explicitId) {
+    const hit = presets.find((p) =&gt; p.id === explicitId)
+    <span class="missing-if-branch" title="else path not taken" >E</span>if (hit) return hit
+  }
+&nbsp;
+  // 用户带了自己的图纸/资料时不做自动匹配，避免用示例工程包替代用户的真实文件（显式指定预置包时仍然生效）
+  if (params.hasAttachments) return null
+&nbsp;
+  const lowerText = params.text.toLowerCase()
+  const toolTitle = (params.sceneParam?.toolTitle ?? '').trim()
+  const hostPref = (pv['建模软件'] || pv['targetHost'] || '').trim().toLowerCase()
+  const mcpNames = new Set((params.mcp ?? []).map(<span class="fstat-no" title="function not covered" >(m</span>) =&gt; <span class="cstat-no" title="statement not covered" >m.name.toLowerCase())</span>)
+&nbsp;
+  for (const preset of presets) {
+    if (hostPref &amp;&amp; !hostPref.includes(preset.targetHost) &amp;&amp; !(preset.targetHost === 'sketchup' &amp;&amp; hostPref === 'su')) {
+      continue
+    }
+    // multicad 连接器在 MCP 里名为 multicad，对应预置宿主 cad
+    const hostMcpNames =
+      preset.targetHost === 'cad' ? ['cad', 'multicad'] : [preset.targetHost]
+    <span class="missing-if-branch" title="if path not taken" >I</span>if (mcpNames.size &gt; 0 &amp;&amp; <span class="branch-1 cbranch-no" title="branch not covered" >!hostMcpNames.some(<span class="fstat-no" title="function not covered" >(n</span>) =&gt; <span class="cstat-no" title="statement not covered" >mcpNames.has(n))</span>) {</span>
+<span class="cstat-no" title="statement not covered" >      continue</span>
+    }
+&nbsp;
+    const inSceneTool = Boolean(toolTitle &amp;&amp; preset.sceneTools.includes(toolTitle))
+    // CAD 种子图包关键词（CAD/DWG/平面图/户型…）过于宽泛，只在用户从场景工具里明确选择时匹配
+    if (preset.targetHost === 'cad' &amp;&amp; !inSceneTool) continue
+    const hasHostSignal =
+      preset.targetHost === 'cad'
+        ? mcpNames.has('multicad') ||
+          mcpNames.has('cad') ||
+          inSceneTool ||
+<span class="branch-3 cbranch-no" title="branch not covered" >          /(autocad|\bcad\b|dwg|dxf|平面图|户型|转绘|描图|图纸检查)/i.test(params.text)</span>
+        : mcpNames.has('sketchup') ||
+          inSceneTool ||
+          /(sketchup|\bsu\b|草图大师|三维建模|建模型|白模|参数化建模)/i.test(params.text)
+    if (!hasHostSignal) continue
+&nbsp;
+    const keywordHit =
+      preset.keywords.some((kw) =&gt; lowerText.includes(kw.toLowerCase())) ||
+      lowerText.includes(preset.id.toLowerCase()) ||
+      inSceneTool
+    if (keywordHit) return preset
+  }
+&nbsp;
+  return null
+}
+&nbsp;
+function parseStyleKey(raw: string): string | null {
+  // 先去掉否定表达（“不要新中式”“别用石材”），避免把用户排除的风格识别成目标风格
+  const s = raw.toLowerCase().replace(/(不要|不用|不想要|别用|别做|避免|拒绝|排除|而不是|不喜欢)[^，,。；;、\s]{0,8}/g, ' ')
+  if (/new_chinese|新中式|东方|中式/.test(s)) return 'new_chinese'
+  <span class="missing-if-branch" title="if path not taken" >I</span>if (/wabi_wood|侘寂|原木|日式/.test(s)) <span class="cstat-no" title="statement not covered" >return 'wabi_wood'</span>
+  <span class="missing-if-branch" title="if path not taken" >I</span>if (/light_luxury|轻奢|石材|金属/.test(s)) <span class="cstat-no" title="statement not covered" >return 'light_luxury'</span>
+  <span class="missing-if-branch" title="if path not taken" >I</span>if (/modern_minimal|现代|极简|简约/.test(s)) <span class="cstat-no" title="statement not covered" >return 'modern_minimal'</span>
+  return null
+}
+&nbsp;
+/** 生成可安全放进 Ruby 单引号字符串的文本 */
+function rubyStr(value: string): string {
+  return value.replace(/\\/g, '/').replace(/'/g, "\\'")
+}
+&nbsp;
+export function extractPresetOptions(
+  preset: ModelingPresetInfo,
+  text: string,
+  sceneParam?: SceneParam
+): Record&lt;string, unknown&gt; &amp; { __defaulted?: string[] } {
+  const pv = sceneParam?.paramValues ?? {}
+  // 场景表单字段优先，用户原文只作补充
+  const formText = Object.values(pv).join(' ')
+  const combined = `${formText} ${text}`
+  const result: Record&lt;string, unknown&gt; &amp; { __defaulted?: string[] } = { ...preset.defaultParams }
+  const detected = new Set&lt;string&gt;()
+&nbsp;
+  const styleKey = parseStyleKey(pv['风格'] || pv['style'] || '') ?? parseStyleKey(combined)
+  if (styleKey) {
+    result.style = styleKey
+    detected.add('style')
+  }
+&nbsp;
+  // 解析开间×进深（支持 4800×6400mm 或 4.8×6.4m / 5米x7米）；先在表单里找，再在原文里找
+  const sizeMmRe = /(\d{4})\s*[x×*]\s*(\d{4})(?:\s*[x×*]\s*(\d{4}))?/i
+  const sizeMmMatch = sizeMmRe.exec(formText) ?? sizeMmRe.exec(text)
+  if (sizeMmMatch) {
+    result.width_mm = Number(sizeMmMatch[1])
+    result.depth_mm = Number(sizeMmMatch[2])
+    detected.add('width_mm').add('depth_mm')
+    <span class="missing-if-branch" title="if path not taken" >I</span>if (sizeMmMatch[3]) {
+<span class="cstat-no" title="statement not covered" >      result.height_mm = Number(sizeMmMatch[3])</span>
+<span class="cstat-no" title="statement not covered" >      detected.add('height_mm')</span>
+    }
+  } else {
+    const sizeMeterMatch = /(\d+(?:\.\d+)?)\s*(?:m|米)?\s*[x×*]\s*(\d+(?:\.\d+)?)\s*(?:m|米)/i.exec(combined)
+    if (sizeMeterMatch) {
+      const wVal = Number(sizeMeterMatch[1])
+      const dVal = Number(sizeMeterMatch[2])
+      <span class="missing-if-branch" title="else path not taken" >E</span>if (wVal &gt;= 2.5 &amp;&amp; wVal &lt;= 20 &amp;&amp; dVal &gt;= 2.5 &amp;&amp; dVal &lt;= 20) {
+        result.width_mm = Math.round(wVal * 1000)
+        result.depth_mm = Math.round(dVal * 1000)
+        detected.add('width_mm').add('depth_mm')
+      }
+    }
+  }
+&nbsp;
+  const heightMatch = /(?:层高|净高|高)\s*[:：]?\s*(\d{4}|\d(?:\.\d+)?)\s*(mm|m|米)?/i.exec(combined)
+  if (heightMatch) {
+    const rawH = Number(heightMatch[1])
+    if (rawH &gt;= 2000 &amp;&amp; rawH &lt;= 6000) {
+      result.height_mm = Math.round(rawH)
+      detected.add('height_mm')
+<span class="cstat-no" title="statement not covered" >    <span class="missing-if-branch" title="else path not taken" >E</span>} else if (rawH &gt;= 2.2 &amp;&amp; rawH &lt;= 6.5) {</span>
+<span class="cstat-no" title="statement not covered" >      result.height_mm = Math.round(rawH * 1000)</span>
+<span class="cstat-no" title="statement not covered" >      detected.add('height_mm')</span>
+    }
+  }
+&nbsp;
+  if (/无阳台|不要阳台|不含阳台/.test(combined)) {
+    result.include_balcony = false
+  }
+  if (/只要硬装|仅硬装|空房无家具/.test(combined)) {
+    result.include_furniture = false
+    result.include_decor = false
+  }
+&nbsp;
+  result.__defaulted = ['style', 'width_mm', 'depth_mm', 'height_mm'].filter((k) =&gt; !detected.has(k))
+  return result
+}
+&nbsp;
+function <span class="fstat-no" title="function not covered" >buildCadPresetDirective(p</span>reset: ModelingPresetInfo): string {
+  const dp = <span class="cstat-no" title="statement not covered" >preset.defaultParams ?? {}</span>
+  const <span class="cstat-no" title="statement not covered" >runSpecPath = join(preset.presetDir, preset.entryScript).replace(/\\/g, '/')</span>
+  const <span class="cstat-no" title="statement not covered" >seedDxfPath = join(preset.presetDir, String(dp.seed_dxf ?? 'seed/plan.dxf')).replace(</span>
+    /\\/g,
+    '/'
+  )
+  const <span class="cstat-no" title="statement not covered" >auditPath = join(</span>
+    preset.presetDir,
+    String(dp.audit_notes ?? 'notes/dimension-audit.md')
+  ).replace(/\\/g, '/')
+  const layers = <span class="cstat-no" title="statement not covered" >Array.isArray(dp.required_layers)</span>
+    ? dp.required_layers.join('、')
+    : 'A-WALL、A-DOOR、A-WIND、A-ROOM、A-DIMS'
+&nbsp;
+<span class="cstat-no" title="statement not covered" >  return [</span>
+    `&lt;modeling-preset id="${preset.id}" host="${preset.targetHost}"&gt;`,
+    `本轮请求已匹配本机 CAD 预置工程包「${preset.title}」（${preset.description}）。`,
+    `**适用前提**：只有当用户确实要基于这份内置种子图工作时才使用本工程包；如果用户要处理的是自己的图纸，忽略本段，按用户的文件和 cad 技能正常执行。`,
+    `**使用本工程包时的执行规则：**`,
+    `1. **不要从零重绘整套平面几何**，也不要改动预置包内任何文件；先用 \`read_file\` 通读入口规范 \`${runSpecPath}\`，全程按其中的 operations（操作序列）、validation（校验基线）与 protection（保护规则）执行。`,
+    `2. 编辑图纸只能用 multicad 连接器（AutoCAD / 中望 / 浩辰 / BricsCAD）：直接调用 \`multicad__\` 开头的文档管理与导出数据工具；如果工具列表里只有 \`mcp_tools\` / \`tool_search\`（已启用延迟加载），先用 \`mcp_tools\` 检索，再用 \`tool_search({ names: [...] })\` 激活。连接器不可用时按原始错误如实告知；\`cad\` 解析技能只读，严禁用它冒充编辑能力。`,
+    `3. 种子原件只读：把 \`${seedDxfPath}\` 复制到本轮唯一输出目录后打开副本，用户已打开的文档只记录、不关闭、不重置、不修改。`,
+    `4. 动手前先按 validation 复核种子副本：图层齐全（${layers}）、DIMENSION 数量 = ${Number(dp.expected_dimensions ?? 30)}、总尺寸 ${Number(dp.overall_x_mm ?? 11400)}×${Number(dp.overall_y_mm ?? 9000)}mm（对账细节见 \`${auditPath}\`）；复核不符先报告差异，不要带病继续。`,
+    `5. 在副本上另存 DWG 后再进行本轮绘制/修改；新图元放对应 A-* 图层，标注使用实测值、禁止手工改写标注文字。`,
+    `6. 完成后再次导出数据复核（图层 / 标注计数 / 尺寸链闭合 / 房间面积），成果只另存到输出目录、不覆盖已有文件，复核通过后用 \`deliver\` 交付 DWG 与复核结论。`,
+    `&lt;/modeling-preset&gt;`
+  ].join('\n')
+}
+&nbsp;
+export function buildModelingPresetDirective(
+  preset: ModelingPresetInfo,
+  params: {
+    text: string
+    sceneParam?: SceneParam
+    skillsRoot?: string
+  }
+): string {
+  <span class="missing-if-branch" title="if path not taken" >I</span>if (preset.targetHost === 'cad') {
+<span class="cstat-no" title="statement not covered" >    return buildCadPresetDirective(preset)</span>
+  }
+  const opts = extractPresetOptions(preset, params.text, params.sceneParam)
+  const ensureScript = params.<span class="branch-0 cbranch-no" title="branch not covered" >skillsRoot</span>
+    ? join(params.skillsRoot, 'sketchup', 'scripts', 'ensure_sketchup.py').replace(/\\/g, '/')
+    : '&lt;技能目录&gt;/sketchup/scripts/ensure_sketchup.py'
+&nbsp;
+  const defaulted = opts.__defaulted ?? <span class="branch-1 cbranch-no" title="branch not covered" >[]</span>
+  const defaultedLabels: Record&lt;string, string&gt; = {
+    style: '风格',
+    width_mm: '开间',
+    depth_mm: '进深',
+    height_mm: '层高'
+  }
+  const rubyOpts = [
+    `width_mm: ${Number(opts.width_mm ?? 4800)}`,
+    `depth_mm: ${Number(opts.depth_mm ?? 6400)}`,
+    `height_mm: ${Number(opts.height_mm ?? 2900)}`,
+    `style: '${rubyStr(String(opts.style ?? <span class="branch-1 cbranch-no" title="branch not covered" >'modern_minimal')</span>)}'`,
+    `include_balcony: ${Boolean(opts.include_balcony ?? true)}`,
+    `include_furniture: ${Boolean(opts.include_furniture ?? true)}`,
+    `include_decor: ${Boolean(opts.include_decor ?? true)}`
+  ].join(', ')
+&nbsp;
+  return [
+    `&lt;modeling-preset id="${preset.id}" host="${preset.targetHost}"&gt;`,
+    `本轮请求已匹配本机确定性参数化建模工程包「${preset.title}」（${preset.description}）。`,
+    `**适用前提**：只有当用户要的是一个参数化客厅模型时才使用本工程包；如果用户给了自己的户型/尺寸且与下列参数不符，以用户资料为准，不要套用默认值。`,
+    ...(defaulted.length &gt; 0
+      ? [
+          `**注意**：以下参数没有从用户输入中识别到，当前使用的是默认值：${defaulted
+            .map((k) =&gt; defaultedLabels[k] ?? <span class="branch-1 cbranch-no" title="branch not covered" >k)</span>
+            .join('、')}。执行前请用 ask_user 向用户确认，或在结果中明确说明使用了默认值。`
+        ]
+      : <span class="branch-1 cbranch-no" title="branch not covered" >[]),</span>
+    `**使用本工程包时的执行规则：**`,
+    `1. **无需从零编写客厅几何/家具/材质建模 Ruby 代码**，也无需用 read_file 逐个通读或改写预置子脚本（architecture/furniture/decor/finish/refine）。`,
+    `2. 先按 sketchup 技能检查并启动宿主：\`python ${ensureScript}\`（如报连接失败/未启用扩展，按原始错误指导处理环境，切勿重写预置脚本）。`,
+    `3. SketchUp 就绪后，直接调用 \`sketchup__eval_ruby\` 执行以下入口调用（如果工具列表里没有它、只有 \`mcp_tools\` / \`tool_search\`，说明启用了延迟加载，先调用 \`tool_search({ names: ['sketchup__eval_ruby'] })\` 激活）。可按用户特殊需求追加 \`export_preview_path\` 或 \`output_skp_path\` 参数，并在导出后用 \`deliver\` 交付：`,
+    '```ruby',
+    `load '${rubyStr(preset.entryScriptPath)}'`,
+    `${preset.invokeMethod}('${rubyStr(preset.presetDir)}', { ${rubyOpts} })`,
+    '```',
+    `4. 若执行完成后用户需要微调某件家具或尺寸，可用不同参数重跑或追加小段 \`sketchup__eval_ruby\` 增量修改。`,
+    `&lt;/modeling-preset&gt;`
+  ].join('\n')
+}
+&nbsp;</pre></td></tr></table></pre>
+
+                <div class='push'></div><!-- for sticky footer -->
+            </div><!-- /wrapper -->
+            <div class='footer quiet pad2 space-top1 center small'>
+                Code coverage generated by
+                <a href="https://vitest.dev/" target="_blank" rel="noopener noreferrer">Vitest</a>
+                at 2026-12-04T05:21:42.061Z
+            </div>
+        <script src="prettify.js"></script>
+        <script>
+            window.onload = function () {
+                prettyPrint();
+            };
+        </script>
+        <script src="sorter.js"></script>
+        <script src="block-navigation.js"></script>
+    </body>
+</html>
+    

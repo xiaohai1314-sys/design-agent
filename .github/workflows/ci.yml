@@ -46,6 +46,10 @@ jobs:
       - name: 单元测试（vitest）
         run: npm run test:unit
 
+      # 覆盖率 60% 线执法（口径见 vitest.config.ts：runtime 纯逻辑层）
+      - name: 覆盖率阈值（runtime 纯逻辑 ≥60%）
+        run: npm run test:coverage
+
       - name: 平面脚本基准
         run: npm run test:plan
 
