@@ -37,6 +37,8 @@ import {
 } from './presets'
 import { toolDelta, toolLabel } from './toolMeta'
 import { createTurnInteractions, PermissionRejectedError } from './turnInteraction'
+import { createTurnTools } from './turnTools'
+import { detectExtraRuntimePaths, findPythonExe } from './runtimePaths'
 import { createDeliverTool } from './tools/deliver'
 import { createAskUserTool, formatAnswersForModel } from './tools/askUser'
 import { createWorkspaceTools } from './tools/workspaceTools'
@@ -203,37 +205,6 @@ function rememberThread<T>(map: Map<string, T>, threadId: string, value: T): voi
 function forgetThread(threadId: string): void {
   conversationHistories.delete(threadId)
   turnCounters.delete(threadId)
-}
-
-function detectExtraRuntimePaths(): string[] {
-  const candidates: string[] = []
-  const envRt = process.env.DESIGN_AGENT_RT_DIR
-  if (envRt) {
-    candidates.push(envRt, join(envRt, 'python'), join(envRt, 'python', 'Scripts'), join(envRt, 'node'))
-  }
-  const appData = process.env.APPDATA
-  if (appData) {
-    const existingRuntime = join(appData, '@design-agent', 'agent-desktop', 'agent-runtime')
-    if (existsSync(existingRuntime)) {
-      candidates.push(
-        existingRuntime,
-        join(existingRuntime, 'python'),
-        join(existingRuntime, 'python', 'Scripts'),
-        join(existingRuntime, 'node')
-      )
-    }
-  }
-  const cadVendor = join(process.env.DESIGN_AGENT_SKILLS_ROOT ?? '', 'cad', 'vendor', 'win64')
-  if (existsSync(cadVendor)) candidates.push(cadVendor)
-  return candidates.filter((p) => existsSync(p))
-}
-
-function findPythonExe(extraPaths: string[]): string {
-  for (const dir of extraPaths) {
-    const py = join(dir, 'python.exe')
-    if (existsSync(py)) return py
-  }
-  return 'python'
 }
 
 function describeAnnotations(annotations?: ModelAnnotationRef[]): string {
@@ -1400,256 +1371,62 @@ async function executeTurn(
         : [])
     ]
 
-    const readOnlyRoots = [skillsRoot, resolvePresetsRoot(undefined, skillsRoot)].filter(Boolean)
-    const baseTools = createWorkspaceTools({
+    // 工具装配段外移至 turnTools.ts（原内联块逐行等价）：主工具集 + 子智能体 + 延迟 MCP
+    const { allTools } = createTurnTools({
       rootDir,
-      readOnlyRoots,
-      projectMemoryPath: projectMemoryFile,
-      extraEnvPaths,
-      protectedPptPaths,
-      allowedReadPaths,
-      signal: abortController.signal,
-      requireApproval,
-      recordToolData,
-      modelSeesImages: mainSeesImages,
-      describeImage: imageDescriber,
-      onTodosChange: (_todos: TodoItem[]) => {}
-    })
-
-    const askUserTool = createAskUserTool({
-      waitForUserAnswer,
-      recordToolData
-    })
-
-    const imageTools = createImageTools({
-      rootDir,
+      skillsRoot,
       modelProfile,
       imageGenConfig,
-      sceneParam: turnSceneParam,
-      signal: abortController.signal,
-      requireApproval,
-      waitForImageEdit,
-      recordToolData
-    })
-
-    const regulationTools = createLocalRegulationTools({
+      webSearchConfig,
       regulationFolder,
-      pythonExe,
-      recordToolData
-    })
-
-    const documentTools = createDocumentTools({ documentFolder, pythonExe })
-
-    const skillAuthoringTools = createSkillAuthoringTool({
-      overlayRoot: process.env.DESIGN_AGENT_SKILLS_OVERLAY_ROOT,
-      bundledSkillsRoot: skillsRoot
-    })
-
-    const webSearchTool = createWebSearchTool({
-      config: webSearchConfig,
-      signal: abortController.signal,
-      recordToolData
-    })
-
-    const inspirationTool = createSearchInspirationTool({
+      documentFolder,
       inspirationFolder,
       clipModelDir,
-      webSearchConfig,
-      signal: abortController.signal,
-      recordToolData
-    })
-
-    const pptWorkbenchTool = createPptWorkbenchTool({
-      rootDir,
+      turnSceneParam,
       pptSelection,
-      recordToolData,
-      onEmitProposal: (proposal: PptProposal) => {
-        post({ type: 'ppt_proposal', requestId, threadId, proposal })
-      }
-    })
-
-    const projectProfileTool = createProjectProfileTool({ profilePath: projectProfileFile, rootDir })
-    const projectSchemeTool = createProjectSchemeTool({ profilePath: projectProfileFile, rootDir })
-    const planTools = createPlanTools({
-      rootDir,
-      pythonExe,
-      skillsRoot,
-      signal: abortController.signal,
-      waitForPlanReview
-    })
-    const imageReviewTool = visionProfile
-      ? createImageReviewTool({
-          rootDir,
-          modelProfile: visionProfile,
-          profilePath: projectProfileFile,
-          signal: abortController.signal
-        })
-      : null
-
-    const deliverTool = createDeliverTool({
-      rootDir,
-      onDeliver: (items) => {
-        for (const item of items) {
-          const idx = turnState.deliverables.findIndex((d) => d.path === item.path)
-          if (idx >= 0) turnState.deliverables[idx] = item
-          else turnState.deliverables.push(item)
-        }
-      }
-    })
-
-    // 子智能体可能换了模型（subagentModel），能不能看图要按它自己的模型判断，不能沿用主模型的结论。
-    // 子智能体看不了图时，图片交给视觉模型转述；没配独立视觉模型但主模型能看图时，visionProfile 就是主模型。
-    const subProfile = subagentModelProfile(modelProfile)
-    const subSeesImages = profileSeesImages(subProfile)
-    const subImageDescriber = subSeesImages
-      ? undefined
-      : (imageDescriber ??
-        (visionProfile ? createImageDescriber({ modelProfile: visionProfile, signal: abortController.signal }) : undefined))
-    const subWorkspaceTools = createWorkspaceTools({
-      rootDir,
-      readOnlyRoots,
-      projectMemoryPath: projectMemoryFile,
-      extraEnvPaths,
-      protectedPptPaths,
-      allowedReadPaths,
+      filelistPaths: 'filelist' in msg
+        ? (msg.filelist ?? []).flatMap((file) => (file.path ? [file.path] : []))
+        : [],
+      conversationRefPaths: 'conversationRefs' in msg
+        ? (msg.conversationRefs ?? []).flatMap((reference) => (reference.path ? [reference.path] : []))
+        : [],
+      projectMemoryFile,
+      projectProfileFile,
+      visionProfile,
+      imageDescriber,
+      mainSeesImages,
       signal: abortController.signal,
       requireApproval,
-      recordToolData: () => {},
-      modelSeesImages: subSeesImages,
-      describeImage: subImageDescriber,
-      onTodosChange: () => {}
+      waitForUserAnswer,
+      waitForImageEdit,
+      waitForPlanReview,
+      recordToolData,
+      currentActiveToolCallId: () => currentActiveToolCallId,
+      extraEnvPaths,
+      pythonExe,
+      mcpTools: mcpBundle?.tools ?? [],
+      addUsage,
+      post,
+      requestId,
+      threadId,
+      onDeliver: (items: Array<Record<string, unknown>>) => {
+        for (const item of items) {
+          const path = (item as { path?: string }).path ?? ''
+          const idx = turnState.deliverables.findIndex((d) => d.path === path)
+          if (idx >= 0) turnState.deliverables[idx] = item as never
+          else turnState.deliverables.push(item as never)
+        }
+      },
+      onAsyncCancelRegistered: (cancel: () => void) => {
+        cancelAsyncJobs = cancel as (() => void)
+      },
+      runLoop: runAgentLoop
     })
-
-    // 子智能体能力对齐原版 SubagentMcpScope + SubagentSkills：透传 MCP 工具、规范检索与联网检索
-    const subagentAllTools: DynamicStructuredTool[] = [
-      ...subWorkspaceTools,
-      // 平面审核要弹框等用户，子智能体在后台跑、没有界面可弹，只给主智能体
-      ...planTools.filter((tool) => tool.name !== TOOL_NAMES.REVIEW_PLAN),
-      // 证据登记是主智能体作答前的门槛，子智能体不登记：两边共用同一个提交计数，
-      // 子智能体先交一次就把主智能体唯一的补证机会用掉了。检索结果仍共享，主智能体可以引用子智能体查到的条
-      ...regulationTools.filter((tool) => tool.name !== TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE),
-      ...documentTools,
-      inspirationTool,
-      ...(webSearchTool ? [webSearchTool] : []),
-      ...(mcpBundle?.tools ?? [])
-    ]
-
-    const asyncSub = createAsyncSubagentTools({
-      rootDir,
-      skillsRoot,
-      modelProfile,
-      parentSignal: abortController.signal,
-      subTools: subagentAllTools,
-      runLoop: runAgentLoop,
-      onUsage: addUsage
-    })
-    cancelAsyncJobs = asyncSub.cancelAll
-
-    const taskSubagentTool = new DynamicStructuredTool({
-      name: TOOL_NAMES.TASK,
-      description:
-        '委派一个独立子智能体执行专项子任务（例如：深度扫描大型图纸/文档、驱动已连接的 MCP 三维软件工具、或独立查规范并编写生成脚本），返回精炼结果摘要以节省主上下文。',
-      schema: z.object({
-        description: z.string().min(1).describe('子任务简短标题（5~15字，展示在胶囊卡片上）'),
-        prompt: z.string().min(1).describe('给子智能体的完整、自包含任务指令与文件路径'),
-        role: z
-          .enum(['general', 'research', 'cad-analyzer', 'modeler'])
-          .optional()
-          .describe('子智能体角色（用于裁剪可用工具子集）：research=只读调研/查规范；cad-analyzer=图纸与文档解析；modeler=三维MCP建模；general=全工具')
-      }),
-      func: async ({ prompt: subPrompt, role }, runManager, config) => {
-        const parentToolCallId = resolveToolCallId(runManager, config) || currentActiveToolCallId
-        const { tools: scopedSubTools, roleInstruction } = selectToolsForSubagentRole(
-          role,
-          subagentAllTools
-        )
-        const subModel = createChatModel(modelProfile, { thinking: false, isSubagent: true })
-        const subHistory: BaseMessage[] = [new HumanMessage(subPrompt)]
-        let subFinalText = ''
-
-        await runAgentLoop({
-          model: subModel,
-          systemPrompt: buildSubagentSystemPrompt(rootDir, skillsRoot, roleInstruction),
-          history: subHistory,
-          tools: scopedSubTools,
-          signal: abortController.signal,
-          maxIterations: 15,
-          offloadRootDir: rootDir,
-          diagnosticsRoot: rootDir,
-          enableAnthropicCache:
-            modelProfile.protocol === 'anthropic' && modelProfile.enablePromptCache !== false,
-          profile: subProfile,
-          onUsage: addUsage,
-          onToken: (delta) => {
-            subFinalText += delta
-            post({
-              type: 'subagent',
-              requestId,
-              threadId,
-              parentToolCallId,
-              event: { type: 'token', delta }
-            })
-          },
-          onReasoning: (delta) => {
-            post({
-              type: 'subagent',
-              requestId,
-              threadId,
-              parentToolCallId,
-              event: { type: 'reasoning', delta }
-            })
-          },
-          onToolStart: (id, name, args) => {
-            post({
-              type: 'subagent',
-              requestId,
-              threadId,
-              parentToolCallId,
-              event: { type: 'tool', id, name, args, message: toolLabel(name), delta: toolDelta(name, args) }
-            })
-          },
-          onToolEnd: (id, name, ok, toolData) => {
-            post({
-              type: 'subagent',
-              requestId,
-              threadId,
-              parentToolCallId,
-              event: { type: 'tool-result', id, name, ok, toolData }
-            })
-          },
-          takeRecordedToolData: () => null
-        })
-
-        // 只把子智能体的最终结论交回主上下文，中间过程不再整段回灌。
-        // [INSTRUCTION_TO_MAIN_AGENT] 隐藏通道：子智能体在等待用户确认时给主智能体的续跑指令，
-        // 转成工具结果内的提示（用户永远看不到工具原始结果），正文中的该块内容不再重复展示。
-        const finalText = lastAiText(subHistory) || subFinalText.trim().slice(-4000)
-        return extractSubagentHiddenInstruction(finalText) || finalText || '子任务已执行完毕。'
-      }
-    })
-
-    const allTools: DynamicStructuredTool[] = [
-      ...baseTools,
-      askUserTool,
-      ...imageTools,
-      ...regulationTools,
-      ...documentTools,
-      ...skillAuthoringTools,
-      inspirationTool,
-      ...(webSearchTool ? [webSearchTool] : []),
-      ...(pptWorkbenchTool ? [pptWorkbenchTool] : []),
-      deliverTool,
-      projectProfileTool,
-      projectSchemeTool,
-      ...planTools,
-      ...(imageReviewTool ? [imageReviewTool] : []),
-      taskSubagentTool,
-      ...asyncSub.tools
-    ]
     const deferredMcp = createDeferredMcpTools(mcpBundle?.tools ?? [], allTools)
     allTools.push(...deferredMcp.initialTools)
     const finalSystemPrompt = deferredMcp.summaryHint
-      ? `${systemPrompt}\n${deferredMcp.summaryHint}`
+      ? `${systemPrompt}
+${deferredMcp.summaryHint}`
       : systemPrompt
 
     if (isResumeTurn) {
@@ -1826,7 +1603,8 @@ async function executeTurn(
       const cleanHist = sanitizeHistoryForResume(history)
       history.splice(0, history.length, ...cleanHist)
       saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history)
-      cancelAsyncJobs?.()
+      const cancelJobs = cancelAsyncJobs as (() => void) | null
+      cancelJobs?.()
       await mcpBundle?.closeAll()
       await extraMcpBundle?.closeAll()
     } catch (cleanupErr) {

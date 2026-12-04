@@ -1,0 +1,352 @@
+import { z } from 'zod'
+import { DynamicStructuredTool } from '@langchain/core/tools'
+import { HumanMessage, type BaseMessage } from '@langchain/core/messages'
+import type {
+  ImageGenConfig,
+  ModelProviderProfile,
+  RuntimeOutbound,
+  SceneParam,
+  TodoItem,
+  WebSearchConfig
+} from '@shared/protocol'
+import { createChatModel } from './modelFactory'
+import { buildSubagentSystemPrompt, extractSubagentHiddenInstruction } from './prompts'
+import { resolvePresetsRoot } from './presets'
+import { toolDelta, toolLabel } from './toolMeta'
+import { resolveToolCallId } from './tools/callId'
+import { createAsyncSubagentTools, selectToolsForSubagentRole, type AsyncLoopRunner } from './tools/asyncSubagents'
+import { createDeliverTool } from './tools/deliver'
+import { createAskUserTool } from './tools/askUser'
+import { createWorkspaceTools } from './tools/workspaceTools'
+import { createImageTools, profileSeesImages, subagentModelProfile } from './tools/imageTools'
+import { createImageDescriber } from './tools/imageDescribe'
+import { createLocalRegulationTools } from './tools/regulationTool'
+import { createDocumentTools } from './tools/documentTool'
+import { createSkillAuthoringTool } from './tools/skillAuthoringTool'
+import { createWebSearchTool } from './tools/webSearchTool'
+import { createSearchInspirationTool } from './tools/inspirationTool'
+import { createPptWorkbenchTool } from './tools/pptWorkbenchTool'
+import { createProjectProfileTool } from './tools/projectProfileTool'
+import { createProjectSchemeTool } from './tools/projectSchemeTool'
+import { createPlanTools } from './tools/planTools'
+import { createImageReviewTool } from './tools/imageReviewTool'
+import { TOOL_NAMES } from './tools/toolNames'
+
+export { detectExtraRuntimePaths, findPythonExe } from './runtimePaths'
+
+/** executeTurn 的工具装配段（原内联块逐行外移）：主工具集 + 子智能体工具集 + 延迟 MCP 装配入口。 */
+export interface TurnToolsParams {
+  rootDir: string
+  skillsRoot: string
+  modelProfile: ModelProviderProfile
+  imageGenConfig?: ImageGenConfig
+  webSearchConfig?: WebSearchConfig
+  regulationFolder?: string
+  documentFolder?: string
+  inspirationFolder?: string
+  clipModelDir?: string
+  turnSceneParam: SceneParam | undefined
+  pptSelection: unknown
+  filelistPaths: string[]
+  conversationRefPaths: string[]
+  projectMemoryFile: string
+  projectProfileFile: string
+  visionProfile: ModelProviderProfile | null
+  imageDescriber: ReturnType<typeof createImageDescriber> | undefined
+  mainSeesImages: boolean
+  signal: AbortSignal
+  requireApproval: (toolName: string, args: Record<string, unknown>, id: string) => Promise<void>
+  waitForUserAnswer: (id: string, questions: never, interaction?: 'host-readiness', fallbackPrompt?: string) => Promise<unknown>
+  waitForImageEdit: (id: string, imagePath: string, hint: string) => Promise<unknown>
+  waitForPlanReview: (id: string, planPath: string, prepPath: string, hint: string) => Promise<unknown>
+  recordToolData: (id: string, data: unknown) => void
+  currentActiveToolCallId: () => string
+  extraEnvPaths: string[]
+  pythonExe: string
+  mcpTools: DynamicStructuredTool[]
+  addUsage: (delta: never) => void
+  post: (msg: RuntimeOutbound) => void
+  requestId: string
+  threadId: string
+  onDeliver: (items: Array<Record<string, unknown>>) => void
+  onAsyncCancelRegistered: (cancel: () => void) => void
+  runLoop: AsyncLoopRunner
+}
+
+export function createTurnTools(params: TurnToolsParams): {
+  allTools: DynamicStructuredTool[]
+} {
+  const { rootDir, skillsRoot, modelProfile, signal, post, requestId, threadId } = params
+
+  const protectedPptPaths: string[] = (
+    params.pptSelection as { documentPath?: string } | undefined
+  )?.documentPath
+    ? [(params.pptSelection as { documentPath: string }).documentPath]
+    : []
+  const allowedReadPaths = [...params.filelistPaths, ...params.conversationRefPaths]
+  const readOnlyRoots = [skillsRoot, resolvePresetsRoot(undefined, skillsRoot)].filter(Boolean)
+
+  const baseTools = createWorkspaceTools({
+    rootDir,
+    readOnlyRoots,
+    projectMemoryPath: params.projectMemoryFile,
+    extraEnvPaths: params.extraEnvPaths,
+    protectedPptPaths,
+    allowedReadPaths,
+    signal,
+    requireApproval: params.requireApproval,
+    recordToolData: params.recordToolData,
+    modelSeesImages: params.mainSeesImages,
+    describeImage: params.imageDescriber,
+    onTodosChange: (_todos: TodoItem[]) => {}
+  })
+
+  const askUserTool = createAskUserTool({
+    waitForUserAnswer: params.waitForUserAnswer as never,
+    recordToolData: params.recordToolData
+  })
+
+  const imageTools = createImageTools({
+    rootDir,
+    modelProfile,
+    imageGenConfig: params.imageGenConfig,
+    sceneParam: params.turnSceneParam,
+    signal,
+    requireApproval: params.requireApproval,
+    waitForImageEdit: params.waitForImageEdit as never,
+    recordToolData: params.recordToolData
+  })
+
+  const regulationTools = createLocalRegulationTools({
+    regulationFolder: params.regulationFolder,
+    pythonExe: params.pythonExe,
+    recordToolData: params.recordToolData
+  })
+
+  const documentTools = createDocumentTools({ documentFolder: params.documentFolder, pythonExe: params.pythonExe })
+
+  const skillAuthoringTools = createSkillAuthoringTool({
+    overlayRoot: process.env.DESIGN_AGENT_SKILLS_OVERLAY_ROOT,
+    bundledSkillsRoot: skillsRoot
+  })
+
+  const webSearchTool = createWebSearchTool({
+    config: params.webSearchConfig,
+    signal,
+    recordToolData: params.recordToolData
+  })
+
+  const inspirationTool = createSearchInspirationTool({
+    inspirationFolder: params.inspirationFolder,
+    clipModelDir: params.clipModelDir,
+    webSearchConfig: params.webSearchConfig,
+    signal,
+    recordToolData: params.recordToolData
+  })
+
+  const pptWorkbenchTool = createPptWorkbenchTool({
+    rootDir,
+    pptSelection: params.pptSelection as never,
+    recordToolData: params.recordToolData,
+    onEmitProposal: (proposal) => {
+      post({ type: 'ppt_proposal', requestId, threadId, proposal })
+    }
+  })
+
+  const projectProfileTool = createProjectProfileTool({ profilePath: params.projectProfileFile, rootDir })
+  const projectSchemeTool = createProjectSchemeTool({ profilePath: params.projectProfileFile, rootDir })
+  const planTools = createPlanTools({
+    rootDir,
+    pythonExe: params.pythonExe,
+    skillsRoot,
+    signal,
+    waitForPlanReview: params.waitForPlanReview as never
+  })
+  const imageReviewTool = params.visionProfile
+    ? createImageReviewTool({
+        rootDir,
+        modelProfile: params.visionProfile,
+        profilePath: params.projectProfileFile,
+        signal
+      })
+    : null
+
+  const deliverTool = createDeliverTool({
+    rootDir,
+    onDeliver: params.onDeliver as never
+  })
+
+  // 子智能体可能换了模型（subagentModel），能不能看图要按它自己的模型判断，不能沿用主模型的结论。
+  // 子智能体看不了图时，图片交给视觉模型转述；没配独立视觉模型但主模型能看图时，visionProfile 就是主模型。
+  const subProfile = subagentModelProfile(modelProfile)
+  const subSeesImages = profileSeesImages(subProfile)
+  const subImageDescriber = subSeesImages
+    ? undefined
+    : (params.imageDescriber ??
+      (params.visionProfile ? createImageDescriber({ modelProfile: params.visionProfile, signal }) : undefined))
+  const subWorkspaceTools = createWorkspaceTools({
+    rootDir,
+    readOnlyRoots,
+    projectMemoryPath: params.projectMemoryFile,
+    extraEnvPaths: params.extraEnvPaths,
+    protectedPptPaths,
+    allowedReadPaths,
+    signal,
+    requireApproval: params.requireApproval,
+    recordToolData: () => {},
+    modelSeesImages: subSeesImages,
+    describeImage: subImageDescriber,
+    onTodosChange: () => {}
+  })
+
+  // 子智能体能力对齐原版 SubagentMcpScope + SubagentSkills：透传 MCP 工具、规范检索与联网检索
+  const subagentAllTools: DynamicStructuredTool[] = [
+    ...subWorkspaceTools,
+    // 平面审核要弹框等用户，子智能体在后台跑、没有界面可弹，只给主智能体
+    ...planTools.filter((tool) => tool.name !== TOOL_NAMES.REVIEW_PLAN),
+    // 证据登记是主智能体作答前的门槛，子智能体不登记：两边共用同一个提交计数，
+    // 子智能体先交一次就把主智能体唯一的补证机会用掉了。检索结果仍共享，主智能体可以引用子智能体查到的条
+    ...regulationTools.filter((tool) => tool.name !== TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE),
+    ...documentTools,
+    inspirationTool,
+    ...(webSearchTool ? [webSearchTool] : []),
+    ...(params.mcpTools ?? [])
+  ]
+
+  const asyncSub = createAsyncSubagentTools({
+    rootDir,
+    skillsRoot,
+    modelProfile,
+    parentSignal: signal,
+    subTools: subagentAllTools,
+    runLoop: params.runLoop,
+    onUsage: params.addUsage as never
+  })
+  params.onAsyncCancelRegistered(asyncSub.cancelAll)
+
+  const taskSubagentTool = new DynamicStructuredTool({
+    name: TOOL_NAMES.TASK,
+    description:
+      '委派一个独立子智能体执行专项子任务（例如：深度扫描大型图纸/文档、驱动已连接的 MCP 三维软件工具、或独立查规范并编写生成脚本），返回精炼结果摘要以节省主上下文。',
+    schema: z.object({
+      description: z.string().min(1).describe('子任务简短标题（5~15字，展示在胶囊卡片上）'),
+      prompt: z.string().min(1).describe('给子智能体的完整、自包含任务指令与文件路径'),
+      role: z
+        .enum(['general', 'research', 'cad-analyzer', 'modeler'])
+        .optional()
+        .describe('子智能体角色（用于裁剪可用工具子集）：research=只读调研/查规范；cad-analyzer=图纸与文档解析；modeler=三维MCP建模；general=全工具')
+    }),
+    func: async ({ prompt: subPrompt, role }, runManager, config) => {
+      const parentToolCallId = resolveToolCallId(runManager, config) || params.currentActiveToolCallId()
+      const { tools: scopedSubTools, roleInstruction } = selectToolsForSubagentRole(
+        role,
+        subagentAllTools
+      )
+      const subModel = createChatModel(modelProfile, { thinking: false, isSubagent: true })
+      const subHistory: BaseMessage[] = [new HumanMessage(subPrompt)]
+      let subFinalText = ''
+
+      await params.runLoop({
+        model: subModel,
+        systemPrompt: buildSubagentSystemPrompt(rootDir, skillsRoot, roleInstruction),
+        history: subHistory,
+        tools: scopedSubTools,
+        signal,
+        maxIterations: 15,
+        offloadRootDir: rootDir,
+        diagnosticsRoot: rootDir,
+        enableAnthropicCache:
+          modelProfile.protocol === 'anthropic' && modelProfile.enablePromptCache !== false,
+        profile: subProfile,
+        onUsage: params.addUsage as never,
+        onToken: (delta) => {
+          subFinalText += delta
+          post({
+            type: 'subagent',
+            requestId,
+            threadId,
+            parentToolCallId,
+            event: { type: 'token', delta }
+          })
+        },
+        onReasoning: (delta) => {
+          post({
+            type: 'subagent',
+            requestId,
+            threadId,
+            parentToolCallId,
+            event: { type: 'reasoning', delta }
+          })
+        },
+        onToolStart: (id, name, args) => {
+          post({
+            type: 'subagent',
+            requestId,
+            threadId,
+            parentToolCallId,
+            event: { type: 'tool', id, name, args, message: toolLabel(name), delta: toolDelta(name, args) }
+          })
+        },
+        onToolEnd: (id, name, ok, toolData) => {
+          post({
+            type: 'subagent',
+            requestId,
+            threadId,
+            parentToolCallId,
+            event: { type: 'tool-result', id, name, ok, toolData }
+          })
+        },
+        takeRecordedToolData: () => null
+      })
+
+      // 只把子智能体的最终结论交回主上下文，中间过程不再整段回灌。
+      // [INSTRUCTION_TO_MAIN_AGENT] 隐藏通道：子智能体在等待用户确认时给主智能体的续跑指令，
+      // 转成工具结果内的提示（用户永远看不到工具原始结果），正文中的该块内容不再重复展示。
+      const finalText = lastAiTextOf(subHistory) || subFinalText.trim().slice(-4000)
+      return extractSubagentHiddenInstruction(finalText) || finalText || '子任务已执行完毕。'
+    }
+  })
+
+  const allTools: DynamicStructuredTool[] = [
+    ...baseTools,
+    askUserTool,
+    ...imageTools,
+    ...regulationTools,
+    ...documentTools,
+    ...skillAuthoringTools,
+    inspirationTool,
+    ...(webSearchTool ? [webSearchTool] : []),
+    ...(pptWorkbenchTool ? [pptWorkbenchTool] : []),
+    deliverTool,
+    projectProfileTool,
+    projectSchemeTool,
+    ...planTools,
+    ...(imageReviewTool ? [imageReviewTool] : []),
+    taskSubagentTool,
+    ...asyncSub.tools
+  ]
+
+  return { allTools }
+}
+
+function lastAiTextOf(history: BaseMessage[]): string {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const m = history[i]
+    if (m._getType() !== 'ai') continue
+    const c = m.content as unknown
+    const text =
+      typeof c === 'string'
+        ? c
+        : Array.isArray(c)
+          ? c
+              .map((part) =>
+                part && typeof part === 'object' && (part as { type?: string }).type === 'text'
+                  ? String((part as { text?: unknown }).text ?? '')
+                  : ''
+              )
+              .join('')
+          : ''
+    if (text.trim()) return text.trim()
+  }
+  return ''
+}
