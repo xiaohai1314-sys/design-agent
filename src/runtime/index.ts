@@ -35,7 +35,8 @@ import {
   resolvePresetsRoot,
   type ModelingPresetInfo
 } from './presets'
-import { approvalDelta, splitMcpToolName, toolDelta, toolLabel } from './toolMeta'
+import { toolDelta, toolLabel } from './toolMeta'
+import { createTurnInteractions, PermissionRejectedError } from './turnInteraction'
 import { createDeliverTool } from './tools/deliver'
 import { createAskUserTool, formatAnswersForModel } from './tools/askUser'
 import { createWorkspaceTools } from './tools/workspaceTools'
@@ -58,7 +59,7 @@ import {
   connectMcpServers,
   createDeferredMcpTools
 } from './tools/mcpBridge'
-import { TOOL_NAMES, APPROVAL_GATED_TOOL_NAMES } from './tools/toolNames'
+import { TOOL_NAMES } from './tools/toolNames'
 import {
   buildSystemMessage,
   compactHistoryIfNeeded,
@@ -202,13 +203,6 @@ function rememberThread<T>(map: Map<string, T>, threadId: string, value: T): voi
 function forgetThread(threadId: string): void {
   conversationHistories.delete(threadId)
   turnCounters.delete(threadId)
-}
-
-class PermissionRejectedError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'PermissionRejectedError'
-  }
 }
 
 function detectExtraRuntimePaths(): string[] {
@@ -1186,167 +1180,49 @@ async function executeTurn(
   }
 
   // 需要审批的工具统一由 toolNames 常量定义，避免改名后审批静默失效
-  const gatedToolNames: ReadonlySet<string> = APPROVAL_GATED_TOOL_NAMES
-
-  const requireApproval = async (
-    toolName: string,
-    args: Record<string, unknown>,
-    _id: string
-  ): Promise<void> => {
-    const callId = _id || currentActiveToolCallId
-    if (approvedSuspendedCallId && callId === approvedSuspendedCallId) {
-      approvedSuspendedCallId = null
-      return
-    }
-    const isMcpTool = Boolean(splitMcpToolName(toolName))
-    if (!gatedToolNames.has(toolName) && !isMcpTool) return
-    return runExclusive(async () => {
-      abortController.signal.throwIfAborted()
-      if (turnState.permissionMode === 'auto') return
-      const resumable = mainLoopCallIds.has(callId)
-      const authRequestId = randomUUID()
-      if (resumable) {
-        saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history, {
-          kind: 'interrupt',
-          toolCallId: callId,
-          toolName,
-          args,
-          requestId,
-          turnNum
-        })
+  // 人工交互编排（审批/追问/图片标注/平面审核）外移至 turnInteraction.ts，此处只接线
+  const interactions = createTurnInteractions({
+    requestId,
+    threadId,
+    turnId,
+    turnNum,
+    transcriptPath,
+    history,
+    signal: abortController.signal,
+    permissionMode: () => turnState.permissionMode,
+    setPermissionMode: (mode) => {
+      turnState.permissionMode = mode
+    },
+    grantSessionPermission: () => {
+      sessionPermissionGrants.add(threadId)
+    },
+    takeApprovedSuspendedCallId: (callId) => {
+      if (approvedSuspendedCallId && callId === approvedSuspendedCallId) {
+        approvedSuspendedCallId = null
+        return true
       }
-      post({
-        type: 'interrupt',
-        requestId,
-        threadId,
-        actions: [{ name: toolName, args, toolCallId: callId }],
-        authorization: {
-          authRequestId,
-          toolCallId: callId,
-          messageId: turnId,
-          turnNum
-        },
-        message: toolLabel(toolName),
-        delta: approvalDelta(toolName, args)
-      })
-
-      const decision = await new Promise<AgentDecision>((resolveDecision, rejectDecision) => {
-        turnState.pendingApproval = { resolve: resolveDecision, reject: rejectDecision }
-      })
-      turnState.pendingApproval = null
-      if (resumable) saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history)
-
-      if (decision.type === 'approve') {
-        if (decision.scope === 'all') {
-          turnState.permissionMode = 'auto'
-          // 登记会话级授权：本会话后续轮次延续 auto，直到用户显式降回 default
-          sessionPermissionGrants.add(threadId)
-        }
-        return
-      }
-      throw new PermissionRejectedError(decision.message || '用户拒绝了该操作')
-    })
-  }
-
-  const waitForUserAnswer = async (
-    _id: string,
-    questions: AskQuestion[],
-    interaction?: 'host-readiness',
-    fallbackPrompt?: string
-  ): Promise<AskAnswer[]> => runExclusive(async () => {
-    abortController.signal.throwIfAborted()
-    const callId = _id || currentActiveToolCallId
-    saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history, {
-      kind: 'ask_user',
-      toolCallId: callId,
-      toolName: interaction === 'host-readiness' ? '__host_readiness__' : 'ask_user',
-      args: {
-        questions,
-        ...(interaction ? { interaction } : {}),
-        ...(fallbackPrompt ? { fallbackPrompt } : {})
+      return false
+    },
+    isMainLoopCallId: (callId) => mainLoopCallIds.has(callId),
+    getCurrentToolCallId: () => currentActiveToolCallId,
+    post,
+    pending: {
+      setApproval: (p) => {
+        turnState.pendingApproval = p
       },
-      requestId,
-      turnNum
-    })
-    post({
-      type: 'ask_user',
-      requestId,
-      threadId,
-      id: callId,
-      questions,
-      ...(interaction ? { interaction } : {})
-    })
-    const answers = await new Promise<AskAnswer[]>((resolveAns, rejectAns) => {
-      turnState.pendingClarification = { resolve: resolveAns, reject: rejectAns }
-    })
-    turnState.pendingClarification = null
-    saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history)
-    return answers
+      setClarification: (p) => {
+        turnState.pendingClarification = p
+      },
+      setImageEdit: (p) => {
+        turnState.pendingImageEdit = p
+      },
+      setPlanReview: (p) => {
+        turnState.pendingPlanReview = p
+      }
+    },
+    runExclusive
   })
-
-  const waitForImageEdit = async (
-    _id: string,
-    imagePath: string,
-    hint: string
-  ): Promise<ImageEditAnswer> => runExclusive(async () => {
-    abortController.signal.throwIfAborted()
-    const callId = _id || currentActiveToolCallId
-    saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history, {
-      kind: 'ask_image_edit',
-      toolCallId: callId,
-      toolName: 'ask_image_edit',
-      args: { image_path: imagePath, hint },
-      requestId,
-      turnNum
-    })
-    post({
-      type: 'ask_image_edit',
-      requestId,
-      threadId,
-      id: callId,
-      hint,
-      imagePath
-    })
-    const answer = await new Promise<ImageEditAnswer>((resolveEdit, rejectEdit) => {
-      turnState.pendingImageEdit = { id: callId, resolve: resolveEdit, reject: rejectEdit }
-    })
-    turnState.pendingImageEdit = null
-    saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history)
-    return answer
-  })
-
-  const waitForPlanReview = async (
-    _id: string,
-    planPath: string,
-    prepPath: string,
-    hint: string
-  ): Promise<PlanReviewAnswer> => runExclusive(async () => {
-    abortController.signal.throwIfAborted()
-    const callId = _id || currentActiveToolCallId
-    saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history, {
-      kind: 'ask_plan_review',
-      toolCallId: callId,
-      toolName: 'review_plan',
-      args: { plan_path: planPath, prep_path: prepPath, hint },
-      requestId,
-      turnNum
-    })
-    post({
-      type: 'ask_plan_review',
-      requestId,
-      threadId,
-      id: callId,
-      hint,
-      planPath,
-      prepPath
-    })
-    const answer = await new Promise<PlanReviewAnswer>((resolveReview, rejectReview) => {
-      turnState.pendingPlanReview = { id: callId, resolve: resolveReview, reject: rejectReview }
-    })
-    turnState.pendingPlanReview = null
-    saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history)
-    return answer
-  })
+  const { requireApproval, waitForUserAnswer, waitForImageEdit, waitForPlanReview } = interactions
 
   const skillsRoot = process.env.DESIGN_AGENT_SKILLS_ROOT || ''
   const availablePresets = discoverModelingPresets(undefined, skillsRoot)
