@@ -82,7 +82,15 @@ export async function runSmokeMode(
   // 4. 首轮对话链路（模型 Key 允许无效，但 runtime 必须产生事件）
   try {
     const send = await withTimeout(hooks.sendFirstMessage(), 120000, '首轮对话超时')
-    check('first-turn-pipeline', send.gotStreamEvents, send.error ?? (send.ok ? '模型调用成功' : '模型调用失败但链路事件已到达'))
+    check(
+      'first-turn-pipeline',
+      send.gotStreamEvents,
+      send.ok
+        ? '模型调用成功（真实响应）'
+        : send.gotStreamEvents
+          ? `链路事件到达；模型侧：${send.error ?? '无终态'}`
+          : send.error
+    )
   } catch (err) {
     check('first-turn-pipeline', false, err instanceof Error ? err.message : String(err))
   }

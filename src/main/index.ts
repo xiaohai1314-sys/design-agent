@@ -273,6 +273,8 @@ function createMainWindow(): void {
     minWidth: 1060,
     minHeight: 680,
     frame: false,
+    // 打包冒烟模式不显示窗口：不干扰用户屏幕（链路验证不需要可见 UI）
+    show: !isSmokeMode(),
     title: '空间设计智能体工作台',
     icon: buildAppIcon(),
     backgroundColor: initialBg,

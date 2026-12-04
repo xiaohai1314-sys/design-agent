@@ -1,6 +1,6 @@
 import React from 'react'
 import clsx from 'clsx'
-import { Compass, FolderPlus, MessageSquare, ShieldCheck, X } from 'lucide-react'
+import { Compass, FolderPlus, ShieldCheck, X } from 'lucide-react'
 import type { ProjectSummary, RecentFileEntry, RegulationStatsResult } from '@shared/ipc'
 import { MODE_HEADLINE, MODE_TABS, ModeEcosystemPanel } from '../WorkspaceModeHome'
 import { QUICK_SCENES } from '../../quickScenes'
@@ -25,7 +25,6 @@ export const HomeView: React.FC<{
   projects: ProjectSummary[]
   activeProjectId: string | null
   setActiveView: (v: 'chat' | 'calibration' | 'toolbox') => void
-  selectTask: (id: string) => void
   setActiveProjectId: (id: string) => void
   onOpenCatalogFeature: (code: string) => void
   setInitialToolboxCode: (v: string | null) => void
@@ -60,7 +59,6 @@ export const HomeView: React.FC<{
     projects,
     activeProjectId,
     setActiveView,
-    selectTask,
     setActiveProjectId,
     onOpenCatalogFeature,
     setInitialToolboxCode,
@@ -183,59 +181,34 @@ export const HomeView: React.FC<{
           </div>
         </div>
 
-        {(tasks.length > 0 || projects.length > 0) && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {tasks.length > 0 && (
-              <section className="da-card-surface rounded-card p-3 space-y-1">
-                <div className="flex items-center justify-between px-1 pb-0.5">
-                  <span className="text-xs font-semibold text-muted-ink">最近任务</span>
-                  <span className="text-[11px] text-subtle-ink tabular-nums">{tasks.length} 条</span>
-                </div>
-                {tasks.slice(0, 5).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveView('chat')
-                      selectTask(t.id)
-                    }}
-                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-control text-left text-[13px] text-secondary-ink hover:bg-surface hover:text-ink transition-colors cursor-pointer"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5 text-muted-ink shrink-0" />
-                    <span className="truncate flex-1">{t.title}</span>
-                  </button>
-                ))}
-              </section>
-            )}
-            {projects.length > 0 && (
-              <section className="da-card-surface rounded-card p-3 space-y-1">
-                <div className="flex items-center justify-between px-1 pb-0.5">
-                  <span className="text-xs font-semibold text-muted-ink">项目空间</span>
-                  <span className="text-[11px] text-subtle-ink tabular-nums">{projects.length} 个</span>
-                </div>
-                {projects.slice(0, 5).map((proj) => (
-                  <button
-                    key={proj.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveView('chat')
-                      setActiveProjectId(proj.id)
-                    }}
-                    title={proj.folderPath}
-                    className={clsx(
-                      'w-full flex items-center gap-2 px-2 py-1.5 rounded-control text-left text-[13px] transition-colors cursor-pointer',
-                      activeProjectId === proj.id
-                        ? 'text-brand font-medium bg-surface'
-                        : 'text-secondary-ink hover:bg-surface hover:text-ink'
-                    )}
-                  >
-                    <FolderPlus className="w-3.5 h-3.5 text-muted-ink shrink-0" />
-                    <span className="truncate flex-1">{proj.name}</span>
-                  </button>
-                ))}
-              </section>
-            )}
-          </div>
+        {/* 项目入口卡（任务历史不再列这里——侧栏「任务记录」是唯一任务列表，与知末一致） */}
+        {projects.length > 0 && (
+          <section className="da-card-surface rounded-card p-3 space-y-1">
+            <div className="flex items-center justify-between px-1 pb-0.5">
+              <span className="text-xs font-semibold text-muted-ink">项目空间</span>
+              <span className="text-[11px] text-subtle-ink tabular-nums">{projects.length} 个</span>
+            </div>
+            {projects.slice(0, 5).map((proj) => (
+              <button
+                key={proj.id}
+                type="button"
+                onClick={() => {
+                  setActiveView('chat')
+                  setActiveProjectId(proj.id)
+                }}
+                title={proj.folderPath}
+                className={clsx(
+                  'w-full flex items-center gap-2 px-2 py-1.5 rounded-control text-left text-[13px] transition-colors cursor-pointer',
+                  activeProjectId === proj.id
+                    ? 'text-brand font-medium bg-surface'
+                    : 'text-secondary-ink hover:bg-surface hover:text-ink'
+                )}
+              >
+                <FolderPlus className="w-3.5 h-3.5 text-muted-ink shrink-0" />
+                <span className="truncate flex-1">{proj.name}</span>
+              </button>
+            ))}
+          </section>
         )}
 
         <div className="pt-2">

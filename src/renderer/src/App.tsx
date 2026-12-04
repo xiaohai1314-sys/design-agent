@@ -721,7 +721,6 @@ export const App: React.FC = () => {
             projects={projects}
             activeProjectId={activeProjectId}
             setActiveView={setActiveView}
-            selectTask={(id) => void selectTask(id)}
             setActiveProjectId={setActiveProjectId}
             onOpenCatalogFeature={handleOpenFeatureCode}
             setInitialToolboxCode={setInitialToolboxCode}
