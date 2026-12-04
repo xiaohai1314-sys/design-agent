@@ -1,0 +1,347 @@
+import { app, ipcMain } from 'electron'
+import { existsSync, statSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
+import type { AgentDecision, AskAnswer, ImageEditAnswer, PlanReviewAnswer, PermissionMode, RuntimeInbound, RuntimeMcpServerSpec, RuntimeOutbound, UpdateState } from '@shared/protocol'
+import { IPC_CHANNELS, type SendMessagePayload } from '@shared/ipc'
+import type { MainIpcDeps } from './types'
+import { sanitizePlanReviewAnswer } from '../planReviewAnswer'
+import { isPathWithinRoot, samePath } from '@shared/workspacePaths'
+
+/** 智能体通信域：发送/恢复/中断 + 权限模式 + 更新服务 */
+export function registerSystemIpc(deps: MainIpcDeps): void {
+  const { store, runtimeHost, mcpManager, guards, requireKnownTask, assertAuthorizedReadPath } = deps
+
+  // updateService 在 whenReady 里先于本函数创建，这里只是防御
+  const updateFallback = (): UpdateState => ({ status: 'disabled', currentVersion: app.getVersion() })
+  ipcMain.handle(IPC_CHANNELS.UpdatesGetState, () => deps.updateService?.getState() ?? updateFallback())
+  ipcMain.handle(IPC_CHANNELS.UpdatesCheck, () => deps.updateService?.check() ?? updateFallback())
+  ipcMain.handle(IPC_CHANNELS.UpdatesDownload, () => deps.updateService?.download() ?? updateFallback())
+  ipcMain.handle(IPC_CHANNELS.UpdatesInstall, () => {
+    deps.updateService?.install()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AgentGetPermissionMode, () => store.getPermissionMode())
+  ipcMain.handle(IPC_CHANNELS.AgentSetPermissionMode, (_e, mode: PermissionMode) => {
+    const saved = store.setPermissionMode(mode)
+    runtimeHost.send({ type: 'set_permission_mode', permissionMode: saved })
+    return saved
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AgentSend, async (_e, payload: SendMessagePayload) => {
+    const modelSettings = store.getModelSettings()
+    const targetProfileId = payload.profileId || modelSettings.activeProfileId
+    const modelProfile =
+      modelSettings.profiles.find((p) => p.id === targetProfileId) ?? modelSettings.profiles[0]
+
+    if (!modelProfile || !modelProfile.apiKey.trim()) {
+      return {
+        ok: false,
+        error: '尚未配置模型 API Key，请在右下角「请配置模型」中选择已识别的配置，或打开设置填入 API Key。'
+      }
+    }
+
+    let task = store.getTask(payload.threadId)
+    if (!task) {
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(payload.threadId)) {
+        return { ok: false, error: '任务标识不合法，无法创建本地对话文件' }
+      }
+      try {
+        const rootDir = payload.rootDir ? guards().assertWorkspaceRoot(payload.rootDir) : undefined
+        task = store.createTask({
+          id: payload.threadId,
+          title: payload.text.slice(0, 28),
+          projectId: guards().assertKnownProjectId(payload.projectId) ?? null,
+          rootDir
+        })
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : '任务创建失败' }
+      }
+    }
+    guards().assertWorkspaceRoot(task.rootDir)
+
+    let attachments: import('@shared/protocol').AgentAttachment[] | undefined
+    let conversationRefs = payload.conversationRefs
+    try {
+      attachments = payload.attachments?.map((attachment) => {
+        const path = assertAuthorizedReadPath(attachment.path)
+        if (!existsSync(path) || !statSync(path).isFile()) {
+          throw new Error(`附件不存在或不是普通文件：${path}`)
+        }
+        return { ...attachment, path }
+      })
+      conversationRefs = payload.conversationRefs?.map((reference) => {
+        const candidate = resolve(reference.path)
+        const transcriptPath = store
+          .listTasks()
+          .map((knownTask) => store.getTranscriptPath(knownTask.id))
+          .find((knownPath) => samePath(knownPath, candidate))
+        if (
+          !transcriptPath ||
+          !isPathWithinRoot(store.getWorkspacesDir(), transcriptPath) ||
+          !existsSync(transcriptPath) ||
+          !statSync(transcriptPath).isFile()
+        ) {
+          throw new Error(`历史对话引用未通过授权校验：${candidate}`)
+        }
+        return { ...reference, path: transcriptPath }
+      })
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : '附件路径未通过访问校验'
+      }
+    }
+
+    let enabledMcpSpecs: RuntimeMcpServerSpec[] = []
+    try {
+      enabledMcpSpecs = await mcpManager.getEnabledSpecsWithHostState()
+    } catch {
+      // 连接器配置读取失败不应阻断发送，按「本轮无连接器」继续
+    }
+    if (attachments && attachments.length > 0) {
+      store.addRecentFiles(
+        attachments.map((a) => ({
+          path: a.path,
+          name: a.name,
+          kind: a.kind,
+          size: a.size
+        }))
+      )
+    }
+    const selectedMcpList =
+      payload.mcp && payload.mcp.length > 0
+        ? payload.mcp
+        : enabledMcpSpecs.map((s) => ({ name: s.name, label: s.label }))
+
+    const requestId = randomUUID()
+    store.appendUserTurn({
+      threadId: task.id,
+      requestId,
+      text: payload.text,
+      attachments,
+      annotations: payload.annotations,
+      conversationRefs,
+      mcp: selectedMcpList,
+      sceneParam: payload.sceneParam
+    })
+
+    deps.liveRuntimeThreads.add(task.id)
+    deps.liveRequestIds.set(task.id, requestId)
+    deps.threadModelChoice.set(task.id, { profileId: modelProfile.id, thinking: payload.thinking })
+    runtimeHost.send({
+      type: 'chat',
+      requestId,
+      threadId: task.id,
+      text: payload.text,
+      rootDir: task.rootDir,
+      projectId: task.projectId,
+      filelist: attachments?.map((a) => ({
+        path: a.path,
+        name: a.name,
+        type: a.kind,
+        size: a.size,
+        role: a.role
+      })),
+      annotations: payload.annotations,
+      conversationRefs,
+      pptSelection: payload.pptSelection,
+      transcriptPath: store.getTranscriptPath(task.id),
+      sceneParam: payload.sceneParam,
+      mcp: selectedMcpList,
+      mcpServers: enabledMcpSpecs,
+      thinking: payload.thinking,
+      permissionMode: store.getPermissionMode(),
+      modelProfile,
+      imageGenConfig: modelSettings.imageGen,
+      visionConfig: modelSettings.vision,
+      regulationFolder: store.resolveRegulationFolder(),
+      documentFolder: modelSettings.documents?.folderPath,
+      inspirationFolder: modelSettings.inspiration?.folderPath,
+      clipModelDir: modelSettings.inspiration?.clipModelDir,
+      webSearchConfig: modelSettings.webSearch,
+      profile: payload.profile ?? 'ai-scheme-v1'
+    })
+
+    return { ok: true, requestId }
+  })
+
+  const dispatchSuspendedResume = async (
+    threadId: string,
+    resolution: Extract<RuntimeInbound, { type: 'resume_suspended_turn' }>['resolution']
+  ): Promise<void> => {
+    const task = store.getTask(threadId)
+    if (!task) return
+    const transcript = store.readTranscript(threadId)
+    const lastAssistant = [...transcript].reverse().find((t) => t.role === 'assistant')
+    const requestId = lastAssistant?.requestId || randomUUID()
+
+    const modelSettings = store.getModelSettings()
+    const previousChoice = deps.threadModelChoice.get(threadId)
+    const modelProfile =
+      (previousChoice && modelSettings.profiles.find((p) => p.id === previousChoice.profileId)) ??
+      modelSettings.profiles.find((p) => p.id === modelSettings.activeProfileId) ??
+      modelSettings.profiles[0]
+
+    if (!modelProfile || !modelProfile.apiKey.trim()) {
+      const errEvent: RuntimeOutbound = {
+        type: 'error',
+        requestId,
+        threadId,
+        kind: 'preflight',
+        message: 'Missing API Key on resume',
+        userMessage: '尚未配置大模型 API Key，请先点击左下角「设置」填入 Key 后重试。'
+      }
+      store.applyRuntimeEventToTranscript(errEvent)
+      deps.getMainWindow()?.webContents.send(IPC_CHANNELS.AgentEvent, errEvent)
+      return
+    }
+
+    let enabledMcpSpecs: RuntimeMcpServerSpec[] = []
+    try {
+      enabledMcpSpecs = await mcpManager.getEnabledSpecsWithHostState()
+    } catch {
+      // 连接器配置读取失败不应阻断发送，按「本轮无连接器」继续
+    }
+    store.clearPendingInteraction(threadId)
+    deps.liveRuntimeThreads.add(threadId)
+    deps.liveRequestIds.set(threadId, requestId)
+    runtimeHost.send({
+      type: 'resume_suspended_turn',
+      requestId,
+      threadId: task.id,
+      rootDir: task.rootDir,
+      projectId: task.projectId,
+      transcriptPath: store.getTranscriptPath(task.id),
+      mcpServers: enabledMcpSpecs,
+      thinking: previousChoice?.thinking ?? true,
+      permissionMode: store.getPermissionMode(),
+      modelProfile,
+      imageGenConfig: modelSettings.imageGen,
+      visionConfig: modelSettings.vision,
+      regulationFolder: store.resolveRegulationFolder(),
+      documentFolder: modelSettings.documents?.folderPath,
+      inspirationFolder: modelSettings.inspiration?.folderPath,
+      clipModelDir: modelSettings.inspiration?.clipModelDir,
+      webSearchConfig: modelSettings.webSearch,
+      profile: 'ai-scheme-v1',
+      resolution
+    })
+  }
+
+  ipcMain.handle(
+    IPC_CHANNELS.AgentResume,
+    (_e, payload: { threadId: string; decision: AgentDecision }) => {
+      const task = requireKnownTask(payload.threadId)
+      guards().assertWorkspaceRoot(task.rootDir)
+      // R10：「全部允许」只对当前这一轮生效（由 runtime 按轮处理），不再改写全局权限设置
+      if (!deps.liveRuntimeThreads.has(payload.threadId)) {
+        void dispatchSuspendedResume(payload.threadId, { kind: 'interrupt', decision: payload.decision })
+        return
+      }
+      store.clearPendingInteraction(payload.threadId)
+      runtimeHost.send({
+        type: 'resume',
+        requestId: randomUUID(),
+        threadId: payload.threadId,
+        decision: payload.decision
+      })
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.AgentUserAnswer,
+    (_e, payload: { threadId: string; answers: AskAnswer[] }) => {
+      const task = requireKnownTask(payload.threadId)
+      guards().assertWorkspaceRoot(task.rootDir)
+      if (!deps.liveRuntimeThreads.has(payload.threadId)) {
+        void dispatchSuspendedResume(payload.threadId, { kind: 'ask_user', answers: payload.answers })
+        return
+      }
+      store.clearPendingInteraction(payload.threadId)
+      runtimeHost.send({
+        type: 'user_answer',
+        requestId: randomUUID(),
+        threadId: payload.threadId,
+        answers: payload.answers
+      })
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.AgentImageEditAnswer,
+    (_e, payload: { threadId: string; id: string; answer: ImageEditAnswer }) => {
+      const task = requireKnownTask(payload.threadId)
+      guards().assertWorkspaceRoot(task.rootDir)
+      const answer: ImageEditAnswer = payload.answer.action === 'confirm'
+        ? { ...payload.answer, imagePath: guards().assertWorkspacePath(payload.answer.imagePath, task.rootDir) }
+        : payload.answer
+      if (!deps.liveRuntimeThreads.has(payload.threadId)) {
+        void dispatchSuspendedResume(payload.threadId, {
+          kind: 'ask_image_edit',
+          id: payload.id,
+          answer
+        })
+        return
+      }
+      store.clearPendingInteraction(payload.threadId)
+      runtimeHost.send({
+        type: 'image_edit_answer',
+        requestId: randomUUID(),
+        threadId: payload.threadId,
+        id: payload.id,
+        answer
+      })
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.AgentPlanReviewAnswer,
+    (_e, payload: { threadId: string; id: string; answer: PlanReviewAnswer }) => {
+      const task = requireKnownTask(payload.threadId)
+      guards().assertWorkspaceRoot(task.rootDir)
+      const answer = sanitizePlanReviewAnswer(payload.answer)
+      if (!deps.liveRuntimeThreads.has(payload.threadId)) {
+        void dispatchSuspendedResume(payload.threadId, {
+          kind: 'ask_plan_review',
+          id: payload.id,
+          answer
+        })
+        return
+      }
+      store.clearPendingInteraction(payload.threadId)
+      runtimeHost.send({
+        type: 'plan_review_answer',
+        requestId: randomUUID(),
+        threadId: payload.threadId,
+        id: payload.id,
+        answer
+      })
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.AgentAbort, (_e, threadId: string) => {
+    const task = requireKnownTask(threadId)
+    guards().assertWorkspaceRoot(task.rootDir)
+    store.clearPendingInteraction(threadId)
+    if (!deps.liveRuntimeThreads.has(threadId)) {
+      store.reconcileTranscriptOnRead(threadId, false)
+      const transcript = store.readTranscript(threadId)
+      const lastAssistant = [...transcript].reverse().find((t) => t.role === 'assistant')
+      if (lastAssistant) {
+        deps.getMainWindow()?.webContents.send(IPC_CHANNELS.AgentEvent, {
+          type: 'aborted',
+          requestId: lastAssistant.requestId,
+          threadId,
+          deliverables: (lastAssistant.role === 'assistant' ? lastAssistant.deliverables : undefined) ?? []
+        } satisfies RuntimeOutbound)
+      }
+      return
+    }
+    runtimeHost.send({
+      type: 'abort',
+      requestId: randomUUID(),
+      threadId
+    })
+  })
+}

@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { HumanMessage } from '@langchain/core/messages'
-import type { CcSwitchCandidate } from '@shared/ipc'
+import type { CcSwitchCandidate, ModelSettingsState } from '@shared/ipc'
+import { isMaskedKey } from './security'
 import type { AnthropicAuthStyle, ModelProviderProfile } from '@shared/protocol'
 import { createChatModel } from '../runtime/modelFactory'
 
@@ -542,6 +543,61 @@ export async function discoverCcSwitchCandidates(
 
   return { candidates: deduplicateCandidates(candidates), ...(dbError ? { error: dbError } : {}) }
 }
+
+// ---------------- S5：候选真实 Key 的主进程缓存（原 index.ts 内联逻辑逐行归并） ----------------
+
+let ccSwitchCandidatesCache: CcSwitchCandidate[] = []
+
+/** 发现候选并更新主进程缓存（界面回传仍需自行脱敏） */
+export async function refreshCcSwitchCandidates(
+  pythonExe: string
+): Promise<{ candidates: CcSwitchCandidate[]; error?: string }> {
+  const res = await discoverCcSwitchCandidates(pythonExe)
+  ccSwitchCandidatesCache = res.candidates ?? []
+  return res
+}
+
+/** 按 uid 从缓存取真实 Key；缓存未命中时重新发现一次 */
+export async function resolveCcSwitchKey(pythonExe: string, uid: string): Promise<string> {
+  let hit = ccSwitchCandidatesCache.find((c) => c.uid === uid)
+  if (!hit?.apiKey) {
+    const res = await discoverCcSwitchCandidates(pythonExe)
+    ccSwitchCandidatesCache = res.candidates ?? []
+    hit = ccSwitchCandidatesCache.find((c) => c.uid === uid)
+  }
+  return hit?.apiKey ?? ''
+}
+
+/** 补齐带 ccUid 但 Key 为空的条目：Key 从主进程缓存取，不经过界面 */
+export async function resolveCcSwitchEntry<T extends { apiKey: string; ccUid?: string }>(
+  pythonExe: string,
+  item: T
+): Promise<T> {
+  if (!item.ccUid) return item
+  if (item.apiKey && !isMaskedKey(item.apiKey)) return item
+  const key = await resolveCcSwitchKey(pythonExe, item.ccUid)
+  return key ? { ...item, apiKey: key } : item
+}
+
+export async function fillCcSwitchKeys(
+  pythonExe: string,
+  settings: ModelSettingsState
+): Promise<ModelSettingsState> {
+  const profiles = await Promise.all(settings.profiles.map((p) => resolveCcSwitchEntry(pythonExe, p)))
+  const imageGen = settings.imageGen
+    ? {
+        ...(await resolveCcSwitchEntry(pythonExe, settings.imageGen)),
+        channels: await Promise.all((settings.imageGen.channels ?? []).map((c) => resolveCcSwitchEntry(pythonExe, c)))
+      }
+    : settings.imageGen
+  return { ...settings, profiles, imageGen }
+}
+
+export interface CcSwitchKeyResolver {
+  resolveKey: (uid: string) => Promise<string>
+}
+
+export { isMaskedKey }
 
 // 32×32 纯色 PNG：红、蓝各一张。只发一张问颜色，模型随口蒙对一个词也能通过；
 // 两张不同颜色一起问，必须都认对才算真能看图。
