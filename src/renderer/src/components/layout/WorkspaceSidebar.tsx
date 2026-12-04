@@ -11,6 +11,7 @@ import {
   MessageSquarePlus,
   MoreHorizontal,
   Pencil,
+  Pin,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -23,6 +24,12 @@ import type { ProjectSummary, TaskSummary } from '@shared/ipc'
 import type { TaskSnapshot } from '@shared/taskSnapshot'
 import { FEATURE_CATALOG } from '../../features/taskForm/compose'
 import { Badge } from '../ui/Badge'
+import {
+  PINNABLE_NAV,
+  readPinnedNavKeys,
+  writePinnedNavKeys,
+  togglePinnedNavKey
+} from './pinnedNav'
 
 export interface WorkspaceSidebarProps {
   activeView: string
@@ -105,6 +112,15 @@ export function WorkspaceSidebar({
     }
   })
   const [railFlyout, setRailFlyout] = useState<'projects' | 'tasks' | 'more' | null>(null)
+  // 「更多」钉选：用户把低频入口钉成侧栏一级项（知末 SIDEBAR_PINNABLE_NAV 形态）
+  const [pinnedKeys, setPinnedKeys] = useState<string[]>(() => readPinnedNavKeys())
+  const togglePin = (key: string): void => {
+    setPinnedKeys((prev) => {
+      const next = togglePinnedNavKey(prev, key)
+      writePinnedNavKeys(next)
+      return next
+    })
+  }
   const moreActive = activeView === 'toolbox' || activeView === 'canvas'
   const railFlyoutRef = useRef<HTMLDivElement | null>(null)
 
@@ -453,6 +469,41 @@ export function WorkspaceSidebar({
           <span className="text-xs text-subtle-ink">本地成果</span>
         </button>
 
+        {/* 用户钉选的入口（从「更多」菜单钉出，知末 SIDEBAR_PINNABLE_NAV 形态） */}
+        {PINNABLE_NAV.filter((entry) => pinnedKeys.includes(entry.key)).map((entry) => {
+          const Icon = entry.icon
+          const active = activeView === entry.key
+          const openIt =
+            entry.key === 'toolbox'
+              ? onOpenToolbox
+              : entry.key === 'canvas'
+                ? onOpenCanvas
+                : entry.key === 'library'
+                  ? onOpenLibrary
+                  : entry.key === 'calibration'
+                    ? onOpenCalibration
+                    : onOpenProjects
+          return (
+            <button
+              key={entry.key}
+              type="button"
+              onClick={openIt}
+              title={`${entry.label}（在「更多」菜单可取消钉选）`}
+              className={clsx(
+                'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-control text-[14px] transition-all cursor-pointer',
+                active
+                  ? 'bg-surface text-brand font-semibold shadow-2xs border border-brand-border/80'
+                  : 'text-secondary-ink hover:bg-surface/75 hover:text-ink border border-transparent'
+              )}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Icon className={clsx('w-4 h-4 shrink-0', active ? 'text-brand' : 'text-muted-ink')} />
+                <span className="truncate">{entry.label}</span>
+              </span>
+            </button>
+          )
+        })}
+
         <div className="pt-2 mt-1 border-t border-line/70">
           <button
             type="button"
@@ -480,48 +531,67 @@ export function WorkspaceSidebar({
           </button>
           {moreOpen && (
             <div className="mt-0.5 space-y-0.5 pl-3">
-              <button
-                type="button"
-                onClick={onOpenToolbox}
-                className={clsx(
-                  'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-control text-[13px] transition-all cursor-pointer',
-                  activeView === 'toolbox'
-                    ? 'bg-surface text-brand font-semibold shadow-2xs border border-brand-border/80'
-                    : 'text-secondary-ink hover:bg-surface/75 hover:text-ink border border-transparent'
-                )}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <Wrench
+              {PINNABLE_NAV.map((entry) => {
+                const Icon = entry.icon
+                const active = activeView === entry.key
+                const isPinned = pinnedKeys.includes(entry.key)
+                const openIt =
+                  entry.key === 'toolbox'
+                    ? onOpenToolbox
+                    : entry.key === 'canvas'
+                      ? onOpenCanvas
+                      : entry.key === 'library'
+                        ? onOpenLibrary
+                        : entry.key === 'calibration'
+                          ? onOpenCalibration
+                          : onOpenProjects
+                return (
+                  <div
+                    key={entry.key}
                     className={clsx(
-                      'w-3.5 h-3.5 shrink-0',
-                      activeView === 'toolbox' ? 'text-brand' : 'text-muted-ink'
+                      'group flex items-center gap-0.5 rounded-control transition-all',
+                      active ? 'bg-surface shadow-2xs border border-brand-border/80' : 'hover:bg-surface/75'
                     )}
-                  />
-                  <span>工具箱</span>
-                </span>
-                <span className="text-xs text-subtle-ink">{FEATURE_CATALOG.length} 项</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenCanvas}
-                className={clsx(
-                  'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-control text-[13px] transition-all cursor-pointer',
-                  activeView === 'canvas'
-                    ? 'bg-surface text-brand font-semibold shadow-2xs border border-brand-border/80'
-                    : 'text-secondary-ink hover:bg-surface/75 hover:text-ink border border-transparent'
-                )}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <LayoutGrid
-                    className={clsx(
-                      'w-3.5 h-3.5 shrink-0',
-                      activeView === 'canvas' ? 'text-brand' : 'text-muted-ink'
-                    )}
-                  />
-                  <span>AI 画布</span>
-                </span>
-                <span className="text-xs text-subtle-ink">整理产物</span>
-              </button>
+                  >
+                    <button
+                      type="button"
+                      onClick={openIt}
+                      className={clsx(
+                        'flex-1 min-w-0 flex items-center justify-between gap-2 pl-2.5 pr-1 py-1.5 rounded-control text-[13px] transition-all cursor-pointer',
+                        active ? 'text-brand font-semibold' : 'text-secondary-ink hover:text-ink'
+                      )}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Icon
+                          className={clsx(
+                            'w-3.5 h-3.5 shrink-0',
+                            active ? 'text-brand' : 'text-muted-ink'
+                          )}
+                        />
+                        <span className="truncate">{entry.label}</span>
+                      </span>
+                      {entry.key === 'toolbox' && !isPinned && (
+                        <span className="text-xs text-subtle-ink">{FEATURE_CATALOG.length} 项</span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => togglePin(entry.key)}
+                      title={isPinned ? '取消钉选' : '钉到侧栏'}
+                      className={clsx(
+                        'p-1.5 rounded mr-1 cursor-pointer transition-colors',
+                        isPinned
+                          ? 'text-brand'
+                          : 'text-subtle-ink opacity-0 group-hover:opacity-100 hover:text-brand'
+                      )}
+                    >
+                      <Pin
+                        className={clsx('w-3 h-3', isPinned && 'fill-current')}
+                      />
+                    </button>
+                  </div>
+                )
+              })}
             </div>
           )}
         </div>

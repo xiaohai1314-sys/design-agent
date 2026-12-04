@@ -10,6 +10,8 @@ import {
 import { ComposerCard } from './components/chat/ComposerCard'
 import { ChatView } from './components/chat/ChatView'
 import { HomeView } from './components/home/HomeView'
+import { PageTabs } from './components/layout/PageTabs'
+import { usePageTabs } from './hooks/usePageTabs'
 import { WindowTitleBar } from './components/layout/WindowTitleBar'
 import { nextThemeMode } from './lib/theme'
 import { UpdateBanner } from './components/UpdateBanner'
@@ -133,6 +135,8 @@ export const App: React.FC = () => {
   const [activeScenePreset, setActiveScenePreset] = useState<SceneToolboxPreset | null>(null)
   const [sceneParamValues, setSceneParamValues] = useState<Record<string, string>>({})
   const [initialToolboxCode, setInitialToolboxCode] = useState<string | null>(null)
+  // 轻页面 Tab 化试点（对齐知末 Tab 系统）：打开过的页面保持挂载（CSS 隐藏），切走不丢状态
+  const { openPages, openPage, closePage } = usePageTabs(activeView, setActiveView)
   const [sendError, setSendError] = useState<string | null>(null)
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -267,7 +271,7 @@ export const App: React.FC = () => {
 
   const handleOpenFeatureCode = (code: string): void => {
     setInitialToolboxCode(code)
-    setActiveView('toolbox')
+    openPage('toolbox')
   }
 
   // 快速工具芯片：把高频场景的参数预设直接激活到输入框（不开工具箱表单）
@@ -593,14 +597,14 @@ export const App: React.FC = () => {
         onOpenCalibration={() => setActiveView('calibration')}
         onOpenLibrary={() => {
           void refreshRecentFiles()
-          setActiveView('library')
+          openPage('library')
         }}
-        onOpenCanvas={() => setActiveView('canvas')}
+        onOpenCanvas={() => openPage('canvas')}
         onOpenToolbox={() => {
           setInitialToolboxCode(null)
-          setActiveView('toolbox')
+          openPage('toolbox')
         }}
-        onOpenProjects={() => setActiveView('projects')}
+        onOpenProjects={() => openPage('projects')}
         projects={projects}
         activeProjectId={activeProjectId}
         taskCount={tasks.length}
@@ -622,9 +626,16 @@ export const App: React.FC = () => {
         onOpenSettings={() => openSettingsAt('llm')}
       />
 
-      {/* 中间对话主面板 */}
+      {/* 中间对话主面板：轻页面 Tab 化（并存挂载，切换不卸载） */}
       <main className="flex-1 min-w-0 flex flex-col h-full bg-canvas relative">
-        {activeView === 'toolbox' ? (
+        <PageTabs
+          openPages={openPages}
+          activeView={activeView}
+          onSelect={(view) => setActiveView(view)}
+          onClose={closePage}
+        />
+        {/* 工具箱 */}
+        <div hidden={activeView !== 'toolbox'}>
           <ToolboxPanel
             initialFeatureCode={initialToolboxCode}
             onClearInitialFeature={() => setInitialToolboxCode(null)}
@@ -632,7 +643,9 @@ export const App: React.FC = () => {
             onSubmitFeature={handleSubmitFeature}
             onFillComposer={handleFillFeature}
           />
-        ) : activeView === 'library' ? (
+        </div>
+        {/* 资料库 */}
+        <div hidden={activeView !== 'library'}>
           <LocalLibraryView
             slices={slices}
             recentFiles={recentFiles}
@@ -644,7 +657,9 @@ export const App: React.FC = () => {
               appendAttachedFiles([att])
             }}
           />
-        ) : activeView === 'projects' ? (
+        </div>
+        {/* 项目空间 */}
+        <div hidden={activeView !== 'projects'}>
           <ProjectListView
             projects={projects}
             onBack={() => setActiveView('chat')}
@@ -659,7 +674,9 @@ export const App: React.FC = () => {
             onImportAssets={(proj) => void handleImportProjectAssets(proj)}
             onOpenFile={(path, title) => openFilePreview(path, title)}
           />
-        ) : activeView === 'canvas' ? (
+        </div>
+        {/* AI 画布 */}
+        <div hidden={activeView !== 'canvas'}>
           <CanvasBoard
             activeTaskId={activeTaskId}
             activeTaskTitle={activeTask?.title}
@@ -684,7 +701,8 @@ export const App: React.FC = () => {
             }}
             onSelectTask={(id) => void selectTask(id)}
           />
-        ) : isHomeEmpty ? (
+        </div>
+        {activeView !== 'toolbox' && activeView !== 'library' && activeView !== 'projects' && activeView !== 'canvas' && (isHomeEmpty ? (
           <HomeView
             headline={headline}
             composerMode={composerMode}
@@ -778,7 +796,7 @@ export const App: React.FC = () => {
             dispatchSend={dispatchSend as never}
             handleBranchTurn={(id) => void handleBranchTurn(id)}
           />
-        )}
+        ))}
       </main>
 
       {workbenchOpen && (

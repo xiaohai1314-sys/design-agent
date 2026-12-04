@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  CalendarDays,
   FileText,
   FolderKanban,
   FolderPlus,
@@ -40,6 +41,9 @@ function formatBytes(size?: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
 }
 
+/** 宽布局断点（对照知末 ProjectSpace：容器 >940px 时项目卡展开显示元信息行） */
+const WIDE_BREAKPOINT = 940
+
 /** 项目列表页：封面（项目文件夹名首字符）、搜索、新建、重命名/移除、资料导入、最近交付物。 */
 export function ProjectListView({
   projects,
@@ -57,6 +61,17 @@ export function ProjectListView({
   const [deliverables, setDeliverables] = useState<Record<string, LocalLibraryEntry[]>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
+  // 响应式宽布局（知末 ProjectSpace 做法）：初始 null 由 ResizeObserver 首帧决定，防闪切
+  const frameRef = useRef<HTMLDivElement | null>(null)
+  const [wide, setWide] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!frameRef.current) return
+    const observer = new ResizeObserver(([entry]) => {
+      setWide(entry.contentRect.width > WIDE_BREAKPOINT)
+    })
+    observer.observe(frameRef.current)
+    return () => observer.disconnect()
+  }, [])
 
   const filtered = useMemo(
     () =>
@@ -112,7 +127,7 @@ export function ProjectListView({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-6 pb-6">
+      <div ref={frameRef} className="flex-1 overflow-y-auto px-6 pb-6">
         {filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 gap-3 text-center">
             <FolderKanban className="w-10 h-10 text-subtle-ink" />
@@ -127,11 +142,17 @@ export function ProjectListView({
             )}
           </div>
         ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
+          <div
+            className={clsx(
+              'grid gap-3',
+              wide ? 'grid-cols-[repeat(auto-fill,minmax(280px,1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(220px,1fr))]'
+            )}
+          >
             {filtered.map((proj) => {
               const isEditing = editingId === proj.id
               const isExpanded = expandedId === proj.id
               const rows = deliverables[proj.id]
+              const showMeta = wide === true
               return (
                 <div
                   key={proj.id}
@@ -179,6 +200,21 @@ export function ProjectListView({
                       >
                         {proj.name}
                       </button>
+                    )}
+                    {showMeta && (
+                      <div className="flex items-center gap-3 text-[11px] text-subtle-ink">
+                        <span className="inline-flex items-center gap-1" title="项目最近活动时间">
+                          <CalendarDays className="w-3 h-3" />
+                          {new Date(proj.updatedAt).toLocaleDateString()}
+                        </span>
+                        <span
+                          className="inline-flex items-center gap-1 truncate"
+                          title={`创建于 ${new Date(proj.createdAt).toLocaleDateString()}`}
+                        >
+                          <FolderKanban className="w-3 h-3" />
+                          {new Date(proj.createdAt).toLocaleDateString()} 创建
+                        </span>
+                      </div>
                     )}
                     <div className="text-xs text-subtle-ink truncate" title={proj.folderPath}>
                       {proj.folderPath}
