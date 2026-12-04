@@ -38,6 +38,7 @@ import {
 import { toolDelta, toolLabel } from './toolMeta'
 import { createTurnInteractions, PermissionRejectedError } from './turnInteraction'
 import { createTurnTools } from './turnTools'
+import { abortTurnByStepLimit, cleanupTurn, finishTurnNaturally, reportTurnError, type TurnOutcomeContext } from './turnOutcome'
 import { detectExtraRuntimePaths, findPythonExe } from './runtimePaths'
 import { createDeliverTool } from './tools/deliver'
 import { createAskUserTool, formatAnswersForModel } from './tools/askUser'
@@ -73,8 +74,8 @@ import {
   splitToolImageBlocks,
   type PendingSuspension
 } from './checkpoint'
-import { distillProjectMemory, generateNextSuggestions } from './distiller'
-import { DiagnosticRecorder, clearLastError, formatDiagnosticHint } from './diagnostics'
+import { distillProjectMemory } from './distiller'
+import { DiagnosticRecorder, formatDiagnosticHint } from './diagnostics'
 import { resolveToolCallId } from './tools/callId'
 import { createProjectProfileTool } from './tools/projectProfileTool'
 import { createProjectSchemeTool } from './tools/projectSchemeTool'
@@ -1015,6 +1016,10 @@ async function applySuspendedResolution(params: {
   }
 }
 
+/** 单轮步数上限自动暂停的用户提示（与 aborted 事件一起发出） */
+const STEP_LIMIT_NOTICE =
+  '\n\n---\n⚠️ 本轮工具调用已达单轮步数上限（80 步）而自动暂停，当前生成的脚本、图片与对话上下文均已保留。请点击下方「从中断处继续」接着完成剩余步骤并交付成品。'
+
 async function executeTurn(
   msg:
     | Extract<RuntimeInbound, { type: 'chat' }>
@@ -1221,6 +1226,30 @@ async function executeTurn(
 
   const mcpImageDir = join(rootDir, '.design-agent', 'mcp-images')
   activeTurns.set(threadId, turnState)
+  // 收尾编排（终态事件/建议旁路/断点落盘/清理）外移至 turnOutcome.ts，此处只接线
+  const outcomeCtx: TurnOutcomeContext = {
+    requestId,
+    threadId,
+    turnId,
+    rootDir,
+    transcriptPath,
+    turnNum,
+    history: history as never,
+    deliverables: turnState.deliverables as never,
+    post,
+    modelProfile,
+    turnDiagnostics,
+    getUsage: () => turnUsage,
+    hasModelCalls: () => turnUsage.modelCalls > 0,
+    signal: abortController.signal,
+    cancelAsyncJobs: () => {
+      cancelAsyncJobs?.()
+    },
+    closeMcp: async () => {
+      await mcpBundle?.closeAll()
+      await extraMcpBundle?.closeAll()
+    }
+  }
   try {
     mcpBundle =
       mcpServers && mcpServers.length > 0
@@ -1513,105 +1542,16 @@ ${deferredMcp.summaryHint}`
       takeRecordedToolData
     })
 
-    const finalUsage = turnUsage.modelCalls > 0 ? { ...turnUsage } : undefined
     if (!loopRes.completedNaturally) {
-      post({
-        type: 'token',
-        requestId,
-        threadId,
-        delta:
-          '\n\n---\n⚠️ 本轮工具调用已达单轮步数上限（80 步）而自动暂停，当前生成的脚本、图片与对话上下文均已保留。请点击下方「从中断处继续」接着完成剩余步骤并交付成品。'
-      })
-      post({
-        type: 'aborted',
-        requestId,
-        threadId,
-        turnId,
-        deliverables: turnState.deliverables,
-        ...(finalUsage ? { usage: finalUsage } : {})
-      })
+      abortTurnByStepLimit(outcomeCtx, STEP_LIMIT_NOTICE)
       return
     }
-
-    post({
-      type: 'done',
-      requestId,
-      threadId,
-      turnId,
-      deliverables: turnState.deliverables,
-      ...(finalUsage ? { usage: finalUsage } : {})
-    })
-    clearLastError(rootDir)
-
-    // 异步旁路生成「下一步建议」（不阻塞 done，对齐原版 YKs scheduleNextSuggestions）
-    if (process.env.DESIGN_AGENT_NEXT_SUGGESTIONS !== '0') {
-      void generateNextSuggestions({
-        profile: modelProfile,
-        history,
-        deliverables: turnState.deliverables.map((d) => d.title)
-      }).then((items) => {
-        if (items.length > 0) {
-          post({
-            type: 'suggestions',
-            requestId,
-            threadId,
-            turnId,
-            items
-          })
-        }
-      })
-    }
+    await finishTurnNaturally(outcomeCtx)
   } catch (err) {
-    const partialUsage = turnUsage.modelCalls > 0 ? { ...turnUsage } : undefined
-    if (abortController.signal.aborted) {
-      post({
-        type: 'aborted',
-        requestId,
-        threadId,
-        turnId,
-        deliverables: turnState.deliverables,
-        ...(partialUsage ? { usage: partialUsage } : {})
-      })
-    } else if (err instanceof PermissionRejectedError) {
-      post({
-        type: 'error',
-        requestId,
-        threadId,
-        turnId,
-        kind: 'permission-rejected',
-        message: err.message,
-        userMessage: err.message,
-        ...(partialUsage ? { usage: partialUsage } : {})
-      })
-    } else {
-      const errMsg = err instanceof Error ? err.message : String(err)
-      turnDiagnostics.record({ kind: 'turn-error', message: errMsg })
-      post({
-        type: 'error',
-        requestId,
-        threadId,
-        turnId,
-        kind: 'execution-failed',
-        message: errMsg,
-        userMessage: `执行出错：${errMsg}`,
-        deliverables: turnState.deliverables,
-        ...(partialUsage ? { usage: partialUsage } : {})
-      })
-    }
+    reportTurnError(outcomeCtx, err)
   } finally {
-    try {
-      const cleanHist = sanitizeHistoryForResume(history)
-      history.splice(0, history.length, ...cleanHist)
-      saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history)
-      const cancelJobs = cancelAsyncJobs as (() => void) | null
-      cancelJobs?.()
-      await mcpBundle?.closeAll()
-      await extraMcpBundle?.closeAll()
-    } catch (cleanupErr) {
-      console.error('[runtime] turn cleanup failed:', cleanupErr)
-    } finally {
-      activeTurns.delete(threadId)
-    }
+    await cleanupTurn(outcomeCtx)
+    activeTurns.delete(threadId)
   }
 }
 
