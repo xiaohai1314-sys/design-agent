@@ -553,6 +553,19 @@ export interface SkillInfo {
   name: string
   description: string
   path: string
+  /**
+   * 技能契约（A+ 隔离）：SKILL.md frontmatter 可声明 `allowed-tools`（逗号分隔，
+   * 该技能工作流依赖的内置/MCP 工具名）与 `min-runtime`（契约版本，现恒为 1）。
+   * 未声明则视为无契约约束（legacy 技能，缺省可用）。
+   */
+  contract?: {
+    /** 声明的依赖工具名（规范化小写） */
+    allowedTools: string[]
+    /** 契约版本（当前恒为 1；将来 runtime 工具语义大改时升版拒绝旧技能） */
+    minRuntime: number
+  }
+  /** 契约校验失败：声明的工具在当前 runtime 不存在（该技能不进 system prompt，模型不会调用必然失败的技能） */
+  contractBroken?: { missingTools: string[] }
 }
 
 /** 远端技能热更新的状态快照（主进程唯一持有，界面只读） */

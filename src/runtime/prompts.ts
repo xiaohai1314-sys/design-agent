@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SkillInfo } from '@shared/ipc'
+import { TOOL_NAMES } from './tools/toolNames'
 import type { ModelingPresetInfo } from './presets'
 
 /**
@@ -111,6 +112,58 @@ function capHead(text: string, max: number): string {
   return t.length > max ? `${t.slice(0, max)}\n…（内容过长，其余部分已省略）` : t
 }
 
+/** 当前契约版本：runtime 工具语义大改时升版，旧技能按 minRuntime 拒绝加载 */
+export const SKILL_CONTRACT_VERSION = 1
+
+/** 内置工具名全集（契约校验用；MCP 工具名运行时动态，前缀 mcp 的声明视为可信） */
+const BUILTIN_TOOL_SET = new Set<string>(Object.values(TOOL_NAMES))
+
+/**
+ * 解析 SKILL.md frontmatter 的契约声明。
+ * allowed-tools: read_file, execute, plan_extract（逗号或 YAML 列表）
+ * min-runtime: 1
+ */
+export function parseSkillContract(fm: string): SkillInfo['contract'] | undefined {
+  const minRuntimeRaw = parseFrontmatterField(fm, 'min-runtime')
+  const inline = parseFrontmatterField(fm, 'allowed-tools')
+  // 无任何契约声明 → legacy 技能，无契约约束（不校验、不降级）
+  if (!minRuntimeRaw && !inline && !/^allowed-tools:/m.test(fm)) return undefined
+  const minRuntime = minRuntimeRaw ? Number(minRuntimeRaw.trim()) : SKILL_CONTRACT_VERSION
+  if (!Number.isFinite(minRuntime)) return undefined
+  if (minRuntime > SKILL_CONTRACT_VERSION) {
+    // 未来版本契约按必不满足处理（空工具集 + 超版号，validate 必失败）
+    return { allowedTools: [], minRuntime: Number.MAX_SAFE_INTEGER }
+  }
+  let tools: string[] = []
+  if (inline) {
+    tools = inline.split(/[,\n]/).map((t) => t.trim().toLowerCase()).filter(Boolean)
+  } else {
+    // YAML 列表形态
+    const lines = fm.split(/\r?\n/)
+    const idx = lines.findIndex((l) => /^allowed-tools:/.test(l))
+    if (idx >= 0) {
+      for (let i = idx + 1; i < lines.length; i++) {
+        const m = /^\s+-\s*(.+)$/.exec(lines[i])
+        if (!m) break
+        tools.push(m[1].trim().toLowerCase())
+      }
+    }
+  }
+  return { allowedTools: tools, minRuntime }
+}
+
+/** 契约校验：声明的工具必须在当前 runtime 存在（mcp_ 前缀工具运行时动态，视为可信） */
+export function validateSkillContract(contract: SkillInfo['contract']): { ok: boolean; missingTools: string[] } {
+  if (!contract) return { ok: true, missingTools: [] }
+  if (contract.minRuntime > SKILL_CONTRACT_VERSION) {
+    return { ok: false, missingTools: [`runtime-contract-v${contract.minRuntime}`] }
+  }
+  const missing = contract.allowedTools.filter(
+    (t) => !t.startsWith('mcp_') && !BUILTIN_TOOL_SET.has(t)
+  )
+  return { ok: missing.length === 0, missingTools: missing }
+}
+
 export function discoverSkills(skillsRoot: string, overlayRoot?: string): SkillInfo[] {
   const byKey = new Map<string, SkillInfo>()
 
@@ -136,19 +189,27 @@ export function discoverSkills(skillsRoot: string, overlayRoot?: string): SkillI
         const fmMatch = /^---\s*\r?\n([\s\S]*?)\r?\n---\s*\r?\n/.exec(raw)
         let name = entry.name
         let description = ''
+        let contract: SkillInfo['contract'] | undefined
         if (fmMatch) {
           const fm = fmMatch[1]
           const parsedName = parseFrontmatterField(fm, 'name')
           const parsedDesc = parseFrontmatterField(fm, 'description')
           if (parsedName) name = parsedName
           if (parsedDesc) description = parsedDesc
+          contract = parseSkillContract(fm)
         }
         const key = `${prefix}${entry.name}`
-        byKey.set(key, {
+        const info: SkillInfo = {
           name,
           description,
           path: skillMdPath.replace(/\\/g, '/')
-        })
+        }
+        if (contract) {
+          const verdict = validateSkillContract(contract)
+          info.contract = contract
+          if (!verdict.ok) info.contractBroken = { missingTools: verdict.missingTools }
+        }
+        byKey.set(key, info)
       } catch {
         // ignore unreadable skill
       }
@@ -161,6 +222,13 @@ export function discoverSkills(skillsRoot: string, overlayRoot?: string): SkillI
     scanDir(overlayRoot)
   }
   return Array.from(byKey.values())
+}
+
+/** 契约破坏报告：供启动日志与冒烟摘要使用（「技能 X 声明的工具 Y 在当前 runtime 不存在」） */
+export function buildSkillContractReport(skills: SkillInfo[]): Array<{ name: string; missingTools: string[] }> {
+  return skills
+    .filter((s) => s.contractBroken)
+    .map((s) => ({ name: s.name, missingTools: s.contractBroken?.missingTools ?? [] }))
 }
 
 /**
@@ -191,8 +259,11 @@ export function buildSupervisorSystemPrompt(params: {
 
   // _profiles/ 下的技能是模式变体（如 _profiles/ai-scheme），由对应模式的分段统一说明，
   // 任何模式下都不作为独立技能重复列出
+  // 技能契约降级（A+ 隔离）：契约校验失败的技能不进 system prompt——
+  // 模型看不到它，就不会去调用一个必然失败的技能；单技能坏掉不拖垮整机。
+  // 契约破坏清单由调用方经 buildSkillContractReport 落日志（此处静默过滤）。
   const catalogSkills = params.skills.filter(
-    (s) => !s.path.replace(/\\/g, '/').includes('/_profiles/')
+    (s) => !s.path.replace(/\\/g, '/').includes('/_profiles/') && !s.contractBroken
   )
   const skillsCatalog =
     catalogSkills.length > 0

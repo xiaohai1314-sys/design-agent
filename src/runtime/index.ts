@@ -36,7 +36,7 @@ import {
   toolInvokeConfig,
   type ToolBoundModel
 } from './modelAdapter'
-import { buildSubagentSystemPrompt, buildSupervisorSystemPrompt, discoverSkills, extractSubagentHiddenInstruction } from './prompts'
+import { buildSkillContractReport, buildSubagentSystemPrompt, buildSupervisorSystemPrompt, discoverSkills, extractSubagentHiddenInstruction } from './prompts'
 import {
   buildModelingPresetDirective,
   discoverModelingPresets,
@@ -513,6 +513,15 @@ function buildProjectContext(
 ): { projectMemoryFile: string; projectProfileFile: string; systemPrompt: string } {
   const skillsOverlayRoot = process.env.DESIGN_AGENT_SKILLS_OVERLAY_ROOT || ''
   const skills = discoverSkills(skillsRoot, skillsOverlayRoot || undefined)
+  // 技能契约校验（A+ 隔离）：契约破坏的技能已从目录剔除，这里把清单打到 stderr（主进程 appLogger 会收进时间线）
+  const broken = buildSkillContractReport(skills)
+  if (broken.length > 0) {
+    console.error(
+      `[skills] ${broken.length} 个技能契约校验失败，已从技能目录降级剔除：${broken
+        .map((b) => `${b.name}(缺: ${b.missingTools.join(', ')})`)
+        .join('；')}`
+    )
+  }
   const resolvedPresets = presets ?? discoverModelingPresets(undefined, skillsRoot)
   const workspacesBase = process.env.DESIGN_AGENT_WORKSPACES_DIR || join(rootDir, '.design-agent-workspaces')
   const projectMemoryFile = projectId
