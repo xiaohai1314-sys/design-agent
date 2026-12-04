@@ -137,7 +137,7 @@ export function toolInvokeConfig(toolCallId: string): Record<string, unknown> {
  * - checkpoint.ts:328 SystemMessage content 块数组（自有序列化格式）
  * - projectProfile.ts:131 JSON patch 合并结果
  * - tools/clipEngine.ts:293 onnxruntime tensor data
- * - tools/documentTool.ts:139/147 mammoth / exceljs 动态导入缺类型
+ * - tools/documentTool.ts:139 mammoth 动态导入（包无自带类型，单层窄断言）
  * - tools/workspaceTools.ts:279 图块 degrade 输出
  * - index.ts:88 process.parentPort（worker_threads 环境探测）
  */

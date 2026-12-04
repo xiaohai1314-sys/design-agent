@@ -1,42 +1,26 @@
 import { create } from 'zustand'
 import type {
-  AppGeneralSettings,
-  AppThemeMode,
   CcSwitchCandidate,
-  McpConnectorInfo,
   ModelSettingsState,
-  PersistedTurnItem,
-  ProjectSummary,
-  RecentFileEntry,
-  RegulationStatsResult,
-  SkillInfo,
   TaskSummary
 } from '@shared/ipc'
-import type { TaskSnapshot } from '@shared/taskSnapshot'
 import { applyThemeMode } from '../lib/theme'
 import type {
-  AgentAttachment,
   AgentDecision,
-  AgentToolAction,
-  AskAnswer,
-  AskQuestion,
-  AuthorizationRequestContext,
   ConversationRef,
-  ImageEditAnswer,
-  PlanReviewAnswer,
   ModelAnnotationRef,
   ModelProviderProfile,
   PermissionMode,
   PptProposal,
   PptWorkbenchSelection,
   RuntimeOutbound,
-  SceneParam,
-  TodoItem,
   WriteTodosToolData
 } from '@shared/protocol'
-import { inheritInterruptedTodos, settleCompletedTodos } from '@shared/todoUtils'
 import { ccCandidateProfileId, candidateToProfile, filterActiveRecognizedCandidates } from './ccSwitchHelpers'
 export { ccCandidateProfileId, candidateToProfile, filterActiveRecognizedCandidates }
+import type { ComposerMode, ThreadSlice, WorkspaceState } from './workspaceState'
+import { emptySlice } from './workspaceHelpers'
+export type { ComposerMode, ThreadSlice, WorkspaceState }
 import { createAgentSlice } from './slices/agentSlice'
 import { createComposerSlice } from './slices/composerSlice'
 import { createModelsSlice } from './slices/modelsSlice'
@@ -82,243 +66,6 @@ function subscribeAgentEventsBatched(handle: (ev: RuntimeOutbound) => void): () 
   return () => {
     flush()
     off()
-  }
-}
-
-export interface PendingInterruptState {
-  requestId: string
-  actions: AgentToolAction[]
-  authorization: AuthorizationRequestContext
-  message: string
-  delta?: string
-}
-
-export interface PendingAskUserState {
-  requestId: string
-  id?: string
-  questions: AskQuestion[]
-  interaction?: 'host-readiness'
-}
-
-export interface PendingImageEditState {
-  requestId: string
-  id: string
-  hint: string
-  imagePath: string
-}
-
-export interface PendingPlanReviewState {
-  requestId: string
-  id: string
-  hint: string
-  planPath: string
-  prepPath: string
-}
-
-export type ComposerMode = 'general' | 'image' | 'modeling' | 'report' | 'regulation'
-
-export interface ThreadSlice {
-  turns: PersistedTurnItem[]
-  running: boolean
-  pendingInterrupt: PendingInterruptState | null
-  pendingAskUser: PendingAskUserState | null
-  pendingImageEdit: PendingImageEditState | null
-  pendingPlanReview: PendingPlanReviewState | null
-  latestTodos: TodoItem[]
-}
-
-interface PreviewTarget {
-  path: string
-  title: string
-  compareBeforePath?: string
-  compareMode?: boolean
-}
-
-interface WorkspaceState {
-  initialized: boolean
-  tasks: TaskSummary[]
-  /** 任务终态快照（taskId → 快照）：列表/摘要即时展示，终态事件时就地更新 */
-  taskSnapshots: Record<string, TaskSnapshot>
-  projects: ProjectSummary[]
-  skills: SkillInfo[]
-  mcpConnectors: McpConnectorInfo[]
-  draftAnnotations: ModelAnnotationRef[]
-  draftConversationRefs: ConversationRef[]
-  pptSelection: PptWorkbenchSelection | null
-  pendingPptProposals: Record<string, PptProposal>
-  activeProjectId: string | null
-  activeTaskId: string | null
-  openTabIds: string[]
-  activeView: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas' | 'projects'
-  composerMode: ComposerMode
-  recentFiles: RecentFileEntry[]
-  regulationStats: RegulationStatsResult | null
-  generalSettings: AppGeneralSettings | null
-  slices: Record<string, ThreadSlice>
-  permissionMode: PermissionMode
-  thinkingEnabled: boolean
-  aiSchemeMode: boolean
-  modelSettings: ModelSettingsState | null
-  ccSwitchCandidates: CcSwitchCandidate[]
-  ccSwitchLoading: boolean
-  settingsModalOpen: boolean
-  workbenchOpen: boolean
-  workbenchTab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory'
-  previewTarget: PreviewTarget | null
-
-  init: () => Promise<void>
-  selectTask: (taskId: string | null) => Promise<void>
-  createNewTask: (options?: {
-    title?: string
-    projectId?: string | null
-    rootDir?: string
-  }) => Promise<TaskSummary>
-  /** 追问分支：从源任务某轮回答分叉出新任务（继承上下文），失败返回 null */
-  branchTask: (sourceTaskId: string, turnId: string) => Promise<TaskSummary | null>
-  renameTask: (taskId: string, title: string) => Promise<void>
-  deleteTask: (taskId: string) => Promise<void>
-  createProject: (name: string, folderPath: string) => Promise<ProjectSummary>
-  renameProject: (projectId: string, name: string) => Promise<void>
-  deleteProject: (projectId: string) => Promise<void>
-  setActiveProjectId: (projectId: string | null) => void
-  closeTab: (taskId: string) => void
-  setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas' | 'projects') => void
-  setComposerMode: (mode: ComposerMode) => void
-  refreshRecentFiles: () => Promise<void>
-  refreshRegulationStats: () => Promise<void>
-  saveGeneralSettings: (next: AppGeneralSettings) => Promise<void>
-  setThemeMode: (mode: AppThemeMode) => Promise<void>
-
-  refreshMcpConnectors: (force?: boolean) => Promise<void>
-  toggleMcpConnector: (name: string, enabled: boolean) => Promise<void>
-
-  attachAnnotationRef: (ref: ModelAnnotationRef) => void
-  removeAnnotationRef: (path: string) => void
-  clearDraftAnnotations: () => void
-
-  attachConversationRef: (ref: ConversationRef) => void
-  removeConversationRef: (path: string) => void
-  clearDraftConversationRefs: () => void
-
-  setPptSelection: (sel: PptWorkbenchSelection | null) => void
-  resolvePptProposal: (pptPath: string, accept: boolean) => Promise<void>
-
-  sendMessage: (params: {
-    text: string
-    attachments?: AgentAttachment[]
-    annotations?: ModelAnnotationRef[]
-    conversationRefs?: ConversationRef[]
-    sceneParam?: SceneParam
-  }) => Promise<{ ok: boolean; error?: string }>
-  resolveInterrupt: (threadId: string, decision: AgentDecision) => Promise<void>
-  submitUserAnswer: (threadId: string, answers: AskAnswer[]) => Promise<void>
-  submitImageEditAnswer: (threadId: string, id: string, answer: ImageEditAnswer) => Promise<void>
-  submitPlanReviewAnswer: (threadId: string, id: string, answer: PlanReviewAnswer) => Promise<void>
-  stopTask: (threadId: string) => Promise<void>
-
-  setPermissionMode: (mode: PermissionMode) => Promise<void>
-  setThinkingEnabled: (on: boolean) => void
-  setAiSchemeMode: (on: boolean) => void
-  setSettingsModalOpen: (open: boolean) => void
-  saveModelSettings: (next: ModelSettingsState) => Promise<void>
-  setActiveProfileId: (profileId: string) => Promise<void>
-  refreshCcSwitchCandidates: () => Promise<void>
-  importAndActivateCandidate: (candidate: CcSwitchCandidate) => Promise<void>
-
-  setWorkbenchOpen: (open: boolean) => void
-  setWorkbenchTab: (tab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory') => void
-  /** 重新扫描技能目录（模型自建技能、远端热更新后无需重启即可看到） */
-  refreshSkills: () => Promise<void>
-  openFilePreview: (
-    path: string,
-    title: string,
-    options?: { compareBeforePath?: string; compareMode?: boolean }
-  ) => void
-  handleRuntimeEvent: (event: RuntimeOutbound) => void
-}
-
-function emptySlice(): ThreadSlice {
-  return {
-    turns: [],
-    running: false,
-    pendingInterrupt: null,
-    pendingAskUser: null,
-    pendingImageEdit: null,
-    pendingPlanReview: null,
-    latestTodos: []
-  }
-}
-
-function extractLatestTodos(turns: PersistedTurnItem[]): TodoItem[] {
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const t = turns[i]
-    if (t.role === 'assistant') {
-      if (!t.todos || t.todos.length === 0) return []
-      return t.status === 'completed' ? settleCompletedTodos(t.todos) : t.todos
-    }
-  }
-  return []
-}
-
-function extractPendingFromTurns(
-  turns: PersistedTurnItem[]
-): Pick<ThreadSlice, 'pendingInterrupt' | 'pendingAskUser' | 'pendingImageEdit' | 'pendingPlanReview'> {
-  const lastAssistant = [...turns].reverse().find((t) => t.role === 'assistant')
-  if (!lastAssistant || lastAssistant.role !== 'assistant' || !lastAssistant.pendingInteraction) {
-    return { pendingInterrupt: null, pendingAskUser: null, pendingImageEdit: null, pendingPlanReview: null }
-  }
-  const pending = lastAssistant.pendingInteraction
-  if (pending.kind === 'interrupt') {
-    return {
-      pendingInterrupt: {
-        requestId: pending.requestId,
-        actions: pending.actions,
-        authorization: pending.authorization,
-        message: pending.message,
-        delta: pending.delta
-      },
-      pendingAskUser: null,
-      pendingImageEdit: null,
-      pendingPlanReview: null
-    }
-  }
-  if (pending.kind === 'ask_user') {
-    return {
-      pendingInterrupt: null,
-      pendingAskUser: {
-        requestId: pending.requestId,
-        id: pending.id,
-        questions: pending.questions,
-        interaction: pending.interaction
-      },
-      pendingImageEdit: null,
-      pendingPlanReview: null
-    }
-  }
-  if (pending.kind === 'ask_plan_review') {
-    return {
-      pendingInterrupt: null,
-      pendingAskUser: null,
-      pendingImageEdit: null,
-      pendingPlanReview: {
-        requestId: pending.requestId,
-        id: pending.id,
-        hint: pending.hint,
-        planPath: pending.planPath,
-        prepPath: pending.prepPath
-      }
-    }
-  }
-  return {
-    pendingInterrupt: null,
-    pendingAskUser: null,
-    pendingImageEdit: {
-      requestId: pending.requestId,
-      id: pending.id,
-      hint: pending.hint,
-      imagePath: pending.imagePath
-    },
-    pendingPlanReview: null
   }
 }
 

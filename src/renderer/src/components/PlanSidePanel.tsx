@@ -25,9 +25,10 @@ import {
   polygonArea
 } from './planReviewModel'
 import type { CalibrationLayerTemplate } from '@shared/ipc'
+import { OPENING_LABELS, type RoofDraw, type SideTab, type SiteDraw, type Tool } from './planReviewShared'
 import { PropBlock, NumRow, TextRow, mutWall, mutOpening, mutColumn, mutRoom, mutStair, mutRailing, mutRoof } from './planReviewWidgets'
-import type { RoofDraw, SideTab, SiteDraw } from './PlanReviewModal'
-import { OPENING_LABELS } from './PlanReviewModal'
+
+
 
 export interface PlanSidePanelProps {
   tab: SideTab
@@ -80,7 +81,6 @@ export interface PlanSidePanelProps {
 }
 
 
-type Tool = 'select' | 'wall' | 'door' | 'window' | 'column' | 'room'
 
 /** 平面审核侧栏内容：属性 / 屋顶 / 场地 / 待核 / 图层 五个页签（自 PlanReviewModal.tsx 原样外移，P1-2） */
 export const PlanSidePanel: React.FC<PlanSidePanelProps> = (props) => {

@@ -21,6 +21,7 @@ import {
   X
 } from 'lucide-react'
 import { PropBlock, NumRow, TextRow, mutWall, mutOpening, mutColumn, mutRoom, mutStair, mutRailing, mutRoof } from './planReviewWidgets'
+import { OPENING_LABELS, type Drag, type RoofDraw, type SideTab, type SiteDraw, type Tool, type View } from './planReviewShared'
 import { PlanSidePanel } from './PlanSidePanel'
 import { PlanCanvas } from './PlanCanvas'
 import {
@@ -88,41 +89,8 @@ interface PlanReviewModalProps {
   onSaveLayerTemplate?: (name: string, roles: Record<string, string>) => Promise<void>
 }
 
-type Tool = 'select' | 'wall' | 'door' | 'window' | 'column' | 'room'
-export type SideTab = 'props' | 'roof' | 'site' | 'issues' | 'layers'
-interface View {
-  x: number
-  y: number
-  w: number
-  h: number
-}
 
-/** 正在画的屋顶：轮廓是一串点（点回第一个点闭合），屋脊是两点 */
-export interface RoofDraw {
-  id: string
-  kind: 'outline' | 'ridge'
-  points: Pt[]
-}
 
-/** 正在画的室外场地构件：台阶/雨篷/壁柱点对角两点成矩形，坡道点折线（回车或点完成结束） */
-export interface SiteDraw {
-  kind: 'step' | 'ramp' | 'canopy' | 'pilaster'
-  points: Pt[]
-}
-
-export const OPENING_LABELS: Record<OpeningType, string> = { door: '门', window: '窗', passage: '过道' }
-
-/** 拖动中的操作：开始时记下底稿，拖动时每帧从底稿重算，松手才进历史 */
-type Drag =
-  | { kind: 'pan'; startClient: Pt; startView: View }
-  | { kind: 'wall-end'; id: string; end: 'start' | 'end'; base: PlanDoc }
-  | { kind: 'wall-move'; id: string; grab: Pt; base: PlanDoc }
-  | { kind: 'opening'; id: string; grabT: number; base: PlanDoc }
-  | { kind: 'column'; id: string; grab: Pt; base: PlanDoc }
-  | { kind: 'room-seed'; id: string; base: PlanDoc }
-  | { kind: 'room-vertex'; id: string; index: number; base: PlanDoc }
-  | { kind: 'roof-vertex'; id: string; index: number; base: PlanDoc }
-  | { kind: 'roof-ridge'; id: string; end: 0 | 1; base: PlanDoc }
 
 const TOOLS: Array<{ id: Tool; label: string; key: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'select', label: '选择 / 拖动', key: 'V', icon: MousePointer2 },
@@ -133,7 +101,6 @@ const TOOLS: Array<{ id: Tool; label: string; key: string; icon: React.Component
   { id: 'room', label: '房间名', key: 'R', icon: Type }
 ]
 
-const OPENING_COLORS: Record<OpeningType, string> = { door: '#ea580c', window: '#2563eb', passage: '#dc2626' }
 
 const S = (p: Pt): Pt => [p[0], -p[1]]
 
