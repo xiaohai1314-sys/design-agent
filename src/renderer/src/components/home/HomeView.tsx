@@ -3,7 +3,6 @@ import clsx from 'clsx'
 import { Compass, FolderPlus, ShieldCheck, X } from 'lucide-react'
 import type { ProjectSummary, RecentFileEntry, RegulationStatsResult } from '@shared/ipc'
 import { MODE_HEADLINE, MODE_TABS, ModeEcosystemPanel } from '../WorkspaceModeHome'
-import { RolePresetBar } from './RolePresetBar'
 import { QUICK_SCENES } from '../../quickScenes'
 import type { ComposerMode } from '../../store/useWorkspaceStore'
 
@@ -114,9 +113,6 @@ export const HomeView: React.FC<{
             <span>图纸校准台</span>
           </button>
         </div>
-
-        {/* 角色预设：选角色即切模式 + 本会话附带角色人设（见 rolePresets.ts） */}
-        <RolePresetBar onUseStarter={(text) => onQuickPrompt(text, undefined, false)} />
 
         {!hasApiKey && (
           <div className="rounded-card border border-amber-200 bg-amber-50/90 px-4 py-3 flex items-center justify-between gap-3 text-xs text-amber-900">
