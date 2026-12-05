@@ -34,7 +34,7 @@ import {
  * 与画布 AI 输入栏同一条链路。本文件只负责「按节点组装任务 + 放占位卡 + 登记 job」。
  */
 
-/** 与 CanvasBoard 内 PendingAiJob 结构一致的 job 登记（完成落位由 CanvasBoard 的监听 effect 处理） */
+/** 画布 AI 任务的登记结构（CanvasBoard 的 ref 与收尾 hook 共用，唯一定义在此） */
 export interface CanvasPendingAiJob {
   placeholderId: string
   sourceIds: string[]

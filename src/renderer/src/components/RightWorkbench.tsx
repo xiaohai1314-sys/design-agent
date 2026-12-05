@@ -131,7 +131,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   const [snapshots, setSnapshots] = useState<FileSnapshotEntry[]>([])
   const [previewState, setPreviewState] = useState<{
     loading: boolean
-    kind?: 'text' | 'image' | 'binary'
+    kind?: 'text' | 'image' | 'binary' | 'html'
     content?: string
     size?: number
     error?: string
@@ -199,6 +199,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   const isSheetTarget = targetExt === 'xlsx' || targetExt === 'xls' || targetExt === 'xlsm'
   const isDocxTarget = targetExt === 'docx'
   const isPptxTarget = targetExt === 'pptx'
+  const isHtmlTarget = targetExt === 'html' || targetExt === 'htm'
 
   useEffect(() => {
     if (!previewTarget) {
@@ -234,6 +235,12 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
       // 这些预览走各自的面板，清空文本预览状态，避免沿用上一个文件的大小/类型
       setEditingTextMode(false)
       setPreviewState({ loading: false })
+      return
+    }
+    if (isHtmlTarget) {
+      // HTML 走 agent-preview:// URL 直载（previewProtocol），不整读内容、不做源码编辑
+      setEditingTextMode(false)
+      setPreviewState({ loading: false, kind: 'html' })
       return
     }
     let cancelled = false
@@ -273,7 +280,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
     isPdfTarget,
     isSheetTarget,
     isDocxTarget,
-    isPptxTarget
+    isPptxTarget,
+    isHtmlTarget
   ])
 
   const goParentDir = (): void => {
@@ -568,30 +576,30 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                       </button>
                     )}
                     {previewState.kind === 'text' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setEditingTextMode(!editingTextMode)}
-                          title={editingTextMode ? '切换只读预览' : '在线编辑文本/代码'}
-                          className={clsx(
-                            'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs cursor-pointer',
-                            editingTextMode
-                              ? 'bg-shade-strong text-white'
-                              : 'text-muted-ink hover:bg-line/70'
-                          )}
-                        >
-                          {editingTextMode ? <Eye className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
-                          <span>{editingTextMode ? '预览' : '编辑'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setReloadTextTick((t) => t + 1)}
-                          title="重新读取此文件"
-                          className="p-1.5 rounded-lg text-muted-ink hover:bg-line/70 cursor-pointer"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        onClick={() => setEditingTextMode(!editingTextMode)}
+                        title={editingTextMode ? '切换只读预览' : '在线编辑文本/代码'}
+                        className={clsx(
+                          'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs cursor-pointer',
+                          editingTextMode
+                            ? 'bg-shade-strong text-white'
+                            : 'text-muted-ink hover:bg-line/70'
+                        )}
+                      >
+                        {editingTextMode ? <Eye className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
+                        <span>{editingTextMode ? '预览' : '编辑'}</span>
+                      </button>
+                    )}
+                    {(previewState.kind === 'text' || previewState.kind === 'html') && (
+                      <button
+                        type="button"
+                        onClick={() => setReloadTextTick((t) => t + 1)}
+                        title="重新读取此文件"
+                        className="p-1.5 rounded-lg text-muted-ink hover:bg-line/70 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      </button>
                     )}
                     <button
                       type="button"
@@ -616,7 +624,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                   <BeforeAfterDiffView
                     filePath={previewTarget.path}
                     rootDir={rootDir}
-                    currentKind={previewState.kind ?? 'binary'}
+                    currentKind={previewState.kind === 'html' ? 'binary' : (previewState.kind ?? 'binary')}
                     currentContent={previewState.content}
                     currentSize={previewState.size}
                     snapshots={snapshots}
@@ -665,6 +673,14 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                       <div className="text-xs text-rose-600 py-8 text-center">
                         {previewState.error}
                       </div>
+                    ) : previewState.kind === 'html' ? (
+                      <iframe
+                        key={`${previewTarget.path}:${reloadTextTick}`}
+                        title={previewTarget.title}
+                        sandbox="allow-scripts"
+                        src={previewFileUrl(previewTarget.path)}
+                        className="w-full h-full min-h-[380px] rounded-lg border border-line bg-surface"
+                      />
                     ) : previewState.kind === 'image' && previewState.content ? (
                       <img
                         src={previewState.content}
@@ -703,14 +719,6 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                             className="flex-1 min-h-[340px] w-full p-3 rounded-lg border border-line bg-surface text-xs font-mono text-ink outline-none focus:border-brand resize-none"
                           />
                         </div>
-                      ) : targetExt === 'html' || targetExt === 'htm' ? (
-                        <iframe
-                          key={`${previewTarget.path}:${reloadTextTick}`}
-                          title={previewTarget.title}
-                          sandbox="allow-scripts"
-                          src={previewFileUrl(previewTarget.path)}
-                          className="w-full h-full min-h-[380px] rounded-lg border border-line bg-surface"
-                        />
                       ) : targetExt === 'md' || targetExt === 'markdown' ? (
                         <div className="bg-surface rounded-lg p-4 border border-line/70 design-agent-markdown">
                           <MarkdownRenderer content={previewState.content} />
@@ -742,14 +750,6 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                           {previewState.content}
                         </pre>
                       )
-                    ) : targetExt === 'html' || targetExt === 'htm' ? (
-                      <iframe
-                        key={`${previewTarget.path}:${reloadTextTick}`}
-                        title={previewTarget.title}
-                        sandbox="allow-scripts"
-                        src={previewFileUrl(previewTarget.path)}
-                        className="w-full h-full min-h-[380px] rounded-lg border border-line bg-surface"
-                      />
                     ) : (
                       <div className="py-12 text-center space-y-3">
                         <p className="text-xs text-subtle-ink">

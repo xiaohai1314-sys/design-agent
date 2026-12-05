@@ -111,7 +111,9 @@ const UNIQUE_TYPES = [
   { name: 'DragState', owner: 'src/renderer/src/components/canvas/canvasModel.ts', scope: 'src/renderer/src/components/canvas' },
   { name: 'RoofDraw', owner: 'src/renderer/src/components/planReviewShared.ts' },
   { name: 'SiteDraw', owner: 'src/renderer/src/components/planReviewShared.ts' },
-  { name: 'SideTab', owner: 'src/renderer/src/components/planReviewShared.ts' }
+  { name: 'SideTab', owner: 'src/renderer/src/components/planReviewShared.ts' },
+  { name: 'CanvasPendingAiJob', owner: 'src/renderer/src/components/canvas/CanvasActionNodes.tsx' },
+  { name: 'PendingAiJob', owner: 'src/renderer/src/components/canvas/CanvasActionNodes.tsx' }
 ]
 for (const t of UNIQUE_TYPES) {
   const dups = []

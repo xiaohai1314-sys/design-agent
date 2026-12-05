@@ -58,7 +58,7 @@ import {
 } from './canvasModel'
 import { renderCanvasToHiResPng } from './canvasExport'
 import { CanvasNodeView } from './CanvasNodeView'
-import { useCanvasNodeRun, usePendingAiJob } from './CanvasActionNodes'
+import { useCanvasNodeRun, usePendingAiJob, type CanvasPendingAiJob } from './CanvasActionNodes'
 import { useCanvasDrag } from './useCanvasDrag'
 import { CanvasContextMenu, ToolbarButton } from './CanvasContextMenu'
 import {
@@ -98,15 +98,6 @@ interface CanvasBoardProps {
 interface HistorySnapshot {
   nodes: CanvasNode[]
   edges: CanvasEdge[]
-}
-
-interface PendingAiJob {
-  placeholderId: string
-  sourceIds: string[]
-  prompt: string
-  baselinePaths: Set<string>
-  sawRunning: boolean
-  startedAt: number
 }
 
 export const CanvasBoard: React.FC<CanvasBoardProps> = ({
@@ -163,7 +154,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     scope: 'global',
     rootDir: undefined
   })
-  const pendingAiJobRef = useRef<PendingAiJob | null>(null)
+  const pendingAiJobRef = useRef<CanvasPendingAiJob | null>(null)
 
   nodesRef.current = nodes
   edgesRef.current = edges
