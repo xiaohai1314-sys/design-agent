@@ -98,8 +98,6 @@ export interface WorkspaceState {
   openTabIds: string[]
   activeView: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas' | 'projects'
   composerMode: ComposerMode
-  /** 首页选中的预设角色 id（rolePresets.ts）；null = 未选角色，按模式默认行为 */
-  activeRoleId: string | null
   recentFiles: RecentFileEntry[]
   regulationStats: RegulationStatsResult | null
   generalSettings: AppGeneralSettings | null
@@ -133,7 +131,6 @@ export interface WorkspaceState {
   closeTab: (taskId: string) => void
   setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas' | 'projects') => void
   setComposerMode: (mode: ComposerMode) => void
-  setActiveRole: (roleId: string | null) => void
   refreshRecentFiles: () => Promise<void>
   refreshRegulationStats: () => Promise<void>
   saveGeneralSettings: (next: AppGeneralSettings) => Promise<void>

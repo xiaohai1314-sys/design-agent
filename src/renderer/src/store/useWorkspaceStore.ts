@@ -97,7 +97,6 @@ function composeStore(set: (partial: Partial<WorkspaceState> | ((state: Workspac
   openTabIds: [],
   activeView: 'chat',
   composerMode: 'general',
-  activeRoleId: null,
   recentFiles: [],
   regulationStats: null,
   generalSettings: null,
