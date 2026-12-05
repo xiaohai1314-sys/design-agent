@@ -300,12 +300,30 @@ export function createImageTools(params: {
         reference_image_path: z.string().min(1).describe('参考底图/标注图的本机路径'),
         prompt: z.string().min(1).describe('改图或效果图渲染提示词（说明保留结构与材质/光影/环境/视角细节）'),
         image_name: z.string().optional().describe('输出文件名（不含扩展名）'),
-        size: z.string().optional().describe('输出尺寸，如 1024x1024')
+        size: z.string().optional().describe('输出尺寸，如 1024x1024'),
+        mask_image_path: z
+          .string()
+          .optional()
+          .describe(
+            '可选：局部重绘的选区 mask 图路径（与底图同尺寸的 PNG，透明区=待编辑区）。仅 /images/edits 路径会把它作为 mask 参数提交；chat 出图与 Ark/Comfy 渠道会忽略 mask。'
+          )
       }),
-      func: async ({ reference_image_path, prompt, image_name, size }, runManager, config) => {
+      func: async (
+        { reference_image_path, prompt, image_name, size, mask_image_path },
+        runManager,
+        config
+      ) => {
         const refPath = resolveLocalFile(params.rootDir, reference_image_path)
         if (!existsSync(refPath)) {
           throw new Error(`参考底图不存在：${refPath}`)
+        }
+        let maskBuf: Buffer | undefined
+        if (mask_image_path) {
+          const maskPath = resolveLocalFile(params.rootDir, mask_image_path)
+          if (!existsSync(maskPath)) {
+            throw new Error(`mask 图不存在：${maskPath}`)
+          }
+          maskBuf = readFileSync(maskPath)
         }
         const callId =
           resolveToolCallId(runManager, config)
@@ -327,6 +345,7 @@ export function createImageTools(params: {
           prompt,
           refPath,
           fileBuf,
+          maskBuf,
           size
         })
 
@@ -355,7 +374,10 @@ export function createImageTools(params: {
           model
         })
 
-        return `图生图完成，结果已保存至：${outPath.replace(/\\/g, '/')}（${bytesLen} bytes，出图渠道：${channel.name} / ${model}）。若作为最终成品交付给用户，请调用 deliver 工具。`
+        const maskNote = maskBuf
+          ? '（本次调用附带了局部重绘 mask：仅当命中渠道实际走 /images/edits 时 mask 生效；若命中 chat 出图或 Ark/Comfy 渠道，mask 被忽略、结果为整图编辑）'
+          : ''
+        return `图生图完成，结果已保存至：${outPath.replace(/\\/g, '/')}（${bytesLen} bytes，出图渠道：${channel.name} / ${model}）${maskNote}。若作为最终成品交付给用户，请调用 deliver 工具。`
       }
     })
     tools.push(editImageWithRefTool)

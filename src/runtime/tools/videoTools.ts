@@ -1,0 +1,103 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { DynamicStructuredTool } from '@langchain/core/tools'
+import { z } from 'zod'
+import type { ImageGenConfig } from '@shared/protocol'
+import type { GenerateVideoToolData } from '@shared/videoTypes'
+import { resolveImageChannels } from '@shared/imageChannels'
+import { resolveToolCallId } from './callId'
+import { mimeForExt } from './imageChannelExec'
+import { TOOL_NAMES } from './toolNames'
+import { resolveVideoProtocol, runVideoGeneration } from './videoChannelExec'
+import type { ApprovalGate } from './workspaceTools'
+
+function resolveVideoLocalFile(rootDir: string, input: string): string {
+  const cleaned = input.trim()
+  return isAbsolute(cleaned) ? resolve(cleaned) : resolve(rootDir, cleaned)
+}
+
+/**
+ * 视频生成工具（功能三）：generate_video。
+ * 只走显式启用了视频协议（channel.video.enabled）的生图渠道，按配置顺序降级；
+ * 执行为「提交 → 轮询 → 下载文件」异步任务（videoChannelExec），在既有工具/回合
+ * 体系内完成轮询（工具调用本身阻塞到任务完成或超时），不另起进程外方案。
+ * 没有任何渠道启用视频协议时不注册本工具，智能体也就不会误调用。
+ */
+export function createVideoTools(params: {
+  rootDir: string
+  imageGenConfig?: ImageGenConfig
+  signal: AbortSignal
+  requireApproval: ApprovalGate
+  recordToolData: (toolCallId: string, data: GenerateVideoToolData) => void
+}): DynamicStructuredTool[] {
+  const channels = resolveImageChannels(params.imageGenConfig).filter(
+    (c) => c.enabled && resolveVideoProtocol(c) !== null
+  )
+  if (channels.length === 0) return []
+
+  const tool = new DynamicStructuredTool({
+    name: TOOL_NAMES.GENERATE_VIDEO,
+    description:
+      '图生视频 / 文生视频工具：通过已启用视频协议的生图渠道提交异步视频任务（提交→轮询→取回文件），把视频保存到工作区 renders/ 下。可传 first_frame_image_path 用一张图作首帧。视频生成耗时较长（通常数分钟）。若全部视频渠道失败，请如实告知用户，不要用图片或脚本代替。',
+    schema: z.object({
+      prompt: z
+        .string()
+        .min(1)
+        .describe('视频提示词（画面内容、镜头运动、节奏与氛围）'),
+      first_frame_image_path: z
+        .string()
+        .optional()
+        .describe('可选：首帧图本机路径（图生视频）；不传则为文生视频'),
+      video_name: z.string().optional().describe('输出视频文件名（不含扩展名）')
+    }),
+    func: async ({ prompt, first_frame_image_path, video_name }, runManager, config) => {
+      const callId = resolveToolCallId(runManager, config)
+      let firstFramePath: string | undefined
+      let firstFrameDataUrl: string | undefined
+      if (first_frame_image_path) {
+        firstFramePath = resolveVideoLocalFile(params.rootDir, first_frame_image_path)
+        if (!existsSync(firstFramePath)) {
+          throw new Error(`首帧图不存在：${firstFramePath}`)
+        }
+        const buf = readFileSync(firstFramePath)
+        firstFrameDataUrl = `data:${mimeForExt(firstFramePath)};base64,${buf.toString('base64')}`
+      }
+      const safeName = (video_name || `video_${Date.now()}`).replace(/[<>:"/\\|?*]/g, '_')
+      const outPath = join(params.rootDir, 'renders', `${safeName}.mp4`)
+      await params.requireApproval(
+        TOOL_NAMES.GENERATE_VIDEO,
+        { video_name: `${safeName}.mp4`, prompt },
+        callId
+      )
+      const failures: string[] = []
+      for (const channel of channels) {
+        try {
+          const { buf, model } = await runVideoGeneration({
+            channel,
+            prompt,
+            firstFrameDataUrl,
+            signal: params.signal
+          })
+          mkdirSync(dirname(outPath), { recursive: true })
+          writeFileSync(outPath, buf)
+          params.recordToolData(callId, {
+            kind: 'generate_video',
+            prompt,
+            videoPath: outPath,
+            firstFramePath,
+            channelName: channel.name,
+            model
+          })
+          return `视频已生成并保存至：${outPath.replace(/\\/g, '/')}（${buf.byteLength} bytes，出视频渠道：${channel.name} / ${model}）。如需作为最终成果展示给用户，请调用 deliver 工具交付该路径。`
+        } catch (err) {
+          if (params.signal.aborted) throw err
+          failures.push(`${channel.name}：${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+      throw new Error(
+        `已依次尝试全部 ${channels.length} 个视频渠道仍未生成（${failures.join('；')}）。请如实告知用户检查视频渠道配置（视频协议的端点与字段路径），不要用图片顶替。`
+      )
+    }
+  })
+  return [tool]
+}

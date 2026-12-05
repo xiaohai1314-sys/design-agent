@@ -11,9 +11,11 @@ import {
   Send,
   Trash2,
   Ungroup,
-  Unlock
+  Unlock,
+  Wand2
 } from 'lucide-react'
 import { baseName, type CanvasNode } from './canvasModel'
+import { openLocalEditSession } from './CanvasLocalEdit'
 
 export const ToolbarButton: React.FC<{ icon: React.ReactNode; label: string; onClick: () => void }> = ({
   icon,
@@ -90,6 +92,16 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = (props) => {
                 label="打开预览"
                 onClick={() => {
                   onOpenPreview(menuNode.path!, menuNode.title || baseName(menuNode.path!))
+                  setMenu(null)
+                }}
+              />
+            )}
+            {menuNode?.type === 'image' && menuNode.path && !menuNode.compare && (
+              <MenuItem
+                icon={<Wand2 className="w-3.5 h-3.5" />}
+                label="局部修改（框选/涂抹重绘）"
+                onClick={() => {
+                  openLocalEditSession(menuNode)
                   setMenu(null)
                 }}
               />

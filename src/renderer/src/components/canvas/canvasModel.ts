@@ -1,7 +1,16 @@
 import type { AgentAttachment } from '@shared/protocol'
 import { composeRenderParams, type RenderParamSelection } from '../../renderParams'
+import { PANORAMA_SEGMENT_TEXT } from '../../panorama'
 
-export type CanvasNodeType = 'image' | 'file' | 'note' | 'group' | 'generate' | 'agent'
+export type CanvasNodeType =
+  | 'image'
+  | 'file'
+  | 'note'
+  | 'group'
+  | 'generate'
+  | 'agent'
+  | 'videoGen'
+  | 'video'
 export type NoteTone = 'amber' | 'paper' | 'teal' | 'sage'
 
 export interface CanvasNode {
@@ -17,6 +26,10 @@ export interface CanvasNode {
   note?: string
   /** generate 节点自带的生图提示词 */
   prompt?: string
+  /** generate 节点最近一次点选的提示词模版名（配方留存用） */
+  templateName?: string
+  /** generate 节点开启了全景模式（运行时在提示词后附加等距圆柱投影约束段） */
+  panorama?: boolean
   /** generate 节点的渲染器参数选择（与手写提示词分开存，运行时拼进任务文本） */
   renderSelection?: RenderParamSelection
   /** agent 节点的建模目标描述 */
@@ -78,6 +91,12 @@ const PREVIEW_RE =
 
 export function isImagePath(path: string): boolean {
   return IMAGE_RE.test(path)
+}
+
+const VIDEO_RE = /\.(mp4|webm|mov|m4v)$/i
+
+export function isVideoPath(path: string): boolean {
+  return VIDEO_RE.test(path)
 }
 
 export function isPreviewablePath(path: string): boolean {
@@ -199,6 +218,10 @@ export function defaultNodeSize(type: CanvasNodeType): { w: number; h: number } 
       return { w: 360, h: 280 }
     case 'generate':
       return { w: 264, h: 212 }
+    case 'videoGen':
+      return { w: 264, h: 212 }
+    case 'video':
+      return { w: 320, h: 200 }
     case 'agent':
       return { w: 264, h: 228 }
     default:
@@ -240,13 +263,14 @@ export function createNodeFromPath(
   }
 ): CanvasNode {
   const image = isImagePath(path)
+  const video = !image && isVideoPath(path)
   const size =
     image && extra?.naturalWidth && extra?.naturalHeight
       ? fitImageDimensions(extra.naturalWidth, extra.naturalHeight)
-      : defaultNodeSize(image ? 'image' : 'file')
+      : defaultNodeSize(image ? 'image' : video ? 'video' : 'file')
   return {
     id: newNodeId(),
-    type: image ? 'image' : 'file',
+    type: image ? 'image' : video ? 'video' : 'file',
     x,
     y,
     w: size.w,
@@ -305,9 +329,9 @@ export function referenceAttachments(
     .filter((a): a is AgentAttachment => Boolean(a))
 }
 
-/** 新建可执行节点（generate 生图 / agent 建模）的工厂：带默认文案与步数 */
+/** 新建可执行节点（generate 生图 / videoGen 视频 / agent 建模）的工厂：带默认文案与步数 */
 export function createActionNode(
-  type: 'generate' | 'agent',
+  type: 'generate' | 'agent' | 'videoGen',
   x: number,
   y: number,
   z: number
@@ -321,8 +345,8 @@ export function createActionNode(
     w: size.w,
     h: size.h,
     z,
-    title: type === 'generate' ? '生图节点' : '建模节点',
-    prompt: type === 'generate' ? '' : undefined,
+    title: type === 'generate' ? '生图节点' : type === 'videoGen' ? '视频节点' : '建模节点',
+    prompt: type === 'generate' || type === 'videoGen' ? '' : undefined,
     goal: type === 'agent' ? '' : undefined,
     maxSteps: type === 'agent' ? 40 : undefined,
     createdAt: Date.now()
@@ -337,11 +361,30 @@ export function createActionNode(
 export function buildGeneratePrompt(node: CanvasNode, refCount: number): string {
   const rawDesc = (node.prompt ?? '').trim()
   const segment = node.renderSelection ? composeRenderParams(node.renderSelection) : ''
-  const desc = segment ? `${rawDesc}。渲染参数：${segment}` : rawDesc
+  let desc = segment ? `${rawDesc}。渲染参数：${segment}` : rawDesc
+  // 全景模式（功能三）：约束段独立附加，与渲染参数段共存不冲突
+  if (node.panorama) desc = `${desc}。${PANORAMA_SEGMENT_TEXT}`
   if (refCount > 0) {
     return `请根据我附带的 ${refCount} 张参考图生成效果图：${desc}。保持参考图的结构与视角关系，按描述调整材质、光影与氛围，生成后把成品图交付给我。`
   }
   return `请生成一张效果图：${desc}。画面完整、材质光影真实，生成后把成品图交付给我。`
+}
+
+/**
+ * videoGen 节点的运行文本：明确要求走 generate_video 工具（异步视频任务），
+ * 连入的第一张 image 节点作首帧；没有首帧时为文生视频。
+ */
+export function buildVideoTaskText(node: CanvasNode, refs: AgentAttachment[]): string {
+  const desc = (node.prompt ?? '').trim()
+  const firstFrame = refs.find((r) => r.kind === 'image')
+  const lines = [
+    `请用视频生成工具 generate_video 生成一段视频：${desc}`,
+    firstFrame
+      ? `首帧图已随消息附带（${firstFrame.path}），调用时把 first_frame_image_path 设为该路径做图生视频。`
+      : '没有首帧图，按文字描述直接文生视频。',
+    '视频生成耗时较长，请耐心等工具返回；完成后调用 deliver 交付视频文件。若没有渠道启用视频协议或全部失败，如实告诉我，不要用图片代替。'
+  ]
+  return lines.join('\n')
 }
 
 /**

@@ -12,6 +12,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   [TOOL_NAMES.EXECUTE]: '执行命令',
   [TOOL_NAMES.WRITE_TODOS]: '制定计划',
   [TOOL_NAMES.GENERATE_IMAGE]: '生成图片',
+  [TOOL_NAMES.GENERATE_VIDEO]: '生成视频',
   [TOOL_NAMES.EDIT_IMAGE_WITH_REF]: '图生图/参考改图',
   [TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS]: '规范检索',
   [TOOL_NAMES.SEARCH_DOCUMENTS]: '文档检索',
@@ -85,6 +86,8 @@ export function toolDelta(name: string, args?: Record<string, unknown>): string 
     case TOOL_NAMES.GENERATE_IMAGE:
     case TOOL_NAMES.EDIT_IMAGE_WITH_REF:
       return singleLine(a.image_name) || singleLine(a.prompt).slice(0, 30) || undefined
+    case TOOL_NAMES.GENERATE_VIDEO:
+      return singleLine(a.video_name) || singleLine(a.prompt).slice(0, 30) || undefined
     case TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS:
       return singleLine(a.query) || undefined
     case TOOL_NAMES.SEARCH_DOCUMENTS:
