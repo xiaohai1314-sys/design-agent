@@ -174,14 +174,15 @@ export const ChatView: React.FC<{
       </header>
 
       <div className="flex-1 min-h-0 relative flex flex-col">
-        <div className="flex-1 min-h-0 relative flex flex-col">
+        {/* 消息流与历史定位条并排成行：定位条占固定宽布局列，不覆盖消息内容 */}
+        <div className="flex-1 min-h-0 relative flex">
           <div
             ref={scrollContainerRef}
             onScroll={(e) => {
               const el = e.currentTarget
               setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 64)
             }}
-            className="flex-1 min-h-0 overflow-y-auto px-4 py-6"
+            className="flex-1 min-w-0 min-h-0 overflow-y-auto px-4 py-6"
           >
             <div className="max-w-[780px] mx-auto space-y-6">
               {turns.map((item, idx) =>
