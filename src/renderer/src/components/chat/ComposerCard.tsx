@@ -27,6 +27,7 @@ import type {
 import type { AgentAttachment, ModelProviderProfile } from '@shared/protocol'
 import { FunctionToolChips, type SceneToolboxPreset } from '../SceneToolboxBar'
 import { QuickChipsRow } from './QuickChipsRow'
+import { useSlashMenuController } from './SlashMenu'
 import {
   MODE_PLACEHOLDER,
   ModelingMcpStrip,
@@ -165,6 +166,16 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     onOpenSettings
   } = props
 
+  // 斜杠菜单：输入以「/」开头时激活（逻辑与面板都在 SlashMenu，这里只接线）
+  const slash = useSlashMenuController({
+    inputText,
+    setInputText,
+    hasApiKey,
+    activeProfile,
+    configuredProfiles,
+    handleSend
+  })
+
   return (
     <div
       className={clsx(isHomeEmpty ? '' : 'px-4 pb-4')}
@@ -177,7 +188,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     >
       <div
         className={clsx(
-          'border bg-surface transition-all px-4 pt-3.5 pb-2.5',
+          'relative border bg-surface transition-all px-4 pt-3.5 pb-2.5',
           showTodoBar
             ? 'rounded-t-none rounded-b-[16px] shadow-[0_2px_10px_rgba(24,24,27,0.04)]'
             : 'rounded-modal shadow-[0_2px_16px_rgba(24,24,27,0.05)]',
@@ -186,6 +197,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
             : 'border-line focus-within:border-brand/55 focus-within:shadow-[0_4px_18px_rgba(31,78,95,0.08)]'
         )}
       >
+        {slash.ui}
         {composerMode === 'report' && isHomeEmpty && (
           <ReportTemplateSlot
             templateAtt={templateAttachment}
@@ -341,6 +353,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
               onChange={(e) => setInputText(e.target.value)}
               onPaste={handlePaste}
               onKeyDown={(e) => {
+                if (slash.handleKeyDown(e)) return
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
                   void handleSend()

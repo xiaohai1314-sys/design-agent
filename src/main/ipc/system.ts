@@ -3,7 +3,7 @@ import { existsSync, statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import type { AgentDecision, AskAnswer, ImageEditAnswer, PlanReviewAnswer, PermissionMode, RuntimeInbound, RuntimeMcpServerSpec, RuntimeOutbound, UpdateState } from '@shared/protocol'
-import { IPC_CHANNELS, type SendMessagePayload } from '@shared/ipc'
+import { IPC_CHANNELS, type SendMessagePayload, type SideAskPayload } from '@shared/ipc'
 import type { MainIpcDeps } from './types'
 import { sanitizePlanReviewAnswer } from '../planReviewAnswer'
 import { isPathWithinRoot, samePath } from '@shared/workspacePaths'
@@ -164,6 +164,47 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
     })
 
     return { ok: true, requestId }
+  })
+
+  // 手动压缩上下文：组装运行时既有压缩机制的强制触发请求（modelProfile 口径与发送一致），
+  // 不经任务发送链——不追加用户回合、不产生新回合，压缩结果由运行时直接回执。
+  ipcMain.handle(IPC_CHANNELS.AgentForceCompact, async (_e, threadId: string) => {
+    const task = store.getTask(threadId)
+    if (!task) return { ok: false, compacted: false, reason: '任务不存在' }
+    const modelSettings = store.getModelSettings()
+    const modelProfile =
+      modelSettings.profiles.find((p) => p.id === modelSettings.activeProfileId) ??
+      modelSettings.profiles[0]
+    if (!modelProfile || !modelProfile.apiKey.trim()) {
+      return { ok: false, compacted: false, reason: '尚未配置模型 API Key，无法生成压缩摘要' }
+    }
+    return runtimeHost.forceCompact({
+      threadId,
+      rootDir: task.rootDir,
+      transcriptPath: store.getTranscriptPath(threadId),
+      modelProfile
+    })
+  })
+
+  // 旁问：一次性模型调用。主进程只按当前激活渠道组装请求，不经任务发送链：
+  // 问答只留在旁问面板，不写入主任务 turns、不改变主任务执行。
+  ipcMain.handle(IPC_CHANNELS.AgentSideAsk, async (_e, payload: SideAskPayload) => {
+    const modelSettings = store.getModelSettings()
+    const modelProfile =
+      modelSettings.profiles.find((p) => p.id === modelSettings.activeProfileId) ??
+      modelSettings.profiles[0]
+    if (!modelProfile || !modelProfile.apiKey.trim()) {
+      return { ok: false, error: '尚未配置模型 API Key，请先在设置里配置模型渠道' }
+    }
+    const question = (payload?.question ?? '').trim()
+    if (!question) return { ok: false, error: '问题为空' }
+    return runtimeHost.sideAsk({
+      threadId: payload.threadId ?? '',
+      question,
+      history: (payload.history ?? []).slice(-12),
+      contextDigest: payload.contextDigest,
+      modelProfile
+    })
   })
 
   const dispatchSuspendedResume = async (

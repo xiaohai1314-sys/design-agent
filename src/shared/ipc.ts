@@ -45,6 +45,8 @@ export const IPC_CHANNELS = {
   AgentImageEditAnswer: 'agent:image-edit-answer',
   AgentPlanReviewAnswer: 'agent:plan-review-answer',
   AgentAbort: 'agent:abort',
+  AgentForceCompact: 'agent:force-compact',
+  AgentSideAsk: 'agent:side-ask',
   AgentGetPermissionMode: 'agent:get-permission-mode',
   AgentSetPermissionMode: 'agent:set-permission-mode',
   AgentPickFiles: 'agent:pick-files',
@@ -724,6 +726,29 @@ export interface McpUpdateCheckResult {
   error?: string
 }
 
+/** 手动压缩上下文的结果（运行时既有压缩机制的强制触发） */
+export interface ForceCompactResult {
+  ok: boolean
+  compacted: boolean
+  archivePath?: string
+  /** 未压缩/失败的原因（历史太短、任务运行中、无历史等），如实回给界面展示 */
+  reason?: string
+}
+
+/** 旁问请求：问题 + 旁问自身短历史 + 主会话只读上下文摘要（渲染层拼装） */
+export interface SideAskPayload {
+  threadId: string
+  question: string
+  history: Array<{ role: 'user' | 'assistant'; text: string }>
+  contextDigest?: string
+}
+
+export interface SideAskResult {
+  ok: boolean
+  text?: string
+  error?: string
+}
+
 export interface SendMessagePayload {
   threadId: string
   text: string
@@ -785,6 +810,8 @@ export interface DesignAgentBridgeApi {
     saveAnnotatedImage: (payload: { sourcePath: string; dataUrl: string; rootDir?: string }) => Promise<string>
     writeTempImage: (payload: { base64: string; name?: string; rootDir?: string }) => Promise<AgentAttachment>
     stop: (threadId: string) => Promise<void>
+    forceCompact: (threadId: string) => Promise<ForceCompactResult>
+    sideAsk: (payload: SideAskPayload) => Promise<SideAskResult>
     getPermissionMode: () => Promise<PermissionMode>
     setPermissionMode: (mode: PermissionMode) => Promise<PermissionMode>
     pickFiles: () => Promise<AgentAttachment[]>

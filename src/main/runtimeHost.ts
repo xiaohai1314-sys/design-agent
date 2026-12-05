@@ -3,7 +3,8 @@ import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { appLog, logRuntimePipe } from './appLogger'
-import type { RuntimeInbound, RuntimeMcpServerSpec, RuntimeOutbound } from '@shared/protocol'
+import type { ModelProviderProfile, RuntimeInbound, RuntimeMcpServerSpec, RuntimeOutbound } from '@shared/protocol'
+import type { ForceCompactResult, SideAskPayload, SideAskResult } from '@shared/ipc'
 
 export class AgentRuntimeHost extends EventEmitter {
   private child: UtilityProcess | null = null
@@ -14,6 +15,8 @@ export class AgentRuntimeHost extends EventEmitter {
     string,
     (res: { ok: boolean; toolCount?: number; reason?: string }) => void
   >()
+  /** 强制压缩 / 旁问的请求-响应等待表（与 mcp_check 同款模式，按 requestId 对账） */
+  private pendingReplies = new Map<string, (msg: RuntimeOutbound) => void>()
 
   constructor(
     private readonly options: {
@@ -96,6 +99,14 @@ export class AgentRuntimeHost extends EventEmitter {
         }
         return
       }
+      if (msg.type === 'force_compact_done' || msg.type === 'side_answer') {
+        const cb = this.pendingReplies.get(msg.requestId)
+        if (cb) {
+          this.pendingReplies.delete(msg.requestId)
+          cb(msg)
+        }
+        return
+      }
       this.emit('outbound', msg)
     })
 
@@ -108,6 +119,10 @@ export class AgentRuntimeHost extends EventEmitter {
       for (const [id, cb] of this.pendingMcpChecks) {
         this.pendingMcpChecks.delete(id)
         cb({ ok: false, reason: '智能体进程已退出' })
+      }
+      for (const [id, cb] of this.pendingReplies) {
+        this.pendingReplies.delete(id)
+        cb({ type: 'side_answer', requestId: id, threadId: '', ok: false, error: '智能体进程已退出' })
       }
       if (!this.disposing) {
         appLog.error('runtimeHost', `agent-runtime exited with code ${code}, will respawn on next message.`, { code })
@@ -139,6 +154,59 @@ export class AgentRuntimeHost extends EventEmitter {
         resolveCheck(res)
       })
       this.send({ type: 'mcp_check', requestId, server: spec })
+    })
+  }
+
+  /** 手动强制压缩某任务的上下文（运行时既有压缩机制，force 触发）；超时 70 秒（摘要生成较慢） */
+  forceCompact(payload: {
+    threadId: string
+    rootDir: string
+    transcriptPath?: string
+    modelProfile: ModelProviderProfile
+  }): Promise<ForceCompactResult> {
+    const requestId = randomUUID()
+    return new Promise((resolveReply) => {
+      const timer = setTimeout(() => {
+        this.pendingReplies.delete(requestId)
+        resolveReply({ ok: false, compacted: false, reason: '压缩超时，运行时没有回音' })
+      }, 70000)
+      this.pendingReplies.set(requestId, (msg) => {
+        clearTimeout(timer)
+        if (msg.type === 'force_compact_done') {
+          resolveReply({ ok: msg.ok, compacted: msg.compacted, archivePath: msg.archivePath, reason: msg.reason })
+        } else {
+          resolveReply({ ok: false, compacted: false, reason: '智能体进程已退出' })
+        }
+      })
+      this.send({ type: 'force_compact', requestId, ...payload })
+    })
+  }
+
+  /** 旁问：一次性模型调用（带主会话只读上下文摘要），不写入主任务 turns */
+  sideAsk(payload: SideAskPayload & { modelProfile: ModelProviderProfile }): Promise<SideAskResult> {
+    const requestId = randomUUID()
+    return new Promise((resolveReply) => {
+      const timer = setTimeout(() => {
+        this.pendingReplies.delete(requestId)
+        resolveReply({ ok: false, error: '旁问超时，运行时没有回音' })
+      }, 60000)
+      this.pendingReplies.set(requestId, (msg) => {
+        clearTimeout(timer)
+        if (msg.type === 'side_answer') {
+          resolveReply({ ok: msg.ok, text: msg.text, error: msg.error })
+        } else {
+          resolveReply({ ok: false, error: '智能体进程已退出' })
+        }
+      })
+      this.send({
+        type: 'side_question',
+        requestId,
+        threadId: payload.threadId,
+        question: payload.question,
+        history: payload.history,
+        contextDigest: payload.contextDigest,
+        modelProfile: payload.modelProfile
+      })
     })
   }
 
