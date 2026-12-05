@@ -4,11 +4,74 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { randomUUID } from 'node:crypto'
 import { IPC_CHANNELS, type WorkspaceEntry } from '@shared/ipc'
 import type { PptOperation, PptProposal } from '@shared/protocol'
+import JSZip from 'jszip'
 import { applyPptProposalToFile } from '../pptPatcher'
 import { PptEditService } from '../pptEditService'
 import { isPathWithinRoot, resolvePathWithinRoot, samePath } from '@shared/workspacePaths'
 import { isBlockedOpenExtension } from '../security'
+import {
+  parseThumbCacheMeta,
+  planThumbCacheEviction,
+  thumbCacheExtFor,
+  thumbCacheKeyFor,
+  type ThumbCacheEntryMeta
+} from '../thumbCache'
 import type { MainIpcDeps } from './types'
+
+/** 缩略图磁盘缓存目录（userData/thumb-cache）：键含源路径+mtime+大小，源图变更自动失效 */
+function thumbCacheDir(): string {
+  return join(app.getPath('userData'), 'thumb-cache')
+}
+
+function readThumbCache(
+  key: string
+): { buf: Buffer; meta: ThumbCacheEntryMeta } | null {
+  try {
+    const dir = thumbCacheDir()
+    const meta = parseThumbCacheMeta(readFileSync(join(dir, `${key}.json`), 'utf8'))
+    if (!meta) return null
+    const imgPath = join(dir, `${key}${thumbCacheExtFor(meta.mime)}`)
+    if (!existsSync(imgPath)) return null
+    return { buf: readFileSync(imgPath), meta }
+  } catch {
+    return null
+  }
+}
+
+let thumbCacheWrites = 0
+
+function writeThumbCache(key: string, buf: Buffer, meta: ThumbCacheEntryMeta): void {
+  try {
+    const dir = thumbCacheDir()
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `${key}${thumbCacheExtFor(meta.mime)}`), buf)
+    writeFileSync(join(dir, `${key}.json`), JSON.stringify(meta))
+    // 每 50 次写做一次容量治理，避免缓存无限膨胀（失败无碍）
+    thumbCacheWrites += 1
+    if (thumbCacheWrites % 50 === 0) {
+      const entries = readdirSync(dir)
+        .filter((name) => /\.(jpg|png)$/i.test(name))
+        .map((name) => {
+          let mtimeMs = 0
+          try {
+            mtimeMs = statSync(join(dir, name)).mtimeMs
+          } catch {
+            // ignore
+          }
+          return { name, mtimeMs }
+        })
+      for (const name of planThumbCacheEviction(entries)) {
+        try {
+          rmSync(join(dir, name), { force: true })
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // 缓存写失败不影响缩略图返回
+  }
+}
 
 /** 文件域：文件库、缩略图/预览/字节读取、另存为、Shell 打开、画布持久化、PPT 工作台 */
 export function registerFilesIpc(deps: MainIpcDeps): void {
@@ -80,23 +143,30 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
         const b64 = readFileSync(filePath).toString('base64')
         return { ok: true, dataUrl: `data:image/svg+xml;base64,${b64}` }
       }
+      // 磁盘缓存命中：跳过 nativeImage 解码原图（大板重开时最耗时的部分）
+      const cacheKey = thumbCacheKeyFor(filePath, st.mtimeMs, st.size)
+      const cached = readThumbCache(cacheKey)
+      if (cached) {
+        return {
+          ok: true,
+          width: cached.meta.width,
+          height: cached.meta.height,
+          dataUrl: `data:${cached.meta.mime};base64,${cached.buf.toString('base64')}`
+        }
+      }
       const img = nativeImage.createFromPath(filePath)
       if (!img.isEmpty()) {
         const { width, height } = img.getSize()
         const resized = width > 720 ? img.resize({ width: 720, quality: 'good' }) : img
-        if (ext === '.png' || ext === '.webp' || ext === '.gif') {
-          return {
-            ok: true,
-            width,
-            height,
-            dataUrl: `data:image/png;base64,${resized.toPNG().toString('base64')}`
-          }
-        }
+        const asPng = ext === '.png' || ext === '.webp' || ext === '.gif'
+        const mime = asPng ? 'image/png' : 'image/jpeg'
+        const buf = asPng ? resized.toPNG() : resized.toJPEG(85)
+        writeThumbCache(cacheKey, buf, { width, height, mime })
         return {
           ok: true,
           width,
           height,
-          dataUrl: `data:image/jpeg;base64,${resized.toJPEG(85).toString('base64')}`
+          dataUrl: `data:${mime};base64,${buf.toString('base64')}`
         }
       }
       const fallbackMimes: Record<string, string> = {
@@ -349,6 +419,99 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
           throw writeErr
         }
         return { ok: true, storagePath }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  // 整板打包导出：board.json + manifest.json + assets/* 打成一个 zip（JSZip 为既有依赖）
+  ipcMain.handle(
+    IPC_CHANNELS.CanvasExportPackage,
+    async (
+      _e,
+      payload: {
+        raw: string
+        manifest: string
+        assets: Array<{ sourcePath: string; packagePath: string }>
+        suggestedName?: string
+      }
+    ) => {
+      try {
+        const mainWindow = deps.getMainWindow()
+        if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: '窗口不可用' }
+        if (typeof payload?.raw !== 'string' || payload.raw.length > 8 * 1024 * 1024) {
+          return { ok: false, error: '画布数据超出限制' }
+        }
+        const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+          defaultPath: payload.suggestedName || 'AI画布_整板包.zip',
+          filters: [{ name: '画布整板包 (ZIP)', extensions: ['zip'] }]
+        })
+        if (canceled || !filePath) return { ok: false, canceled: true }
+        const zip = new JSZip()
+        zip.file('board.json', payload.raw)
+        zip.file('manifest.json', typeof payload.manifest === 'string' ? payload.manifest : '{}')
+        const missingFiles: string[] = []
+        for (const asset of payload.assets ?? []) {
+          try {
+            const authorized = assertAuthorizedReadPath(asset.sourcePath)
+            if (!existsSync(authorized)) {
+              missingFiles.push(asset.sourcePath)
+              continue
+            }
+            zip.file(asset.packagePath, readFileSync(authorized))
+          } catch {
+            missingFiles.push(asset.sourcePath)
+          }
+        }
+        const buf = await zip.generateAsync({ type: 'nodebuffer' })
+        writeFileSync(filePath, buf)
+        return { ok: true, savedPath: filePath, missingFiles }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  // 整板包导入：解包到目标画布资产目录，回传 board.json 原文与包内路径→本机路径映射
+  ipcMain.handle(
+    IPC_CHANNELS.CanvasImportPackage,
+    async (_e, payload: { scope: 'task' | 'global'; rootDir?: string }) => {
+      try {
+        const mainWindow = deps.getMainWindow()
+        if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: '窗口不可用' }
+        const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+          properties: ['openFile'],
+          filters: [{ name: '画布整板包 (ZIP)', extensions: ['zip'] }]
+        })
+        if (canceled || filePaths.length === 0) return { ok: false, canceled: true }
+        const zip = await JSZip.loadAsync(readFileSync(filePaths[0]))
+        const boardEntry = zip.file('board.json')
+        if (!boardEntry) return { ok: false, error: '包内缺少 board.json，不是有效的画布整板包' }
+        const boardRaw = await boardEntry.async('string')
+        if (boardRaw.length > 8 * 1024 * 1024) {
+          return { ok: false, error: '包内画布数据超过 8MB，已拒绝' }
+        }
+        const targetDir =
+          payload.scope === 'task' && payload.rootDir?.trim()
+            ? resolvePathWithinRoot(
+                guards().assertWorkspaceRoot(payload.rootDir),
+                join(guards().assertWorkspaceRoot(payload.rootDir), '.design-agent', 'canvas-assets')
+              )
+            : join(app.getPath('userData'), 'canvas', 'assets')
+        mkdirSync(targetDir, { recursive: true })
+        const pathMap: Record<string, string> = {}
+        for (const entry of Object.values(zip.files)) {
+          if (entry.dir || !entry.name.startsWith('assets/')) continue
+          if (entry.name.includes('..')) continue
+          const ext = extname(entry.name)
+          const stem =
+            basename(entry.name, ext).replace(/[<>:"/\\|?*]/g, '_').slice(0, 48) || 'asset'
+          const targetPath = join(targetDir, `${stem}_${randomUUID().slice(0, 8)}${ext}`)
+          writeFileSync(targetPath, await entry.async('nodebuffer'))
+          pathMap[entry.name] = targetPath
+        }
+        return { ok: true, boardRaw, pathMap }
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
