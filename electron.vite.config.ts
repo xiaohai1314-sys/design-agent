@@ -16,7 +16,7 @@ const RENDERER_CSP = [
   "media-src 'self' data: blob: https:",
   "worker-src 'self' blob:",
   "connect-src 'self' data: blob:",
-  "frame-src 'self' blob: data:",
+  "frame-src 'self' blob: data: agent-preview:",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'none'"

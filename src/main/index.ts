@@ -31,6 +31,7 @@ import { appLog, initAppLogger } from './appLogger'
 import { isSmokeMode } from './smokeMode'
 import { runSmoke } from './smokeRunner'
 import { provisionResources, emptyResourceReport, type ResourceProvisionReport } from './resourceProvision'
+import { installPreviewProtocol } from './previewProtocol'
 import { isPathWithinRoot, samePath } from '@shared/workspacePaths'
 import {
   isSafeExternalUrl,
@@ -383,6 +384,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   const userData = app.getPath('userData')
   initAppLogger(userData)
   appLog.info('main', 'app starting', { version: app.getVersion(), electron: process.versions.electron })
+  installPreviewProtocol(assertAuthorizedReadPath) // agent-preview://：大 HTML 预览走 URL 流式加载
   const resourcesDir = resolveResourcesDir()
   // 自带资源体检 + 版本戳：缺失逐条落日志（降级去向），结果供冒烟/诊断包引用
   let resourceReport: ResourceProvisionReport

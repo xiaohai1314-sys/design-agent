@@ -60,6 +60,11 @@ function extOf(p: string): string {
   return m ? m[1].toLowerCase() : ''
 }
 
+/** 本地文件 → agent-preview:// URL（主进程协议流式读盘，大 HTML 不经 IPC 整读内存） */
+function previewFileUrl(p: string): string {
+  return `agent-preview://file/${encodeURI(p.replace(/\\/g, '/')).replace(/#/g, '%23').replace(/\?/g, '%3F')}`
+}
+
 function parseCsvRows(text: string, sep: string): string[][] {
   return text
     .split(/\r?\n/)
@@ -700,9 +705,10 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                         </div>
                       ) : targetExt === 'html' || targetExt === 'htm' ? (
                         <iframe
+                          key={`${previewTarget.path}:${reloadTextTick}`}
                           title={previewTarget.title}
                           sandbox="allow-scripts"
-                          srcDoc={previewState.content}
+                          src={previewFileUrl(previewTarget.path)}
                           className="w-full h-full min-h-[380px] rounded-lg border border-line bg-surface"
                         />
                       ) : targetExt === 'md' || targetExt === 'markdown' ? (
@@ -736,6 +742,14 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                           {previewState.content}
                         </pre>
                       )
+                    ) : targetExt === 'html' || targetExt === 'htm' ? (
+                      <iframe
+                        key={`${previewTarget.path}:${reloadTextTick}`}
+                        title={previewTarget.title}
+                        sandbox="allow-scripts"
+                        src={previewFileUrl(previewTarget.path)}
+                        className="w-full h-full min-h-[380px] rounded-lg border border-line bg-surface"
+                      />
                     ) : (
                       <div className="py-12 text-center space-y-3">
                         <p className="text-xs text-subtle-ink">
