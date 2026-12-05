@@ -123,19 +123,19 @@ export function useSlashMenuController(opts: SlashMenuControllerOpts): {
           if (!activeTaskId || compactBusy) return
           closeMenu()
           setCompactBusy(true)
-          showNotice('正在压缩上下文…')
+          showNotice('Compacting context…')
           void window.designAgent.agent
             .forceCompact(activeTaskId)
             .then((res) => {
               if (res.compacted) {
                 showNotice(
-                  `已压缩早期上下文并归档${res.archivePath ? `：${res.archivePath}` : ''}，后续回合将接着摘要继续`
+                  `Compacted early context${res.archivePath ? ` → ${res.archivePath}` : ''}; subsequent turns continue from the summary`
                 )
               } else {
-                showNotice(res.reason ?? (res.ok ? '这次没有压缩' : '压缩失败'))
+                showNotice(res.reason ?? (res.ok ? 'Nothing to compact this time' : 'Compaction failed'))
               }
             })
-            .catch((err) => showNotice(`压缩失败：${err instanceof Error ? err.message : String(err)}`))
+            .catch((err) => showNotice(`Compaction failed: ${err instanceof Error ? err.message : String(err)}`))
             .finally(() => setCompactBusy(false))
           break
         }
@@ -145,7 +145,7 @@ export function useSlashMenuController(opts: SlashMenuControllerOpts): {
           closeMenu()
           if (!lastAssistant) return
           void branchTask(activeTaskId, lastAssistant.id).then((created) => {
-            if (!created) showNotice('分叉失败：没有找到可分叉的回答')
+            if (!created) showNotice('Fork failed: no answer to fork from')
           })
           break
         }
@@ -206,9 +206,9 @@ export function useSlashMenuController(opts: SlashMenuControllerOpts): {
       {open && (
         <div className="absolute inset-x-0 bottom-full z-40 mb-2 overflow-hidden rounded-2xl border border-line bg-surface shadow-xl">
           <div className="flex items-center justify-between border-b border-line px-3 py-1.5 text-[11px] text-subtle-ink">
-            <span>{level === 'root' ? '斜杠菜单 · 输入文字过滤' : '切换模型'}</span>
+            <span>{level === 'root' ? 'Slash menu · type to filter' : 'Switch model'}</span>
             <span className="flex items-center gap-2">
-              <span>↑↓ 选择 · 回车确认 · Esc {level === 'root' ? '关闭' : '返回'}</span>
+              <span>↑↓ select · Enter confirm · Esc {level === 'root' ? 'close' : 'back'}</span>
               <button
                 type="button"
                 aria-label="关闭菜单"
@@ -222,7 +222,7 @@ export function useSlashMenuController(opts: SlashMenuControllerOpts): {
           <div className="max-h-80 overflow-y-auto p-1.5">
             {visible.length === 0 && (
               <div className="px-3 py-4 text-center text-xs text-subtle-ink">
-                没有匹配「{query}」的菜单项
+                No items match “{query}”
               </div>
             )}
             {visible.map((item, idx) => {
@@ -262,7 +262,7 @@ export function useSlashMenuController(opts: SlashMenuControllerOpts): {
                         {item.current && (
                           <span className="inline-flex items-center gap-0.5 text-[11px] text-brand">
                             <Check className="h-3 w-3" />
-                            当前
+                            current
                           </span>
                         )}
                       </span>

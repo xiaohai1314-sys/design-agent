@@ -88,8 +88,8 @@ describe('buildRootItems（裁减后范围）', () => {
   test('被裁项不进菜单：历史查询/任务卡片/生图配方/模式切换/技能/灵感案例', () => {
     const items = buildRootItems(base)
     const labels = items.map((i) => i.label).join(' ')
-    for (const banned of ['历史查询', '任务卡片', '生图配方', '切换模式', '技能', '灵感案例']) {
-      expect(labels).not.toContain(banned)
+    for (const banned of ['history', 'task card', 'recipe', 'mode switch', 'skill', 'inspiration']) {
+      expect(labels.toLowerCase()).not.toContain(banned)
     }
     expect(items.some((i) => i.id === 'history-search')).toBe(false)
   })
@@ -102,14 +102,14 @@ describe('buildRootItems（裁减后范围）', () => {
   })
   test('运行中压缩置灰；无模型时旁问/压缩置灰', () => {
     const running = buildRootItems({ ...base, running: true })
-    expect(running.find((i) => i.id === 'compact-context')?.disabledReason).toContain('运行中')
+    expect(running.find((i) => i.id === 'compact-context')?.disabledReason).toContain('running')
     const noKey = buildRootItems({ ...base, hasApiKey: false })
     expect(noKey.find((i) => i.id === 'side-ask')?.disabledReason).toBeTruthy()
     expect(noKey.find((i) => i.id === 'compact-context')?.disabledReason).toBeTruthy()
   })
   test('无可分叉回答时分叉置灰；无实测用量时不出现信息行', () => {
     const items = buildRootItems({ ...base, hasAssistantTurn: false, contextUsageText: null })
-    expect(items.find((i) => i.id === 'branch-fork')?.disabledReason).toContain('暂无可分叉')
+    expect(items.find((i) => i.id === 'branch-fork')?.disabledReason).toContain('No answer to fork')
     expect(items.find((i) => i.id === 'context-usage')).toBeUndefined()
   })
 })
@@ -131,10 +131,10 @@ describe('buildModelItems', () => {
 
 describe('formatContextUsage', () => {
   test('有实测输入量时格式化并算占比', () => {
-    expect(formatContextUsage(32000, 64000)).toBe('32,000 / 64,000（50%）')
+    expect(formatContextUsage(32000, 64000)).toBe('32,000 / 64,000 (50%)')
   })
   test('窗口未声明时用运行时同款缺省 64000', () => {
-    expect(formatContextUsage(6400, undefined)).toBe('6,400 / 64,000（10%）')
+    expect(formatContextUsage(6400, undefined)).toBe('6,400 / 64,000 (10%)')
   })
   test('无实测数据返回 null（不编数字）', () => {
     expect(formatContextUsage(undefined, 64000)).toBeNull()

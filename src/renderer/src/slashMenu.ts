@@ -91,34 +91,34 @@ export interface SlashRootData {
   contextUsageText: string | null
 }
 
-const AGENT = '智能体'
+const AGENT = 'Agent'
 
 export function buildRootItems(d: SlashRootData): SlashItem[] {
   const items: SlashItem[] = [
     {
       id: 'side-ask',
       group: AGENT,
-      label: '旁问',
-      hint: '侧边小窗提问：带着主会话近期上下文与待办进度作答，不打断主任务；想追加要求时点面板里的按钮才进主会话',
+      label: 'Side ask',
+      hint: 'Ask in a side window with recent context & todo progress; the main task is not interrupted. Append to the main session only via the panel button',
       keywords: '旁问 侧边 提问 顺便问 side ask',
       kind: 'action',
       action: 'side-ask',
-      disabledReason: d.hasApiKey ? undefined : '请先配置模型'
+      disabledReason: d.hasApiKey ? undefined : 'Configure a model first'
     },
     {
       id: 'compact-context',
       group: AGENT,
-      label: '压缩上下文',
-      hint: '把早期对话归档并浓缩为摘要，释放上下文（运行时既有压缩机制，手动强制触发）',
+      label: 'Compact context',
+      hint: 'Archive and summarize early conversation to free context (forced run of the runtime compactor)',
       keywords: '压缩 上下文 摘要 归档 compact context',
       kind: 'action',
       action: 'compact-context',
       disabledReason: !d.hasActiveTask
-        ? '暂无打开的会话'
+        ? 'No open conversation'
         : d.running
-          ? '当前回合运行中，结束后再压缩'
+          ? 'A turn is running; compact after it finishes'
           : !d.hasApiKey
-            ? '请先配置模型'
+            ? 'Configure a model first'
             : undefined
     }
   ]
@@ -126,8 +126,8 @@ export function buildRootItems(d: SlashRootData): SlashItem[] {
     items.push({
       id: 'context-usage',
       group: AGENT,
-      label: '上下文用量',
-      hint: '最近一轮模型调用的实测输入量',
+      label: 'Context usage',
+      hint: 'Measured input tokens of the latest model call',
       keywords: '上下文 用量 token 占用 usage',
       kind: 'info',
       detail: d.contextUsageText
@@ -137,27 +137,27 @@ export function buildRootItems(d: SlashRootData): SlashItem[] {
     {
       id: 'branch-fork',
       group: AGENT,
-      label: '从上一轮回答分叉',
-      hint: '复制到上一轮为止的历史，开一个新会话继续（源会话不变）',
+      label: 'Fork from last answer',
+      hint: 'Copy history up to the last answer into a new conversation (source stays unchanged)',
       keywords: '分叉 分支 新会话 fork branch',
       kind: 'action',
       action: 'branch-fork',
       disabledReason: !d.hasActiveTask
-        ? '暂无打开的会话'
+        ? 'No open conversation'
         : !d.hasAssistantTurn
-          ? '暂无可分叉的回答'
+          ? 'No answer to fork from'
           : undefined
     },
     {
       id: 'switch-model',
       group: AGENT,
-      label: '切换模型',
-      hint: '切换当前激活的模型渠道（与右下角模型菜单同一设置）',
+      label: 'Switch model',
+      hint: 'Switch the active model channel (same setting as the bottom-right model menu)',
       keywords: '模型 渠道 切换 model profile',
       kind: 'drill',
       drill: 'models',
       detail: d.currentModelLabel,
-      disabledReason: d.profileCount === 0 ? '尚未配置模型渠道' : undefined
+      disabledReason: d.profileCount === 0 ? 'No model channels configured' : undefined
     }
   )
   return items
@@ -172,7 +172,7 @@ export interface SlashProfileLike {
 export function buildModelItems(profiles: SlashProfileLike[], activeId?: string): SlashItem[] {
   return profiles.map((p) => ({
     id: `model:${p.id}`,
-    group: '切换模型',
+    group: 'Switch model',
     label: p.model || p.label,
     hint: p.label,
     keywords: `${p.model} ${p.label}`,
@@ -196,5 +196,5 @@ export function formatContextUsage(
   const win = contextWindowTokens && contextWindowTokens > 0 ? contextWindowTokens : 64000
   const pct = Math.min(100, Math.round((lastInputTokens / win) * 100))
   const fmt = (n: number): string => n.toLocaleString('en-US')
-  return `${fmt(lastInputTokens)} / ${fmt(win)}（${pct}%）`
+  return `${fmt(lastInputTokens)} / ${fmt(win)} (${pct}%)`
 }
