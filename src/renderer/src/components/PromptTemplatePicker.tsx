@@ -53,14 +53,41 @@ export function anchoredPopoverStyle(
   estHeight: number
 ): React.CSSProperties {
   const margin = 8
-  const left = Math.max(margin, Math.min(anchor.left, window.innerWidth - width - margin))
-  const openDown = anchor.bottom + 6 + estHeight <= window.innerHeight - margin
-  if (openDown) return { position: 'fixed', left, top: anchor.bottom + 6, width, zIndex: 90 }
+  const w = Math.min(width, window.innerWidth - margin * 2)
+  const left = Math.max(margin, Math.min(anchor.left, window.innerWidth - w - margin))
+  // 始终夹在视口内；高度不足时宁可向下占满并内部滚动，也不让面板底部溢出主窗
+  const maxH = Math.max(120, window.innerHeight - margin * 2)
+  const h = Math.min(estHeight, maxH)
+  const openDown = anchor.bottom + 6 + h <= window.innerHeight - margin
+  if (openDown) {
+    return {
+      position: 'fixed',
+      left,
+      top: anchor.bottom + 6,
+      width: w,
+      maxHeight: Math.min(maxH, window.innerHeight - margin - (anchor.bottom + 6)),
+      zIndex: 90
+    }
+  }
+  const above = Math.max(0, anchor.top - 6 - margin)
+  if (above >= Math.min(220, h * 0.45)) {
+    const panelH = Math.min(h, above)
+    const top = Math.max(margin, anchor.top - 6 - panelH)
+    return {
+      position: 'fixed',
+      left,
+      top,
+      width: w,
+      maxHeight: Math.min(panelH, window.innerHeight - margin - top),
+      zIndex: 90
+    }
+  }
   return {
     position: 'fixed',
     left,
-    bottom: window.innerHeight - anchor.top + 6,
-    width,
+    top: margin,
+    width: w,
+    maxHeight: maxH,
     zIndex: 90
   }
 }
