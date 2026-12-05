@@ -86,13 +86,14 @@ export const ChatView: React.FC<{
   } = props
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
-  const userMarks = useMemo(
-    () =>
-      turns
-        .filter((t): t is Extract<PersistedTurnItem, { role: 'user' }> => t.role === 'user')
-        .map((t) => ({ id: t.id, text: t.text ?? '' })),
-    [turns]
-  )
+  const historyMarks = useMemo(() => {
+    let userNo = 0
+    return turns.map((t) =>
+      t.role === 'user'
+        ? { id: t.id, kind: 'user' as const, text: t.text ?? '', turnNo: (userNo += 1) }
+        : { id: t.id, kind: 'assistant' as const, text: t.content ?? '', turnNo: userNo || undefined }
+    )
+  }, [turns])
   const scrollBottomRef = useRef<HTMLDivElement | null>(null)
   const [atBottom, setAtBottom] = useState(true)
 
@@ -234,8 +235,8 @@ export const ChatView: React.FC<{
                     )}
                   </div>
                 ) : (
+                  <div key={item.id} data-turn-id={item.id}>
                   <AssistantTurnView
-                    key={item.id}
                     turn={item as Extract<PersistedTurnItem, { role: 'assistant' }>}
                     turnNumber={turns.slice(0, idx + 1).filter((t) => t.role === 'assistant').length}
                     isLastTurn={idx === turns.length - 1}
@@ -262,13 +263,14 @@ export const ChatView: React.FC<{
                     onShowDiagnostics={() => setDiagnosticsOpen(true)}
                     onBranch={() => handleBranchTurn(item.id)}
                   />
+                  </div>
                 )
               )}
               <div ref={scrollBottomRef} />
             </div>
           </div>
 
-          <ChatHistoryRail containerRef={scrollContainerRef} marks={userMarks} />
+          <ChatHistoryRail containerRef={scrollContainerRef} marks={historyMarks} />
 
           {!atBottom && turns.length > 0 && (
             <button
