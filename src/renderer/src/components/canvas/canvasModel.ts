@@ -1,6 +1,6 @@
 import type { AgentAttachment } from '@shared/protocol'
 
-export type CanvasNodeType = 'image' | 'file' | 'note' | 'group'
+export type CanvasNodeType = 'image' | 'file' | 'note' | 'group' | 'generate' | 'agent'
 export type NoteTone = 'amber' | 'paper' | 'teal' | 'sage'
 
 export interface CanvasNode {
@@ -14,6 +14,12 @@ export interface CanvasNode {
   path?: string
   title?: string
   note?: string
+  /** generate 节点自带的生图提示词 */
+  prompt?: string
+  /** agent 节点的建模目标描述 */
+  goal?: string
+  /** agent 节点的步数上限（拼进任务文本约束智能体） */
+  maxSteps?: number
   tone?: NoteTone
   locked?: boolean
   naturalWidth?: number
@@ -188,6 +194,10 @@ export function defaultNodeSize(type: CanvasNodeType): { w: number; h: number } 
       return { w: 232, h: 156 }
     case 'group':
       return { w: 360, h: 280 }
+    case 'generate':
+      return { w: 264, h: 212 }
+    case 'agent':
+      return { w: 264, h: 228 }
     default:
       return { w: 236, h: 92 }
   }
@@ -268,6 +278,82 @@ export function toAttachment(node: CanvasNode): AgentAttachment | null {
     }
   }
   return null
+}
+
+/** 连入某节点的上游节点（edges 中 to === nodeId 的 from 端），保持画布节点顺序 */
+export function incomingSourceNodes(
+  nodes: CanvasNode[],
+  edges: CanvasEdge[],
+  nodeId: string
+): CanvasNode[] {
+  const fromIds = new Set(edges.filter((e) => e.to === nodeId).map((e) => e.from))
+  return nodes.filter((n) => fromIds.has(n.id))
+}
+
+/** 上游节点里可作参考图的（image / 带 compare 的节点）→ 附件列表，顺序与 incomingSourceNodes 一致 */
+export function referenceAttachments(
+  nodes: CanvasNode[],
+  edges: CanvasEdge[],
+  nodeId: string
+): AgentAttachment[] {
+  return incomingSourceNodes(nodes, edges, nodeId)
+    .filter((n) => n.type === 'image' || Boolean(n.compare))
+    .map((n) => toAttachment(n))
+    .filter((a): a is AgentAttachment => Boolean(a))
+}
+
+/** 新建可执行节点（generate 生图 / agent 建模）的工厂：带默认文案与步数 */
+export function createActionNode(
+  type: 'generate' | 'agent',
+  x: number,
+  y: number,
+  z: number
+): CanvasNode {
+  const size = defaultNodeSize(type)
+  return {
+    id: newNodeId(),
+    type,
+    x,
+    y,
+    w: size.w,
+    h: size.h,
+    z,
+    title: type === 'generate' ? '生图节点' : '建模节点',
+    prompt: type === 'generate' ? '' : undefined,
+    goal: type === 'agent' ? '' : undefined,
+    maxSteps: type === 'agent' ? 40 : undefined,
+    createdAt: Date.now()
+  }
+}
+
+/**
+ * generate 节点的运行文本：经画布既有 onRunAiPrompt 通道发给当前会话智能体执行
+ * （renderer 无直达生图 IPC；文本按「直接生图意图」措辞，runtime 会路由到生图工具/渠道，
+ * 成果再由画布的交付物监听落回为 image 节点并连线）。
+ */
+export function buildGeneratePrompt(node: CanvasNode, refCount: number): string {
+  const desc = (node.prompt ?? '').trim()
+  if (refCount > 0) {
+    return `请根据我附带的 ${refCount} 张参考图生成效果图：${desc}。保持参考图的结构与视角关系，按描述调整材质、光影与氛围，生成后把成品图交付给我。`
+  }
+  return `请生成一张效果图：${desc}。画面完整、材质光影真实，生成后把成品图交付给我。`
+}
+
+/**
+ * agent 节点的运行文本：以 modeling 口径发起一个智能体任务（走现有发送链路，不新造任务系统）。
+ * 参考图经附件随消息带入，文本里给出路径清单与步数上限约束。
+ */
+export function buildAgentTaskText(node: CanvasNode, refs: AgentAttachment[]): string {
+  const goal = (node.goal ?? '').trim()
+  const steps = node.maxSteps && node.maxSteps > 0 ? node.maxSteps : 40
+  const lines = [
+    `请完成一个三维建模任务：${goal}`,
+    refs.length > 0
+      ? `参考图已随消息附带（共 ${refs.length} 张：${refs.map((r) => r.path).join('；')}），建模前先看图确认造型与尺度关系。`
+      : '没有参考图，按目标描述中的尺度与造型要求建模，关键尺寸缺失时先向我确认，不要静默编造。',
+    `执行约束：先确认宿主（SketchUp / Blender 等）连接与单位基准，优先走参数化预置与宿主技能管线；总工具步数控制在 ${steps} 步以内，超出先暂停汇报进度；建完做视觉验收并把模型文件与验收图交付给我。`
+  ]
+  return lines.join('\n')
 }
 
 /** 拖动节点时计算与其它静态节点的对齐吸附偏移及辅助线 */

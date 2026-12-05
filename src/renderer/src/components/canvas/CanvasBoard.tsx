@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  Box,
   ChevronDown,
   Columns2,
   Copy,
@@ -58,6 +59,7 @@ import {
 } from './canvasModel'
 import { renderCanvasToHiResPng } from './canvasExport'
 import { CanvasNodeView } from './CanvasNodeView'
+import { useCanvasNodeRun } from './CanvasActionNodes'
 import { useCanvasDrag } from './useCanvasDrag'
 import { CanvasContextMenu, ToolbarButton } from './CanvasContextMenu'
 import {
@@ -1173,6 +1175,17 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     [applyGraph, clientToWorld, deliverables, onRunAiPrompt]
   )
 
+  // 可执行节点（generate 生图 / agent 建模）：任务组装与占位卡在 useCanvasNodeRun，
+  // 成果落位仍走上方 pendingAiJob 交付物监听，与 AI 输入栏同一条链路
+  const { runActionNode, addActionNode, updateNodeData } = useCanvasNodeRun({
+    onRunAiPrompt, nodesRef, edgesRef, applyGraph, pushHistory, pendingAiJobRef,
+    deliverables, setNotice, setSelection,
+    placeCenter: () => {
+      const rect = viewportRef.current?.getBoundingClientRect()
+      return rect ? clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2) : { x: 120, y: 120 }
+    }
+  })
+
   const makeCompare = useCallback(() => {
     const images = nodesRef.current.filter(
       (node) => selectionRef.current.has(node.id) && node.type === 'image' && node.path && !node.compare
@@ -1409,6 +1422,8 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
 
         <ToolbarButton icon={<Plus className="w-3.5 h-3.5" />} label="导入交付物" onClick={addFromTask} />
         <ToolbarButton icon={<StickyNote className="w-3.5 h-3.5" />} label="备注" onClick={() => addNote()} />
+        <ToolbarButton icon={<Sparkles className="w-3.5 h-3.5" />} label="生图节点" onClick={() => addActionNode('generate')} />
+        <ToolbarButton icon={<Box className="w-3.5 h-3.5" />} label="建模节点" onClick={() => addActionNode('agent')} />
         <ToolbarButton icon={<LayoutGrid className="w-3.5 h-3.5" />} label="自动排列" onClick={autoLayout} />
         <ToolbarButton icon={<Maximize className="w-3.5 h-3.5" />} label="适应 (F)" onClick={fitView} />
 
@@ -1519,6 +1534,10 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
               setRenamingId={setRenamingId}
               updateNote={updateNote}
               updateNoteTone={updateNoteTone}
+              allNodes={nodes}
+              allEdges={edges}
+              updateNodeData={updateNodeData}
+              onRunNode={(node) => void runActionNode(node)}
               pushHistory={pushHistory}
               handleImageDimensions={handleImageDimensions}
               onOpenPreview={onOpenPreview}

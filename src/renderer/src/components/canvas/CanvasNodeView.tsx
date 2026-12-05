@@ -18,8 +18,16 @@ import {
   Ungroup,
   Unlock
 } from 'lucide-react'
-import { baseName, isImagePath, type CanvasNode, type NoteTone } from './canvasModel'
+import {
+  baseName,
+  isImagePath,
+  referenceAttachments,
+  type CanvasEdge,
+  type CanvasNode,
+  type NoteTone
+} from './canvasModel'
 import { CompareSliderCard, NOTE_TONE_STYLES, Thumb } from './CanvasParts'
+import { CanvasActionNodeCard } from './CanvasActionNodes'
 
 export interface CanvasNodeViewProps {
   node: CanvasNode
@@ -36,6 +44,11 @@ export interface CanvasNodeViewProps {
   setRenamingId: (id: string | null) => void
   updateNote: (id: string, note: string) => void
   updateNoteTone: (id: string, tone: NoteTone) => void
+  /** 可执行节点（generate/agent）用：全图节点/连线算参考图数、字段回写与运行 */
+  allNodes: CanvasNode[]
+  allEdges: CanvasEdge[]
+  updateNodeData: (id: string, patch: Partial<CanvasNode>) => void
+  onRunNode: (node: CanvasNode) => void
   pushHistory: () => void
   handleImageDimensions: (nodeId: string, natW: number, natH: number) => void
   onOpenPreview: (path: string, title: string) => void
@@ -64,7 +77,7 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
     onNodePointerDown, onResizePointerDown, startConnect, openMenu,
     startRename, commitRename, setRenameValue, setRenamingId,
     updateNote, updateNoteTone, pushHistory, handleImageDimensions,
-    onOpenPreview, onSelectTask
+    onOpenPreview, onSelectTask, allNodes, allEdges, updateNodeData, onRunNode
   } = props
   const isSelected = props.isSelected
   const toneStyle = NOTE_TONE_STYLES[node.tone ?? 'amber']
@@ -184,6 +197,14 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                       className="flex-1 resize-none bg-transparent outline-none text-xs text-ink p-2.5 leading-relaxed"
                     />
                   </div>
+                ) : node.type === 'generate' || node.type === 'agent' ? (
+                  <CanvasActionNodeCard
+                    node={node}
+                    refCount={referenceAttachments(allNodes, allEdges, node.id).length}
+                    updateNodeData={updateNodeData}
+                    onRunNode={onRunNode}
+                    pushHistory={pushHistory}
+                  />
                 ) : node.type === 'image' ? (
                   <div className="w-full h-full rounded-card border border-line bg-surface overflow-hidden relative shadow-2xs">
                     <Thumb
