@@ -3,23 +3,23 @@
 
 :root {
   --shell-sidebar-width: 232px;
-  /* 分层（对标 Codex）：内容区纯白阅读面 / 侧栏与标题栏暖灰 chrome / 内部块暖灰填充 */
+  /* 分层（对标 Codex 实测）：侧栏/标题栏浅蓝 chrome / 内容区纯白阅读面 / 内部块冷蓝灰填充 */
   --bg-canvas: #ffffff;
-  /* 画布工作区底色：比内容区略深，节点卡片能跳出来（对标 Figma 类画布） */
-  --bg-board: #f5f3ee;
-  --bg-titlebar: #edeae3;
-  --bg-sidebar: #f5f3ed;
+  /* 画布工作区底色：冷浅蓝灰，节点卡片能跳出来 */
+  --bg-board: #eef4f8;
+  --bg-titlebar: #e9f3f9;
+  --bg-sidebar: #f4fbfe;
   --bg-surface: #ffffff;
-  --bg-surface-muted: #f6f5f2;
-  --bg-surface-hover: #f2f0ea;
+  --bg-surface-muted: #f3f9fc;
+  --bg-surface-hover: #eaf3f9;
 
   --text-ink: #18181b;
   --text-secondary: #3f3f46;
   --text-muted: #52525b;
   --text-subtle: #67676f;
 
-  --border-line: #e4e1da;
-  --border-strong: #d3cfc5;
+  --border-line: #e2e8ed;
+  --border-strong: #cfd9e0;
   --shade-raised: #27272a;
   --shade-strong: #18181b;
 
