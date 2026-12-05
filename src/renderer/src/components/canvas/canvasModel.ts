@@ -1,4 +1,5 @@
 import type { AgentAttachment } from '@shared/protocol'
+import { composeRenderParams, type RenderParamSelection } from '../../renderParams'
 
 export type CanvasNodeType = 'image' | 'file' | 'note' | 'group' | 'generate' | 'agent'
 export type NoteTone = 'amber' | 'paper' | 'teal' | 'sage'
@@ -16,6 +17,8 @@ export interface CanvasNode {
   note?: string
   /** generate 节点自带的生图提示词 */
   prompt?: string
+  /** generate 节点的渲染器参数选择（与手写提示词分开存，运行时拼进任务文本） */
+  renderSelection?: RenderParamSelection
   /** agent 节点的建模目标描述 */
   goal?: string
   /** agent 节点的步数上限（拼进任务文本约束智能体） */
@@ -332,7 +335,9 @@ export function createActionNode(
  * 成果再由画布的交付物监听落回为 image 节点并连线）。
  */
 export function buildGeneratePrompt(node: CanvasNode, refCount: number): string {
-  const desc = (node.prompt ?? '').trim()
+  const rawDesc = (node.prompt ?? '').trim()
+  const segment = node.renderSelection ? composeRenderParams(node.renderSelection) : ''
+  const desc = segment ? `${rawDesc}。渲染参数：${segment}` : rawDesc
   if (refCount > 0) {
     return `请根据我附带的 ${refCount} 张参考图生成效果图：${desc}。保持参考图的结构与视角关系，按描述调整材质、光影与氛围，生成后把成品图交付给我。`
   }
