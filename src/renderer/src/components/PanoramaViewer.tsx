@@ -1,0 +1,151 @@
+import React, { useEffect, useRef } from 'react'
+import * as THREE from 'three'
+import { X } from 'lucide-react'
+import { clampFov, clampPitch, normalizeYaw } from '../panorama'
+
+/**
+ * 轻量全景查看器（功能三）：复用仓库既有依赖 three（与 ModelViewerPanel 同一库，
+ * 不新增依赖）。把等距圆柱投影图贴到球体内侧，拖动环视、滚轮缩放。
+ * 图片经 files.readPreview 取 dataUrl 后由宿主传入（本组件只负责渲染与交互）。
+ */
+export const PanoramaViewer: React.FC<{
+  dataUrl: string
+  title?: string
+  onClose: () => void
+}> = ({ dataUrl, title, onClose }) => {
+  const mountRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const mount = mountRef.current
+    if (!mount) return
+    let disposed = false
+    const renderer = new THREE.WebGLRenderer({ antialias: true })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    renderer.setSize(mount.clientWidth, mount.clientHeight)
+    mount.appendChild(renderer.domElement)
+
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(
+      70,
+      mount.clientWidth / Math.max(1, mount.clientHeight),
+      0.1,
+      100
+    )
+    const state = { yaw: 0, pitch: 0, fov: 70 }
+
+    const texture = new THREE.TextureLoader().load(dataUrl, () => {
+      if (!disposed) render()
+    })
+    texture.colorSpace = THREE.SRGBColorSpace
+    const sphere = new THREE.Mesh(
+      new THREE.SphereGeometry(50, 48, 32),
+      new THREE.MeshBasicMaterial({ map: texture, side: THREE.BackSide })
+    )
+    scene.add(sphere)
+
+    const render = (): void => {
+      const yawRad = THREE.MathUtils.degToRad(normalizeYaw(state.yaw))
+      const pitchRad = THREE.MathUtils.degToRad(clampPitch(state.pitch))
+      const target = new THREE.Vector3(
+        Math.sin(yawRad) * Math.cos(pitchRad),
+        Math.sin(pitchRad),
+        -Math.cos(yawRad) * Math.cos(pitchRad)
+      )
+      camera.lookAt(target)
+      camera.fov = clampFov(state.fov)
+      camera.updateProjectionMatrix()
+      renderer.render(scene, camera)
+    }
+    render()
+
+    let dragging = false
+    let lastX = 0
+    let lastY = 0
+    const el = renderer.domElement
+    el.style.cursor = 'grab'
+    el.style.touchAction = 'none'
+    const onDown = (e: PointerEvent): void => {
+      dragging = true
+      lastX = e.clientX
+      lastY = e.clientY
+      el.setPointerCapture(e.pointerId)
+      el.style.cursor = 'grabbing'
+    }
+    const onMove = (e: PointerEvent): void => {
+      if (!dragging) return
+      const dx = e.clientX - lastX
+      const dy = e.clientY - lastY
+      lastX = e.clientX
+      lastY = e.clientY
+      state.yaw -= dx * 0.12
+      state.pitch += dy * 0.12
+      state.pitch = clampPitch(state.pitch)
+      render()
+    }
+    const onUp = (): void => {
+      dragging = false
+      el.style.cursor = 'grab'
+    }
+    const onWheel = (e: WheelEvent): void => {
+      e.preventDefault()
+      state.fov = clampFov(state.fov + Math.sign(e.deltaY) * 4)
+      render()
+    }
+    const onResize = (): void => {
+      const w = mount.clientWidth
+      const h = Math.max(1, mount.clientHeight)
+      renderer.setSize(w, h)
+      camera.aspect = w / h
+      camera.updateProjectionMatrix()
+      render()
+    }
+    el.addEventListener('pointerdown', onDown)
+    el.addEventListener('pointermove', onMove)
+    el.addEventListener('pointerup', onUp)
+    el.addEventListener('wheel', onWheel, { passive: false })
+    window.addEventListener('resize', onResize)
+
+    return () => {
+      disposed = true
+      el.removeEventListener('pointerdown', onDown)
+      el.removeEventListener('pointermove', onMove)
+      el.removeEventListener('pointerup', onUp)
+      el.removeEventListener('wheel', onWheel)
+      window.removeEventListener('resize', onResize)
+      texture.dispose()
+      sphere.geometry.dispose()
+      ;(sphere.material as THREE.Material).dispose()
+      renderer.dispose()
+      mount.removeChild(el)
+    }
+  }, [dataUrl])
+
+  return (
+    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 p-4">
+      <div className="w-[min(960px,95vw)] rounded-modal border border-line bg-surface shadow-modal overflow-hidden">
+        <div className="flex items-center gap-2 px-4 py-2.5 border-b border-line">
+          <span className="text-sm font-semibold text-ink">全景预览</span>
+          {title && <span className="text-xs text-subtle-ink truncate">{title}</span>}
+          <span className="text-[11px] text-subtle-ink">拖动环视 · 滚轮缩放</span>
+          <div className="flex-1" />
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer"
+            title="关闭"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div ref={mountRef} className="h-[62vh] w-full bg-black" />
+      </div>
+    </div>
+  )
+}
+
+/** 宿主辅助：读图片 dataUrl 后打开全景查看器（state 由调用方持有） */
+export async function loadPanoramaDataUrl(path: string): Promise<string> {
+  const res = await window.designAgent.files.readPreview(path)
+  if (res.kind !== 'image') throw new Error('该文件不是图片，无法全景预览')
+  return res.content
+}
