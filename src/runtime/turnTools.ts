@@ -19,6 +19,7 @@ import { createDeliverTool } from './tools/deliver'
 import { createAskUserTool } from './tools/askUser'
 import { createWorkspaceTools } from './tools/workspaceTools'
 import { createImageTools, profileSeesImages, subagentModelProfile } from './tools/imageTools'
+import { createVideoTools } from './tools/videoTools'
 import { createImageDescriber } from './tools/imageDescribe'
 import { createLocalRegulationTools } from './tools/regulationTool'
 import { createDocumentTools } from './tools/documentTool'
@@ -114,6 +115,15 @@ export function createTurnTools(params: TurnToolsParams): {
     signal,
     requireApproval: params.requireApproval,
     waitForImageEdit: params.waitForImageEdit as never,
+    recordToolData: params.recordToolData
+  })
+
+  // 视频工具（功能三）：仅当有渠道显式启用视频协议时才注册（createVideoTools 内部判定）
+  const videoTools = createVideoTools({
+    rootDir,
+    imageGenConfig: params.imageGenConfig,
+    signal,
+    requireApproval: params.requireApproval,
     recordToolData: params.recordToolData
   })
 
@@ -311,6 +321,7 @@ export function createTurnTools(params: TurnToolsParams): {
     ...baseTools,
     askUserTool,
     ...imageTools,
+    ...videoTools,
     ...regulationTools,
     ...documentTools,
     ...skillAuthoringTools,
