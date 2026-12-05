@@ -2,16 +2,22 @@
 * 画布点选局部改（功能二）的纯逻辑：选区模型（归一化坐标）、选区包围盒、
 * 渠道协议 → 编辑策略判定、任务文本组装、裁剪贴回的绘制参数换算。
 *
-* 两种落法（按主渠道协议判定，不伪造打通）：
+* 两种落法（不伪造打通）：
 * - mask：渠道走 /images edits 且能带 mask 参数 → 运行时把 mask 一并提交，
 * 结果是整图编辑，交付物直接落新节点；
 * - crop：渠道只有图生图能力 → 裁剪选区小图 → 图生图编辑 → 按原坐标贴回原图合成，
 * 合成图落新节点；
 * - unsupported：渠道协议两条路都走不通（如 ComfyUI 工作流渠道），UI 明示并禁用。
 *
-* 注意：策略按「主渠道」预测；智能体运行时有渠道降级链，实际命中的渠道可能不同——
-* mask 模式若降级命中 chat/ark 渠道，运行时会忽略 mask（工具结果文案会说明）。
+* 策略在发起前按「运行时同款降级链」预判（predictLocalEditStrategy）：用与运行时
+* 相同的 resolveImageChannels + sortChannelsForRole('edit') 解析出实际会命中的
+* 首个编辑渠道，再按该渠道协议定策略——预判不支持 mask 就直接走 crop 并在
+* 确认界面明示，不再等跑完才发现 mask 被吞。残余边界：同一渠道内 /images 与
+* /chat 互为兜底，若预判为 mask 的渠道其 /images/edits 端点失败，运行时会退到
+* 该渠道的 chat 路径（mask 被忽略），工具结果文案会如实说明。
 */
+import { resolveImageChannels, sortChannelsForRole } from '../../shared/imageChannels'
+import type { ImageGenChannel, ImageGenConfig } from '../../shared/protocol'
 
 export interface NormRect {
 x: number
@@ -158,6 +164,84 @@ return {
 strategy: 'mask',
 reason: '当前主渠道走 /images edits 且支持 mask：将按选区 mask 局部重绘（选区外保持不变）'
 }
+}
+
+// ---------- 降级链预判（第 4 项：发起前预判实际命中的渠道） ----------
+
+export type LocalEditVia = 'mask' | 'chat' | 'ark' | 'controlnet' | 'fallback'
+
+export interface LocalEditPrediction {
+  strategy: LocalEditStrategy
+  reason: string
+  /** 预判实际命中的渠道名；走聊天档案回落时为 null */
+  channelName: string | null
+  via: LocalEditVia
+}
+
+/** 单渠道的编辑路径口径（与 resolveLocalEditStrategy 同一判定，抽出供预判复用） */
+export function channelEditVia(
+  ch: LocalEditChannelLike
+): 'mask' | 'chat' | 'ark' | 'controlnet' {
+  const proto = ch.protocol ?? 'auto'
+  if (proto === 'controlnet') return 'controlnet'
+  if (proto === 'ark') return 'ark'
+  if (channelPrefersChatImages(ch)) return 'chat'
+  return 'mask'
+}
+
+/**
+ * 按运行时同款降级链预判局部改策略（纯函数）：
+ * 1. resolveImageChannels（与运行时同一函数）取启用且有 key 的渠道；
+ * 2. 镜像运行时的可用性过滤：首渠道保留，其余要求 baseUrl + model 完整；
+ * 3. sortChannelsForRole(pool, 'edit')（与运行时同一函数）排序，取首个——
+ *    它就是实际执行时会先命中的渠道，按它的协议定策略。
+ * 池为空时运行时回退主对话模型出图（chat 口径）→ crop。
+ */
+export function predictLocalEditStrategy(config?: ImageGenConfig | null): LocalEditPrediction {
+  const resolved = resolveImageChannels(config ?? undefined)
+  const pool = resolved.filter((c, i) => i === 0 || (c.baseUrl.trim() && c.model.trim()))
+  if (pool.length === 0) {
+    return {
+      strategy: 'crop',
+      via: 'fallback',
+      channelName: null,
+      reason:
+        '未配置可用的专用生图渠道，将走主对话模型的图生图能力：将用裁剪方式——裁剪选区编辑后按原坐标贴回合成'
+    }
+  }
+  const head: ImageGenChannel = sortChannelsForRole(pool, 'edit')[0]
+  const via = channelEditVia(head)
+  const name = head.name || '未命名渠道'
+  switch (via) {
+    case 'mask':
+      return {
+        strategy: 'mask',
+        via,
+        channelName: name,
+        reason: `已按降级链预判：实际会命中的编辑渠道是「${name}」，走 /images edits 且支持 mask，将按选区 mask 局部重绘（选区外保持不变）`
+      }
+    case 'ark':
+      return {
+        strategy: 'crop',
+        via,
+        channelName: name,
+        reason: `已按降级链预判：实际会命中的编辑渠道是「${name}」（Ark 只支持图生图、无 mask 编辑），将用裁剪方式：裁剪选区编辑后按原坐标贴回合成`
+      }
+    case 'chat':
+      return {
+        strategy: 'crop',
+        via,
+        channelName: name,
+        reason: `已按降级链预判：实际会命中的编辑渠道是「${name}」（chat 出图、无 mask 参数），将用裁剪方式：裁剪选区编辑后按原坐标贴回合成`
+      }
+    case 'controlnet':
+      return {
+        strategy: 'unsupported',
+        via,
+        channelName: name,
+        reason: `已按降级链预判：实际会命中的编辑渠道是「${name}」（ComfyUI 工作流渠道，不接受通用 mask / 裁剪编辑语义），局部修改不可用；请先在设置里调整渠道顺序或切换渠道`
+      }
+  }
 }
 
 // ---------- 任务文本 ----------
