@@ -100,7 +100,7 @@ DesignAgentPlanBuilder.build('<工作区>/.design-agent/plans/xxx.plan.json', {
    - 返回 JSON：`status`、墙和洞口数量、各房间地面实测面积、结构外包尺寸 `bounds_mm`（按墙柱外皮计算，与 `plan_verify.py` 严格对齐；另附含飘窗/雨篷/台阶的总外包 `full_bounds_mm`）、`warnings`。单个构件建失败只跳过它自己，错误连构件名写进 `warnings`（形如「墙 W3 建模失败：…」），其余照建、`status` 为 `partial_ok`。不要因为有一条警告就整体重来，按构件名定位后改 plan.json 重建。
 3. **数值 + 视觉双闭环核对（交付前必做）**：
    - **数值核对**：执行 `DesignAgentPlanBuilder.measure`，把返回的 JSON 原样写成 `measure.json`，再运行 cad 技能的 `plan_verify.py --plan … --model measure.json`。有不一致时修正后重建、再核对。
-   - **视觉验收闸门**：数值通过不等于画面无穿插/悬空。建完后调用 `DesignAgentPlanBuilder.export_acceptance_views('<工作区>/renders/qa')`（或在 `build` 参数传 `export_acceptance_dir`）导出轴测、俯视、南立面、西立面四张着色图，用 `read_file` 看图核对并按 [视觉验收规范](references/visual-acceptance.md) 写出【实际所见】与【验收结论】，通过后再导出和 `deliver`。任务带参考图时还要走规范 §3 的**闭环比对**（定相机同机位导出 → `compose_image_compare` 合成叠图/并排 → 结构化差异清单 → 逐项修正再比对，收敛或满 3 轮为止）；非 plan 流程（自由建模 / trace）给了硬数时，用 `scripts/dimension_assert.rb` 的 `DesignAgentDimensionAssert.check` 做尺寸断言（按组名实测包围盒，pass/fail/missing），补 plan_verify 覆盖不到的场景。
+   - **视觉验收闸门**：数值通过不等于画面无穿插/悬空。建完后调用 `DesignAgentPlanBuilder.export_acceptance_views('<工作区>/renders/qa')`（或在 `build` 参数传 `export_acceptance_dir`）导出轴测、俯视、南立面、西立面四张着色图，用 `read_file` 看图核对并按 [视觉验收规范](references/visual-acceptance.md) 写出【实际所见】与【验收结论】，通过后再导出和 `deliver`。任务带参考图时还要走规范 §3 的**闭环比对**（定相机同机位导出 → `compose_image_compare` 合成叠图/并排 → 结构化差异清单 → 逐项修正再比对，收敛或满 3 轮为止）；非 plan 流程（自由建模 / trace）给了硬数时，用 `scripts/dimension_assert.rb` 的 `DesignAgentDimensionAssert.check` 做尺寸断言（按组名实测包围盒，pass/fail/missing），补 plan_verify 覆盖不到的场景；有 `dimension_source.json` 时改用 `check_source` 从文件生成期望，断言 fail 走「精度三规矩」的自动修正闭环（改数据文件 → 重建 → 复断言，最多 2 轮）。
 4. 用户要改尺寸、开间、门窗位置时，改 plan.json 后重新 `build`，不要在模型里手工拉伸墙体（否则下次重建会覆盖，核对也会失效）。
 5. **无 SketchUp / MCP 始终连不上时的 `.glb` 兜底路径**：当用户本机未安装 SketchUp 或连接器确实无法连通、且用户仍需要三维白模预览或交付时，不要卡死等待，直接调用 cad 技能的 `plan_export_glb.py --input <xxx.plan.json|xxx.building.json> --out <工作区>/model.glb` 生成标准 glTF 2.0 白模并通过 `deliver` 交付（桌面端右侧 3D 预览器可直接 360° 旋转查看，也可导入 Blender / Rhino / D5）。
 
@@ -133,6 +133,29 @@ DesignAgentComponents.build_json('railing', { 'length' => 4200, 'height' => 900 
 近似口径：扇形踏步以绕 Z 旋转的箱体近似楔形（内窄外宽）、螺旋/弧形/扇形转角
 扶手以分段斜杆近似、螺旋中心柱以双向方柱近似圆柱；转角处扶手分段衔接、
 平台处有水平段。
+
+### 精度三规矩（与 Blender 线同口径）
+
+- **数据源唯一**：带尺寸的任务开工先落 `<工作区>/<项目>/dimension_source.json`
+  （格式 `design-agent/dimension-source@1`，规格源在运行时
+  `src/runtime/tools/dimensionSource.ts`，宿主侧加载器是
+  `scripts/dimension_source.rb`）。组件参数用
+  `DesignAgentComponents.build_from_source('<路径>', '<条目名>')` 只从文件读；
+  断言用 `DesignAgentDimensionAssert.check_source('<路径>')`，期望从文件生成。
+  要改尺寸**先改文件再重建**，不许边聊边改数；文件随任务产物落盘。
+- **模数吸附**：`build` 现给参数先吸附到模数网格（长度/层高 100 档、开间类
+  300 档）再生成零件，变更逐项进返回的 `snapped`（原值→吸附值），**必须如实
+  转述，不许静默改数**；`key_dims` 是吸附后的值。落位/尺寸来自图纸实测、
+  不能吸附时参数里给 `'snap' => false` 关闭。数据文件入口不吸附（文件值
+  原样使用——断言期望同出此文件，吸附会让断言永远不过）。构造标准值
+  （tread / frame / picket / clear 等）与组件默认值不吸附。
+- **断言自动修正**：尺寸断言出 fail 后不要手工拉伸凑数：按修正映射
+  （尺寸 id → 数据文件里的组件条目.参数，只登记线性关系）算修正量
+  = 期望 − 实测（运行时 `modelingAcceptance.ts` 的 `planDimensionCorrections`
+  是口径源），写回 `dimension_source.json` 后重建、复断言，最多 2 轮
+  （全过停、无改善停、满 2 轮停）；missing（没测到）、无映射、非线性关系的
+  尺寸不可自动修正、逐项列明原因；仍不过如实报告剩余偏差清单，
+  **禁止宣称通过**。
 
 ## 自由创意建模：trace_manifest 保真闸门（无 CAD 源时必走）
 
