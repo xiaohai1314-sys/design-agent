@@ -11,6 +11,9 @@
 #       'source' => { 'kind' => 'group_top_z', 'name' => '窗_南_02' } },
 #   ])   # 返回 JSON 字符串
 #
+# 数据源唯一：期望也可以只给尺寸数据文件，期望从它生成——
+#   DesignAgentDimensionAssert.check_source('<工作区>/<项目>/dimension_source.json')
+#
 # source.kind 支持：
 # - group_dim：按名找到的组/组件包围盒在 axis(x/y/z) 上的尺寸（毫米）
 # - group_top_z：包围盒顶面 Z（毫米）
@@ -103,5 +106,13 @@ module DesignAgentDimensionAssert
       'passed' => passed?(results),
       'results' => results
     })
+  end
+
+  # 从尺寸数据文件一站式断言（数据源唯一，精度三缺口第 1 项）：
+  # 期望只从 dimension_source.json 的关键尺寸表生成，不再单独维护一份期望表。
+  def self.check_source(path)
+    load File.expand_path('dimension_source.rb', __dir__) unless defined?(DesignAgentDimensionSource)
+    data = DesignAgentDimensionSource.load_source(path)
+    check(DesignAgentDimensionSource.expectations_for_assert(data))
   end
 end

@@ -6,7 +6,10 @@
 #   load '<技能目录>/scripts/plan_components.rb'
 #   DesignAgentComponents.build('railing', { 'length' => 4200, 'height' => 900 },
 #                               name: '栏杆_阳台_01', origin: [0, 0, 0])
-#   # 返回 JSON 字符串：{component, name, parts, bbox_mm, key_dims}
+#   # 返回 JSON 字符串：{component, name, parts, bbox_mm, key_dims, snapped, params}
+#   # snapped = 模数吸附变更清单（原值→吸附值），必须如实转述，不许静默改数；
+#   # key_dims 是吸附后的值。参数也可只从尺寸数据文件读（数据源唯一）：
+#   DesignAgentComponents.build_from_source('<工作区>/<项目>/dimension_source.json', '主楼梯')
 #
 # 布局数学与 Blender 线 components_layout.py 同一套口径（同参数名、同默认值、
 # 同 key_dims），纯函数 *_layout 不碰 SketchUp API，可在桩件测试里独立验证
@@ -596,11 +599,90 @@ module DesignAgentComponents
     send(fn, params || {})
   end
 
+  # ---------------------------------------------------------------- 模数吸附
+  # 精度三缺口第 2 项，与 Blender 线 components_layout.py 同一套口径：
+  # 构建入口对现给的 PARAMS 先吸附再生成零件，变更逐项进返回的 snapped。
+  # 只吸附总体尺寸类参数；构造标准值（tread/frame/picket/clear）、上限值
+  # （max_riser）与由级数反推的角度（step_angle/total_angle）不吸附；
+  # 组件库自身的默认值不在 PARAMS 里，不受影响。
+  SNAP_DEFAULT_MODULUS = { 'length' => 100.0, 'height' => 100.0, 'bay' => 300.0, 'angle' => 45.0 }.freeze
+  SNAP_RULES = {
+    'door' => { 'opening_w' => ['length', nil], 'opening_h' => ['height', nil] },
+    'window' => { 'width' => ['length', nil], 'height' => ['height', nil], 'sill' => ['height', nil] },
+    'stair' => { 'floor_h' => ['height', nil], 'width' => ['length', nil], 'flight_w' => ['length', nil] },
+    'railing' => { 'length' => ['bay', nil] },
+    'curtain_wall' => { 'width' => ['bay', nil], 'height' => ['height', nil],
+                        'bay' => ['bay', nil], 'row_h' => ['height', nil] }
+  }.freeze
+
+  def self.snap_half_up(value, modulus)
+    return value.to_f if modulus.nil? || modulus <= 0
+    ((value.to_f / modulus + 0.5).floor * modulus).round(3)
+  end
+
+  def self.snap_length(value, modulus = 100.0, enabled = true)
+    enabled ? snap_half_up(value, modulus) : value.to_f
+  end
+
+  def self.snap_height(value, modulus = 100.0, enabled = true)
+    enabled ? snap_half_up(value, modulus) : value.to_f
+  end
+
+  def self.snap_angle(deg, modulus = 45.0, enabled = true)
+    return deg.to_f unless enabled
+    snap_half_up(deg, modulus) % 360.0
+  end
+
+  def self.snap_point(point, modulus = 100.0, enabled = true)
+    return point.map(&:to_f) unless enabled
+    point.map { |v| snap_half_up(v, modulus) }
+  end
+
+  # 按 SNAP_RULES 吸附一组参数，返回 [新参数, 变更清单]。
+  # config 键：'enabled'（false 整体关）/ 'length' / 'height' / 'bay' / 'angle'（各档模数）。
+  def self.snap_params(kind, params, config = nil)
+    out = (params || {}).dup
+    changes = []
+    cfg = config || {}
+    return [out, changes] if cfg['enabled'] == false || cfg[:enabled] == false
+    rules = SNAP_RULES[kind.to_s] || {}
+    rules.each do |name, (skind, rule_modulus)|
+      raw = (params || {})[name]
+      next unless raw.is_a?(Numeric)
+      modulus = rule_modulus || cfg[skind] || cfg[skind.to_sym] || SNAP_DEFAULT_MODULUS[skind]
+      snapped = skind == 'angle' ? snap_angle(raw, modulus) : snap_half_up(raw, modulus)
+      next if (snapped - raw.to_f).abs <= 1e-9
+      out[name] = snapped
+      changes << { 'param' => name, 'kind' => skind, 'from' => raw.to_f,
+                   'to' => snapped, 'modulus' => modulus.to_f }
+    end
+    [out, changes]
+  end
+
   # ---------------------------------------------------------------- 构建
   # 把零件表落成模型里的一个组（组名 = name），返回报告 Hash。
-  def self.build(kind, params = {}, name: nil, origin: [0, 0, 0])
+  # 现给参数先过模数吸附（params['snap'] 可给 false 关闭、或 Hash 配各档
+  # 模数），变更清单进返回的 snapped；snap: false 时整体跳过吸附
+  # （build_from_source 走这条：数据文件值是唯一数据源，原样使用）。
+  def self.build(kind, params = {}, name: nil, origin: [0, 0, 0], snap: true)
     model = Sketchup.active_model
     raise '没有活动模型' if model.nil?
+    params = (params || {}).dup
+    raw_cfg = params.delete('snap')
+    raw_cfg = params.delete(:snap) if raw_cfg.nil?
+    cfg = raw_cfg.is_a?(Hash) ? raw_cfg : nil
+    enabled = !(raw_cfg == false || (cfg && (cfg['enabled'] == false || cfg[:enabled] == false)))
+    changes = []
+    if snap && enabled
+      params, changes = snap_params(kind, params, cfg)
+      length_modulus = (cfg && (cfg['length'] || cfg[:length])) || SNAP_DEFAULT_MODULUS['length']
+      snapped_origin = snap_point(origin, length_modulus)
+      if snapped_origin != origin.map(&:to_f)
+        changes << { 'param' => 'origin', 'kind' => 'point', 'from' => origin.map(&:to_f),
+                     'to' => snapped_origin, 'modulus' => length_modulus.to_f }
+        origin = snapped_origin
+      end
+    end
     lay = layout(kind, params)
     root = model.entities.add_group
     root.name = name || kind.to_s
@@ -613,7 +695,18 @@ module DesignAgentComponents
       add_box(root.entities, p, [cx, cy, cz])
     end
     { 'component' => kind.to_s, 'name' => root.name, 'parts' => lay['parts'].length,
-      'bbox_mm' => lay['bbox'].map { |v| v.round(1) }, 'key_dims' => lay['key_dims'] }
+      'bbox_mm' => lay['bbox'].map { |v| v.round(1) }, 'key_dims' => lay['key_dims'],
+      'snapped' => changes, 'params' => params }
+  end
+
+  # 从尺寸数据文件按条目名构建（数据源唯一）：参数只从文件读、原样使用不吸附
+  # ——断言期望同出此文件，吸附会让断言永远不过。
+  def self.build_from_source(path, entry_name, origin: nil)
+    load File.expand_path('dimension_source.rb', __dir__) unless defined?(DesignAgentDimensionSource)
+    data = DesignAgentDimensionSource.load_source(path)
+    entry = DesignAgentDimensionSource.component_params(data, entry_name)
+    build(entry['component'], entry['params'], name: entry_name,
+          origin: origin || entry['origin'] || [0, 0, 0], snap: false)
   end
 
   def self.build_json(kind, params = {}, name: nil, origin: [0, 0, 0])
