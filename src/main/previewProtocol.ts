@@ -1,14 +1,21 @@
 import { protocol } from 'electron'
-import { readFileSync } from 'node:fs'
+import { createReadStream, statSync } from 'node:fs'
 import { extname } from 'node:path'
+import { Readable } from 'node:stream'
+import { parseByteRange } from './byteRange'
 
 /**
- * 预览协议：把授权目录内的本地文件以 URL 形式交给渲染层 iframe。
+ * 预览协议：把授权目录内的本地文件以 URL 形式交给渲染层 iframe / 媒体元素。
  * 三维交互网页等单文件 HTML 动辄 5~40MB，走 readPreview 的 IPC 整文件读入内存
  * 会卡死渲染层；这里改为浏览器原生按 URL 流式加载。
  *
  * URL 形如 agent-preview://file/C:/path/to/page.html（正斜杠、URI 编码）。
  * standard 特权让相对资源（./assets/x.png）能正常解析，secure 让它对 iframe 可用。
+ *
+ * 媒体支持（画布视频节点，第 5 项）：自定义协议源在 vite dev（http 源）与打包版
+ * 都可达，file:// 则会被 dev 源拦截；视频播放还需要 Range 请求支持拖动/分段，
+ * 因此处理器改为流式响应并实现 bytes Range（206 + Content-Range），
+ * 不再整文件读入内存。
  */
 export const PREVIEW_SCHEME = 'agent-preview'
 
@@ -39,6 +46,10 @@ const PREVIEW_MIMES: Record<string, string> = {
   '.ttf': 'font/ttf',
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.m4v': 'video/mp4',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json'
 }
@@ -54,11 +65,31 @@ export function installPreviewProtocol(assertAuthorizedReadPath: (p: string) => 
       const encoded = url.pathname.replace(/^\/+/, '')
       const filePath = decodeURIComponent(encoded)
       const authorized = assertAuthorizedReadPath(filePath)
-      const data = readFileSync(authorized)
+      const { size } = statSync(authorized)
       const mime = PREVIEW_MIMES[extname(authorized).toLowerCase()] ?? 'application/octet-stream'
-      return new Response(new Uint8Array(data), {
+      const range = parseByteRange(request.headers.get('range'), size)
+      if (range) {
+        const stream = Readable.toWeb(
+          createReadStream(authorized, { start: range.start, end: range.end })
+        )
+        return new Response(stream as unknown as ReadableStream, {
+          status: 206,
+          headers: {
+            'content-type': mime,
+            'content-length': String(range.end - range.start + 1),
+            'content-range': `bytes ${range.start}-${range.end}/${size}`,
+            'accept-ranges': 'bytes'
+          }
+        })
+      }
+      const stream = Readable.toWeb(createReadStream(authorized))
+      return new Response(stream as unknown as ReadableStream, {
         status: 200,
-        headers: { 'content-type': mime }
+        headers: {
+          'content-type': mime,
+          'content-length': String(size),
+          'accept-ranges': 'bytes'
+        }
       })
     } catch {
       return new Response('preview unavailable', { status: 403 })
