@@ -361,6 +361,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                 inputText={inputText}
                 setInputText={setInputText}
                 attachments={attachments}
+                onAttachFiles={appendAttachedFiles}
               />
             )}
 
