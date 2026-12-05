@@ -1,6 +1,8 @@
 import React, { useCallback, useState } from 'react'
 import { X } from 'lucide-react'
 import type { AgentAttachment } from '@shared/protocol'
+import { buildReusePlan, splitExistingRefs, type ImageRecipe } from '../imageRecipes'
+import { RecipeHistoryButton, useRecipeChannelSwitch } from './ImageRecipeHistory'
 import { RenderParamsButton } from './RenderParamsPanel'
 import {
   applyRenderSegment,
@@ -10,6 +12,12 @@ import {
   stripRenderSegment,
   type RenderParamSelection
 } from '../renderParams'
+import {
+  applyPanoramaSegment,
+  hasPanoramaSegment,
+  stripPanoramaSegment
+} from '../panorama'
+import { applyVideoSegment, hasVideoSegment, stripVideoSegment } from '../videoPrompt'
 
 /**
  * 生图模式输入区的提示词工具行（渲染器入口 + 参数段芯片）。
@@ -26,7 +34,9 @@ export const ComposerPromptTools: React.FC<{
   inputText: string
   setInputText: React.Dispatch<React.SetStateAction<string>>
   attachments: AgentAttachment[]
-}> = ({ inputText, setInputText, attachments }) => {
+  /** 一键同款回填参考图用（App 的 appendAttachedFiles 经 ComposerCard 透传） */
+  onAttachFiles?: (items: AgentAttachment[]) => void
+}> = ({ inputText, setInputText, attachments, onAttachFiles }) => {
   const [lastSelection, setLastSelection] = useState<RenderParamSelection>(() =>
     emptyRenderSelection()
   )
@@ -46,9 +56,79 @@ export const ComposerPromptTools: React.FC<{
     setLastSelection(emptyRenderSelection(lastSelection.category))
   }, [setInputText, lastSelection.category])
 
+  const switchChannel = useRecipeChannelSwitch()
+  /** 一键同款（对话侧）：提示词回填输入框、参考图探活后挂附件、渠道切回配方渠道；不自动发送 */
+  const handleReuseRecipe = useCallback(
+    async (recipe: ImageRecipe): Promise<string> => {
+      const plan = buildReusePlan(recipe)
+      setInputText(plan.promptText)
+      setLastSelection(emptyRenderSelection())
+      const notes: string[] = ['已回填配方提示词，确认后点发送生成']
+      const channelNote = await switchChannel(recipe)
+      if (channelNote) notes.push(channelNote)
+      if (plan.refPaths.length > 0) {
+        const existing = new Set<string>()
+        for (const p of plan.refPaths) {
+          try {
+            const res = await window.designAgent.files.readThumb(p)
+            if (res.ok) existing.add(p)
+          } catch {
+            // 探活失败按缺失处理
+          }
+        }
+        const { attach, missing } = splitExistingRefs(plan.refPaths, existing)
+        if (attach.length > 0 && onAttachFiles) {
+          onAttachFiles(
+            attach.map((p) => ({
+              path: p,
+              name: p.split(/[\\/]/).filter(Boolean).pop() ?? p,
+              kind: 'image' as const
+            }))
+          )
+          notes.push(`已挂上 ${attach.length} 张参考图`)
+        }
+        if (missing.length > 0) {
+          notes.push(`参考图已失效 ${missing.length} 张，未能挂上：${missing.join('；')}`)
+        }
+      }
+      return notes.join('；')
+    },
+    [setInputText, switchChannel, onAttachFiles]
+  )
+
+  const panoOn = hasPanoramaSegment(inputText)
+  const videoOn = hasVideoSegment(inputText)
+  const toggleBtnCls = (on: boolean): string =>
+    `inline-flex items-center gap-1 px-2 py-1 rounded-chip border text-xs cursor-pointer ${
+      on
+        ? 'border-brand bg-brand-soft text-brand-deep'
+        : 'border-line bg-surface text-secondary-ink hover:bg-surface-hover'
+    }`
+
   return (
     <div className="pt-2">
       <div className="flex items-center gap-1.5 flex-wrap">
+        <RecipeHistoryButton onReuse={handleReuseRecipe} />
+        <button
+          type="button"
+          className={toggleBtnCls(panoOn)}
+          onClick={() =>
+            setInputText((prev) => (panoOn ? stripPanoramaSegment(prev) : applyPanoramaSegment(prev)))
+          }
+          title="全景模式：附加等距圆柱投影（2:1、水平 360° 无缝）约束段；结果图可在画布上打开全景预览"
+        >
+          全景{panoOn ? ' · 开' : ''}
+        </button>
+        <button
+          type="button"
+          className={toggleBtnCls(videoOn)}
+          onClick={() =>
+            setInputText((prev) => (videoOn ? stripVideoSegment(prev) : applyVideoSegment(prev)))
+          }
+          title="视频模式：发送后改走视频生成工具（附带图片作首帧）；需先在设置里给渠道启用视频协议"
+        >
+          视频{videoOn ? ' · 开' : ''}
+        </button>
         <RenderParamsButton
           selection={lastSelection}
           onConfirm={handleConfirmRenderParams}
