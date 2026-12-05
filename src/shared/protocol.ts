@@ -615,6 +615,8 @@ export type RuntimeInbound =
       projectId: string | null
       filelist?: InputFile[]
       sceneParam?: SceneParam
+      /** 预设角色人设（来自 SendMessagePayload.personaPrompt），注入系统提示动态段 */
+      personaPrompt?: string
       mcp?: SelectedMcpConnector[]
       mcpServers?: RuntimeMcpServerSpec[]
       annotations?: ModelAnnotationRef[]
