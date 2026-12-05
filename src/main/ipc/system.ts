@@ -148,6 +148,7 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       pptSelection: payload.pptSelection,
       transcriptPath: store.getTranscriptPath(task.id),
       sceneParam: payload.sceneParam,
+      personaPrompt: payload.personaPrompt,
       mcp: selectedMcpList,
       mcpServers: enabledMcpSpecs,
       thinking: payload.thinking,
