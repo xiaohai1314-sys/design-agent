@@ -23,7 +23,7 @@ if (!ruby) {
   process.exit(0)
 }
 
-const files = ['test_builder_railings.rb', 'test_builder_furniture.rb', 'test_builder_roof.rb', 'test_builder_curved.rb']
+const files = ['test_builder_railings.rb', 'test_builder_furniture.rb', 'test_builder_roof.rb', 'test_builder_curved.rb', 'test_builder_components.rb', 'test_builder_dimension_assert.rb']
 let failed = 0
 for (const file of files) {
   const path = join(root, 'scripts', file)
