@@ -24,6 +24,10 @@ source.kind 支持：
 - object_top_z：某物体包围盒顶面 Z（毫米，测窗顶/梁底标高类）
 - distance：两点（毫米数组 a/b）之间的距离
 
+数据源唯一（精度三缺口第 1 项）：EXPECTATIONS 也可以直接给尺寸数据文件
+（dimension_source.json 的路径，或读出的 dict）——期望由同目录
+dimension_source.py 从关键尺寸表生成，不再单独维护一份期望表。
+
 比对语义与运行时 src/runtime/tools/modelingAcceptance.ts 的 checkDimensions
 完全一致：|实测-期望| <= 容差（缺省 10mm）为 pass，超差 fail，没测到 missing；
 missing 不算通过。纯比对函数 compare_dimensions 不依赖 bpy，可独立单测。
@@ -102,11 +106,29 @@ def _measure_scene(expectations: list) -> dict:
     return measured
 
 
+def _expectations_from_source(loaded: dict) -> list:
+    """尺寸数据文件（dict）→ 断言期望：转换逻辑在同目录 dimension_source.py。"""
+    import importlib.util
+
+    here = os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd()
+    path = os.path.join(here, 'dimension_source.py')
+    spec = importlib.util.spec_from_file_location('dimension_source', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    errors = mod.validate_dimension_source(loaded)
+    if errors:
+        raise ValueError('尺寸数据文件校验失败：' + '；'.join(errors))
+    return mod.expectations_for_assert(loaded)
+
+
 def main() -> dict:
     expectations = EXPECTATIONS
     if isinstance(expectations, str) and expectations:
         with open(expectations, 'r', encoding='utf-8') as fh:
             expectations = json.load(fh)
+    if isinstance(expectations, dict):
+        # 给的是尺寸数据文件：期望只从它生成（数据源唯一）
+        expectations = _expectations_from_source(expectations)
     measured = _measure_scene(expectations)
     results = compare_dimensions(measured, expectations)
     report = {

@@ -9,6 +9,11 @@ from components_layout import (
     curtain_wall_layout,
     door_layout,
     railing_layout,
+    snap_angle,
+    snap_height,
+    snap_length,
+    snap_params,
+    snap_point,
     stair_layout,
     window_layout,
 )
@@ -192,6 +197,60 @@ class TestCurtainWall(unittest.TestCase):
         self.assertEqual(r['key_dims']['rows'], 2)
         self.assertEqual(r['key_dims']['panel_count'], 6)
         self.assertAlmostEqual(r['key_dims']['actual_bay'], 1200)
+
+
+class TestSnap(unittest.TestCase):
+    def test_length_half_up(self):
+        self.assertEqual(snap_length(2997), 3000.0)
+        self.assertEqual(snap_length(2950), 3000.0)  # 半数向上
+        self.assertEqual(snap_length(2949), 2900.0)
+        self.assertEqual(snap_length(3000), 3000.0)
+
+    def test_height_and_bay_modulus(self):
+        self.assertEqual(snap_height(3650), 3700.0)
+        self.assertEqual(snap_length(8350, 300), 8400.0)
+
+    def test_angle_normalized(self):
+        self.assertEqual(snap_angle(100), 90.0)
+        self.assertEqual(snap_angle(170), 180.0)
+        self.assertEqual(snap_angle(359), 0.0)
+        self.assertEqual(snap_angle(-10), 0.0)
+
+    def test_point(self):
+        self.assertEqual(snap_point((2997, 105, -40)), (3000.0, 100.0, 0.0))
+
+    def test_disabled_passthrough(self):
+        self.assertEqual(snap_length(2997, enabled=False), 2997.0)
+        out, changes = snap_params('stair', {'floor_h': 3650}, {'enabled': False})
+        self.assertEqual(out['floor_h'], 3650)
+        self.assertEqual(changes, [])
+
+    def test_snap_params_reports_changes_and_skips_unruled(self):
+        out, changes = snap_params(
+            'stair', {'floor_h': 3650, 'tread': 263, 'kind': 'double', 'with_handrail': True})
+        self.assertEqual(out['floor_h'], 3700.0)
+        self.assertEqual(out['tread'], 263)  # 构造标准值不在规则里，不吸附
+        self.assertEqual(out['kind'], 'double')
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(changes[0]['param'], 'floor_h')
+        self.assertEqual(changes[0]['from'], 3650.0)
+        self.assertEqual(changes[0]['to'], 3700.0)
+        self.assertEqual(changes[0]['modulus'], 100.0)
+
+    def test_snap_params_on_grid_no_changes(self):
+        _out, changes = snap_params('door', {'opening_w': 900, 'opening_h': 2100})
+        self.assertEqual(changes, [])
+
+    def test_railing_uses_bay_300(self):
+        out, changes = snap_params('railing', {'length': 4250})
+        self.assertEqual(out['length'], 4200.0)
+        self.assertEqual(changes[0]['modulus'], 300.0)
+
+    def test_snap_params_ignores_bool_values(self):
+        # with_handrail 是 bool（Python 里是 int 子类），不能被当数值吸附
+        out, changes = snap_params('stair', {'floor_h': 3600, 'with_handrail': True})
+        self.assertEqual(out['with_handrail'], True)
+        self.assertEqual(changes, [])
 
 
 if __name__ == '__main__':

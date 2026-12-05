@@ -17,8 +17,19 @@
 
 几何数学在 components_layout.py（纯函数、可单测），本文件只负责把零件表
 落成 Blender 物体：每个组件一个集合，零件按毫米建（场景单位米，内部 /1000）。
-返回 JSON：{component, name, parts, bbox_mm, key_dims} —— bbox 与 key_dims
-可直接喂 dimension_assert.py 做断言。组件参数表见 SKILL.md「参数化组件库」。
+返回 JSON：{component, name, parts, bbox_mm, key_dims, snapped, params} ——
+bbox 与 key_dims 可直接喂 dimension_assert.py 做断言（key_dims 是吸附后的值）；
+snapped 是模数吸附的变更清单（原值→吸附值），必须如实转述，不许静默改数。
+组件参数表见 SKILL.md「参数化组件库」。
+
+数据源唯一（精度三缺口第 1 项）：可改用 SOURCE_FILE + SOURCE_NAME 从
+尺寸数据文件（dimension_source.json）按条目名取参数，文件值原样使用、
+不吸附（断言期望同出此文件，吸附会让断言永远不过）：
+
+    runpy.run_path(..., init_globals={
+        "SOURCE_FILE": r"<工作区>/<项目>/dimension_source.json",
+        "SOURCE_NAME": "主楼梯",
+    })
 """
 from __future__ import annotations
 
@@ -31,6 +42,8 @@ COMPONENT = globals().get('COMPONENT') or os.environ.get('COMPONENT', '')
 PARAMS = globals().get('PARAMS') or {}
 NAME = globals().get('NAME') or ''
 ORIGIN = globals().get('ORIGIN') or (0, 0, 0)
+SOURCE_FILE = globals().get('SOURCE_FILE') or os.environ.get('SOURCE_FILE', '')
+SOURCE_NAME = globals().get('SOURCE_NAME') or ''
 
 
 def _load_layout():
@@ -40,6 +53,54 @@ def _load_layout():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _load_source():
+    here = os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd()
+    path = os.path.join(here, 'dimension_source.py')
+    spec = importlib.util.spec_from_file_location('dimension_source', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _resolve_inputs(layout_mod):
+    """定下本次构建的 (组件, 参数, 原点, 名称, 吸附变更清单)。
+
+    - SOURCE_FILE + SOURCE_NAME：参数只从尺寸数据文件读（数据源唯一），
+      文件值原样使用、不吸附；显式 PARAMS 仅作应急覆盖（逐键盖过文件值）。
+    - 直接 COMPONENT + PARAMS：现给的参数先过模数吸附（默认开，
+      PARAMS['snap'] 可给 {'enabled': False} 关闭或 {'length': m, ...}
+      覆盖各档模数），ORIGIN 一并吸附，变更逐项进返回的 snapped。
+    """
+    params = dict(PARAMS) if isinstance(PARAMS, dict) else {}
+    origin = tuple(float(v) for v in ORIGIN)
+    if SOURCE_FILE:
+        if not SOURCE_NAME:
+            raise RuntimeError('给了 SOURCE_FILE 时必须同时给 SOURCE_NAME（数据文件里的组件条目名）')
+        entry = _load_source().component_params_from_file(SOURCE_FILE, SOURCE_NAME)
+        merged = dict(entry['params'])
+        merged.update(params)
+        merged.pop('snap', None)
+        if entry.get('origin') is not None and origin == (0.0, 0.0, 0.0):
+            origin = tuple(float(v) for v in entry['origin'])
+        return COMPONENT or entry['component'], merged, origin, NAME or SOURCE_NAME, []
+
+    snap_cfg = params.pop('snap', None)
+    if not COMPONENT:
+        raise RuntimeError('缺少 COMPONENT（或改用 SOURCE_FILE + SOURCE_NAME 从尺寸数据文件取参数）')
+    params, changes = layout_mod.snap_params(
+        COMPONENT, params, snap_cfg if isinstance(snap_cfg, dict) else None)
+    enabled = not (snap_cfg is False
+                   or (isinstance(snap_cfg, dict) and snap_cfg.get('enabled') is False))
+    modulus = snap_cfg.get('length', 100.0) if isinstance(snap_cfg, dict) else 100.0
+    snapped_origin = layout_mod.snap_point(origin, modulus, enabled)
+    if snapped_origin != origin:
+        changes = changes + [{'param': 'origin', 'kind': 'point',
+                              'from': origin, 'to': snapped_origin,
+                              'modulus': float(modulus)}]
+        origin = snapped_origin
+    return COMPONENT, params, origin, NAME or COMPONENT, changes
 
 
 _LAYOUT_FUNCS = {
@@ -70,12 +131,12 @@ def build() -> dict:
     import bpy
 
     layout_mod = _load_layout()
-    func_name = _LAYOUT_FUNCS.get(COMPONENT)
+    component, params, origin, comp_name, snap_changes = _resolve_inputs(layout_mod)
+    func_name = _LAYOUT_FUNCS.get(component)
     if not func_name:
-        raise RuntimeError(f'未知组件 COMPONENT={COMPONENT!r}，可选：{sorted(_LAYOUT_FUNCS)}')
-    layout = getattr(layout_mod, func_name)(**PARAMS)
+        raise RuntimeError(f'未知组件 COMPONENT={component!r}，可选：{sorted(_LAYOUT_FUNCS)}')
+    layout = getattr(layout_mod, func_name)(**params)
 
-    comp_name = NAME or COMPONENT
     collection = bpy.data.collections.new(comp_name)
     bpy.context.scene.collection.children.link(collection)
     mats = {}
@@ -100,7 +161,7 @@ def build() -> dict:
             mats[key] = mat
         return mats[key]
 
-    ox, oy, oz = (float(v) for v in ORIGIN)
+    ox, oy, oz = origin
     # 幕墙布局原点在左下角，其余在底部中心：统一把布局原点平移到 ORIGIN
     origin_note = layout['key_dims'].get('origin')
     x_shift = layout['bbox'][0] / 2 if origin_note == 'left-bottom' else 0.0
@@ -126,21 +187,24 @@ def build() -> dict:
         collection.objects.link(obj)
 
     return {
-        'component': COMPONENT,
+        'component': component,
         'name': comp_name,
         'parts': len(layout['parts']),
         'bbox_mm': [round(v, 1) for v in layout['bbox']],
         'key_dims': layout['key_dims'],
+        'snapped': snap_changes,
+        'params': params,
     }
 
 
 def main():
-    if not COMPONENT:
-        raise RuntimeError('缺少 COMPONENT：用 runpy.run_path(..., init_globals={"COMPONENT": ...}) 传入')
+    if not COMPONENT and not SOURCE_FILE:
+        raise RuntimeError('缺少 COMPONENT：用 runpy.run_path(..., init_globals={"COMPONENT": ...}) 传入，'
+                           '或给 SOURCE_FILE + SOURCE_NAME 从尺寸数据文件取参数')
     result = build()
     print(json.dumps(result, ensure_ascii=False))
     return result
 
 
-if __name__ == '__main__' or globals().get('COMPONENT'):
+if __name__ == '__main__' or globals().get('COMPONENT') or globals().get('SOURCE_FILE'):
     main()

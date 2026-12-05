@@ -28,6 +28,84 @@ def _bbox(parts):
     return (max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
 
 
+# ---------------------------------------------------------------- 模数吸附
+# 精度三缺口第 2 项：构建入口对智能体现给的 PARAMS 先吸附再生成零件，
+# 改了哪些值逐项进构建报告（snap_params 的 changes），不许静默改数。
+# 只吸附总体尺寸类参数；tread / frame / picket / clear 等构造标准值与
+# max_riser 这类上限值不吸附，step_angle / total_angle 由级数反推、
+# 吸附会破坏均分，同样不吸附。组件库自身的默认值不在 PARAMS 里，不受影响。
+# 从尺寸数据文件来的参数是唯一数据源、原样使用不吸附（见 parametric_components）。
+# 取整口径四舍五入（半数向上），与运行时 modularSnap.ts 同口径。
+SNAP_DEFAULT_MODULUS = {'length': 100.0, 'height': 100.0, 'bay': 300.0, 'angle': 45.0}
+
+SNAP_RULES = {
+    'door': {'opening_w': ('length', None), 'opening_h': ('height', None)},
+    'window': {'width': ('length', None), 'height': ('height', None), 'sill': ('height', None)},
+    'stair': {'floor_h': ('height', None), 'width': ('length', None), 'flight_w': ('length', None)},
+    'railing': {'length': ('bay', None)},
+    'curtain_wall': {'width': ('bay', None), 'height': ('height', None),
+                     'bay': ('bay', None), 'row_h': ('height', None)},
+}
+
+
+def _snap_half_up(value, modulus):
+    if not modulus or modulus <= 0:
+        return float(value)
+    return round(math.floor(float(value) / modulus + 0.5) * modulus, 3)
+
+
+def snap_length(value, modulus=100.0, enabled=True):
+    """长度吸附到模数网格（默认 100）；enabled=False 原样返回。"""
+    return _snap_half_up(value, modulus) if enabled else float(value)
+
+
+def snap_height(value, modulus=100.0, enabled=True):
+    """标高/层高吸附到模数网格（默认 100）；enabled=False 原样返回。"""
+    return _snap_half_up(value, modulus) if enabled else float(value)
+
+
+def snap_angle(deg, modulus=45.0, enabled=True):
+    """角度吸附到 modulus 的倍数并归一到 [0, 360)。"""
+    if not enabled:
+        return float(deg)
+    return _snap_half_up(deg, modulus) % 360.0
+
+
+def snap_point(point, modulus=100.0, enabled=True):
+    """坐标逐轴吸附到模数网格。"""
+    if not enabled:
+        return tuple(float(v) for v in point)
+    return tuple(_snap_half_up(v, modulus) for v in point)
+
+
+def snap_params(component, params, config=None):
+    """按 SNAP_RULES 吸附一组参数，返回 (新参数, 变更清单)。
+
+    config 可给 {'enabled': False} 整体关闭，或 {'length': m, 'height': m,
+    'bay': m, 'angle': m} 覆盖各档模数。变更清单逐项
+    {'param', 'kind', 'from', 'to', 'modulus'}，构建器原样写进返回报告。
+    """
+    out = dict(params)
+    changes = []
+    cfg = config or {}
+    if cfg.get('enabled') is False:
+        return out, changes
+    rules = SNAP_RULES.get(component) or {}
+    for name, (kind, rule_modulus) in rules.items():
+        if name not in params:
+            continue
+        raw = params[name]
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            continue
+        modulus = rule_modulus if rule_modulus is not None else cfg.get(kind, SNAP_DEFAULT_MODULUS[kind])
+        snapped = snap_angle(raw, modulus) if kind == 'angle' else _snap_half_up(raw, modulus)
+        if abs(snapped - float(raw)) > 1e-9:
+            out[name] = snapped
+            changes.append({'param': name, 'kind': kind, 'from': float(raw),
+                            'to': snapped, 'modulus': float(modulus)})
+    return out, changes
+
+
 # ---------------------------------------------------------------- 门
 def door_layout(opening_w=900.0, opening_h=2100.0, leaf_t=45.0, double=False,
                 with_frame=True, frame_w=90.0, frame_d=140.0):
