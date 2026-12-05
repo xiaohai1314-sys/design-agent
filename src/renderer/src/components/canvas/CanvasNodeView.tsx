@@ -31,15 +31,22 @@ import { CanvasActionNodeCard } from './CanvasActionNodes'
 import { PanoramaViewer, loadPanoramaDataUrl } from '../PanoramaViewer'
 import { looksLikePanorama } from '../../panorama'
 
-/** 本地文件路径 → file:// URL（视频节点播放用；打包版页面为 file:// 时可播，dev 的 http 源可能被拦，见交付说明） */
-function pathToFileUrl(path: string): string {
-  const normalized = path.replace(/\\/g, '/')
-  const encoded = normalized.split('/').map((seg) => encodeURIComponent(seg)).join('/')
-  return encoded.startsWith('/') ? `file://${encoded}` : `file:///${encoded}`
+/**
+ * 本地文件 → agent-preview:// URL（第 5 项）：与工作台预览同一自定义协议，
+ * dev（http 源）与打包版都能加载，且主进程处理器支持 Range 流式响应，
+ * 视频可拖动进度；file:// 在 dev 源下会被浏览器拦截，故不再使用。
+ * 兜底仍保留节点右键/按钮的「打开预览」。
+ */
+function mediaPreviewUrl(path: string): string {
+  return `agent-preview://file/${encodeURI(path.replace(/\\/g, '/')).replace(/#/g, '%23').replace(/\?/g, '%3F')}`
 }
 
 export interface CanvasNodeViewProps {
   node: CanvasNode
+  /** 视口裁剪：true 时只渲染同尺寸占位（不挂载图片/视频/表单实体），根节点命中与右键菜单保留 */
+  culled?: boolean
+  /** 搜索定位后的短暂闪烁高亮 */
+  flash?: boolean
   isSelected: boolean
   renamingId: string | null
   renameValue: string
@@ -91,6 +98,25 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
   const isSelected = props.isSelected
   const toneStyle = NOTE_TONE_STYLES[node.tone ?? 'amber']
   const [panoDataUrl, setPanoDataUrl] = useState<string | null>(null)
+  if (props.culled) {
+    // 视口外占位：保持几何与根级命中（点选/拖拽/右键），不挂载重内容实体
+    return (
+      <div
+        key={node.id}
+        data-canvas-node={node.id}
+        className="group/node absolute select-none rounded-card border border-line bg-surface-hover/50"
+        style={{ left: node.x, top: node.y, width: node.w, height: node.h, zIndex: node.z + 2 }}
+        onPointerDown={(event) => onNodePointerDown(event, node)}
+        onContextMenu={(event) => openMenu(event, node.id)}
+      >
+        <div className="w-full h-full flex items-end p-2 overflow-hidden">
+          <span className="text-xs text-subtle-ink truncate">
+            {node.title || (node.path ? baseName(node.path) : '')}
+          </span>
+        </div>
+      </div>
+    )
+  }
   return (
               <div
                 key={node.id}
@@ -263,7 +289,7 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                   <div className="w-full h-full rounded-card border border-line bg-black overflow-hidden relative shadow-2xs">
                     {node.path ? (
                       <video
-                        src={pathToFileUrl(node.path)}
+                        src={mediaPreviewUrl(node.path)}
                         controls
                         preload="metadata"
                         className="w-full h-full object-contain"
@@ -337,6 +363,11 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                       className="opacity-0 group-hover/node:opacity-100 absolute -left-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-surface border-2 border-brand shadow-xs hover:scale-125 transition-all cursor-crosshair z-20"
                     />
                   </>
+                )}
+
+                {/* 搜索定位闪烁高亮 */}
+                {props.flash && (
+                  <div className="absolute inset-0 rounded-card ring-4 ring-brand/80 animate-pulse pointer-events-none z-30" />
                 )}
 
                 {/* 选中框与四角缩放手柄 */}

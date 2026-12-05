@@ -231,7 +231,9 @@ const api: DesignAgentBridgeApi = {
     savePngData: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasSavePngData, payload),
     load: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasLoad, payload),
     save: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasSave, payload),
-    importAsset: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasImportAsset, payload)
+    importAsset: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasImportAsset, payload),
+    exportPackage: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasExportPackage, payload),
+    importPackage: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CanvasImportPackage, payload)
   }
 }
 

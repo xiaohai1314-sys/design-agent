@@ -417,13 +417,14 @@ const AlignBtn: React.FC<{ title: string; icon: React.ReactNode; onClick: () => 
   </button>
 )
 
-/** 右下角交互式小地图 */
+/** 右下角交互式小地图（lift：工具坞重叠时由 CanvasDock 计算的上移避让量，见 canvasDockLayout） */
 export const CanvasMinimap: React.FC<{
   nodes: CanvasNode[]
   view: CanvasView
   viewportSize: { w: number; h: number }
   onNavigate: (nextView: CanvasView) => void
-}> = ({ nodes, view, viewportSize, onNavigate }) => {
+  lift?: number
+}> = ({ nodes, view, viewportSize, onNavigate, lift = 0 }) => {
   const bounds = useMemo(() => getNodesBoundingBox(nodes), [nodes])
   const mapW = 168
   const mapH = 108
@@ -473,8 +474,8 @@ export const CanvasMinimap: React.FC<{
         window.addEventListener('pointerup', onUp)
       }}
       title="点击或拖动小地图快速定位画布"
-      className="absolute right-3 bottom-3 z-20 rounded-card border border-line bg-surface/90 backdrop-blur-xs shadow-card overflow-hidden cursor-crosshair select-none"
-      style={{ width: mapW, height: mapH }}
+      className="absolute right-3 z-20 rounded-card border border-line bg-surface/90 backdrop-blur-xs shadow-card overflow-hidden cursor-crosshair select-none transition-[bottom] duration-300 ease-out"
+      style={{ width: mapW, height: mapH, bottom: 12 + lift }}
     >
       <svg width={mapW} height={mapH} className="block">
         {nodes.map((n) => (
@@ -521,13 +522,16 @@ export const CanvasAiBar: React.FC<{
   onRunPrompt: (prompt: string) => void
   onOpenChat: () => void
   onRemoveNodeFromSelection: (id: string) => void
+  /** 底部中央让位给悬浮工具坞时抬升（坞高约 44px + 间距） */
+  lifted?: boolean
 }> = ({
   selectedNodes,
   running,
   hasPendingInteraction,
   onRunPrompt,
   onOpenChat,
-  onRemoveNodeFromSelection
+  onRemoveNodeFromSelection,
+  lifted = false
 }) => {
   const [prompt, setPrompt] = useState('')
   const sourceNodes = useMemo(
@@ -569,7 +573,7 @@ export const CanvasAiBar: React.FC<{
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[min(640px,calc(100%-220px))] min-w-[340px]"
+      className={`absolute ${lifted ? 'bottom-[68px]' : 'bottom-3'} left-1/2 -translate-x-1/2 z-30 w-[min(640px,calc(100%-220px))] min-w-[340px]`}
     >
       {hasPendingInteraction && (
         <div className="mb-1.5 flex items-center justify-between gap-2 px-3 py-1.5 rounded-card border border-amber-300 dark:border-amber-700/60 bg-amber-50/95 dark:bg-amber-950/90 text-xs text-amber-900 dark:text-amber-200 shadow-card">
