@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest'
+import {
+  buildAgentTaskText,
+  buildGeneratePrompt,
+  createActionNode,
+  createNodeFromPath,
+  incomingSourceNodes,
+  parseCanvasJson,
+  referenceAttachments,
+  serializeCanvas,
+  type CanvasEdge,
+  type CanvasNode
+} from '../src/renderer/src/components/canvas/canvasModel'
+
+/**
+ * 画布可执行节点（功能 B）回归：节点工厂、参考图收集、运行文本组装、序列化往返。
+ */
+describe('createActionNode', () => {
+  it('generate 节点带空提示词与默认尺寸', () => {
+    const n = createActionNode('generate', 10, 20, 3)
+    expect(n.type).toBe('generate')
+    expect(n.prompt).toBe('')
+    expect(n.goal).toBeUndefined()
+    expect(n.w).toBeGreaterThan(0)
+    expect(n.h).toBeGreaterThan(0)
+  })
+
+  it('agent 节点带默认步数上限 40', () => {
+    const n = createActionNode('agent', 0, 0, 1)
+    expect(n.type).toBe('agent')
+    expect(n.goal).toBe('')
+    expect(n.maxSteps).toBe(40)
+  })
+})
+
+describe('参考图收集', () => {
+  const img = createNodeFromPath('C:/proj/白模.png', '白模', 0, 0, 1)
+  const file = createNodeFromPath('C:/proj/模型.skp', '模型', 0, 0, 2)
+  const gen = createActionNode('generate', 400, 0, 3)
+  const nodes: CanvasNode[] = [img, file, gen]
+  const edges: CanvasEdge[] = [
+    { id: 'e1', from: img.id, to: gen.id, kind: 'manual' },
+    { id: 'e2', from: file.id, to: gen.id, kind: 'manual' },
+    { id: 'e3', from: gen.id, to: img.id, kind: 'manual' }
+  ]
+
+  it('incomingSourceNodes 只取连入方向的上游', () => {
+    const incoming = incomingSourceNodes(nodes, edges, gen.id)
+    expect(incoming.map((n) => n.id)).toEqual([img.id, file.id])
+  })
+
+  it('referenceAttachments 只保留图片节点作参考图', () => {
+    const refs = referenceAttachments(nodes, edges, gen.id)
+    expect(refs).toHaveLength(1)
+    expect(refs[0].path).toBe('C:/proj/白模.png')
+    expect(refs[0].kind).toBe('image')
+  })
+})
+
+describe('运行文本组装', () => {
+  it('generate 有参考图时走垫图措辞并带数量', () => {
+    const gen = { ...createActionNode('generate', 0, 0, 1), prompt: '黄昏暖光，清水混凝土' }
+    const text = buildGeneratePrompt(gen, 2)
+    expect(text).toContain('2 张参考图')
+    expect(text).toContain('黄昏暖光，清水混凝土')
+    expect(text).toContain('生成效果图')
+  })
+
+  it('generate 无参考图时走文生图措辞', () => {
+    const gen = { ...createActionNode('generate', 0, 0, 1), prompt: '山地民宿鸟瞰' }
+    const text = buildGeneratePrompt(gen, 0)
+    expect(text).toContain('生成一张效果图')
+    expect(text).toContain('山地民宿鸟瞰')
+  })
+
+  it('agent 文本含目标、参考图路径与步数上限', () => {
+    const agent = { ...createActionNode('agent', 0, 0, 1), goal: '按参考图建四层别墅白模', maxSteps: 25 }
+    const text = buildAgentTaskText(agent, [
+      { path: 'C:/proj/参考.jpg', name: '参考.jpg', kind: 'image' }
+    ])
+    expect(text).toContain('三维建模任务')
+    expect(text).toContain('按参考图建四层别墅白模')
+    expect(text).toContain('C:/proj/参考.jpg')
+    expect(text).toContain('25 步')
+  })
+})
+
+describe('序列化往返', () => {
+  it('generate/agent 节点经 serialize/parse 不丢失字段', () => {
+    const gen: CanvasNode = {
+      ...createActionNode('generate', 5, 6, 1),
+      prompt: '夜景，灯光暖黄'
+    }
+    const agent: CanvasNode = {
+      ...createActionNode('agent', 300, 6, 2),
+      goal: '建模目标X',
+      maxSteps: 12
+    }
+    const raw = serializeCanvas({
+      version: 2,
+      nodes: [gen, agent],
+      edges: [{ id: 'e9', from: gen.id, to: agent.id, kind: 'manual' }],
+      view: { x: 0, y: 0, scale: 1 },
+      updatedAt: Date.now()
+    })
+    const parsed = parseCanvasJson(raw)
+    expect(parsed?.nodes).toHaveLength(2)
+    const g = parsed?.nodes.find((n) => n.type === 'generate')
+    const a = parsed?.nodes.find((n) => n.type === 'agent')
+    expect(g?.prompt).toBe('夜景，灯光暖黄')
+    expect(a?.goal).toBe('建模目标X')
+    expect(a?.maxSteps).toBe(12)
+    expect(parsed?.edges).toHaveLength(1)
+  })
+})
