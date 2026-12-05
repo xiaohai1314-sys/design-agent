@@ -81,6 +81,7 @@ import {
   offloadLargeToolOutput,
   sanitizeHistoryForResume,
   saveRuntimeCheckpoint,
+  serializeContent,
   splitToolImageBlocks,
   type PendingSuspension
 } from './checkpoint'
@@ -1302,6 +1303,98 @@ ${deferredMcp.summaryHint}`
   }
 }
 
+/**
+ * 手动强制压缩（斜杠菜单「压缩上下文」）：复用回合内同款 compactHistoryIfNeeded（force），
+ * 目标 history 取内存中的活历史；内存里没有（任务未在本进程跑过）则从 checkpoint 读入。
+ * 任务正在运行中时拒绝——压缩会原地改写 history 数组，与运行中的回合循环并发会互相踩。
+ * 压缩后写回 checkpoint，保证后续回合与重启恢复都接着压缩后的历史走。
+ */
+async function handleForceCompact(
+  msg: Extract<RuntimeInbound, { type: 'force_compact' }>
+): Promise<void> {
+  const { requestId, threadId } = msg
+  const done = (r: { ok: boolean; compacted: boolean; archivePath?: string; reason?: string }): void =>
+    post({ type: 'force_compact_done', requestId, threadId, ...r })
+  if (activeTurns.has(threadId)) {
+    done({ ok: false, compacted: false, reason: '该任务正在运行中，等本轮结束后再压缩' })
+    return
+  }
+  let history = conversationHistories.get(threadId)
+  let turnCount = turnCounters.get(threadId) ?? 0
+  let pendingSuspension: PendingSuspension | undefined
+  if (!history && msg.transcriptPath) {
+    const restored = loadRuntimeCheckpoint(msg.transcriptPath)
+    history = restored.history
+    turnCount = restored.turnCount
+    pendingSuspension = restored.pendingSuspension
+  }
+  if (!history || history.length === 0) {
+    done({ ok: true, compacted: false, reason: '该任务还没有可压缩的历史' })
+    return
+  }
+  const res = await compactHistoryIfNeeded({
+    rootDir: msg.rootDir,
+    systemPrompt: '',
+    history,
+    profile: msg.modelProfile,
+    force: true
+  })
+  if (!res.compacted) {
+    done({
+      ok: true,
+      compacted: false,
+      reason: '历史还不够长（压缩至少保留最近 3 轮完整对话），这次没有可压缩的内容'
+    })
+    return
+  }
+  rememberThread(conversationHistories, threadId, history)
+  saveRuntimeCheckpoint(msg.transcriptPath, threadId, turnCount, history, pendingSuspension)
+  done({ ok: true, compacted: true, archivePath: res.archivePath })
+}
+
+/**
+ * 旁问（斜杠菜单「旁问」）：与主任务有关联的侧支问答。一次性模型调用，不走回合循环、
+ * 不调用工具、不写主任务 history 与 turns。上下文由渲染层拼装成只读摘要随请求带来
+ * （近期回合 + 待办进度 + 运行状态），让它答得上「为什么这么做」「X 进展如何」；
+ * 追加要求是否进主任务由用户在面板点按钮决定，这里绝不代劳。
+ */
+async function handleSideQuestion(
+  msg: Extract<RuntimeInbound, { type: 'side_question' }>
+): Promise<void> {
+  const { requestId, threadId } = msg
+  try {
+    const model = createChatModel(msg.modelProfile, { thinking: false, isSubagent: true })
+    const messages: BaseMessage[] = [
+      new SystemMessage(
+        '你是一个建筑设计智能体工作台的「旁问」助手。用户在主任务进行期间（或间隙）向你提一个侧支问题。' +
+          '下面会给出主会话的只读上下文摘要（近期回合、待办进度、运行状态）：请结合它简洁、直接地回答，' +
+          '尤其是「为什么这么做」「某件事进展如何」这类问题，要落到摘要里的具体事实上；摘要里没有的就明说不清楚，不要编造。' +
+          '你不能调用任何工具，也不要声称已经替用户执行了操作；用户若提出想追加给主任务的要求，只与他讨论清楚，是否追加由他在面板上点按钮决定。'
+      )
+    ]
+    if (msg.contextDigest) {
+      messages.push(new SystemMessage(`主会话只读上下文摘要：\n${msg.contextDigest}`))
+    }
+    for (const h of msg.history) {
+      messages.push(h.role === 'user' ? new HumanMessage(h.text) : new AIMessage(h.text))
+    }
+    messages.push(new HumanMessage(msg.question))
+    const res = await Promise.race([
+      model.invoke(messages),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('旁问超时（30 秒）')), 30000))
+    ])
+    post({ type: 'side_answer', requestId, threadId, ok: true, text: serializeContent(res.content).trim() })
+  } catch (err) {
+    post({
+      type: 'side_answer',
+      requestId,
+      threadId,
+      ok: false,
+      error: err instanceof Error ? err.message : String(err)
+    })
+  }
+}
+
 onInbound((msg) => {
   switch (msg.type) {
     case 'chat':
@@ -1384,6 +1477,21 @@ onInbound((msg) => {
             reason: err instanceof Error ? err.message : String(err)
           })
         )
+      break
+    case 'force_compact':
+      void handleForceCompact(msg).catch((err: unknown) => {
+        post({
+          type: 'force_compact_done',
+          requestId: msg.requestId,
+          threadId: msg.threadId,
+          ok: false,
+          compacted: false,
+          reason: err instanceof Error ? err.message : String(err)
+        })
+      })
+      break
+    case 'side_question':
+      void handleSideQuestion(msg)
       break
     case 'distill_project':
       void distillProjectMemory({

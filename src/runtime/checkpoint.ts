@@ -59,7 +59,7 @@ function serializeContentBlocks(content: unknown): string | unknown[] {
   })
 }
 
-function serializeContent(content: unknown): string {
+export function serializeContent(content: unknown): string {
   if (typeof content === 'string') return content
   if (Array.isArray(content)) {
     return content
