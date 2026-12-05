@@ -662,7 +662,7 @@ export type RuntimeInbound =
     }
   | { type: 'resume'; requestId: string; threadId: string; decision: AgentDecision }
   | { type: 'set_permission_mode'; permissionMode: PermissionMode }
-  | { type: 'forget_thread'; threadId: string }
+  | { type: 'forget_thread'; threadId: string } | { type: 'force_compact'; requestId: string; threadId: string; rootDir: string; transcriptPath?: string; modelProfile: ModelProviderProfile } | { type: 'side_question'; requestId: string; threadId: string; question: string; history: Array<{ role: 'user' | 'assistant'; text: string }>; contextDigest?: string; modelProfile: ModelProviderProfile }
   | { type: 'shutdown' }
   | { type: 'user_answer'; requestId: string; threadId: string; answers: AskAnswer[] }
   | {
@@ -693,7 +693,7 @@ export type RuntimeInbound =
 export type RuntimeOutbound =
   | { type: 'ready' }
   | { type: 'mcp_check_done'; requestId: string; ok: boolean; toolCount?: number; reason?: string }
-  | { type: 'distill_done'; requestId: string; projectId: string; ok: boolean; updated: boolean }
+  | { type: 'distill_done'; requestId: string; projectId: string; ok: boolean; updated: boolean } | { type: 'force_compact_done'; requestId: string; threadId: string; ok: boolean; compacted: boolean; archivePath?: string; reason?: string } | { type: 'side_answer'; requestId: string; threadId: string; ok: boolean; text?: string; error?: string }
   | { type: 'newchat'; requestId: string; threadId: string; title: string }
   | { type: 'token'; requestId: string; threadId: string; delta: string }
   | { type: 'reasoning'; requestId: string; threadId: string; delta: string }
