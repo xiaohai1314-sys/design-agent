@@ -1,28 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeft,
-  Box, Clapperboard,
-  ChevronDown,
+  Box,
   Columns2,
   Copy,
-  Download,
   ExternalLink,
   FileText,
   FolderOpen,
   Group as GroupIcon,
   Image as ImageIcon,
-  LayoutGrid,
-  LoaderCircle,
   Lock,
-  Maximize,
   Minus,
   Plus,
-  Redo2,
+  Search,
   Send,
-  Sparkles,
-  StickyNote,
   Trash2,
-  Undo2,
   Ungroup,
   Unlock
 } from 'lucide-react'
@@ -35,17 +26,20 @@ import {
   baseName,
   canvasStorageKey,
   computeSnap,
+  computeVisibleWorldRect,
+  shouldCullNode,
   createNodeFromPath,
+  decideCanvasLoad,
   defaultNodeSize,
   emptyCanvas,
   fitImageDimensions,
   getNodesBoundingBox,
-  loadCanvasLocal,
   newEdgeId,
   newNodeId,
   nextZ,
-  parseCanvasJson,
-  saveCanvasLocal,
+  readCanvasLocalRaw,
+  saveCanvasViewLocal,
+  saveNoticeTransition,
   serializeCanvas,
   toAttachment,
   type AlignMode,
@@ -59,10 +53,15 @@ import {
 import { renderCanvasToHiResPng } from './canvasExport'
 import { CanvasNodeView } from './CanvasNodeView'
 import { useCanvasNodeRun, usePendingAiJob, type CanvasPendingAiJob } from './CanvasActionNodes'
-import { RecipeHistoryButton } from '../ImageRecipeHistory'
 import { LocalEditHost } from './CanvasLocalEdit'
 import { useCanvasDrag } from './useCanvasDrag'
 import { CanvasContextMenu, ToolbarButton } from './CanvasContextMenu'
+import { CanvasToolbar } from './CanvasToolbar'
+import { CanvasSearchOverlay } from './CanvasSearchOverlay'
+import { computeFocusView } from './canvasSearch'
+import { useCanvasPackage } from './useCanvasPackage'
+import { useCanvasCapture } from './useCanvasCapture'
+import { CanvasCaptureButton } from './CanvasCaptureButton'
 import {
   CanvasAiBar,
   CanvasAlignBar,
@@ -127,6 +126,9 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const [menu, setMenu] = useState<{ x: number; y: number; nodeId?: string } | null>(null)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [flashNodeId, setFlashNodeId] = useState<string | null>(null)
+  const flashTimerRef = useRef(0)
   const [notice, setNotice] = useState<string | null>(null)
   const [spaceDown, setSpaceDown] = useState(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
@@ -170,6 +172,25 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   )
   storageMetaRef.current = { key: storageKey, scope, rootDir: workspaceRoot }
 
+  const saveFailingRef = useRef(false)
+
+  /** 保存结果汇报：失败必报（只在状态跃迁时提示，避免防抖保存刷屏），恢复也告知 */
+  const reportSaveResult = useCallback((ok: boolean, error?: string) => {
+    const transition = saveNoticeTransition(saveFailingRef.current, !ok)
+    saveFailingRef.current = !ok
+    if (transition === 'failed') {
+      setStorageMode('local')
+      setNotice(
+        `画布保存到磁盘失败${error ? `：${error}` : ''}。当前改动只保留在内存中，请检查工作区目录权限或磁盘空间；保存会在下次改动时自动重试`
+      )
+    } else if (transition === 'recovered') {
+      setStorageMode('disk')
+      setNotice('画布已恢复保存到磁盘')
+    } else if (ok) {
+      setStorageMode('disk')
+    }
+  }, [])
+
   const flushPersist = useCallback(
     (meta?: { key: string; scope: Scope; rootDir?: string }) => {
       const target = meta ?? storageMetaRef.current
@@ -181,19 +202,20 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
         view: viewRef.current,
         updatedAt: Date.now()
       }
-      saveCanvasLocal(target.key, payload)
+      // 全量状态只落盘；localStorage 只留视图（缩放/平移）小状态
+      saveCanvasViewLocal(target.key, viewRef.current)
       const raw = serializeCanvas(payload)
       void window.designAgent.canvas
         .save({ scope: target.scope, rootDir: target.rootDir, raw })
         .then((res) => {
-          if (res.ok) setStorageMode('disk')
+          reportSaveResult(Boolean(res.ok), res.ok ? undefined : res.error)
         })
-        .catch(() => {
-          setStorageMode('local')
+        .catch((err) => {
+          reportSaveResult(false, err instanceof Error ? err.message : String(err))
         })
       dirtyRef.current = false
     },
-    []
+    [reportSaveResult]
   )
 
   // 监测视口尺寸供小地图使用
@@ -237,29 +259,52 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
       .load({ scope: currentScope, rootDir: currentRoot })
       .then((res) => {
         if (cancelled) return
-        const diskState = res.ok ? parseCanvasJson(res.raw) : null
-        if (diskState) {
-          applyLoaded(diskState, true)
-          saveCanvasLocal(storageKey, diskState)
+        const decision = decideCanvasLoad(
+          res.ok ? (res.raw ?? null) : null,
+          readCanvasLocalRaw(storageKey)
+        )
+        if (decision.source === 'disk' && decision.state) {
+          applyLoaded(decision.state, true)
           return
         }
-        const localState = loadCanvasLocal(storageKey)
-        if (localState) {
-          applyLoaded(localState, true)
-          // 自动迁移旧 localStorage 画布到项目目录磁盘文件
-          void window.designAgent.canvas.save({
-            scope: currentScope,
-            rootDir: currentRoot,
-            raw: serializeCanvas(localState)
-          })
+        if (decision.source === 'legacy' && decision.state) {
+          applyLoaded(decision.state, false)
+          // 迁移旧 localStorage 画布到磁盘：写成功才翻为落盘模式；
+          // 旧数据不删除，保留只读回退；写失败明确提示（不静默）
+          const legacyState = decision.state
+          void window.designAgent.canvas
+            .save({
+              scope: currentScope,
+              rootDir: currentRoot,
+              raw: serializeCanvas(legacyState)
+            })
+            .then((saveRes) => {
+              if (cancelled) return
+              if (saveRes.ok) {
+                setStorageMode('disk')
+              } else {
+                setNotice(
+                  `旧画布迁移到磁盘失败：${saveRes.error ?? '未知错误'}。当前仍从本地存储读取，数据未丢失`
+                )
+              }
+            })
+            .catch((err) => {
+              if (cancelled) return
+              setNotice(
+                `旧画布迁移到磁盘失败：${err instanceof Error ? err.message : String(err)}。当前仍从本地存储读取，数据未丢失`
+              )
+            })
           return
         }
         applyLoaded(emptyCanvas(), res.ok)
+        if (!res.ok) {
+          setNotice(`画布文件读取失败：${res.error ?? '未知错误'}。已打开空画布，原文件未改动`)
+        }
       })
       .catch(() => {
         if (cancelled) return
-        const localState = loadCanvasLocal(storageKey) ?? emptyCanvas()
-        applyLoaded(localState, false)
+        const decision = decideCanvasLoad(null, readCanvasLocalRaw(storageKey))
+        applyLoaded(decision.state ?? emptyCanvas(), false)
       })
 
     return () => {
@@ -272,7 +317,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     if (!activeTaskId && scope === 'task') setScope('global')
   }, [activeTaskId, scope])
 
-  // 防抖持久化到磁盘 + localStorage
+  // 防抖持久化：全量落盘 + localStorage 只留视图小状态
   useEffect(() => {
     if (pendingLoadRef.current === storageKey) {
       pendingLoadRef.current = null
@@ -384,6 +429,17 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     if (!rect) return { x: 0, y: 0 }
     return { x: (clientX - rect.left - v.x) / v.scale, y: (clientY - rect.top - v.y) / v.scale }
   }, [])
+
+  // 视口截取（第 6 项，逻辑在 useCanvasCapture）：占位卡落在当前视口中心
+  const getCenterWorld = useCallback((): { x: number; y: number } => {
+    const rect = viewportRef.current?.getBoundingClientRect()
+    if (!rect) return { x: 200, y: 200 }
+    return clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2)
+  }, [clientToWorld])
+  const { runCapture } = useCanvasCapture({
+    pendingAiJobRef, nodesRef, edgesRef, deliverables, applyGraph, pushHistory,
+    setNotice, setSelection, onRunAiPrompt, getCenterWorld
+  })
 
   const isBackgroundTarget = (target: EventTarget | null): boolean => {
     const el = target as HTMLElement | null
@@ -571,6 +627,21 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     })
   }, [applyView])
 
+  /** 搜索定位：节点平移到视口中心（保持缩放）+ 选中 + 闪烁高亮 */
+  const locateNode = useCallback(
+    (node: CanvasNode) => {
+      const rect = viewportRef.current?.getBoundingClientRect()
+      const size = rect ? { w: rect.width, h: rect.height } : viewportSize
+      applyView(computeFocusView(node, size, viewRef.current.scale))
+      setSelection(new Set([node.id]))
+      setSearchOpen(false)
+      window.clearTimeout(flashTimerRef.current)
+      setFlashNodeId(node.id)
+      flashTimerRef.current = window.setTimeout(() => setFlashNodeId(null), 1800)
+    },
+    [applyView, viewportSize]
+  )
+
   const zoomBy = useCallback(
     (factor: number) => {
       const rect = viewportRef.current?.getBoundingClientRect()
@@ -629,6 +700,11 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
         setSelection(new Set(nodesRef.current.map((n) => n.id)))
         return
       }
+      if (mod && key === 'f') {
+        event.preventDefault()
+        setSearchOpen(true)
+        return
+      }
       if (mod && key === 'd') {
         event.preventDefault()
         duplicateSelected()
@@ -673,6 +749,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
         setSelectedEdgeId(null)
         setMenu(null)
         setExportMenuOpen(false)
+        setSearchOpen(false)
       }
     }
     const onKeyUp = (event: KeyboardEvent): void => {
@@ -1144,6 +1221,20 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     setNotice('已生成拉幕对比卡，拖动中间圆柄可对比细节')
   }, [applyGraph, pushHistory])
 
+  // 整板打包导出/导入（第 8 项，逻辑在 useCanvasPackage）
+  const { exportPackage, importPackage } = useCanvasPackage({
+    scope,
+    workspaceRoot,
+    activeTaskTitle,
+    nodesRef,
+    edgesRef,
+    viewRef,
+    applyGraph,
+    pushHistory,
+    setNotice,
+    setSelection
+  })
+
   // 全画幅 / 仅选区 2× 高清 PNG 离屏导出
   const exportHiResPng = useCallback(
     async (mode: 'all' | 'selection') => {
@@ -1275,6 +1366,13 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     })
   }, [nodes])
 
+  // 视口裁剪：可见世界矩形（带边距），视口尺寸未测得前不裁剪
+  const visibleRect = useMemo(
+    () => computeVisibleWorldRect(view, viewportSize),
+    [view, viewportSize]
+  )
+  const cullingActive = viewportSize.w > 0 && viewportSize.h > 0
+
   const menuNode = menu?.nodeId ? nodes.find((n) => n.id === menu.nodeId) : undefined
   const canCompare =
     selectedNodes.filter((n) => n.type === 'image' && n.path && !n.compare && n.status !== 'generating')
@@ -1282,113 +1380,66 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-canvas">
-      {/* 顶部工具栏 */}
-      <header className="h-11 shrink-0 px-3 border-b border-line bg-surface/92 backdrop-blur-xs flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-control text-muted-ink hover:text-ink hover:bg-surface-hover text-xs cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          返回
-        </button>
-        <div className="text-sm font-semibold text-ink">AI 画布</div>
-        <div className="flex items-center rounded-control border border-line overflow-hidden ml-1">
-          <button
-            type="button"
-            disabled={!activeTaskId}
-            onClick={() => switchScope('task')}
-            className={clsx(
-              'px-2.5 py-1 text-xs cursor-pointer disabled:opacity-40 transition-colors',
-              scope === 'task' ? 'bg-brand text-white' : 'text-muted-ink hover:bg-surface-hover'
-            )}
-            title={activeTaskTitle ? `任务画布：${activeTaskTitle}` : '没有活动任务'}
-          >
-            任务画布
-          </button>
-          <button
-            type="button"
-            onClick={() => switchScope('global')}
-            className={clsx(
-              'px-2.5 py-1 text-xs cursor-pointer transition-colors',
-              scope === 'global' ? 'bg-brand text-white' : 'text-muted-ink hover:bg-surface-hover'
-            )}
-          >
-            全局画布
-          </button>
-        </div>
-
-        <span className="w-px h-4 bg-line mx-1" />
-        <button
-          type="button"
-          disabled={historyCounts.past === 0}
-          onClick={undo}
-          title="撤销 (Ctrl+Z)"
-          className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer disabled:opacity-35"
-        >
-          <Undo2 className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          disabled={historyCounts.future === 0}
-          onClick={redo}
-          title="重做 (Ctrl+Y)"
-          className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer disabled:opacity-35"
-        >
-          <Redo2 className="w-3.5 h-3.5" />
-        </button>
-
-        <div className="flex-1" />
-
-        <ToolbarButton icon={<Plus className="w-3.5 h-3.5" />} label="导入交付物" onClick={addFromTask} />
-        <ToolbarButton icon={<StickyNote className="w-3.5 h-3.5" />} label="备注" onClick={() => addNote()} />
-        <ToolbarButton icon={<Sparkles className="w-3.5 h-3.5" />} label="生图节点" onClick={() => addActionNode('generate')} />
-        <ToolbarButton icon={<Box className="w-3.5 h-3.5" />} label="建模节点" onClick={() => addActionNode('agent')} />
-        <ToolbarButton icon={<Clapperboard className="w-3.5 h-3.5" />} label="视频节点" onClick={() => addActionNode('videoGen')} />
-        <RecipeHistoryButton label="生图历史" onReuse={reuseRecipe} />
-        <ToolbarButton icon={<LayoutGrid className="w-3.5 h-3.5" />} label="自动排列" onClick={autoLayout} />
-        <ToolbarButton icon={<Maximize className="w-3.5 h-3.5" />} label="适应 (F)" onClick={fitView} />
-
-        {/* 高清导出下拉 */}
-        <div ref={exportMenuRef} className="relative">
-          <button
-            type="button"
-            disabled={exporting}
-            onClick={() => setExportMenuOpen((v) => !v)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-control text-muted-ink hover:text-ink hover:bg-surface-hover text-xs cursor-pointer disabled:opacity-50"
-            title="导出 2× 高清无裁切拼板 PNG"
-          >
-            {exporting ? (
-              <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Download className="w-3.5 h-3.5" />
-            )}
-            <span className="hidden sm:inline">高清导出</span>
-            <ChevronDown className="w-3 h-3 opacity-70" />
-          </button>
-          {exportMenuOpen && (
-            <div className="absolute right-0 top-full mt-1 z-50 w-48 rounded-card border border-line bg-surface shadow-modal py-1 text-xs">
-              <button
-                type="button"
-                onClick={() => void exportHiResPng('all')}
-                className="w-full px-3 py-1.5 text-left text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer"
-              >
-                导出全画幅 PNG（2× 高清）
-              </button>
-              <button
-                type="button"
-                disabled={selection.size === 0}
-                onClick={() => void exportHiResPng('selection')}
-                className="w-full px-3 py-1.5 text-left text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer disabled:opacity-40"
-              >
-                仅导出已选节点（{selection.size} 项）
-              </button>
-            </div>
-          )}
-        </div>
-
-        <ToolbarButton icon={<Send className="w-3.5 h-3.5" />} label="送回对话" onClick={sendSelected} />
-      </header>
+      {/* 顶部工具栏（外移至 CanvasToolbar，行为与视觉不变） */}
+      <CanvasToolbar
+        activeTaskId={activeTaskId}
+        activeTaskTitle={activeTaskTitle}
+        scope={scope}
+        onSwitchScope={switchScope}
+        onBack={onBack}
+        canUndo={historyCounts.past > 0}
+        canRedo={historyCounts.future > 0}
+        onUndo={undo}
+        onRedo={redo}
+        onAddFromTask={addFromTask}
+        onAddNote={() => addNote()}
+        onAddActionNode={addActionNode}
+        onReuseRecipe={reuseRecipe}
+        onAutoLayout={autoLayout}
+        onFitView={fitView}
+        exporting={exporting}
+        exportMenuOpen={exportMenuOpen}
+        onToggleExportMenu={() => setExportMenuOpen((v) => !v)}
+        exportMenuRef={exportMenuRef}
+        onExportHiResPng={(mode) => void exportHiResPng(mode)}
+        selectionCount={selection.size}
+        onSendSelected={sendSelected}
+        extraActions={
+          <>
+            <ToolbarButton
+              icon={<Search className="w-3.5 h-3.5" />}
+              label="搜索 (Ctrl+F)"
+              onClick={() => setSearchOpen(true)}
+            />
+            <CanvasCaptureButton onCapture={(hostId) => void runCapture(hostId)} />
+          </>
+        }
+        exportExtraItems={
+          <>
+            <div className="my-1 border-t border-line" />
+            <button
+              type="button"
+              onClick={() => {
+                setExportMenuOpen(false)
+                void exportPackage()
+              }}
+              className="w-full px-3 py-1.5 text-left text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer"
+            >
+              导出整板包 (ZIP)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExportMenuOpen(false)
+                void importPackage()
+              }}
+              className="w-full px-3 py-1.5 text-left text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer"
+            >
+              导入整板包…
+            </button>
+          </>
+        }
+      />
 
       {/* 无限画布视口 */}
       <div
@@ -1443,6 +1494,8 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
             <CanvasNodeView
               key={node.id}
               node={node}
+              culled={cullingActive && shouldCullNode(node, visibleRect, selection, renamingId)}
+              flash={flashNodeId === node.id}
               isSelected={selection.has(node.id)}
               renamingId={renamingId}
               renameValue={renameValue}
@@ -1494,6 +1547,11 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* 板上搜索浮层（Ctrl+F 或工具栏按钮打开） */}
+        {searchOpen && (
+          <CanvasSearchOverlay nodes={nodes} onClose={() => setSearchOpen(false)} onLocate={locateNode} />
         )}
 
         {/* 局部修改编辑层宿主（会话由右键菜单打开，crop 策略的贴回合成也在这里监视） */}

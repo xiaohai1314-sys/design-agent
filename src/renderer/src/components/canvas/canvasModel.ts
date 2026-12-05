@@ -166,6 +166,10 @@ export function loadCanvasLocal(key: string): CanvasState | null {
   }
 }
 
+/**
+ * @deprecated 全量状态双写 localStorage 已废弃（第 1 项落盘加固）：全量状态只落盘，
+ * localStorage 只留视图小状态（saveCanvasViewLocal）。本函数仅保留兼容，不再有调用方。
+ */
 export function saveCanvasLocal(key: string, state: CanvasState): void {
   try {
     const serializable: CanvasState = {
@@ -176,6 +180,81 @@ export function saveCanvasLocal(key: string, state: CanvasState): void {
     localStorage.setItem(key, JSON.stringify(serializable))
   } catch {
     // 忽略浏览器存储配额或隐私模式异常
+  }
+}
+
+/** 读旧版 localStorage 全量画布的原始 JSON（只读回退/迁移来源，不写不删） */
+export function readCanvasLocalRaw(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+export type CanvasLoadSource = 'disk' | 'legacy' | 'empty'
+
+export interface CanvasLoadDecision {
+  state: CanvasState | null
+  source: CanvasLoadSource
+  /** true 表示用的是旧 localStorage 数据，需要迁移写盘（写成功前不删旧数据） */
+  needsMigration: boolean
+}
+
+/**
+ * 画布载入来源决策（纯函数）：磁盘文件优先；磁盘缺失/损坏时才回退旧 localStorage
+ * 全量数据并标记待迁移；两者都没有 → 空画布。
+ */
+export function decideCanvasLoad(
+  diskRaw: string | null | undefined,
+  legacyRaw: string | null | undefined
+): CanvasLoadDecision {
+  const diskState = parseCanvasJson(diskRaw)
+  if (diskState) return { state: diskState, source: 'disk', needsMigration: false }
+  const legacyState = parseCanvasJson(legacyRaw)
+  if (legacyState) return { state: legacyState, source: 'legacy', needsMigration: true }
+  return { state: null, source: 'empty', needsMigration: false }
+}
+
+/** 保存失败提示节流：只在「成功→失败」与「失败→恢复」的状态跃迁时提示，避免防抖保存刷屏 */
+export function saveNoticeTransition(
+  wasFailing: boolean,
+  isFailing: boolean
+): 'failed' | 'recovered' | null {
+  if (!wasFailing && isFailing) return 'failed'
+  if (wasFailing && !isFailing) return 'recovered'
+  return null
+}
+
+/** localStorage 只留视图小状态：键 = 全量键 + ':view' */
+export function canvasViewStorageKey(key: string): string {
+  return `${key}:view`
+}
+
+export function saveCanvasViewLocal(key: string, view: CanvasView): void {
+  try {
+    localStorage.setItem(canvasViewStorageKey(key), JSON.stringify(view))
+  } catch {
+    // 视图小状态写失败无碍（磁盘文件里也有一份），不打扰用户
+  }
+}
+
+export function loadCanvasViewLocal(key: string): CanvasView | null {
+  try {
+    const raw = localStorage.getItem(canvasViewStorageKey(key))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<CanvasView>
+    if (
+      parsed &&
+      Number.isFinite(parsed.x) &&
+      Number.isFinite(parsed.y) &&
+      Number.isFinite(parsed.scale)
+    ) {
+      return { x: parsed.x!, y: parsed.y!, scale: parsed.scale! }
+    }
+    return null
+  } catch {
+    return null
   }
 }
 
@@ -546,6 +625,66 @@ export function alignSelectedNodes(
     }
     return node
   })
+}
+
+export interface WorldRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/**
+ * 当前视图可见的世界坐标矩形（纯函数）：由视图平移/缩放与视口像素尺寸反推，
+ * 再按屏幕像素边距外扩（边距内的节点提前挂载，避免拖动时边缘闪烁）。
+ */
+export function computeVisibleWorldRect(
+  view: CanvasView,
+  viewportSize: { w: number; h: number },
+  marginScreenPx = 480
+): WorldRect {
+  const scale = view.scale > 0 ? view.scale : 1
+  const margin = marginScreenPx / scale
+  return {
+    x: -view.x / scale - margin,
+    y: -view.y / scale - margin,
+    w: viewportSize.w / scale + margin * 2,
+    h: viewportSize.h / scale + margin * 2
+  }
+}
+
+/** 节点矩形与可见矩形是否相交（纯函数） */
+export function isNodeRectVisible(
+  node: { x: number; y: number; w: number; h: number },
+  rect: WorldRect
+): boolean {
+  return (
+    node.x < rect.x + rect.w &&
+    node.x + node.w > rect.x &&
+    node.y < rect.y + rect.h &&
+    node.y + node.h > rect.y
+  )
+}
+
+/** 可裁剪（只渲染占位）的节点类型：内容重、但不承载进行中的交互 */
+const CULLABLE_NODE_TYPES: ReadonlySet<CanvasNodeType> = new Set(['image', 'video', 'file', 'note'])
+
+/**
+ * 是否把节点裁剪为占位（纯函数）：仅重内容类型可裁；分组框（结构参照）、
+ * 可执行节点（表单交互）、生成中占位、已选中、正在重命名的节点永不裁，
+ * 保证拖拽/框选/连线/编辑的命中与状态不被裁剪破坏。
+ */
+export function shouldCullNode(
+  node: CanvasNode,
+  rect: WorldRect,
+  selectedIds: ReadonlySet<string>,
+  renamingId?: string | null
+): boolean {
+  if (!CULLABLE_NODE_TYPES.has(node.type) && !node.compare) return false
+  if (node.status === 'generating') return false
+  if (selectedIds.has(node.id)) return false
+  if (renamingId && node.id === renamingId) return false
+  return !isNodeRectVisible(node, rect)
 }
 
 export function getNodesBoundingBox(nodes: CanvasNode[]): {
