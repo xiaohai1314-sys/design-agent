@@ -1,0 +1,107 @@
+# encoding: utf-8
+# SketchUp 尺寸断言（建模真实度第 1 项）：把任务给定的关键硬数与模型实测比对。
+#
+# 用法（eval_ruby，路径用正斜杠）：
+#
+#   load '<技能目录>/scripts/dimension_assert.rb'
+#   DesignAgentDimensionAssert.check([
+#     { 'id' => 'storey_h', 'label' => '层高', 'expected_mm' => 3000,
+#       'source' => { 'kind' => 'group_dim', 'name' => '墙体_南侧_01', 'axis' => 'z' } },
+#     { 'id' => 'win_s2_top', 'label' => '南窗窗顶标高', 'expected_mm' => 2700,
+#       'source' => { 'kind' => 'group_top_z', 'name' => '窗_南_02' } },
+#   ])   # 返回 JSON 字符串
+#
+# source.kind 支持：
+# - group_dim：按名找到的组/组件包围盒在 axis(x/y/z) 上的尺寸（毫米）
+# - group_top_z：包围盒顶面 Z（毫米）
+# - group_pos：组原点（变换平移）在 axis 上的坐标（毫米，测洞口位置类）
+#
+# plan.json 数据流已有 plan_verify.py 做数值核对，本脚本补的是自由建模 /
+# trace_manifest 流程（无 plan 数据）时的尺寸断言。比对语义与运行时
+# src/runtime/tools/modelingAcceptance.ts 的 checkDimensions 一致：
+# |实测-期望| <= 容差（缺省 10mm）为 pass，超差 fail，没测到 missing（不算通过）。
+# compare 是纯函数（不碰 SketchUp API），可在桩件测试里独立验证。
+
+require 'json'
+
+module DesignAgentDimensionAssert
+  DEFAULT_TOLERANCE_MM = 10.0
+  INCH_TO_MM = 25.4
+
+  # 纯比对：measured 为 { id => 毫米值 }，expectations 为规格数组。
+  def self.compare(measured, expectations, default_tolerance_mm = DEFAULT_TOLERANCE_MM)
+    expectations.map do |exp|
+      tol = exp['tolerance_mm'] ? exp['tolerance_mm'].to_f : default_tolerance_mm.to_f
+      expected = exp['expected_mm'].to_f
+      raw = measured[exp['id']]
+      if raw.nil?
+        { 'id' => exp['id'], 'label' => exp['label'] || exp['id'],
+          'expected_mm' => expected, 'measured_mm' => nil, 'deviation_mm' => nil,
+          'tolerance_mm' => tol, 'status' => 'missing' }
+      else
+        deviation = (raw.to_f - expected).round(1)
+        { 'id' => exp['id'], 'label' => exp['label'] || exp['id'],
+          'expected_mm' => expected, 'measured_mm' => raw.to_f,
+          'deviation_mm' => deviation, 'tolerance_mm' => tol,
+          'status' => deviation.abs <= tol ? 'pass' : 'fail' }
+      end
+    end
+  end
+
+  def self.passed?(results)
+    results.all? { |r| r['status'] == 'pass' }
+  end
+
+  # 在活动模型里按名找组/组件（递归，含嵌套组）。
+  def self.find_named(entities, name, found = [])
+    entities.each do |ent|
+      next unless ent.is_a?(Sketchup::Group) || ent.is_a?(Sketchup::ComponentInstance)
+      found << ent if ent.name == name
+      find_named(ent.definition.entities, name, found) if ent.is_a?(Sketchup::ComponentInstance)
+      find_named(ent.entities, name, found) if ent.is_a?(Sketchup::Group)
+    end
+    found
+  end
+
+  # 按 source 规格实测（SketchUp 内部单位为英寸，统一换算成毫米）。
+  def self.measure(expectations)
+    measured = {}
+    model = Sketchup.active_model
+    return measured if model.nil?
+    expectations.each do |exp|
+      src = exp['source'] || {}
+      kind = src['kind']
+      next unless %w[group_dim group_top_z group_pos].include?(kind)
+      begin
+        ent = find_named(model.entities, src['name'].to_s).first
+        next if ent.nil?
+        axis = { 'x' => 0, 'y' => 1, 'z' => 2 }[src['axis'] || 'z'] || 2
+        case kind
+        when 'group_dim'
+          bb = ent.bounds
+          dims = [bb.width, bb.depth, bb.height]
+          measured[exp['id']] = dims[axis].to_f * INCH_TO_MM
+        when 'group_top_z'
+          measured[exp['id']] = ent.bounds.max.z.to_f * INCH_TO_MM
+        when 'group_pos'
+          t = ent.transformation
+          origin = [t.origin.x, t.origin.y, t.origin.z]
+          measured[exp['id']] = origin[axis].to_f * INCH_TO_MM
+        end
+      rescue StandardError
+        next # 测不到就留 missing，断言如实报缺测，不伪造数值
+      end
+    end
+    measured
+  end
+
+  # 一站式：实测 + 比对，返回 JSON 字符串（eval_ruby 的返回值通道）。
+  def self.check(expectations)
+    results = compare(measure(expectations), expectations)
+    JSON.generate({
+      'schema' => 'design-agent/dimension-assert@1',
+      'passed' => passed?(results),
+      'results' => results
+    })
+  end
+end
