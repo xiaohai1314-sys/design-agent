@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest'
+import {
+  computeVisibleWorldRect,
+  isNodeRectVisible,
+  shouldCullNode,
+  type CanvasNode,
+  type CanvasView
+} from '../src/renderer/src/components/canvas/canvasModel'
+import {
+  parseThumbCacheMeta,
+  planThumbCacheEviction,
+  thumbCacheExtFor,
+  thumbCacheKeyFor
+} from '../src/main/thumbCache'
+
+const view: CanvasView = { x: 0, y: 0, scale: 1 }
+
+const node = (patch: Partial<CanvasNode>): CanvasNode => ({
+  id: 'n1',
+  type: 'image',
+  x: 0,
+  y: 0,
+  w: 200,
+  h: 150,
+  z: 1,
+  createdAt: 1,
+  ...patch
+})
+
+describe('computeVisibleWorldRect / isNodeRectVisible', () => {
+  it('scale=1、无平移时，可见矩形 = 视口 + 边距外扩', () => {
+    const rect = computeVisibleWorldRect(view, { w: 1000, h: 800 }, 100)
+    expect(rect).toEqual({ x: -100, y: -100, w: 1200, h: 1000 })
+  })
+
+  it('缩放后边距按世界坐标换算', () => {
+    const rect = computeVisibleWorldRect({ x: -200, y: -100, scale: 2 }, { w: 1000, h: 800 }, 100)
+    // 左 = 200/2 - 50 = 50，上 = 100/2 - 50 = 0，宽 = 500 + 100，高 = 400 + 100
+    expect(rect).toEqual({ x: 50, y: 0, w: 600, h: 500 })
+  })
+
+  it('相交判定：内/外/边缘相切', () => {
+    const rect = computeVisibleWorldRect(view, { w: 1000, h: 800 }, 0)
+    expect(isNodeRectVisible({ x: 10, y: 10, w: 50, h: 50 }, rect)).toBe(true)
+    expect(isNodeRectVisible({ x: 2000, y: 10, w: 50, h: 50 }, rect)).toBe(false)
+    expect(isNodeRectVisible({ x: 1000, y: 10, w: 50, h: 50 }, rect)).toBe(false)
+    expect(isNodeRectVisible({ x: 999, y: 10, w: 50, h: 50 }, rect)).toBe(true)
+  })
+})
+
+describe('shouldCullNode 裁剪判定', () => {
+  const rect = computeVisibleWorldRect(view, { w: 1000, h: 800 }, 0)
+  const far = { x: 5000, y: 5000 }
+
+  it('视口外的图片/视频/文件/便签节点被裁', () => {
+    for (const type of ['image', 'video', 'file', 'note'] as const) {
+      expect(shouldCullNode(node({ type, ...far }), rect, new Set())).toBe(true)
+    }
+  })
+
+  it('视口内不裁', () => {
+    expect(shouldCullNode(node({ x: 10, y: 10 }), rect, new Set())).toBe(false)
+  })
+
+  it('分组/可执行/生成中节点永不裁', () => {
+    expect(shouldCullNode(node({ type: 'group', ...far }), rect, new Set())).toBe(false)
+    expect(shouldCullNode(node({ type: 'generate', ...far }), rect, new Set())).toBe(false)
+    expect(shouldCullNode(node({ type: 'agent', ...far }), rect, new Set())).toBe(false)
+    expect(shouldCullNode(node({ type: 'videoGen', ...far }), rect, new Set())).toBe(false)
+    expect(
+      shouldCullNode(node({ type: 'image', status: 'generating', ...far }), rect, new Set())
+    ).toBe(false)
+  })
+
+  it('已选中与重命名中的节点不裁（保住拖拽/编辑）', () => {
+    expect(shouldCullNode(node({ ...far }), rect, new Set(['n1']))).toBe(false)
+    expect(shouldCullNode(node({ type: 'note', ...far }), rect, new Set(), 'n1')).toBe(false)
+  })
+
+  it('compare 节点（type=image 带 compare）视口外被裁', () => {
+    expect(
+      shouldCullNode(
+        node({ ...far, compare: { beforePath: 'a.png', afterPath: 'b.png' } }),
+        rect,
+        new Set()
+      )
+    ).toBe(true)
+  })
+})
+
+describe('thumbCache 纯逻辑', () => {
+  it('键随路径/mtime/大小变化，相同输入稳定', () => {
+    const k1 = thumbCacheKeyFor('C:/a/b.png', 1000, 200)
+    expect(thumbCacheKeyFor('C:/a/b.png', 1000, 200)).toBe(k1)
+    expect(thumbCacheKeyFor('C:/a/b.png', 1001, 200)).not.toBe(k1)
+    expect(thumbCacheKeyFor('C:/a/b.png', 1000, 201)).not.toBe(k1)
+    expect(thumbCacheKeyFor('C:/a/c.png', 1000, 200)).not.toBe(k1)
+    expect(k1).toMatch(/^[0-9a-f]{40}$/)
+  })
+
+  it('扩展名与 mime 对应', () => {
+    expect(thumbCacheExtFor('image/png')).toBe('.png')
+    expect(thumbCacheExtFor('image/jpeg')).toBe('.jpg')
+  })
+
+  it('边车解析容错', () => {
+    expect(parseThumbCacheMeta('{"width":10,"height":20,"mime":"image/jpeg"}')).toEqual({
+      width: 10,
+      height: 20,
+      mime: 'image/jpeg'
+    })
+    expect(parseThumbCacheMeta('{"width":0,"height":20,"mime":"image/jpeg"}')).toBeNull()
+    expect(parseThumbCacheMeta('broken')).toBeNull()
+    expect(parseThumbCacheMeta(null)).toBeNull()
+  })
+
+  it('容量治理：超限时删最旧的（含边车）', () => {
+    const files = Array.from({ length: 10 }, (_, i) => ({
+      name: `f${i}.jpg`,
+      mtimeMs: i * 1000
+    }))
+    const doomed = planThumbCacheEviction(files, 8, 6)
+    expect(doomed).toContain('f0.jpg')
+    expect(doomed).toContain('f0.json')
+    expect(doomed).toContain('f3.jpg')
+    expect(doomed).not.toContain('f4.jpg')
+    expect(planThumbCacheEviction(files.slice(0, 5), 8, 6)).toEqual([])
+  })
+})

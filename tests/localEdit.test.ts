@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildLocalEditTaskText,
+  channelEditVia,
   channelPrefersChatImages,
   emptyLocalEditSelection,
   hasSelection,
   normalizeRect,
   pasteBackDrawParams,
+  predictLocalEditStrategy,
   resolveLocalEditStrategy,
   selectionBBox,
   type LocalEditSelection
 } from '../src/renderer/src/localEdit'
+import type { ImageGenChannel, ImageGenConfig } from '../src/shared/protocol'
 
 describe('localEdit · 选区几何', () => {
   it('normalizeRect 任意方向拖拽都归一化并夹紧', () => {
@@ -133,5 +136,100 @@ describe('localEdit · 任务文本', () => {
     })
     expect(text).toContain('贴回原图合成')
     expect(text).toContain('x=10 y=20 w=300 h=200')
+  })
+})
+
+describe('localEdit · 降级链预判 predictLocalEditStrategy', () => {
+  const ch = (patch: Partial<ImageGenChannel>): ImageGenChannel => ({
+    id: patch.id ?? 'c1',
+    name: patch.name ?? '渠道',
+    enabled: true,
+    baseUrl: 'https://api.example.com/v1',
+    apiKey: 'sk-test',
+    model: 'gpt-image-1',
+    protocol: 'auto',
+    ...patch
+  })
+  // 注意：normalizeImageGenConfig 会用顶层字段覆盖 channels[0] 的
+  // baseUrl/apiKey/model/editModel/enabled（主渠道与平铺字段互为镜像），夹具须镜像。
+  const cfg = (channels: ImageGenChannel[]): ImageGenConfig => ({
+    enabled: true,
+    baseUrl: channels[0]?.baseUrl ?? '',
+    apiKey: channels[0]?.apiKey ?? '',
+    model: channels[0]?.model ?? '',
+    editModel: channels[0]?.editModel,
+    channels
+  })
+
+  it('无配置/未启用 → fallback crop', () => {
+    expect(predictLocalEditStrategy(undefined).via).toBe('fallback')
+    expect(predictLocalEditStrategy(undefined).strategy).toBe('crop')
+    expect(predictLocalEditStrategy({ ...cfg([]), enabled: false }).strategy).toBe('crop')
+  })
+
+  it('链首是 images-first → mask，原因带渠道名', () => {
+    const p = predictLocalEditStrategy(
+      cfg([ch({ name: '主渠道', protocol: 'images-first' }), ch({ id: 'c2', name: '备用', protocol: 'chat-first' })])
+    )
+    expect(p.strategy).toBe('mask')
+    expect(p.channelName).toBe('主渠道')
+    expect(p.reason).toContain('主渠道')
+  })
+
+  it('链首 chat-first、后面有 images 渠道 → 仍预判 crop（先命中先执行）', () => {
+    const p = predictLocalEditStrategy(
+      cfg([ch({ name: '聊天渠道', protocol: 'chat-first' }), ch({ id: 'c2', name: '图渠道', protocol: 'images-first' })])
+    )
+    expect(p.strategy).toBe('crop')
+    expect(p.via).toBe('chat')
+    expect(p.reason).toContain('裁剪方式')
+  })
+
+  it('声明 edit role 的渠道会被排序提到链首 → 按它预判', () => {
+    const p = predictLocalEditStrategy(
+      cfg([
+        ch({ name: '聊天渠道', protocol: 'chat-first' }),
+        ch({ id: 'c2', name: '编辑专长', protocol: 'images-first', roles: ['edit'] })
+      ])
+    )
+    expect(p.strategy).toBe('mask')
+    expect(p.channelName).toBe('编辑专长')
+  })
+
+  it('非主渠道被禁用/无 key 时不进池（主渠道 enabled 由总开关镜像，不在此列）', () => {
+    const p = predictLocalEditStrategy(
+      cfg([
+        ch({ name: '可用聊天', protocol: 'chat-first' }),
+        ch({ id: 'c2', name: '禁用图渠道', protocol: 'images-first', enabled: false, roles: ['edit'] }),
+        ch({ id: 'c3', name: '无Key图渠道', protocol: 'images-first', apiKey: ' ', roles: ['edit'] })
+      ])
+    )
+    expect(p.channelName).toBe('可用聊天')
+    expect(p.strategy).toBe('crop')
+  })
+
+  it('非首渠道字段残缺（无 baseUrl/model）被运行时同款过滤跳过', () => {
+    const p = predictLocalEditStrategy(
+      cfg([
+        ch({ name: '聊天渠道', protocol: 'chat-first' }),
+        ch({ id: 'c2', name: '残缺图渠道', protocol: 'images-first', baseUrl: '', roles: ['edit'] })
+      ])
+    )
+    // 残缺渠道虽声明 edit role，但运行时池过滤先把它剔除，不会命中
+    expect(p.channelName).toBe('聊天渠道')
+    expect(p.strategy).toBe('crop')
+  })
+
+  it('链首 ark → crop；链首 controlnet → unsupported', () => {
+    expect(predictLocalEditStrategy(cfg([ch({ protocol: 'ark' })])).via).toBe('ark')
+    const p = predictLocalEditStrategy(cfg([ch({ name: 'Comfy', protocol: 'controlnet' })]))
+    expect(p.strategy).toBe('unsupported')
+    expect(p.reason).toContain('调整渠道顺序')
+  })
+
+  it('auto + gemini 系 editModel → chat（与运行时 targetModel 口径一致）', () => {
+    const p = predictLocalEditStrategy(cfg([ch({ model: 'gpt-image-1', editModel: 'gemini-2.5-flash-image' })]))
+    expect(p.via).toBe('chat')
+    expect(channelEditVia({ protocol: 'auto', model: 'dall-e-3' })).toBe('mask')
   })
 })
