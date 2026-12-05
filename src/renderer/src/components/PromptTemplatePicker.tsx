@@ -1,0 +1,217 @@
+import React, { useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { LayoutTemplate, Search, X } from 'lucide-react'
+import {
+  PROMPT_TEMPLATES,
+  filterTemplates,
+  matchImageChannel,
+  promoteImageChannel,
+  templateCategories,
+  type PromptTemplate
+} from '../promptTemplates'
+import { imageChannelsOf } from '@shared/imageChannels'
+import { useWorkspaceStore } from '../store/useWorkspaceStore'
+
+/**
+ * 模版绑定模型 → 生图渠道切换（两个宿主共用）：
+ * 已配置渠道里有同名模型时提为主渠道并保存；没有时只回报提示文案，不改配置。
+ * 返回给宿主展示的提示语。
+ */
+export function useTemplateChannelBinding(): (t: PromptTemplate) => Promise<string> {
+  const modelSettings = useWorkspaceStore((s) => s.modelSettings)
+  const saveModelSettings = useWorkspaceStore((s) => s.saveModelSettings)
+  return async (t: PromptTemplate): Promise<string> => {
+    if (!t.model?.trim()) return `已填入模版「${t.name}」的提示词`
+    if (!modelSettings) return `模版绑定模型「${t.model}」，当前无模型配置，未切换渠道`
+    const imageGen = modelSettings.imageGen
+    if (!imageGen?.enabled) {
+      return `模版绑定模型「${t.model}」，生图未启用，未切换渠道`
+    }
+    const channels = imageChannelsOf(imageGen)
+    const matched = matchImageChannel(channels, t.model)
+    if (!matched) {
+      return `模版绑定模型「${t.model}」，已配置生图渠道中无同名模型，未切换渠道`
+    }
+    if (channels[0]?.id === matched.id) {
+      return `已填入提示词，当前主渠道「${matched.name}」即绑定模型 ${matched.model}`
+    }
+    await saveModelSettings({
+      ...modelSettings,
+      imageGen: promoteImageChannel({ ...imageGen, channels }, matched.id)
+    })
+    return `已填入提示词，并切换生图主渠道为「${matched.name}」（${matched.model}）`
+  }
+}
+
+/**
+ * 锚定弹层定位：优先向下展开，空间不足向上；水平方向夹在视口内。
+ * 画布节点在变换容器里，弹层一律 portal 到 body 并用 fixed 定位，避免被缩放/裁剪。
+ */
+export function anchoredPopoverStyle(
+  anchor: DOMRect,
+  width: number,
+  estHeight: number
+): React.CSSProperties {
+  const margin = 8
+  const left = Math.max(margin, Math.min(anchor.left, window.innerWidth - width - margin))
+  const openDown = anchor.bottom + 6 + estHeight <= window.innerHeight - margin
+  if (openDown) return { position: 'fixed', left, top: anchor.bottom + 6, width, zIndex: 90 }
+  return {
+    position: 'fixed',
+    left,
+    bottom: window.innerHeight - anchor.top + 6,
+    width,
+    zIndex: 90
+  }
+}
+
+/** 弹层外壳：透明遮罩点击关闭 + 面板本体（阻止指针事件冒泡到画布/输入区） */
+export function AnchoredPopover(props: {
+  anchor: DOMRect
+  width: number
+  estHeight: number
+  onClose: () => void
+  children: React.ReactNode
+}): React.JSX.Element {
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[89]"
+      onPointerDown={props.onClose}
+      onWheel={(e) => e.stopPropagation()}
+    >
+      <div
+        className="rounded-card border border-line bg-surface shadow-xl overflow-hidden flex flex-col"
+        style={anchoredPopoverStyle(props.anchor, props.width, props.estHeight)}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {props.children}
+      </div>
+    </div>,
+    document.body
+  )
+}
+
+const LIST_LIMIT = 200
+
+/**
+ * 「提示词模版」按钮 + 纯文本模版弹层：分类筛选 + 搜索 + 名称列表（带绑定模型小字）。
+ * 点选只回调模版本身（填词/切渠道由宿主处理），不涉及任何图片。
+ */
+export const TemplatePickerButton: React.FC<{
+  onPick: (t: PromptTemplate) => void
+  label?: string
+}> = ({ onPick, label = '提示词模版' }) => {
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const [anchor, setAnchor] = useState<DOMRect | null>(null)
+  const [category, setCategory] = useState<string>('')
+  const [query, setQuery] = useState('')
+
+  const categories = useMemo(() => templateCategories(PROMPT_TEMPLATES), [])
+  const results = useMemo(
+    () => filterTemplates(PROMPT_TEMPLATES, { category: category || undefined, query }),
+    [category, query]
+  )
+  const shown = results.slice(0, LIST_LIMIT)
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        onClick={() => {
+          if (btnRef.current) setAnchor(btnRef.current.getBoundingClientRect())
+        }}
+        className="inline-flex items-center gap-1 px-2 py-1 rounded-chip border border-line bg-surface text-xs text-muted-ink hover:text-ink hover:border-brand-border transition-colors cursor-pointer"
+      >
+        <LayoutTemplate className="w-3.5 h-3.5" />
+        {label}
+      </button>
+      {anchor && (
+        <AnchoredPopover anchor={anchor} width={520} estHeight={430} onClose={() => setAnchor(null)}>
+          <div className="flex items-center gap-2 px-3 py-2 border-b border-line">
+            <span className="text-xs font-medium text-ink shrink-0">提示词模版</span>
+            <span className="text-[11px] text-subtle-ink shrink-0">
+              共 {PROMPT_TEMPLATES.length} 条 · 点选填入提示词
+            </span>
+            <div className="flex-1" />
+            <button
+              type="button"
+              onClick={() => setAnchor(null)}
+              className="p-1 rounded-chip text-muted-ink hover:text-ink cursor-pointer"
+              title="关闭"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="px-3 py-2 border-b border-line flex flex-col gap-2">
+            <div className="flex items-center gap-1.5 px-2 py-1 rounded-chip border border-line bg-surface">
+              <Search className="w-3.5 h-3.5 text-subtle-ink shrink-0" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜索模版名 / 分类 / 提示词…"
+                className="flex-1 bg-transparent outline-none text-xs text-ink placeholder:text-subtle-ink"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => setCategory('')}
+                className={`px-2 py-0.5 rounded-chip text-[11px] border transition-colors cursor-pointer ${
+                  category === ''
+                    ? 'bg-brand text-white border-brand'
+                    : 'border-line text-muted-ink hover:text-ink'
+                }`}
+              >
+                全部
+              </button>
+              {categories.map((c) => (
+                <button
+                  key={c.name}
+                  type="button"
+                  onClick={() => setCategory(category === c.name ? '' : c.name)}
+                  className={`px-2 py-0.5 rounded-chip text-[11px] border transition-colors cursor-pointer ${
+                    category === c.name
+                      ? 'bg-brand text-white border-brand'
+                      : 'border-line text-muted-ink hover:text-ink'
+                  }`}
+                >
+                  {c.name} {c.count}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="overflow-y-auto" style={{ maxHeight: 300 }}>
+            {shown.length === 0 && (
+              <div className="px-3 py-6 text-center text-xs text-subtle-ink">没有匹配的模版</div>
+            )}
+            {shown.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  onPick(t)
+                  setAnchor(null)
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-surface-hover transition-colors cursor-pointer border-b border-line/50"
+              >
+                <span className="flex items-baseline gap-2">
+                  <span className="text-xs text-ink truncate">{t.name || '（未命名）'}</span>
+                  {t.model && (
+                    <span className="text-[11px] text-brand-deep shrink-0">{t.model}</span>
+                  )}
+                </span>
+                <span className="block text-[11px] text-subtle-ink truncate">{t.category}</span>
+              </button>
+            ))}
+            {results.length > LIST_LIMIT && (
+              <div className="px-3 py-2 text-center text-[11px] text-subtle-ink">
+                共 {results.length} 条，仅显示前 {LIST_LIMIT} 条，输入关键词可缩小范围
+              </div>
+            )}
+          </div>
+        </AnchoredPopover>
+      )}
+    </>
+  )
+}
