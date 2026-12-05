@@ -1,6 +1,8 @@
 name: CI
 
 # 日常 push / PR 的快速回归：类型检查 + 构建 + 不依赖运行资源包的测试套件。
+# 最新的回放基线（test:replay）与 CDP UI 冒烟（test:ui）也在本流水线每次跑：
+# 前者用 out/main/runtime.js 零网络回放，后者拉独立 Electron 实例，均不依赖 resources/runtime。
 # 全量端到端（test:runtime）依赖约 900 MB 的 resources/runtime，不在每次 push 跑，
 # 需要时在 Actions 页面手动触发（workflow_dispatch）。
 on:
@@ -62,3 +64,11 @@ jobs:
 
       - name: 资源包清单与回滚
         run: npm run test:resources
+
+      # 零网络回放基线：断言工具序列、产出文件、失败收尾，不依赖外部渠道
+      - name: 运行时回放基线
+        run: npm run test:replay
+
+      # 独立 userData + CDP 驱动真实 Electron 界面，不打扰用户正在使用的实例
+      - name: UI 冒烟（CDP）
+        run: npm run test:ui
