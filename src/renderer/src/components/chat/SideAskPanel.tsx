@@ -1,0 +1,235 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { CornerUpLeft, Loader2, SendHorizonal, X } from 'lucide-react'
+import { buildSideAskContext, type SideAskEntry } from '../../sideAsk'
+import { useWorkspaceStore } from '../../store/useWorkspaceStore'
+import { MarkdownRenderer } from '../MarkdownRenderer'
+
+/**
+ * 旁问面板：与主任务有关联的侧支问答通道。
+ * - 提问时把主会话只读上下文摘要（近期回合 + 待办进度 + 运行状态，拼装口径见 sideAsk.ts）
+ *   随请求带给运行时的一次性模型调用，所以问「为什么这么做」「X 进展如何」答得上来；
+ * - 问答只留在本面板：不写入主任务 turns、不改变主任务执行，主任务运行中也能问；
+ * - 「追加到主任务」是唯一的过桥动作：必须由用户点某条旁问消息下的按钮，
+ *   才把那条原话作为后续指令发进主会话（运行中则按主会话既有排队机制随后发出），
+ *   不点就永远只在旁问里讨论，绝不自动注入。
+ */
+export const SideAskPanel: React.FC<{
+  open: boolean
+  onClose: () => void
+  /** 把一条旁问原话追加进主会话；返回给用户的状态文案（已发出 / 已排队） */
+  onAppendRequest: (text: string) => Promise<string>
+}> = ({ open, onClose, onAppendRequest }) => {
+  const activeTaskId = useWorkspaceStore((s) => s.activeTaskId)
+  const slice = useWorkspaceStore((s) => (s.activeTaskId ? s.slices[s.activeTaskId] : undefined))
+  const activeTask = useWorkspaceStore((s) => s.tasks.find((t) => t.id === s.activeTaskId))
+
+  const [entries, setEntries] = useState<SideAskEntry[]>([])
+  const [input, setInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [appendBusyId, setAppendBusyId] = useState<string | null>(null)
+  const [statusLine, setStatusLine] = useState<string | null>(null)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    if (open) inputRef.current?.focus()
+  }, [open ])
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
+  }, [entries, busy])
+
+  const contextMeta = useMemo(() => {
+    if (!slice) return null
+    return buildSideAskContext(
+      slice.turns.map((t) =>
+        t.role === 'user'
+          ? { role: 'user' as const, text: t.text }
+          : {
+              role: 'assistant' as const,
+              content: t.content,
+              reasoning: t.reasoning,
+              toolCalls: t.toolCalls?.map((c) => ({ name: c.name })),
+              status: t.status
+            }
+      ),
+      slice.latestTodos,
+      slice.running
+    ).meta
+  }, [slice])
+
+  if (!open) return null
+
+  const ask = async (): Promise<void> => {
+    const question = input.trim()
+    if (!question || busy) return
+    const userEntry: SideAskEntry = {
+      id: `sa-${Date.now()}-${entries.length}`,
+      role: 'user',
+      text: question
+    }
+    const nextEntries = [...entries, userEntry]
+    setEntries(nextEntries)
+    setInput('')
+    setBusy(true)
+    setStatusLine(null)
+    // 上下文摘要在发送瞬间按主会话最新状态拼装（主任务可能正在跑，待办/回合都在变）
+    const digest = slice
+      ? buildSideAskContext(
+          slice.turns.map((t) =>
+            t.role === 'user'
+              ? { role: 'user' as const, text: t.text }
+              : {
+                  role: 'assistant' as const,
+                  content: t.content,
+                  reasoning: t.reasoning,
+                  toolCalls: t.toolCalls?.map((c) => ({ name: c.name })),
+                  status: t.status
+                }
+          ),
+          slice.latestTodos,
+          slice.running
+        ).digest
+      : undefined
+    try {
+      const res = await window.designAgent.agent.sideAsk({
+        threadId: activeTaskId ?? '',
+        question,
+        history: nextEntries.slice(-12).map((e) => ({ role: e.role, text: e.text })),
+        contextDigest: digest
+      })
+      if (res.ok && res.text) {
+        setEntries((prev) => [
+          ...prev,
+          { id: `sa-a-${Date.now()}`, role: 'assistant', text: res.text as string }
+        ])
+      } else {
+        setStatusLine(`旁问失败：${res.error ?? '模型没有返回内容'}`)
+      }
+    } catch (err) {
+      setStatusLine(`旁问失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const append = async (entry: SideAskEntry): Promise<void> => {
+    setAppendBusyId(entry.id)
+    try {
+      const note = await onAppendRequest(entry.text)
+      setEntries((prev) => prev.map((e) => (e.id === entry.id ? { ...e, appended: true } : e)))
+      setStatusLine(note)
+    } catch (err) {
+      setStatusLine(`追加失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setAppendBusyId(null)
+    }
+  }
+
+  return (
+    <div className="fixed right-4 bottom-24 z-50 flex max-h-[62vh] w-[348px] flex-col rounded-2xl border border-line bg-surface shadow-2xl">
+      <div className="flex items-start justify-between gap-2 border-b border-line px-3.5 py-2.5">
+        <div className="min-w-0">
+          <div className="text-[13px] font-semibold text-ink">旁问</div>
+          <div className="mt-0.5 truncate text-[11px] text-subtle-ink" title={activeTask?.title}>
+            {activeTask
+              ? `关联主任务：${activeTask.title}`
+              : '尚未关联主任务（回答不带主会话上下文）'}
+          </div>
+          {contextMeta && contextMeta.turnCount > 0 && (
+            <div className="mt-0.5 text-[11px] text-subtle-ink">
+              回答会带入主会话最近 {contextMeta.turnCount} 条回合
+              {contextMeta.hasTodos ? ' + 待办进度' : ''}（只读，不影响主任务）
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="关闭旁问"
+          className="shrink-0 rounded-lg p-1 text-muted-ink hover:bg-surface-hover hover:text-ink cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
+        {entries.length === 0 && (
+          <div className="text-[12px] leading-relaxed text-subtle-ink">
+            主任务忙着的时候，在这里问它为什么这么做、某块进展如何——回答带着主会话上下文，
+            但不会打断它、也不会写进主会话。想把某个要求正式追加给主任务时，
+            点那条消息下的「追加到主任务」。
+          </div>
+        )}
+        {entries.map((e) =>
+          e.role === 'user' ? (
+            <div key={e.id} className="flex flex-col items-end gap-1">
+              <div className="max-w-[88%] rounded-2xl bg-brand-soft/85 border border-brand-border/70 px-3 py-2 text-[12.5px] leading-relaxed text-ink whitespace-pre-wrap break-words">
+                {e.text}
+              </div>
+              {e.appended ? (
+                <span className="text-[11px] text-emerald-600">已追加到主任务</span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={appendBusyId === e.id}
+                  onClick={() => void append(e)}
+                  className="inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] text-brand hover:bg-brand-soft disabled:opacity-50 cursor-pointer"
+                  title="把这条原话作为后续指令发进主会话（不点就只留在旁问里）"
+                >
+                  <CornerUpLeft className="h-3 w-3" />
+                  {appendBusyId === e.id ? '追加中…' : '追加到主任务'}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div
+              key={e.id}
+              className="max-w-[94%] rounded-2xl bg-surface-muted border border-line/70 px-3 py-2 text-[12.5px] leading-relaxed text-ink"
+            >
+              <MarkdownRenderer content={e.text} />
+            </div>
+          )
+        )}
+        {busy && (
+          <div className="flex items-center gap-1.5 text-[12px] text-subtle-ink">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            旁问思考中…
+          </div>
+        )}
+      </div>
+
+      {statusLine && (
+        <div className="border-t border-line px-3.5 py-1.5 text-[11.5px] text-secondary-ink">
+          {statusLine}
+        </div>
+      )}
+
+      <div className="flex items-end gap-2 border-t border-line px-3 py-2.5">
+        <textarea
+          ref={inputRef}
+          rows={2}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault()
+              void ask()
+            }
+          }}
+          placeholder="问问主任务的进展、做法…"
+          className="min-w-0 flex-1 resize-none bg-transparent text-[13px] text-ink placeholder:text-subtle-ink outline-none leading-relaxed"
+        />
+        <button
+          type="button"
+          disabled={!input.trim() || busy}
+          onClick={() => void ask()}
+          aria-label="发送旁问"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand text-white hover:bg-brand-hover disabled:bg-line cursor-pointer disabled:cursor-not-allowed"
+        >
+          <SendHorizonal className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  )
+}
