@@ -247,8 +247,6 @@ export function buildSupervisorSystemPrompt(params: {
   projectProfile?: string
   /** 全局偏好（跨项目）文件内容 */
   globalPreferences?: string
-  /** 预设角色人设（用户在首页选定，随本轮消息带入；属于用户指令而非项目资料） */
-  personaPrompt?: string
   imageGenCapability?: {
     enabled: boolean
     modelName: string
@@ -311,15 +309,6 @@ export function buildSupervisorSystemPrompt(params: {
   ]
     .filter(Boolean)
     .join('\n\n')
-
-  // 预设角色：用户显式选定的人设与分工，优先级低于硬规则、高于项目资料类内容
-  const personaBlock = params.personaPrompt
-    ? [
-        '# 本会话角色（用户在首页选定的预设角色）',
-        '请以该角色的职责与工作方式组织本会话的工作；角色说明与上文硬规则冲突时，以硬规则为准。',
-        `<role-persona>\n${capHead(params.personaPrompt, 4000)}\n</role-persona>`
-      ].join('\n')
-    : ''
 
   const globalPrefsBlock = params.globalPreferences
     ? [
@@ -395,6 +384,6 @@ export function buildSupervisorSystemPrompt(params: {
     .join('\n\n')
 
   // P5：固定部分在前、每轮可能变化的部分（生图能力状态、项目资料）在后，中间放缓存分界标记
-  const dynamicPart = [personaBlock, globalPrefsBlock, imageCapBlock, memoryBlock].filter(Boolean).join('\n\n')
+  const dynamicPart = [globalPrefsBlock, imageCapBlock, memoryBlock].filter(Boolean).join('\n\n')
   return `${staticPart}\n\n${SYSTEM_PROMPT_CACHE_BREAK}${dynamicPart ? `\n\n${dynamicPart}` : ''}`
 }

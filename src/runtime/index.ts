@@ -509,8 +509,7 @@ function buildProjectContext(
   profile: 'ai-scheme-v1' | 'default' | undefined,
   imageGenCapability?: { enabled: boolean; modelName: string },
   presets?: ModelingPresetInfo[],
-  visionReview?: boolean,
-  personaPrompt?: string
+  visionReview?: boolean
 ): { projectMemoryFile: string; projectProfileFile: string; systemPrompt: string } {
   const skillsOverlayRoot = process.env.DESIGN_AGENT_SKILLS_OVERLAY_ROOT || ''
   const skills = discoverSkills(skillsRoot, skillsOverlayRoot || undefined)
@@ -573,8 +572,7 @@ function buildProjectContext(
       projectProfile,
       globalPreferences,
       imageGenCapability,
-      visionReview,
-      personaPrompt
+      visionReview
     })
   }
 }
@@ -1129,8 +1127,7 @@ async function executeTurn(
       profile,
       { enabled: imageCapable, modelName: modelProfile.model },
       availablePresets,
-      Boolean(visionProfile),
-      msg.type === 'chat' ? msg.personaPrompt : undefined
+      Boolean(visionProfile)
     )
 
     const extraEnvPaths = detectExtraRuntimePaths()
