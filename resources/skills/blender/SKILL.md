@@ -94,6 +94,116 @@ runpy.run_path(
 - 楼板取外包矩形，异形平面要手动改；脚本只建白模和纯色材质，真实材质、灯光、渲染仍按下面的流程做。
 - 建完先视口截图核对，再继续材质和渲染。
 
+## 交付前验收：视觉闭环 + 尺寸断言（必做）
+
+交付三维模型前必须完成双闭环，细则见 [视觉验收闭环协议](references/visual-acceptance.md)：
+
+- **视觉闭环**（有参考图时）：定相机 → 同机位渲染 → 用 `compose_image_compare` 工具
+  合成叠图/并排比对图 → 看图列结构化差异清单 → 按清单修正 → 同机位重渲再比对，
+  直到收敛或满 3 轮。只看单张渲染图、只报「物体数量对」不算验收。
+- **尺寸断言**（任务给了层高、开间、洞口尺寸等硬数时）：跑
+  `scripts/dimension_assert.py` 把期望值与模型实测比对（pass/fail/missing），
+  fail 与 missing 都算未通过，修完再测。期望只能来自任务/图纸/定标结果，
+  不许按模型现状反填。有 `dimension_source.json` 时期望从它生成（下节 ①）；
+  fail 先走自动修正闭环（下节 ③），不许手工挪物体凑数。
+
+## 精度三规矩（数据源唯一 / 模数吸附 / 断言自动修正）
+
+### ① 数据源唯一：开工先落 dimension_source.json
+
+带尺寸的建模任务开工先在 `<工作区>/<项目>/` 落一份 `dimension_source.json`
+（格式 `design-agent/dimension-source@1`，运行时 `src/runtime/tools/dimensionSource.ts`
+是规格源，宿主侧加载器是 `scripts/dimension_source.py`）：
+
+```json
+{
+  "schema": "design-agent/dimension-source@1",
+  "project": "项目名",
+  "unit": "mm",
+  "datum": { "origin": [0, 0, 0], "elevationBaseMm": 0 },
+  "storeys": [ { "name": "L1", "heightMm": 3600, "elevationMm": 0 } ],
+  "dimensions": [
+    { "id": "storey_h", "label": "层高", "expectedMm": 3600, "toleranceMm": 10,
+      "provenance": "given",
+      "measure": { "kind": "object_dim", "object": "墙体_南侧_01", "axis": "z" } }
+  ],
+  "components": [
+    { "name": "主楼梯", "component": "stair", "params": { "floor_h": 3600, "kind": "double" } }
+  ]
+}
+```
+
+- `dimensions[].id` 与断言 expectation id 同名同义；`provenance` 标来源：
+  `given`（任务/图纸给定）/ `measured`（实测）/ `estimated`（估算，交付时标明）。
+- 组件参数与断言期望**只从这份文件读**：构建用 `parametric_components.py` 的
+  `SOURCE_FILE` + `SOURCE_NAME` 入口；断言把文件路径（或文件内容 dict）直接给
+  `dimension_assert.py` 的 `EXPECTATIONS`。要改尺寸**先改文件再重建**，
+  不许边聊边改数。文件随任务产物落盘，续跑先读它（与 model_state.json 并列）。
+
+### ② 模数吸附：现给参数先吸附，变更必须报
+
+直接传 `PARAMS` 构建时，构建器先把总体尺寸类参数吸附到模数网格
+（长度/层高 100 档、开间类 300 档、角度 45 档）再生成零件，返回值 `snapped`
+逐项列出原值→吸附值——**如实转述，不许静默改数**；`key_dims` 是吸附后的值。
+落位/尺寸来自图纸实测、不能吸附时在 PARAMS 里给 `"snap": {"enabled": false}`
+关闭，或走数据文件入口（文件值原样使用、不吸附）。构造标准值
+（tread / frame / picket / clear 等）、上限值（max_riser）与组件默认值不吸附。
+
+### ③ 断言自动修正：超差改参数重建，最多 2 轮
+
+尺寸断言出 fail 后不要手工挪物体凑数，按闭环走：
+
+1. 按修正映射（尺寸 id → 数据文件里的组件条目.参数，只登记线性关系）算
+   修正量 = 期望 − 实测（运行时 `modelingAcceptance.ts` 的
+   `planDimensionCorrections` 是口径源）；
+2. 修正写回 `dimension_source.json` 对应条目的 params（保持数据源唯一），
+   按新参数重建组件，复跑断言；
+3. 最多 2 轮：全过停、无改善停、满 2 轮停。missing（没测到）、无映射、
+   非线性关系的尺寸不可自动修正，逐项列明原因；
+4. 2 轮后仍不过：如实报告剩余偏差清单（期望/实测/偏差），**禁止宣称通过**。
+
+## 参数化组件库（门 / 窗 / 楼梯 / 栏杆 / 幕墙单元）
+
+深化或补件时不要现捏构造细部，用组件库：给尺寸参数，出带门套/框料/分格的组件，
+返回的 `bbox_mm` 与 `key_dims` 可直接喂 `dimension_assert.py` 断言。
+
+```python
+import runpy
+runpy.run_path(
+    r"<技能目录>/scripts/parametric_components.py",
+    init_globals={"COMPONENT": "railing", "PARAMS": {"length": 4200, "height": 900},
+                  "NAME": "栏杆_阳台_01", "ORIGIN": (0, 0, 0)}
+)
+# 或从尺寸数据文件取参数（数据源唯一，见上「精度三规矩」①）：
+# init_globals={"SOURCE_FILE": r"<工作区>/<项目>/dimension_source.json",
+#               "SOURCE_NAME": "主楼梯"}
+```
+
+| 组件 | COMPONENT | 主要参数（默认值） |
+|---|---|---|
+| 门 | `door` | opening_w 900 / opening_h 2100 / double false / with_frame true / frame_w 90 / frame_d 140 / leaf_t 45 |
+| 窗 | `window` | width 1500 / height 1500 / sill 900 / kind fixed（sliding 推拉、floor 落地）/ frame 60 / frame_d 100 / mullion_v 0 |
+| 楼梯 | `stair` | floor_h 3000 / max_riser 175（级数按层高重排）/ tread 260 / kind straight（double 双跑、quarter L 形转角、three 三跑、spiral 螺旋、curved 弧形、scissor 剪刀）/ turn landing（winder 扇形转角，仅 double/quarter）/ direction（quarter 用 left/right，spiral/curved 用 ccw/cw）/ risers1/2/3 各段级数（缺省自动分配）/ winder_count 3 / flight_w 550 / well_gap 100 / rail_h 900 / inner_r（螺旋默认 120、弧形默认 2400）/ outer_r（螺旋默认 1100）/ step_angle 每级转角（度）/ stair_gap 200（剪刀两梯间隔） |
+| 栏杆 | `railing` | length 3000 / height 900 / picket 15 / clear 105（净距上限，实际净距回写 key_dims）/ with_bottom_rail true |
+| 幕墙单元 | `curtain_wall` | width 3600 / height 3300 / bay 1200 / row_h 1650 / mullion 60×120 / transom 80（实际格宽回写 key_dims） |
+
+- 几何数学在 `scripts/components_layout.py`（纯函数，与 SketchUp 线同一套口径），
+  构建器只负责落物体；组件各自一个集合，零件命名 `<组件名>_<零件名>`。
+- 楼梯踏步用叠箱建法（每级从地面叠起），与 plan_to_blender 的白模口径一致；
+  **无踏板+梯梁结构做法**（已确认不需要）。楼梯近似口径：扇形踏步以绕 Z 旋转的
+  箱体近似楔形（内窄外宽）、螺旋/弧形/扇形转角扶手以分段斜杆近似、螺旋中心柱
+  以双向方柱近似圆柱；转角处扶手分段衔接、平台处有水平段。
+  幕墙布局原点在左下角，构建器已自动居中平移，ORIGIN 按组件底部中心给即可。
+
+## 单图反推建模（按照片/效果图还原时）
+
+先按 [单图反推依据包流程](references/reverse-modeling-evidence.md) 备齐依据包
+（定标 + 深度或跳过说明 + 补图置信标注，格式与 SketchUp 线共用），再开建；
+进深与背面等图里没有的信息逐项列明是估算还是常规构造补的，交付时请用户裁决。
+主体是曲面/异形、盒体定标不适用时，若渠道配了图生 3D 协议可用
+`generate_mesh_draft` 取网格毛坯作形体参考，按 [网格毛坯工作流](references/mesh-draft-workflow.md)
+执行：毛坯进锁定参考层，照毛坯重建干净模型再断言验收，毛坯永不直接交付。
+
 ## 出结构锁定条件图（线稿 + 深度）
 
 白模做完、相机视角定好后，先出两张条件图，再交给 `render_with_structure` 出效果图：

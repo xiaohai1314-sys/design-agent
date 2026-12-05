@@ -1,3 +1,4 @@
+import type { DepthEstimationProtocol, MeshGenProtocol } from './modelingTypes'
 import type {
   ImageChannelProtocol,
   ImageChannelRole,
@@ -51,6 +52,49 @@ export function sanitizeVideoProtocol(
   return out
 }
 
+/** 深度估计协议子配置清洗（建模真实度第 3 项）：与视频协议同口径——只保留已知字段，enabled 仅显式 true 才开启 */
+export function sanitizeDepthProtocol(raw: unknown): DepthEstimationProtocol | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const v = raw as Record<string, unknown>
+  const str = (k: string): string | undefined =>
+    typeof v[k] === 'string' && (v[k] as string).trim() ? (v[k] as string).trim() : undefined
+  return {
+    enabled: v.enabled === true,
+    model: str('model'),
+    submitPath: str('submitPath'),
+    imageField: str('imageField'),
+    resultField: str('resultField')
+  }
+}
+
+/** 渠道的深度估计是否可用：渠道本身可用 + 深度协议开关显式开启 */
+export function channelDepthEnabled(ch: ImageGenChannel): boolean {
+  return ch.enabled !== false && ch.depth?.enabled === true
+}
+
+/** 图生 3D 毛坯协议子配置清洗（建模真实度第 4 项）：与深度/视频协议同口径 */
+export function sanitizeMeshGenProtocol(raw: unknown): MeshGenProtocol | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const v = raw as Record<string, unknown>
+  const str = (k: string): string | undefined =>
+    typeof v[k] === 'string' && (v[k] as string).trim() ? (v[k] as string).trim() : undefined
+  return {
+    enabled: v.enabled === true,
+    model: str('model'),
+    submitPath: str('submitPath'),
+    pollPath: str('pollPath'),
+    taskIdField: str('taskIdField'),
+    statusField: str('statusField'),
+    resultField: str('resultField'),
+    imageField: str('imageField')
+  }
+}
+
+/** 渠道的图生 3D 是否可用：渠道本身可用 + 毛坯协议开关显式开启 */
+export function channelMeshGenEnabled(ch: ImageGenChannel): boolean {
+  return ch.enabled !== false && ch.meshGen?.enabled === true
+}
+
 function sanitizeChannel(raw: Partial<ImageGenChannel>, index: number): ImageGenChannel {
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `channel-${index + 1}`,
@@ -70,7 +114,11 @@ function sanitizeChannel(raw: Partial<ImageGenChannel>, index: number): ImageGen
     // 从 CC Switch 导入时记录的 uid：保留下来，脱敏 Key 才能反查到真实 Key
     ...(typeof raw.ccUid === 'string' && raw.ccUid.trim() ? { ccUid: raw.ccUid.trim() } : {}),
     // 视频任务协议（功能三）：不清洗就会在规范化时被剥掉
-    ...(raw.video ? { video: sanitizeVideoProtocol(raw.video) } : {})
+    ...(raw.video ? { video: sanitizeVideoProtocol(raw.video) } : {}),
+    // 深度估计协议（建模真实度第 3 项）：同上，不清洗就会被剥掉
+    ...(raw.depth ? { depth: sanitizeDepthProtocol(raw.depth) } : {}),
+    // 图生 3D 毛坯协议（建模真实度第 4 项）：同上
+    ...(raw.meshGen ? { meshGen: sanitizeMeshGenProtocol(raw.meshGen) } : {})
   }
 }
 

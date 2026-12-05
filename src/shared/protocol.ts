@@ -204,12 +204,8 @@ export interface ModelProviderProfile {
   maxOutputTokens?: number
 }
 
-/**
- * 生图协议偏好：
- * - auto：按模型名猜测（gemini/nano-banana 类走 /chat/completions 优先，其余走 /images/* 优先）
- * - chat-first：强制 /chat/completions 优先
- * - images-first：强制 /images/generations|edits 优先
- */
+/** 生图协议偏好：auto 按模型名猜测（gemini 类走 /chat/completions 优先，其余走 /images/* 优先）；
+ * chat-first 强制 /chat/completions 优先；images-first 强制 /images/generations|edits 优先 */
 export type ImageChannelProtocol = 'auto' | 'chat-first' | 'images-first' | 'ark' | 'controlnet'
 
 /** 生图渠道擅长方向，供按任务路由排序（未声明时按配置顺序兜底） */
@@ -232,6 +228,10 @@ export interface ImageGenChannel {
   maxRefImages?: number
   /** 视频任务协议配置（功能三，类型在 videoTypes.ts）；未配置/未启用时该渠道不参与视频生成 */
   video?: import('./videoTypes').ImageVideoProtocol
+  /** 深度估计协议配置（建模真实度第 3 项，类型在 modelingTypes.ts）；未启用时反推管线明示跳过深度 */
+  depth?: import('./modelingTypes').DepthEstimationProtocol
+  /** 图生 3D 毛坯协议配置（建模真实度第 4 项，类型在 modelingTypes.ts）；未启用时毛坯功能明示不可用 */
+  meshGen?: import('./modelingTypes').MeshGenProtocol
 }
 
 export interface ImageGenConfig {
@@ -243,10 +243,8 @@ export interface ImageGenConfig {
   model: string
   editModel?: string
   defaultSize?: string
-  /**
-   * 多渠道列表（按顺序即降级链顺序）。channels[0] 与上方平铺字段互为镜像（主渠道），
-   * 旧版单槽配置在 store 加载时自动迁移为一条渠道，见 @shared/imageChannels。
-   */
+  /** 多渠道列表（按顺序即降级链顺序）。channels[0] 与上方平铺字段互为镜像（主渠道），
+   * 旧版单槽配置在 store 加载时自动迁移为一条渠道，见 @shared/imageChannels。 */
   channels?: ImageGenChannel[]
 }
 

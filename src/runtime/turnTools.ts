@@ -20,6 +20,7 @@ import { createAskUserTool } from './tools/askUser'
 import { createWorkspaceTools } from './tools/workspaceTools'
 import { createImageTools, profileSeesImages, subagentModelProfile } from './tools/imageTools'
 import { createVideoTools } from './tools/videoTools'
+import { createModelingTools } from './tools/modelingTools'
 import { createImageDescriber } from './tools/imageDescribe'
 import { createLocalRegulationTools } from './tools/regulationTool'
 import { createDocumentTools } from './tools/documentTool'
@@ -125,6 +126,15 @@ export function createTurnTools(params: TurnToolsParams): {
     signal,
     requireApproval: params.requireApproval,
     recordToolData: params.recordToolData
+  })
+
+  // 建模真实度工具组（第 1 项验收闭环叠图比对；第 3 项深度估计等渠道工具在 createModelingTools 内判定）
+  const modelingTools = createModelingTools({
+    rootDir,
+    imageGenConfig: params.imageGenConfig,
+    signal,
+    requireApproval: params.requireApproval,
+    recordToolData: params.recordToolData as never
   })
 
   const regulationTools = createLocalRegulationTools({
@@ -322,6 +332,7 @@ export function createTurnTools(params: TurnToolsParams): {
     askUserTool,
     ...imageTools,
     ...videoTools,
+    ...modelingTools,
     ...regulationTools,
     ...documentTools,
     ...skillAuthoringTools,

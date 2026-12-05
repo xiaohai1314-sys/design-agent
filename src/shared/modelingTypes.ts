@@ -1,0 +1,79 @@
+/**
+ * 建模真实度提升相关的共享类型：单独成文件，避免 protocol.ts 超过 800 行冻结线；
+ * ImageGenChannel.depth / .meshGen 字段以行内 import 类型引用本文件的协议类型。
+ */
+
+/** compose_image_compare 工具的产出记录（建模真实度第 1 项：验收闭环叠图/并排） */
+export interface ImageCompareToolData {
+  kind: 'image_compare'
+  mode: 'overlay' | 'side-by-side'
+  basePath: string
+  topPath: string
+  outPath: string
+}
+
+/**
+ * 渠道的深度估计协议（建模真实度第 3 项）：单图 → 深度图的同步服务接口，
+ * 沿用「协议显式配置」哲学——端点与字段名全部可配，不猜各家格式。
+ * 相对路径基于渠道 baseUrl（与生图同一归一化口径）。执行见
+ * runtime/tools/depthChannelExec.ts：POST { model, <imageField>: dataURL }，
+ * 结果按 resultField 点号路径取（图片 URL 或 base64），响应本身是图片时直接用。
+ */
+export interface DepthEstimationProtocol {
+  /** 是否启用该渠道的深度估计（未启用不进深度降级链，estimate_depth 工具也不会因它注册） */
+  enabled?: boolean
+  /** 深度模型名（缺省回落渠道的 model） */
+  model?: string
+  /** 提交端点（默认 /depth） */
+  submitPath?: string
+  /** 请求体里原图字段名（默认 image）；传 data URL */
+  imageField?: string
+  /** 响应里深度图字段的点号路径（默认 depth_image）；取不到时若响应本身是图片则直接用响应体 */
+  resultField?: string
+}
+
+/** estimate_depth 工具的产出记录（建模真实度第 3 项） */
+export interface EstimateDepthToolData {
+  kind: 'estimate_depth'
+  sourcePath: string
+  depthPath: string
+  /** 实际命中的渠道名 / 深度模型名 */
+  channelName?: string
+  model?: string
+}
+
+/**
+ * 渠道的图生 3D（网格毛坯）协议（建模真实度第 4 项）：异步任务接口，
+ * 与视频协议同一范式——提交 → 轮询 → 取回文件，端点与字段名全部可配。
+ * 相对路径基于渠道 baseUrl。执行见 runtime/tools/meshChannelExec.ts。
+ * 毛坯定位是「参考层」：导入宿主后锁定，只作重建参照，永不直接交付。
+ */
+export interface MeshGenProtocol {
+  /** 是否启用该渠道的图生 3D（未启用不进毛坯降级链，generate_mesh_draft 工具也不会因它注册） */
+  enabled?: boolean
+  /** 图生 3D 模型名（缺省回落渠道的 model） */
+  model?: string
+  /** 提交端点（默认 /mesh-generations） */
+  submitPath?: string
+  /** 轮询端点模板，{taskId} 占位（默认 /mesh-generations/{taskId}） */
+  pollPath?: string
+  /** 提交响应里任务 id 字段的点号路径（默认 id） */
+  taskIdField?: string
+  /** 轮询响应里状态字段的点号路径（默认 status） */
+  statusField?: string
+  /** 轮询响应里网格文件 URL 字段的点号路径（默认 model_url） */
+  resultField?: string
+  /** 请求体里原图字段名（默认 image）；传 data URL */
+  imageField?: string
+}
+
+/** generate_mesh_draft 工具的产出记录（建模真实度第 4 项）；referenceOnly 恒 true */
+export interface GenerateMeshDraftToolData {
+  kind: 'generate_mesh_draft'
+  sourcePath?: string
+  meshPath: string
+  /** 毛坯只作参考层，永不直接交付（技能流程：照毛坯重建干净模型再断言验收） */
+  referenceOnly: true
+  channelName?: string
+  model?: string
+}
