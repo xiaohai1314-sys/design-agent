@@ -734,8 +734,6 @@ export interface SendMessagePayload {
   conversationRefs?: ConversationRef[]
   pptSelection?: PptWorkbenchSelection
   sceneParam?: SceneParam
-  /** 首页预设角色的人设系统指令（rolePresets），随本轮进入 runtime 注入系统提示 */
-  personaPrompt?: string
   mcp?: SelectedMcpConnector[]
   thinking?: boolean
   profileId?: string
