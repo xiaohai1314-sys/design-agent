@@ -11,6 +11,7 @@ import type {
 import { imageChannelsOf } from '@shared/imageChannels'
 import { filterActiveRecognizedCandidates } from '../../store/useWorkspaceStore'
 import { ModelComboInput } from './ModelComboInput'
+import { DepthProtocolFields, MeshGenProtocolFields } from './ModelingProtocolFields'
 import { VideoProtocolFields } from './VideoProtocolFields'
 
 export interface ImageGenTabProps {
@@ -429,7 +430,11 @@ export function ImageGenTab({
         const primary = imageChannelsOf(draft.imageGen)[0]
         if (!primary) return null
         return (
-          <VideoProtocolFields channel={primary} onUpdateChannel={onUpdateChannel} />
+          <>
+            <VideoProtocolFields channel={primary} onUpdateChannel={onUpdateChannel} />
+            <DepthProtocolFields channel={primary} onUpdateChannel={onUpdateChannel} />
+            <MeshGenProtocolFields channel={primary} onUpdateChannel={onUpdateChannel} />
+          </>
         )
       })()}
 
@@ -609,6 +614,8 @@ export function ImageGenTab({
               </div>
 
               <VideoProtocolFields channel={channel} onUpdateChannel={onUpdateChannel} />
+              <DepthProtocolFields channel={channel} onUpdateChannel={onUpdateChannel} />
+              <MeshGenProtocolFields channel={channel} onUpdateChannel={onUpdateChannel} />
 
               <div className="space-y-2">
                 {renderTestButtons(channel)}
