@@ -40,7 +40,6 @@ import {
   emptyCanvas,
   fitImageDimensions,
   getNodesBoundingBox,
-  isImagePath,
   loadCanvasLocal,
   newEdgeId,
   newNodeId,
@@ -59,7 +58,7 @@ import {
 } from './canvasModel'
 import { renderCanvasToHiResPng } from './canvasExport'
 import { CanvasNodeView } from './CanvasNodeView'
-import { useCanvasNodeRun } from './CanvasActionNodes'
+import { useCanvasNodeRun, usePendingAiJob } from './CanvasActionNodes'
 import { useCanvasDrag } from './useCanvasDrag'
 import { CanvasContextMenu, ToolbarButton } from './CanvasContextMenu'
 import {
@@ -367,91 +366,19 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     setHistoryCounts({ past: pastRef.current.length, future: futureRef.current.length })
   }, [applyGraph])
 
-  // 监听原地 AI 任务完成：自动把新生成的交付物落回画布并建立血缘连线
-  useEffect(() => {
-    const job = pendingAiJobRef.current
-    if (!job) return
-    if (running) {
-      job.sawRunning = true
-    }
-
-    const freshDeliverables = deliverables.filter((d) => !job.baselinePaths.has(d.path))
-    if (freshDeliverables.length > 0 && (!running || freshDeliverables.some((d) => isImagePath(d.path)))) {
-      const placeholder = nodesRef.current.find((n) => n.id === job.placeholderId)
-      const anchorX = placeholder?.x ?? 420
-      const anchorY = placeholder?.y ?? 120
-      const withoutPlaceholder = nodesRef.current.filter((n) => n.id !== job.placeholderId)
-      const startZ = nextZ(withoutPlaceholder)
-
-      const created: CanvasNode[] = freshDeliverables.map((item, idx) =>
-        createNodeFromPath(item.path, item.title || baseName(item.path), anchorX, anchorY + idx * 244, startZ + idx, {
-          taskId: activeTaskId ?? undefined,
-          turnNumber: item.turnNumber,
-          aiPrompt: job.prompt,
-          sourceNodeIds: job.sourceIds
-        })
-      )
-
-      const remainingEdges = edgesRef.current.filter((e) => e.to !== job.placeholderId)
-      const label = job.prompt.length > 10 ? `${job.prompt.slice(0, 10)}…` : job.prompt
-      const newEdges: CanvasEdge[] = []
-      for (const outNode of created) {
-        for (const srcId of job.sourceIds) {
-          newEdges.push({
-            id: newEdgeId(),
-            from: srcId,
-            to: outNode.id,
-            kind: 'ai',
-            label
-          })
-        }
-      }
-
-      pushHistory()
-      applyGraph([...withoutPlaceholder, ...created], [...remainingEdges, ...newEdges])
-      setSelection(new Set(created.map((n) => n.id)))
-      setNotice(`AI 已生成 ${created.length} 项成果并落位连线`)
-      pendingAiJobRef.current = null
-      return
-    }
-
-    // 若本轮执行结束但产出为纯文字说明，将占位卡片转为石墨青结论便签
-    if (!running && job.sawRunning && Date.now() - job.startedAt > 800) {
-      const placeholder = nodesRef.current.find((n) => n.id === job.placeholderId)
-      if (placeholder) {
-        const noteNode: CanvasNode = {
-          id: newNodeId(),
-          type: 'note',
-          tone: 'teal',
-          x: placeholder.x,
-          y: placeholder.y,
-          w: 280,
-          h: 156,
-          z: placeholder.z,
-          title: 'AI 回复已完成',
-          note: `指令：${job.prompt}\n\n本轮输出为文字/方案说明，请点击右上角「返回」在对话中查看完整内容。`,
-          aiPrompt: job.prompt,
-          sourceNodeIds: job.sourceIds,
-          taskId: activeTaskId ?? undefined,
-          createdAt: Date.now()
-        }
-        const remEdges = edgesRef.current.filter((e) => e.to !== job.placeholderId)
-        const mappedEdges: CanvasEdge[] = job.sourceIds.map((srcId) => ({
-          id: newEdgeId(),
-          from: srcId,
-          to: noteNode.id,
-          kind: 'ai',
-          label: 'AI 说明'
-        }))
-        applyGraph(
-          [...nodesRef.current.filter((n) => n.id !== job.placeholderId), noteNode],
-          [...remEdges, ...mappedEdges]
-        )
-        setSelection(new Set([noteNode.id]))
-      }
-      pendingAiJobRef.current = null
-    }
-  }, [activeTaskId, applyGraph, deliverables, pushHistory, running])
+  // 监听原地 AI 任务完成：交付物落位 / 纯文字回合转便签（effect 外移至 CanvasActionNodes 守冻结线）
+  usePendingAiJob({
+    pendingAiJobRef,
+    running,
+    deliverables,
+    activeTaskId,
+    nodesRef,
+    edgesRef,
+    applyGraph,
+    pushHistory,
+    setSelection,
+    setNotice
+  })
 
   const selectedNodes = useMemo(
     () => nodes.filter((node) => selection.has(node.id)),
