@@ -1,5 +1,6 @@
 import { app, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, shell } from 'electron'
 import { basename, dirname, extname, join, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { IPC_CHANNELS, type WorkspaceEntry } from '@shared/ipc'
@@ -17,6 +18,10 @@ import {
   type ThumbCacheEntryMeta
 } from '../thumbCache'
 import type { MainIpcDeps } from './types'
+
+const CANVAS_PACKAGE_MAX_ASSET_BYTES = 512 * 1024 * 1024
+const CANVAS_PACKAGE_MAX_ASSET_COUNT = 400
+const CANVAS_PACKAGE_FORMAT = 'design-agent/canvas-package@1'
 
 /** 缩略图磁盘缓存目录（userData/thumb-cache）：键含源路径+mtime+大小，源图变更自动失效 */
 function thumbCacheDir(): string {
@@ -143,8 +148,17 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
         const b64 = readFileSync(filePath).toString('base64')
         return { ok: true, dataUrl: `data:image/svg+xml;base64,${b64}` }
       }
-      // 磁盘缓存命中：跳过 nativeImage 解码原图（大板重开时最耗时的部分）
-      const cacheKey = thumbCacheKeyFor(filePath, st.mtimeMs, st.size)
+      // 磁盘缓存命中：跳过 nativeImage 解码原图（大板重开时最耗时的部分）。
+      // 小文件（≤64MB）读一次内容摘要进键，避免同大小同 mtime 的覆盖写命中旧图；
+      // 大文件仍用原值 mtime + size（不额外全量读一遍）。
+      const imageDigest = st.size <= 64 * 1024 * 1024
+        ? createHash('sha1').update(readFileSync(filePath)).digest('hex')
+        : undefined
+      const cacheKey = thumbCacheKeyFor(filePath, {
+        mtimeMs: st.mtimeMs,
+        sizeBytes: st.size,
+        digest: imageDigest
+      })
       const cached = readThumbCache(cacheKey)
       if (cached) {
         return {
@@ -443,6 +457,24 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
         if (typeof payload?.raw !== 'string' || payload.raw.length > 8 * 1024 * 1024) {
           return { ok: false, error: '画布数据超出限制' }
         }
+        const assets = Array.isArray(payload.assets) ? payload.assets : []
+        if (assets.length > 400) return { ok: false, error: '资产数量超过 400，已拒绝导出' }
+        let totalBytes = 0
+        const prepared: Array<{ packagePath: string; buf: Buffer }> = []
+        for (const asset of assets) {
+          const packagePath = typeof asset?.packagePath === 'string' ? asset.packagePath : ''
+          if (!/^assets\/[^\\]+$/.test(packagePath) || packagePath.includes('..')) {
+            return { ok: false, error: '资产包内路径不合法' }
+          }
+          const authorized = assertAuthorizedReadPath(asset.sourcePath)
+          if (!existsSync(authorized)) continue
+          const buf = readFileSync(authorized)
+          totalBytes += buf.length
+          if (totalBytes > CANVAS_PACKAGE_MAX_ASSET_BYTES) {
+            return { ok: false, error: '资产总量超过 512MB，已拒绝导出（请拆分为多个包）' }
+          }
+          prepared.push({ packagePath, buf })
+        }
         const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
           defaultPath: payload.suggestedName || 'AI画布_整板包.zip',
           filters: [{ name: '画布整板包 (ZIP)', extensions: ['zip'] }]
@@ -452,17 +484,12 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
         zip.file('board.json', payload.raw)
         zip.file('manifest.json', typeof payload.manifest === 'string' ? payload.manifest : '{}')
         const missingFiles: string[] = []
-        for (const asset of payload.assets ?? []) {
-          try {
-            const authorized = assertAuthorizedReadPath(asset.sourcePath)
-            if (!existsSync(authorized)) {
-              missingFiles.push(asset.sourcePath)
-              continue
-            }
-            zip.file(asset.packagePath, readFileSync(authorized))
-          } catch {
-            missingFiles.push(asset.sourcePath)
-          }
+        for (const preparedAsset of prepared) {
+          zip.file(preparedAsset.packagePath, preparedAsset.buf)
+        }
+        const exportedPaths = new Set(prepared.map((a) => a.packagePath))
+        for (const asset of assets) {
+          if (!exportedPaths.has(asset.packagePath)) missingFiles.push(asset.sourcePath)
         }
         const buf = await zip.generateAsync({ type: 'nodebuffer' })
         writeFileSync(filePath, buf)
@@ -485,9 +512,23 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
           filters: [{ name: '画布整板包 (ZIP)', extensions: ['zip'] }]
         })
         if (canceled || filePaths.length === 0) return { ok: false, canceled: true }
-        const zip = await JSZip.loadAsync(readFileSync(filePaths[0]))
+        const zipBuffer = readFileSync(filePaths[0])
+        if (zipBuffer.length > CANVAS_PACKAGE_MAX_ASSET_BYTES) {
+          return { ok: false, error: '整板包文件超过 512MB，已拒绝' }
+        }
+        const zip = await JSZip.loadAsync(zipBuffer)
         const boardEntry = zip.file('board.json')
-        if (!boardEntry) return { ok: false, error: '包内缺少 board.json，不是有效的画布整板包' }
+        const manifestEntry = zip.file('manifest.json')
+        if (!boardEntry || !manifestEntry) return { ok: false, error: '包内缺少 board.json / manifest.json，不是有效的画布整板包' }
+        let parsedManifest: { format?: unknown } = {}
+        try {
+          parsedManifest = JSON.parse(await manifestEntry.async('string'))
+        } catch {
+          return { ok: false, error: '整板包 manifest 解析失败' }
+        }
+        if (parsedManifest.format !== CANVAS_PACKAGE_FORMAT) {
+          return { ok: false, error: `整板包版本不兼容（期望 ${CANVAS_PACKAGE_FORMAT}）` }
+        }
         const boardRaw = await boardEntry.async('string')
         if (boardRaw.length > 8 * 1024 * 1024) {
           return { ok: false, error: '包内画布数据超过 8MB，已拒绝' }
@@ -501,14 +542,32 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
             : join(app.getPath('userData'), 'canvas', 'assets')
         mkdirSync(targetDir, { recursive: true })
         const pathMap: Record<string, string> = {}
-        for (const entry of Object.values(zip.files)) {
-          if (entry.dir || !entry.name.startsWith('assets/')) continue
-          if (entry.name.includes('..')) continue
+        const assetEntries = Object.values(zip.files).filter(
+          (entry) => !entry.dir && entry.name.startsWith('assets/') && !entry.name.includes('..')
+        )
+        if (assetEntries.length > CANVAS_PACKAGE_MAX_ASSET_COUNT) {
+          return { ok: false, error: '整板包资产数量超过 400，已拒绝' }
+        }
+        let declaredBytes = 0
+        for (const entry of assetEntries) {
+          const size = (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize
+          declaredBytes += typeof size === 'number' && Number.isFinite(size) ? size : 0
+        }
+        if (declaredBytes > CANVAS_PACKAGE_MAX_ASSET_BYTES) {
+          return { ok: false, error: '整板包解压后资产超过 512MB，已拒绝' }
+        }
+        let extractedBytes = 0
+        for (const entry of assetEntries) {
+          const buf = await entry.async('nodebuffer')
+          extractedBytes += buf.length
+          if (extractedBytes > CANVAS_PACKAGE_MAX_ASSET_BYTES) {
+            return { ok: false, error: '整板包解压后资产超过 512MB，已拒绝' }
+          }
           const ext = extname(entry.name)
           const stem =
             basename(entry.name, ext).replace(/[<>:"/\\|?*]/g, '_').slice(0, 48) || 'asset'
           const targetPath = join(targetDir, `${stem}_${randomUUID().slice(0, 8)}${ext}`)
-          writeFileSync(targetPath, await entry.async('nodebuffer'))
+          writeFileSync(targetPath, buf)
           pathMap[entry.name] = targetPath
         }
         return { ok: true, boardRaw, pathMap }

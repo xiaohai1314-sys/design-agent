@@ -1,4 +1,5 @@
 import { useCallback } from 'react'
+import type { McpConnectorInfo } from '@shared/ipc'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import { newNodeId, type CanvasEdge, type CanvasNode } from './canvasModel'
 import type { CanvasPendingAiJob } from './CanvasActionNodes'
@@ -16,6 +17,9 @@ export interface CanvasCaptureDeps {
   nodesRef: React.MutableRefObject<CanvasNode[]>
   edgesRef: React.MutableRefObject<CanvasEdge[]>
   deliverables: Deliverable[]
+  mcpConnectors?: McpConnectorInfo[]
+  /** 当前任务回合是否运行中：有运行中的 AI 任务时不能占同一交付物监听槽 */
+  running?: boolean
   applyGraph: (nextNodes: CanvasNode[], nextEdges?: CanvasEdge[]) => void
   pushHistory: () => void
   setNotice: (v: string | null) => void
@@ -42,6 +46,8 @@ export function useCanvasCapture(deps: CanvasCaptureDeps): {
     nodesRef,
     edgesRef,
     deliverables,
+    mcpConnectors,
+    running,
     applyGraph,
     pushHistory,
     setNotice,
@@ -60,6 +66,15 @@ export function useCanvasCapture(deps: CanvasCaptureDeps): {
       }
       if (pendingAiJobRef.current) {
         setNotice('已有画布 AI 任务进行中，请等它完成后再截取')
+        return
+      }
+      if (running) {
+        setNotice('当前对话已有任务运行中，请等它结束后再截取视口')
+        return
+      }
+      const connector = mcpConnectors?.find((c) => c.name === host.connectorName)
+      if (!connector?.enabled || !connector.hostRunning || !connector.available) {
+        setNotice(`请先打开 ${host.label} 并在设置中启用「${host.connectorName}」连接器`)
         return
       }
       pushHistory()
@@ -119,6 +134,8 @@ export function useCanvasCapture(deps: CanvasCaptureDeps): {
       deliverables,
       edgesRef,
       getCenterWorld,
+      mcpConnectors,
+      running,
       nodesRef,
       onRunAiPrompt,
       pendingAiJobRef,

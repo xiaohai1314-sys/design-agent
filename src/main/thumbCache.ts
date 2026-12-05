@@ -2,9 +2,17 @@ import { createHash } from 'node:crypto'
 
 /**
  * 缩略图磁盘缓存的纯逻辑（无 electron 依赖，可单测）：
- * 缓存键由「源文件绝对路径 + 修改时间 + 字节数」决定——源图一改，键就变，
- * 旧缓存自然失效，不会显示过期缩略图。缓存文件与同名 .json 边车（宽高/mime）成对。
+ * 缓存键由「源文件绝对路径 + 修改时间（原值）+ 字节数 (+ 可选内容摘要)」决定——
+ * 源图一改，键就变，旧缓存自然失效。传入摘要可覆盖「同大小同毫秒覆盖写」的边界。
+ * 缓存文件与同名 .json 边车（宽高/mime）成对。
  */
+
+export interface ThumbCacheIdentity {
+  mtimeMs: number
+  sizeBytes: number
+  /** 可选内容摘要（十六进制），调用方已读文件时传入以避免 mtime/size 碰撞 */
+  digest?: string
+}
 
 export interface ThumbCacheEntryMeta {
   width: number
@@ -12,10 +20,18 @@ export interface ThumbCacheEntryMeta {
   mime: string
 }
 
-/** 由源文件身份生成稳定的缓存键（sha1 十六进制） */
-export function thumbCacheKeyFor(sourcePath: string, mtimeMs: number, sizeBytes: number): string {
+/** 由源文件身份生成稳定的缓存键（sha1 十六进制）。摘要优先，否则用原值 mtime（不再取整）。 */
+export function thumbCacheKeyFor(
+  sourcePath: string,
+  identity: ThumbCacheIdentity | number,
+  maybeSizeBytes?: number
+): string {
+  const identityObj: ThumbCacheIdentity =
+    typeof identity === 'number'
+      ? { mtimeMs: identity, sizeBytes: maybeSizeBytes ?? 0 }
+      : identity
   return createHash('sha1')
-    .update(`${sourcePath}|${Math.round(mtimeMs)}|${sizeBytes}`)
+    .update(`${sourcePath}|${identityObj.mtimeMs}|${identityObj.sizeBytes}|${identityObj.digest ?? ''}`)
     .digest('hex')
 }
 

@@ -682,6 +682,7 @@ export const App: React.FC = () => {
             activeTaskTitle={activeTask?.title}
             workspaceRoot={activeTask?.rootDir}
             deliverables={deliverables}
+            mcpConnectors={mcpConnectors}
             running={running}
             hasPendingInteraction={Boolean(
               pendingInterrupt || pendingAskUser || pendingImageEdit || pendingPlanReview

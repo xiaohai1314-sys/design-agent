@@ -119,13 +119,24 @@ export const CanvasDock: React.FC<CanvasDockProps> = ({
 
   // 实测定位宿主（视口）宽度驱动收纳；坞自身宽度不影响视口，无反馈环
   useEffect(() => {
-    const host = wrapRef.current?.offsetParent as HTMLElement | null
-    if (!host) return
-    const update = (): void => setViewportWidth(host.clientWidth)
-    update()
-    const ro = new ResizeObserver(update)
-    ro.observe(host)
-    return () => ro.disconnect()
+    const wrap = wrapRef.current
+    if (!wrap) return
+    let ro: ResizeObserver | null = null
+    const attach = (): void => {
+      const host = wrap.offsetParent as HTMLElement | null
+      if (!host) return
+      const update = (): void => setViewportWidth(host.clientWidth || wrap.clientWidth)
+      update()
+      ro = new ResizeObserver(update)
+      ro.observe(host)
+    }
+    attach()
+    // 画布视图挂载在 display:none 的容器里时 offsetParent 初始为空，显示后补一次测量
+    const raf = requestAnimationFrame(attach)
+    return () => {
+      cancelAnimationFrame(raf)
+      ro?.disconnect()
+    }
   }, [])
 
   // 实测坞胶囊宽高（随收纳形态变化），驱动小地图避让计算

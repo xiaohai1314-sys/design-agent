@@ -20,23 +20,28 @@ export interface ViewportCaptureHost {
   label: string
   /** UI 上的前置条件提示（连接器/宿主程序状态，缺一不可达） */
   requirement: string
+  /** 对应 MCP 连接器名（启用/宿主运行检查） */
+  connectorName: string
 }
 
 export const VIEWPORT_CAPTURE_HOSTS: ViewportCaptureHost[] = [
   {
     id: 'blender',
     label: 'Blender',
-    requirement: '需 Blender 已打开且「blender」连接器已启用'
+    requirement: '需 Blender 已打开且「blender」连接器已启用',
+    connectorName: 'blender'
   },
   {
     id: 'sketchup',
     label: 'SketchUp',
-    requirement: '需 SketchUp 已打开且「sketchup」连接器已启用'
+    requirement: '需 SketchUp 已打开且「sketchup」连接器已启用',
+    connectorName: 'sketchup'
   },
   {
     id: 'multicad',
     label: 'CAD',
-    requirement: '需 CAD 已启动（AutoCAD 2018+ 或中望/浩辰/BricsCAD）且「multicad」连接器已启用'
+    requirement: '需 CAD 已启动（AutoCAD 2018+ 或中望/浩辰/BricsCAD）且「multicad」连接器已启用',
+    connectorName: 'multicad'
   }
 ]
 

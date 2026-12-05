@@ -25,8 +25,8 @@ export const CanvasSearchOverlay: React.FC<{
   }, [])
 
   useEffect(() => {
-    setActiveIndex(0)
-  }, [query])
+    setActiveIndex((prev) => (prev < matches.length ? prev : 0))
+  }, [matches.length])
 
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>(`[data-idx="${activeIndex}"]`)
@@ -72,7 +72,7 @@ export const CanvasSearchOverlay: React.FC<{
             className="flex-1 bg-transparent outline-none text-sm text-ink placeholder:text-subtle-ink"
           />
           {query.trim() && (
-            <span className="text-xs text-subtle-ink shrink-0">{matches.length} 处命中</span>
+            <span className="text-xs text-subtle-ink shrink-0">{matches.length} 个节点命中</span>
           )}
           <button
             type="button"

@@ -92,9 +92,16 @@ describe('thumbCache 纯逻辑', () => {
   it('键随路径/mtime/大小变化，相同输入稳定', () => {
     const k1 = thumbCacheKeyFor('C:/a/b.png', 1000, 200)
     expect(thumbCacheKeyFor('C:/a/b.png', 1000, 200)).toBe(k1)
+    expect(thumbCacheKeyFor('C:/a/b.png', 1000.4, 200)).not.toBe(k1)
     expect(thumbCacheKeyFor('C:/a/b.png', 1001, 200)).not.toBe(k1)
     expect(thumbCacheKeyFor('C:/a/b.png', 1000, 201)).not.toBe(k1)
     expect(thumbCacheKeyFor('C:/a/c.png', 1000, 200)).not.toBe(k1)
+    // 同大小同 mtime 覆盖写：内容摘要必须让键变化
+    expect(
+      thumbCacheKeyFor('C:/a/b.png', { mtimeMs: 1000, sizeBytes: 200, digest: 'aaaa' })
+    ).not.toBe(
+      thumbCacheKeyFor('C:/a/b.png', { mtimeMs: 1000, sizeBytes: 200, digest: 'bbbb' })
+    )
     expect(k1).toMatch(/^[0-9a-f]{40}$/)
   })
 

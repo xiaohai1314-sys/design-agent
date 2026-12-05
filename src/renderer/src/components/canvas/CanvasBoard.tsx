@@ -17,6 +17,7 @@ import {
   Unlock
 } from 'lucide-react'
 import clsx from 'clsx'
+import type { McpConnectorInfo } from '@shared/ipc'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import {
   CANVAS_DEFAULT_VIEW,
@@ -37,7 +38,7 @@ import {
   newNodeId,
   nextZ,
   readCanvasLocalRaw,
-  saveCanvasViewLocal,
+  loadCanvasViewLocal,
   saveNoticeTransition,
   serializeCanvas,
   toAttachment,
@@ -60,6 +61,7 @@ import { CanvasDock } from './CanvasDock'
 import { CanvasSearchOverlay } from './CanvasSearchOverlay'
 import { computeFocusView } from './canvasSearch'
 import { useCanvasPackage } from './useCanvasPackage'
+import { useCanvasPersistence } from './useCanvasPersistence'
 import { useCanvasCapture } from './useCanvasCapture'
 import {
   CanvasAiBar,
@@ -83,6 +85,7 @@ interface CanvasBoardProps {
   activeTaskTitle?: string
   workspaceRoot?: string
   deliverables: Array<Deliverable & { turnNumber: number }>
+  mcpConnectors?: McpConnectorInfo[]
   running?: boolean
   hasPendingInteraction?: boolean
   onBack: () => void
@@ -105,6 +108,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   activeTaskTitle,
   workspaceRoot,
   deliverables,
+  mcpConnectors,
   running = false,
   hasPendingInteraction = false,
   onBack,
@@ -152,7 +156,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const futureRef = useRef<HistorySnapshot[]>([])
   const clipboardNodesRef = useRef<CanvasNode[]>([])
   const pendingLoadRef = useRef<string | null>(null)
-  const dirtyRef = useRef(false)
+  const applyGraphRef = useRef<(nextNodes: CanvasNode[], nextEdges?: CanvasEdge[]) => void>(() => {})
   const storageMetaRef = useRef<{ key: string; scope: Scope; rootDir?: string }>({
     key: '',
     scope: 'global',
@@ -191,32 +195,16 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     }
   }, [])
 
-  const flushPersist = useCallback(
-    (meta?: { key: string; scope: Scope; rootDir?: string }) => {
-      const target = meta ?? storageMetaRef.current
-      if (!target.key) return
-      const payload = {
-        version: 2 as const,
-        nodes: nodesRef.current,
-        edges: edgesRef.current,
-        view: viewRef.current,
-        updatedAt: Date.now()
-      }
-      // 全量状态只落盘；localStorage 只留视图（缩放/平移）小状态
-      saveCanvasViewLocal(target.key, viewRef.current)
-      const raw = serializeCanvas(payload)
-      void window.designAgent.canvas
-        .save({ scope: target.scope, rootDir: target.rootDir, raw })
-        .then((res) => {
-          reportSaveResult(Boolean(res.ok), res.ok ? undefined : res.error)
-        })
-        .catch((err) => {
-          reportSaveResult(false, err instanceof Error ? err.message : String(err))
-        })
-      dirtyRef.current = false
-    },
-    [reportSaveResult]
-  )
+  const persistence = useCanvasPersistence({
+    getTarget: () => storageMetaRef.current,
+    getNodes: () => nodesRef.current,
+    getEdges: () => edgesRef.current,
+    getView: () => viewRef.current,
+    onResult: reportSaveResult,
+    onSaved: () => {}
+  })
+  const flushPersist = persistence.flush
+  const persistenceGenerationRef = persistence.generationRef
 
   // 监测视口尺寸供小地图使用
   useEffect(() => {
@@ -236,17 +224,20 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   useEffect(() => {
     let cancelled = false
     pendingLoadRef.current = storageKey
-    dirtyRef.current = false
+    const generation = persistence.nextGeneration()
     const currentScope = scope
     const currentRoot = workspaceRoot
 
     const applyLoaded = (state: ReturnType<typeof emptyCanvas>, fromDisk: boolean): void => {
+      if (generation !== persistenceGenerationRef.current) return
       nodesRef.current = state.nodes
       edgesRef.current = state.edges
-      viewRef.current = state.view
+      const localView = loadCanvasViewLocal(storageKey)
+      const appliedView = localView ?? state.view
+      viewRef.current = appliedView
       setNodes(state.nodes)
       setEdges(state.edges)
-      setView(state.view)
+      setView(appliedView)
       setSelection(new Set())
       setSelectedEdgeId(null)
       pastRef.current = []
@@ -272,6 +263,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
           // 迁移旧 localStorage 画布到磁盘：写成功才翻为落盘模式；
           // 旧数据不删除，保留只读回退；写失败明确提示（不静默）
           const legacyState = decision.state
+          const migrationVersion = persistence.nextVersion()
           void window.designAgent.canvas
             .save({
               scope: currentScope,
@@ -279,7 +271,9 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
               raw: serializeCanvas(legacyState)
             })
             .then((saveRes) => {
-              if (cancelled) return
+              if (cancelled || generation !== persistence.generationRef.current) return
+              if (!persistence.isCurrentVersion(migrationVersion)) return
+              persistence.markLoadedVersion(migrationVersion)
               if (saveRes.ok) {
                 setStorageMode('disk')
               } else {
@@ -289,7 +283,8 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
               }
             })
             .catch((err) => {
-              if (cancelled) return
+              if (cancelled || generation !== persistence.generationRef.current) return
+              if (!persistence.isCurrentVersion(migrationVersion)) return
               setNotice(
                 `旧画布迁移到磁盘失败：${err instanceof Error ? err.message : String(err)}。当前仍从本地存储读取，数据未丢失`
               )
@@ -323,7 +318,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
       pendingLoadRef.current = null
       return
     }
-    dirtyRef.current = true
+    persistence.markDirty()
     const timer = window.setTimeout(() => {
       flushPersist()
     }, 350)
@@ -333,7 +328,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   // 组件卸载（返回对话/切视图）时立刻冲洗未落盘的改动
   useEffect(() => {
     return () => {
-      if (dirtyRef.current) flushPersist()
+      if (persistence.isDirty()) flushPersist()
     }
   }, [flushPersist])
 
@@ -362,6 +357,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
       setEdges(nextEdges)
     }
   }, [])
+  applyGraphRef.current = applyGraph
 
   const applyView = useCallback((next: CanvasView) => {
     viewRef.current = next
@@ -437,8 +433,8 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     return clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2)
   }, [clientToWorld])
   const { runCapture } = useCanvasCapture({
-    pendingAiJobRef, nodesRef, edgesRef, deliverables, applyGraph, pushHistory,
-    setNotice, setSelection, onRunAiPrompt, getCenterWorld
+    pendingAiJobRef, nodesRef, edgesRef, deliverables, mcpConnectors, running,
+    applyGraph, pushHistory, setNotice, setSelection, onRunAiPrompt, getCenterWorld
   })
 
   const isBackgroundTarget = (target: EventTarget | null): boolean => {

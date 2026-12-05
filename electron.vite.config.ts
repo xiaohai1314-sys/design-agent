@@ -13,7 +13,7 @@ const RENDERER_CSP = [
   "style-src 'self' 'unsafe-inline' https:",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data: https:",
-  "media-src 'self' data: blob: https:",
+  "media-src 'self' data: blob: https: agent-preview:",
   "worker-src 'self' blob:",
   "connect-src 'self' data: blob:",
   "frame-src 'self' blob: data: agent-preview:",

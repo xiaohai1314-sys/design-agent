@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildPackageManifest,
   buildPackagePlan,
+  canonicalAssetPath,
   mergeImportedBoard
 } from '../src/renderer/src/components/canvas/canvasPackage'
 import {
@@ -37,6 +38,20 @@ describe('buildPackagePlan 打包清单', () => {
     expect(plan.assets[0].packagePath).toMatch(/^assets\/1_one\.png$/)
     expect(plan.board.nodes[0].path).toBe(plan.board.nodes[1].path)
     expect(plan.board.nodes[2].path).toMatch(/^assets\/2_two\.jpg$/)
+  })
+
+  it('Windows 路径大小写/点段变体归一后同源去重', () => {
+    const a = canonicalAssetPath('C:/r/a.png')
+    expect(a).toBe(canonicalAssetPath('c:/r/./a.png'))
+    expect(a).toBe(canonicalAssetPath('C:\\r\\a.png'))
+    const plan = buildPackagePlan(
+      stateWith([
+        node({ id: 'a', path: 'C:/r/a.png' }),
+        node({ id: 'b', path: 'c:/r/./a.png' })
+      ])
+    )
+    expect(plan.assets).toHaveLength(1)
+    expect(plan.board.nodes[0].path).toBe(plan.board.nodes[1].path)
   })
 
   it('compare 前后图一并打包改写', () => {
@@ -102,13 +117,21 @@ describe('mergeImportedBoard 导入合并', () => {
     expect(merged.state.edges[0].from).toBe(img.groupId)
   })
 
-  it('包内路径不在 pathMap 时计入 unresolved 且保留原路径', () => {
+  it('导入合并整体平移到现有内容右侧并保持 y 对齐', () => {
+    const current = stateWith([node({ id: 'cur', x: 100, y: 5000 })])
+    const imported = stateWith([node({ id: 'imp', x: 0, y: 20 })])
+    const merged = mergeImportedBoard(current, imported, {})
+    expect(merged.state.nodes[1].x).toBe(360)
+    expect(merged.state.nodes[1].y).toBe(5000)
+  })
+
+  it('包内路径不在 pathMap 时计入 unresolved 并清空不可还原路径（不留破图）', () => {
     const current = stateWith([])
     const imported = stateWith([node({ id: 'i1', path: 'assets/9_lost.png' })])
     const merged = mergeImportedBoard(current, imported, {})
     expect(merged.unresolved).toEqual(['assets/9_lost.png'])
     expect(merged.state.nodes).toHaveLength(1)
-    expect(merged.state.nodes[0].path).toBe('assets/9_lost.png')
+    expect(merged.state.nodes[0].path).toBe('')
   })
 
   it('空板导入落在 80,80 基准', () => {

@@ -70,6 +70,8 @@ function runFixture(
   rootDir: string
   /** error 事件的种类（失败基线用；正常基线遇到 error 一律算失败） */
   runError?: { kind: string; message: string }
+  /** 终止事件类型（成功基线应为 done，失败基线可为 error） */
+  terminalEvent: 'done' | 'error'
 }> {
   const traceFile = join(tempRoot, 'trace.json')
   writeFileSync(traceFile, JSON.stringify(fixture.trace), 'utf8')
@@ -85,6 +87,7 @@ function runFixture(
     const toolResults: Array<{ name: string; ok: boolean; toolData: unknown }> = []
     let finalText = ''
     let runError: { kind: string; message: string } | undefined
+    let terminalEvent: 'done' | 'error' | undefined
     const timer = setTimeout(() => {
       child.kill()
       rejectRun(new Error(`回放超时（${RUN_TIMEOUT_MS / 1000}s）`))
@@ -134,12 +137,14 @@ function runFixture(
       } else if (ev.type === 'done') {
         clearTimeout(timer)
         child.kill()
-        resolveRun({ toolNames, toolResults, finalText, rootDir, runError })
+        terminalEvent = 'done'
+        resolveRun({ toolNames, toolResults, finalText, rootDir, runError, terminalEvent })
       } else if (ev.type === 'error') {
         runError = { kind: ev.kind, message: ev.message }
+        terminalEvent = 'error'
         clearTimeout(timer)
         child.kill()
-        resolveRun({ toolNames, toolResults, finalText, rootDir, runError })
+        resolveRun({ toolNames, toolResults, finalText, rootDir, runError, terminalEvent })
       }
     })
   })
@@ -174,17 +179,29 @@ async function main(): Promise<void> {
       try {
         if (fixture.imageChannel) {
           imageServer = await startMockServer((req, res) => {
-            const status = fixture.imageChannel?.failStatus
-            if (status) {
-              res.writeHead(status, { 'Content-Type': 'text/plain' })
-              res.end(fixture.imageChannel?.failBody ?? 'channel unavailable')
+            const cfg = fixture.imageChannel
+            const isImagesEndpoint = /^\/v1\/images\/(generations|edits)$/.test(req.url ?? '')
+            if (req.method === 'POST' && isImagesEndpoint) {
+              const status = cfg?.failStatus
+              if (status) {
+                res.writeHead(status, { 'Content-Type': 'text/plain' })
+                res.end(cfg?.failBody ?? 'channel unavailable')
+                return
+              }
+              res.writeHead(200, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ data: [{ b64_json: cfg?.b64 ?? '' }] }))
               return
             }
-            res.writeHead(200, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ data: [{ b64_json: fixture.imageChannel?.b64 ?? '' }] }))
+            // chat-first 兜底：失败包返回 503，成功包不提供 chat 生图响应，逼迫走 images 端点
+            res.writeHead(503, { 'Content-Type': 'text/plain' })
+            res.end('unexpected endpoint')
           })
         }
         const result = await runFixture(fixture, tempRoot, imageServer?.baseUrl)
+        const wantTerminal = fixture.expect.runError ? 'error' : 'done'
+        if (result.terminalEvent !== wantTerminal) {
+          problems.push(`终止事件不一致：期望 ${wantTerminal}，实际 ${result.terminalEvent ?? '超时/无终态'}`)
+        }
         if (fixture.expect.runError) {
           const want = fixture.expect.runError
           if (!result.runError) problems.push('期望回合级 error 事件，实际正常完成')
@@ -219,13 +236,13 @@ async function main(): Promise<void> {
                 )
               }
               const data = got.toolData as Record<string, unknown> | null
-              if (expected.kind && data?.kind !== expected.kind) {
+              if (expected.kind !== undefined && data?.kind !== expected.kind) {
                 problems.push(`第 ${i + 1} 个工具结果 kind 不一致：期望 ${expected.kind}，实际 ${String(data?.kind)}`)
               }
-              if (expected.channelName && data?.channelName !== expected.channelName) {
+              if (expected.channelName !== undefined && data?.channelName !== expected.channelName) {
                 problems.push(`第 ${i + 1} 个工具结果渠道不一致：期望 ${expected.channelName}，实际 ${String(data?.channelName)}`)
               }
-              if (expected.model && data?.model !== expected.model) {
+              if (expected.model !== undefined && data?.model !== expected.model) {
                 problems.push(`第 ${i + 1} 个工具结果模型不一致：期望 ${expected.model}，实际 ${String(data?.model)}`)
               }
             })

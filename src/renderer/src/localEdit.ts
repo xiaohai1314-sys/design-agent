@@ -197,7 +197,10 @@ export function channelEditVia(
  *    它就是实际执行时会先命中的渠道，按它的协议定策略。
  * 池为空时运行时回退主对话模型出图（chat 口径）→ crop。
  */
-export function predictLocalEditStrategy(config?: ImageGenConfig | null): LocalEditPrediction {
+export function predictLocalEditStrategy(
+  config?: ImageGenConfig | null,
+  sceneParam?: { featureCode?: string; toolTitle?: string } | null
+): LocalEditPrediction {
   const resolved = resolveImageChannels(config ?? undefined)
   const pool = resolved.filter((c, i) => i === 0 || (c.baseUrl.trim() && c.model.trim()))
   if (pool.length === 0) {
@@ -210,6 +213,8 @@ export function predictLocalEditStrategy(config?: ImageGenConfig | null): LocalE
     }
   }
   const head: ImageGenChannel = sortChannelsForRole(pool, 'edit')[0]
+  // 注意：当本轮有 sceneParam 且运行时按任务路由改角色时，实际渠道可能与这里不同；
+  // 这类场景由调用方传 sceneParam 后禁用 mask 保证文案（见 CanvasLocalEdit 的显示口径）。
   const via = channelEditVia(head)
   const name = head.name || '未命名渠道'
   switch (via) {

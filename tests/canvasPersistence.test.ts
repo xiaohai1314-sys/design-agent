@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   canvasViewStorageKey,
   decideCanvasLoad,
   emptyCanvas,
+  loadCanvasViewLocal,
+  saveCanvasViewLocal,
   saveNoticeTransition,
   serializeCanvas,
   type CanvasNode
@@ -78,5 +80,22 @@ describe('canvasViewStorageKey', () => {
     expect(canvasViewStorageKey('design-agent:canvas:global')).toBe(
       'design-agent:canvas:global:view'
     )
+  })
+
+  it('视图小状态写入后能读回，坏数据回退 null', () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k)
+    })
+    const key = 'design-agent:canvas:test-view'
+    store.set(canvasViewStorageKey(key), '{"x":12,"y":-30,"scale":0.75}')
+    expect(loadCanvasViewLocal(key)).toEqual({ x: 12, y: -30, scale: 0.75 })
+    saveCanvasViewLocal(key, { x: 1, y: 2, scale: 1.5 })
+    expect(loadCanvasViewLocal(key)).toEqual({ x: 1, y: 2, scale: 1.5 })
+    store.set(canvasViewStorageKey(key), 'not json')
+    expect(loadCanvasViewLocal(key)).toBeNull()
+    vi.unstubAllGlobals()
   })
 })

@@ -46,6 +46,18 @@ function sanitizeFileName(name: string): string {
   return name.replace(/[<>:"/\\|?*]/g, '_').slice(0, 64) || 'asset'
 }
 
+/** Windows 路径归一化：大小写、点段、分隔符统一，供同源去重（保留原字符串作为导出源路径） */
+export function canonicalAssetPath(sourcePath: string): string {
+  const forward = sourcePath.replace(/\\/g, '/').toLowerCase()
+  const parts: string[] = []
+  for (const part of forward.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') { parts.pop(); continue }
+    parts.push(part)
+  }
+  return parts.join('/')
+}
+
 /** 收集一个节点引用的全部文件路径（主 path + compare 前后图） */
 export function nodeFilePaths(node: CanvasNode): string[] {
   const paths: string[] = []
@@ -61,10 +73,11 @@ export function buildPackagePlan(state: CanvasState): PackagePlan {
   const bySource = new Map<string, string>()
   const assets: PackageAssetPlan[] = []
   const packagePathFor = (sourcePath: string): string => {
-    const existing = bySource.get(sourcePath)
+    const key = canonicalAssetPath(sourcePath)
+    const existing = bySource.get(key)
     if (existing) return existing
     const packagePath = `assets/${assets.length + 1}_${sanitizeFileName(baseName(sourcePath))}`
-    bySource.set(sourcePath, packagePath)
+    bySource.set(key, packagePath)
     assets.push({ sourcePath, packagePath })
     return packagePath
   }
@@ -133,7 +146,10 @@ export function mergeImportedBoard(
   const resolvePath = (p: string): string => {
     const hit = pathMap[p]
     if (hit) return hit
-    if (p.startsWith('assets/')) unresolved.push(p)
+    if (p.startsWith('assets/')) {
+      unresolved.push(p)
+      return ''
+    }
     return p
   }
 

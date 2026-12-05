@@ -145,9 +145,9 @@ async function main() {
         b.click(); return true
       })()`)
 
-    // 1. 应用启动：种子任务会自动选中，因此以任务标题或首页标题作为就绪标记
+    // 1. 应用启动：以任务标题 + 聊天输入框同时出现作为就绪标记（侧栏单独出现不算）
     await waitFor(
-      `document.body && (document.body.innerText.includes('有什么空间设计') || document.body.innerText.includes('冒烟历史定位条种子任务'))`,
+      `document.body && document.body.innerText.includes('冒烟历史定位条种子任务') && [...document.querySelectorAll('textarea')].some(t => t.offsetParent !== null && (t.placeholder||'').includes('给智能体发消息'))`,
       45000,
       '应用启动'
     )
@@ -276,7 +276,15 @@ async function main() {
           b.click(); return true
         })()`)
       : false
-    record('历史定位条', Boolean(railBars && jumped), railBars ? `${typeof railBars === 'number' ? railBars : 3} 根刻度，点击跳转${jumped ? '成功' : '失败'}` : '未渲染出 3 根提问刻度')
+    const scrollTop = await evalJs(`(() => {
+      const node = document.querySelector('[data-turn-id="user_smoke_1"]')
+      if (!node) return -1
+      let el = node.parentElement
+      while (el && !(el.scrollHeight > el.clientHeight + 8)) el = el.parentElement
+      return el ? el.scrollTop : -1
+    })()`)
+    const didJump = scrollTop >= 0
+    record('历史定位条', Boolean(railBars && jumped && didJump), railBars ? `${typeof railBars === 'number' ? railBars : 3} 根刻度，点击跳转${didJump ? '成功' : '未改变滚动位置'}` : '未渲染出 3 根提问刻度')
   } finally {
     try {
       ws?.close()
