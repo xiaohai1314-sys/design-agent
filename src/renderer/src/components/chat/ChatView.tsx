@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, FileText, PanelRight, X } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { McpConnectorHeaderMenu } from '../McpConnectorMenu'
 import { DeliveryPopover } from '../DeliveryPopover'
 import { AssistantTurnView } from '../AssistantTurnView'
 import { TodoBar } from '../TodoBar'
+import { ChatHistoryRail } from './ChatHistoryRail'
 import { InterruptCard } from '../InterruptCard'
 import { ClarifyCard } from '../ClarifyCard'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
@@ -85,6 +86,13 @@ export const ChatView: React.FC<{
   } = props
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const userMarks = useMemo(
+    () =>
+      turns
+        .filter((t): t is Extract<PersistedTurnItem, { role: 'user' }> => t.role === 'user')
+        .map((t) => ({ id: t.id, text: t.text ?? '' })),
+    [turns]
+  )
   const scrollBottomRef = useRef<HTMLDivElement | null>(null)
   const [atBottom, setAtBottom] = useState(true)
 
@@ -177,7 +185,7 @@ export const ChatView: React.FC<{
             <div className="max-w-[780px] mx-auto space-y-6">
               {turns.map((item, idx) =>
                 item.role === 'user' ? (
-                  <div key={item.id} className="flex flex-col items-end gap-2">
+                  <div key={item.id} data-turn-id={item.id} className="flex flex-col items-end gap-2">
                     {((item.attachments && item.attachments.length > 0) ||
                       (item.annotations && item.annotations.length > 0) ||
                       (item.conversationRefs && item.conversationRefs.length > 0) ||
@@ -259,6 +267,8 @@ export const ChatView: React.FC<{
               <div ref={scrollBottomRef} />
             </div>
           </div>
+
+          <ChatHistoryRail containerRef={scrollContainerRef} marks={userMarks} />
 
           {!atBottom && turns.length > 0 && (
             <button
