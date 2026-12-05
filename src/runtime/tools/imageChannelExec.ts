@@ -164,6 +164,12 @@ export interface ImageRunRequest {
   /** 多参考图，按语义顺序传入；设置后优先于 refPath */
   refPaths?: string[]
   fileBuf?: Buffer
+  /**
+   * 局部重绘的选区 mask（PNG：透明区 = 待编辑区）。
+   * 仅 /images/edits 路径会带上（form 字段 mask）；chat 出图与 Ark/Comfy 路径忽略——
+   * 调用方（imageTools）会在结果文案里如实说明 mask 是否真正随请求发出。
+   */
+  maskBuf?: Buffer
   size?: string
 }
 
@@ -267,6 +273,14 @@ export async function runImageOnChannel(params: {
         form.append('model', targetModel)
         form.append('n', '1')
         form.append('size', size)
+        // 局部重绘 mask（OpenAI 约定：与首图同尺寸的 PNG，透明区为待编辑区）
+        if (req.maskBuf) {
+          form.append(
+            'mask',
+            new Blob([new Uint8Array(req.maskBuf)], { type: 'image/png' }),
+            'mask.png'
+          )
+        }
         resp = await fetch(`${baseUrl}/images/edits`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${channel.apiKey}` },
