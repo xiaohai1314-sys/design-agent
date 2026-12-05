@@ -34,6 +34,7 @@ import {
   ReportTemplateSlot
 } from '../WorkspaceModeHome'
 import { McpConnectorTogglePanel } from '../McpConnectorMenu'
+import { ComposerPromptTools } from '../ComposerPromptTools'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 
 export type RegulationScope = 'comprehensive' | 'retrieve' | 'qa'
@@ -354,6 +355,14 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
               }
               className="w-full resize-none bg-transparent text-[14px] text-ink placeholder:text-subtle-ink outline-none max-h-40 leading-relaxed"
             />
+
+            {composerMode === 'image' && (
+              <ComposerPromptTools
+                inputText={inputText}
+                setInputText={setInputText}
+                attachments={attachments}
+              />
+            )}
 
             {activeScenePreset && (
               <FunctionToolChips

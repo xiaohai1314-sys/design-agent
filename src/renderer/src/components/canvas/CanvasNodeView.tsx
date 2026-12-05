@@ -201,6 +201,7 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                   <CanvasActionNodeCard
                     node={node}
                     refCount={referenceAttachments(allNodes, allEdges, node.id).length}
+                    refImages={referenceAttachments(allNodes, allEdges, node.id)}
                     updateNodeData={updateNodeData}
                     onRunNode={onRunNode}
                     pushHistory={pushHistory}

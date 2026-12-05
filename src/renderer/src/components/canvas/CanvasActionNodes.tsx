@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Box, Play, Sparkles } from 'lucide-react'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
+import { TemplatePickerButton, useTemplateChannelBinding } from '../PromptTemplatePicker'
+import { RenderParamsButton } from '../RenderParamsPanel'
+import {
+  composeRenderParams,
+  countRenderSelection,
+  emptyRenderSelection
+} from '../../renderParams'
 import {
   baseName,
   buildAgentTaskText,
@@ -201,11 +208,15 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
 export const CanvasActionNodeCard: React.FC<{
   node: CanvasNode
   refCount: number
+  /** 连入本节点的参考图附件（识别参数用；用户自己连入的图片） */
+  refImages?: AgentAttachment[]
   updateNodeData: (id: string, patch: Partial<CanvasNode>) => void
   onRunNode: (node: CanvasNode) => void
   pushHistory: () => void
-}> = ({ node, refCount, updateNodeData, onRunNode, pushHistory }) => {
+}> = ({ node, refCount, refImages, updateNodeData, onRunNode, pushHistory }) => {
   const isGenerate = node.type === 'generate'
+  const bindChannel = useTemplateChannelBinding()
+  const [toolNotice, setToolNotice] = useState<string | null>(null)
   return (
     <div className="w-full h-full rounded-card border border-brand-border bg-surface flex flex-col overflow-hidden shadow-2xs">
       <div className="h-7 shrink-0 px-2.5 flex items-center gap-1.5 text-xs font-medium border-b border-line bg-brand-soft/50 text-brand-deep">
@@ -252,6 +263,46 @@ export const CanvasActionNodeCard: React.FC<{
             />
           </div>
         </>
+      )}
+      {isGenerate && (
+        <div
+          className="shrink-0 px-2.5 py-1.5 border-t border-line flex items-center gap-1.5 flex-wrap"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <TemplatePickerButton
+            label="模版"
+            onPick={(t) => {
+              updateNodeData(node.id, { prompt: t.prompt })
+              void bindChannel(t).then(setToolNotice)
+            }}
+          />
+          <RenderParamsButton
+            label="渲染器"
+            selection={node.renderSelection ?? emptyRenderSelection()}
+            onConfirm={(sel) => updateNodeData(node.id, { renderSelection: sel })}
+            refImages={(refImages ?? [])
+              .filter((a) => a.kind === 'image')
+              .map((a) => ({ path: a.path, name: a.name }))}
+          />
+          {node.renderSelection && countRenderSelection(node.renderSelection) > 0 && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-chip bg-brand-soft text-brand-deep text-[11px] max-w-full">
+              <span className="truncate" title={composeRenderParams(node.renderSelection)}>
+                {composeRenderParams(node.renderSelection)}
+              </span>
+              <button
+                type="button"
+                onClick={() => updateNodeData(node.id, { renderSelection: undefined })}
+                className="hover:text-ink cursor-pointer shrink-0"
+                title="清空渲染参数"
+              >
+                ×
+              </button>
+            </span>
+          )}
+          {toolNotice && (
+            <span className="text-[11px] text-brand-deep truncate">{toolNotice}</span>
+          )}
+        </div>
       )}
       <div
         className="shrink-0 px-2.5 py-1.5 border-t border-line flex items-center justify-between gap-2"
