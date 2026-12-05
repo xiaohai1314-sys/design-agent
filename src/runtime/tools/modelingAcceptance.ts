@@ -4,8 +4,8 @@
 * 结构化差异清单，按清单逐项修正、重新比对，直到清单收敛或达到轮次上限；
 * 尺寸断言把关键硬数（墙长 / 层高 / 洞口位置与尺寸）与任务给定值比对，超差报错。
 *
-* 本文件只有纯函数（差异清单汇总、收敛判定、尺寸断言、报告拼装、叠图像素
-* 数学），宿主侧脚本（blender/scripts/dimension_assert.py、
+* 本文件只有纯函数（差异清单汇总、收敛判定、尺寸断言、断言自动修正、
+* 报告拼装、叠图像素数学），宿主侧脚本（blender/scripts/dimension_assert.py、
 * sketchup/scripts/dimension_assert.rb）实现同一套比对语义，口径以本文件为准。
 */
 
@@ -311,4 +311,212 @@ out.set(img.data.subarray(srcOff, srcOff + img.width * 4), dstOff)
 blit(ra, 0)
 blit(rb, ra.width + gapPx)
 return { data: out, width: w, height: h}
+}
+
+// ---------- 断言自动修正（精度三缺口第 3 项） ----------
+
+/** 自动修正轮次上限：两轮修不好就停，如实报告剩余偏差，不无限重建 */
+export const MAX_CORRECTION_ROUNDS = 2
+
+/**
+ * 修正映射：尺寸 id → 决定它的组件参数。
+ * 只登记「线性直改」关系：实测尺寸随该参数 1:1（或按 scale）增减，
+ * 修正量 =（期望 − 实测）× scale。非线性关系不要登记，宁可列为不可修正。
+ */
+export interface DimensionCorrectionMapping {
+  /** 数据文件里的组件条目名 */
+  component: string
+  /** 组件参数名（如 floor_h、opening_w） */
+  param: string
+  /** 尺寸随参数变化的比例，缺省 1 */
+  scale?: number
+}
+
+export type CorrectionMapping = Record<string, DimensionCorrectionMapping>
+
+export interface PlannedCorrection {
+  dimId: string
+  label: string
+  component: string
+  param: string
+  /** 修正前参数值（同一参数被多项修正时为逐项累加后的中间值口径见 applyCorrectionPlan） */
+  fromValue: number
+  deltaMm: number
+  toValue: number
+}
+
+export interface UncorrectableDim {
+  dimId: string
+  label: string
+  reason: string
+}
+
+export interface CorrectionPlan {
+  corrections: PlannedCorrection[]
+  uncorrectable: UncorrectableDim[]
+}
+
+/**
+ * 由断言结果 + 修正映射 + 当前参数集（{组件条目名: {参数名: 值}}）算修正计划。
+ * pass 项跳过；missing（没测到）、映射缺失、当前值缺失、非线性（scale 非有限）、
+ * 修正后参数 ≤ 0 的一律列入 uncorrectable 并写明原因，不硬凑。
+ * 多个尺寸映射到同一参数时按结果顺序逐项累加（后一项基于前一项修正后的值）。
+ */
+export function planDimensionCorrections(
+  results: DimensionCheckResult[],
+  mapping: CorrectionMapping,
+  currentParams: Record<string, Record<string, number>>
+): CorrectionPlan {
+  const corrections: PlannedCorrection[] = []
+  const uncorrectable: UncorrectableDim[] = []
+  const working: Record<string, Record<string, number>> = {}
+  for (const [name, params] of Object.entries(currentParams)) {
+    working[name] = { ...params }
+  }
+  for (const r of results) {
+    if (r.status === 'pass') continue
+    if (r.status === 'missing' || r.measuredMm === null || r.deviationMm === null) {
+      uncorrectable.push({
+        dimId: r.id,
+        label: r.label,
+        reason: '宿主未测到该项，没有实测值可算修正量（先补测点，不是改参数能解决的）'
+      })
+      continue
+    }
+    const map = mapping[r.id]
+    if (!map) {
+      uncorrectable.push({
+        dimId: r.id,
+        label: r.label,
+        reason: '修正映射缺失：未登记该尺寸由哪个组件参数决定，不自动改'
+      })
+      continue
+    }
+    const scale = map.scale ?? 1
+    if (!Number.isFinite(scale) || scale === 0) {
+      uncorrectable.push({
+        dimId: r.id,
+        label: r.label,
+        reason: `映射 scale=${map.scale} 不是有限非零数，关系非线性或未定，不自动改`
+      })
+      continue
+    }
+    const current = working[map.component]?.[map.param]
+    if (typeof current !== 'number' || !Number.isFinite(current)) {
+      uncorrectable.push({
+        dimId: r.id,
+        label: r.label,
+        reason: `当前参数集里没有 ${map.component}.${map.param} 的数值，无从修正`
+      })
+      continue
+    }
+    const deltaMm = Math.round((r.expectedMm - r.measuredMm) * scale * 10) / 10
+    const toValue = Math.round((current + deltaMm) * 10) / 10
+    if (toValue <= 0) {
+      uncorrectable.push({
+        dimId: r.id,
+        label: r.label,
+        reason: `按偏差修正后 ${map.component}.${map.param} = ${toValue} ≤ 0，不合法`
+      })
+      continue
+    }
+    corrections.push({
+      dimId: r.id,
+      label: r.label,
+      component: map.component,
+      param: map.param,
+      fromValue: current,
+      deltaMm,
+      toValue
+    })
+    working[map.component][map.param] = toValue
+  }
+  return { corrections, uncorrectable }
+}
+
+/** 把修正计划应用到参数集（返回新对象）：结果回写数据文件后按新参数重建 */
+export function applyCorrectionPlan(
+  currentParams: Record<string, Record<string, number>>,
+  plan: CorrectionPlan
+): Record<string, Record<string, number>> {
+  const out: Record<string, Record<string, number>> = {}
+  for (const [name, params] of Object.entries(currentParams)) {
+    out[name] = { ...params }
+  }
+  for (const c of plan.corrections) {
+    if (!out[c.component]) out[c.component] = {}
+    out[c.component][c.param] = c.toValue
+  }
+  return out
+}
+
+/** 未通过项的总偏差（fail 项 |偏差| 之和；missing 不计入，它不是偏差问题） */
+export function correctionTotalDeviation(results: DimensionCheckResult[]): number {
+  return results
+    .filter((r) => r.status === 'fail' && r.deviationMm !== null)
+    .reduce((sum, r) => sum + Math.abs(r.deviationMm as number), 0)
+}
+
+export type CorrectionNextStep =
+  | { action: 'fix'; reason: string }
+  | { action: 'done'; reason: string }
+  | { action: 'stop'; reason: string }
+
+/**
+ * 自动修正下一步判定：
+ * - 断言全过 → done；
+ * - 轮次用满（2 轮）→ stop，如实报告剩余偏差；
+ * - 没有任何可执行修正（剩余全是不可修正项）→ stop，逐项说明原因；
+ * - 本轮总偏差不小于上一轮（无改善）→ stop，继续改只会来回震荡；
+ * - 其余 → fix（回写数据文件 → 改参数重建 → 复断言）。
+ */
+export function correctionNextStep(
+  roundsUsed: number,
+  results: DimensionCheckResult[],
+  plan: CorrectionPlan,
+  prevTotalDeviationMm?: number,
+  maxRounds: number = MAX_CORRECTION_ROUNDS
+): CorrectionNextStep {
+  if (dimensionAssertPassed(results)) {
+    return { action: 'done', reason: '尺寸断言全部通过，自动修正结束' }
+  }
+  const failing = results.filter((r) => r.status !== 'pass').length
+  if (roundsUsed >= maxRounds) {
+    return {
+      action: 'stop',
+      reason: `已达自动修正上限 ${maxRounds} 轮仍有 ${failing} 项未通过，须如实报告剩余偏差清单，禁止宣称通过`
+    }
+  }
+  if (plan.corrections.length === 0) {
+    return {
+      action: 'stop',
+      reason: `剩余 ${failing} 项未通过且均不可自动修正（原因见修正报告），须如实报告`
+    }
+  }
+  const total = correctionTotalDeviation(results)
+  if (prevTotalDeviationMm !== undefined && total >= prevTotalDeviationMm) {
+    return {
+      action: 'stop',
+      reason: `总偏差未改善（${prevTotalDeviationMm}mm → ${total}mm），停止自动修正，须如实报告剩余偏差`
+    }
+  }
+  return {
+    action: 'fix',
+    reason: `可自动修正 ${plan.corrections.length} 项（另 ${plan.uncorrectable.length} 项不可修正），回写数据文件后重建并复断言`
+  }
+}
+
+/** 修正报告（Markdown 片段）：改了哪些参数、哪些改不了及原因，写进验收回执 */
+export function buildCorrectionReport(plan: CorrectionPlan): string {
+  const lines: string[] = []
+  for (const c of plan.corrections) {
+    lines.push(
+      `- [修正] ${c.label}（${c.dimId}）：${c.component}.${c.param} ${c.fromValue} → ${c.toValue}（修正量 ${c.deltaMm > 0 ? '+' : ''}${c.deltaMm}mm）`
+    )
+  }
+  for (const u of plan.uncorrectable) {
+    lines.push(`- [不可修正] ${u.label}（${u.dimId}）：${u.reason}`)
+  }
+  if (lines.length === 0) lines.push('（无修正项）')
+  return lines.join('\n')
 }
