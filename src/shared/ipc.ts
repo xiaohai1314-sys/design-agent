@@ -172,7 +172,9 @@ export const IPC_CHANNELS = {
   CanvasSavePngData: 'canvas:save-png-data',
   CanvasLoad: 'canvas:load',
   CanvasSave: 'canvas:save',
-  CanvasImportAsset: 'canvas:import-asset'
+  CanvasImportAsset: 'canvas:import-asset',
+  CanvasExportPackage: 'canvas:export-package',
+  CanvasImportPackage: 'canvas:import-package'
 } as const
 
 export interface ProjectSummary {
@@ -1065,5 +1067,27 @@ export interface DesignAgentBridgeApi {
       scope: 'task' | 'global'
       rootDir?: string
     }) => Promise<{ ok: boolean; path?: string; copied?: boolean; error?: string }>
+    exportPackage: (payload: {
+      raw: string
+      manifest: string
+      assets: Array<{ sourcePath: string; packagePath: string }>
+      suggestedName?: string
+    }) => Promise<{
+      ok: boolean
+      savedPath?: string
+      canceled?: boolean
+      error?: string
+      missingFiles?: string[]
+    }>
+    importPackage: (payload: {
+      scope: 'task' | 'global'
+      rootDir?: string
+    }) => Promise<{
+      ok: boolean
+      boardRaw?: string
+      pathMap?: Record<string, string>
+      canceled?: boolean
+      error?: string
+    }>
   }
 }
