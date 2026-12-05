@@ -1,5 +1,5 @@
 import { useCallback } from 'react'
-import type { AgentAttachment, ProjectDeliverable } from '@shared/protocol'
+import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import { newNodeId, type CanvasEdge, type CanvasNode } from './canvasModel'
 import type { CanvasPendingAiJob } from './CanvasActionNodes'
 import {
@@ -15,7 +15,7 @@ export interface CanvasCaptureDeps {
   pendingAiJobRef: React.MutableRefObject<CanvasPendingAiJob | null>
   nodesRef: React.MutableRefObject<CanvasNode[]>
   edgesRef: React.MutableRefObject<CanvasEdge[]>
-  deliverables: ProjectDeliverable[]
+  deliverables: Deliverable[]
   applyGraph: (nextNodes: CanvasNode[], nextEdges?: CanvasEdge[]) => void
   pushHistory: () => void
   setNotice: (v: string | null) => void

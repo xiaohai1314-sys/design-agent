@@ -3,13 +3,15 @@
  * UI 冒烟：用独立实例（独立 --user-data-dir，不打扰正在使用的应用）拉起应用，
  * 经 CDP 驱动核心界面链路并断言。失败以非零码退出，供本地/CI 快速回归。
  *
- * 覆盖：应用启动 → 画布工具栏 → 模版库懒加载 → 斜杠菜单。
- * 历史定位条依赖真实任务数据，独立 userData 下没有历史，运行时跳过（不计失败）。
+ * 覆盖：应用启动 → 画布工具栏 → 模版库懒加载 → 斜杠菜单（真实键盘）→ 历史定位条。
+ * 两个原本会跳过的断言现在都由种子数据驱动，条件不满足直接判失败：
+ * - 启动前在独立 userData 里写入一条 3 问 3 答的种子任务，让定位条有真实刻度；
+ * - 斜杠菜单按合并后的英文文案断言，并用 CDP Input.insertText 真键入「/」。
  *
  * 用法：npm run test:ui
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -21,9 +23,51 @@ const record = (name, ok, detail) => {
   results.push({ name, ok, detail })
   console.log(`${ok ? '✅' : '❌'} ${name}${detail ? ' —— ' + detail : ''}`)
 }
-const skip = (name, why) => {
-  results.push({ name, ok: true, skipped: true, detail: why })
-  console.log(`⏭️  ${name} —— ${why}`)
+
+/** 在独立 userData 里预置一条有多轮问答的任务，让历史定位条有真实刻度可断言。
+ *  任务/transcript 格式与 src/main/storeTasks.ts 写盘格式一致；不启用 smoke 模式。 */
+function seedHistoryTask(userDataDir) {
+  const id = 'ui-smoke-seeded-task'
+  const now = Date.now()
+  writeFileSync(
+    join(userDataDir, 'tasks.json'),
+    JSON.stringify([
+      {
+        id,
+        title: '冒烟历史定位条种子任务',
+        projectId: null,
+        rootDir: join(userDataDir, 'workspaces', '_default', 'conversations', id),
+        transcriptPath: join(userDataDir, 'workspaces', '_default', 'conversations', id, 'transcript.json'),
+        createdAt: now - 60000,
+        updatedAt: now
+      }
+    ])
+  )
+  const turns = []
+  for (let i = 1; i <= 3; i++) {
+    turns.push({
+      id: `user_smoke_${i}`,
+      role: 'user',
+      text: `冒烟历史提问${i}`,
+      createdAt: now - 60000 + i * 1000
+    })
+    turns.push({
+      id: `asst_smoke_${i}`,
+      role: 'assistant',
+      requestId: `req_smoke_${i}`,
+      reasoning: '',
+      content: `冒烟历史回答${i}${'。'.repeat(80)}`,
+      toolCalls: [],
+      todos: [],
+      deliverables: [],
+      status: 'completed',
+      createdAt: now - 60000 + i * 1000 + 1,
+      finishedAt: now - 60000 + i * 1000 + 500
+    })
+  }
+  const transcript = join(userDataDir, 'workspaces', '_default', 'conversations', id, 'transcript.json')
+  mkdirSync(join(transcript, '..'), { recursive: true })
+  writeFileSync(transcript, JSON.stringify(turns))
 }
 
 async function waitTarget(timeoutMs) {
@@ -43,7 +87,8 @@ async function waitTarget(timeoutMs) {
 
 async function main() {
   const userDataDir = mkdtempSync(join(tmpdir(), 'design-agent-ui-smoke-'))
-  // 直接拉起 electron 二进制（electron 包在非 electron 进程里 require 出来就是可执行文件路径）
+  seedHistoryTask(userDataDir)
+  // 独立实例直接拉起 electron 二进制（electron 包在非 electron 进程里 require 出来就是可执行文件路径）
   // 本机 Node 24 的 spawn 对反斜杠可执行路径会 ENOENT，统一转正斜杠
   const electronBin = String(createRequire(import.meta.url)('electron')).replace(/\\/g, '/')
   const child = spawn(electronBin, ['.', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userDataDir}`], {
@@ -66,6 +111,12 @@ async function main() {
         p.resolve(m.result)
       }
     }
+    const send = (method, params = {}) =>
+      new Promise((resolveSend) => {
+        const id = idc++
+        pending.set(id, { resolve: resolveSend })
+        ws.send(JSON.stringify({ id, method, params }))
+      })
     const evalJs = (expression) =>
       new Promise((resolveEval) => {
         const id = idc++
@@ -94,8 +145,12 @@ async function main() {
         b.click(); return true
       })()`)
 
-    // 1. 应用启动
-    await waitFor(`document.body && document.body.innerText.includes('有什么空间设计')`, 45000, '应用启动')
+    // 1. 应用启动：种子任务会自动选中，因此以任务标题或首页标题作为就绪标记
+    await waitFor(
+      `document.body && (document.body.innerText.includes('有什么空间设计') || document.body.innerText.includes('冒烟历史定位条种子任务'))`,
+      45000,
+      '应用启动'
+    )
     record('应用启动', true)
 
     // 新档案侧栏默认收起：展开后再找导航
@@ -124,9 +179,11 @@ async function main() {
     }
     const toolbar = canvasOpen
       ? await evalJs(`(() => {
-          const names = ['导入交付物','备注','生图节点','建模节点','视频节点','生图历史','自动排列']
-          const btns = [...document.querySelectorAll('button')].filter(b => b.offsetParent !== null).map(b => (b.textContent||'').trim())
-          return names.filter(n => !btns.some(t => t === n || t.startsWith(n)))
+          const labels = ['导入交付物','备注','生图节点','建模节点','视频节点','生图历史','自动排列']
+          const btns = [...document.querySelectorAll('button')].filter(b => b.offsetParent !== null)
+          const textOf = (b) => (b.textContent||'').trim()
+          const titled = (b) => (b.getAttribute('title')||'').trim()
+          return labels.filter(n => !btns.some(b => textOf(b) === n || textOf(b).startsWith(n) || titled(b) === n || titled(b).startsWith(n)))
         })()`)
       : null
     record('画布工具栏', canvasOpen && toolbar && toolbar.length === 0, canvasOpen ? `缺：${JSON.stringify(toolbar)}` : '画布未打开')
@@ -157,7 +214,7 @@ async function main() {
     }
     record('模版库懒加载', templateOk, `加载 ${templateCount} 条`)
 
-    // 4. 斜杠菜单（可选：仅当当前构建包含斜杠菜单时验证；未合并前跳过）
+    // 画布动作会切回 chat 视图；种子任务初始化时已选中，这里等对话内容出现
     await clickExact('返回')
     await new Promise((r) => setTimeout(r, 800))
     await waitFor(
@@ -165,43 +222,61 @@ async function main() {
       8000,
       '回到对话视图'
     ).catch(() => undefined)
-    const typedSlash = await evalJs(`(() => {
+    await waitFor(
+      `document.body.innerText.includes('冒烟历史提问3') && document.body.innerText.includes('冒烟历史回答3')`,
+      15000,
+      '种子任务加载'
+    )
+    record('历史数据加载', true, '3 问 3 答')
+
+    // 4. 斜杠菜单：按合并后的英文文案断言，并用 CDP 真实键盘输入，失败不再跳过
+    const focused = await evalJs(`(() => {
       const ta = [...document.querySelectorAll('textarea')].find(t => t.offsetParent !== null && (t.placeholder||'').includes('给智能体发消息'))
       if (!ta) return false
       const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
-      setter.call(ta, '/')
+      setter.call(ta, '')
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+      ta.focus(); return true
+    })()`)
+    if (!focused) throw new Error('未找到对话输入框')
+    await send('Input.insertText', { text: '/' })
+    const slashText = await waitFor(
+      `(() => {
+        const t = document.body.innerText
+        return t.includes('Slash menu') && ['Side ask','Compact context','Switch model','Fork from last answer'].every(s => t.includes(s)) ? t : ''
+      })()`,
+      5000,
+      '斜杠菜单'
+    ).catch(() => '')
+    if (slashText) {
+      const slashOk = !['旁问','压缩上下文','切换模型'].some((s) => slashText.includes(s))
+      record('斜杠菜单', slashOk, slashOk ? '英文四项齐全，真实键盘触发' : '仍含旧中文文案')
+    } else {
+      record('斜杠菜单', false, '菜单未出现或条目不全')
+    }
+    await evalJs(`(() => {
+      const ta = [...document.querySelectorAll('textarea')].find(t => t.offsetParent !== null && (t.placeholder||'').includes('给智能体发消息'))
+      if (!ta) return false
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
+      setter.call(ta, '')
       ta.dispatchEvent(new Event('input', { bubbles: true }))
       return true
     })()`)
-    if (!typedSlash) {
-      skip('斜杠菜单', '未找到对话输入框')
-    } else {
-      const slashOk = await waitFor(
-        `document.body.innerText.includes('旁问') && document.body.innerText.includes('压缩')`,
-        3000,
-        '斜杠菜单'
-      )
-        .then(() => true)
-        .catch(() => false)
-      if (slashOk) record('斜杠菜单', true, '旁问/压缩/换模型等条目出现')
-      else skip('斜杠菜单', '当前构建未包含斜杠菜单（分支合并后自动生效）')
-      // 清空输入，避免影响实例状态
-      await evalJs(`(() => {
-        const ta = [...document.querySelectorAll('textarea')].find(t => t.offsetParent !== null && (t.placeholder||'').includes('给智能体发消息'))
-        if (!ta) return false
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
-        setter.call(ta, '')
-        ta.dispatchEvent(new Event('input', { bubbles: true }))
-        return true
-      })()`)
-    }
 
-    // 5. 历史定位条：独立 userData 无历史任务，跳过
-    const railBars = await evalJs(
-      `[...document.querySelectorAll('button[aria-label^="跳转到提问"]')].filter(b => b.offsetParent !== null).length`
-    )
-    if (railBars >= 2) record('历史定位条', true, `${railBars} 根刻度`)
-    else skip('历史定位条', '独立实例无历史任务，跳过')
+    // 5. 历史定位条：3 个提问刻度 + 点击跳转，条件不满足直接失败
+    const railBars = await waitFor(
+      `(() => [...document.querySelectorAll('button[aria-label^="跳转到"]')].filter(b => b.offsetParent !== null).length >= 3)()`,
+      8000,
+      '历史定位条刻度'
+    ).catch(() => 0)
+    const jumped = railBars
+      ? await evalJs(`(() => {
+          const b = [...document.querySelectorAll('button[aria-label^="跳转到"]')].find(b => (b.getAttribute('aria-label')||'').includes('冒烟历史提问1'))
+          if (!b) return false
+          b.click(); return true
+        })()`)
+      : false
+    record('历史定位条', Boolean(railBars && jumped), railBars ? `${typeof railBars === 'number' ? railBars : 3} 根刻度，点击跳转${jumped ? '成功' : '失败'}` : '未渲染出 3 根提问刻度')
   } finally {
     try {
       ws?.close()

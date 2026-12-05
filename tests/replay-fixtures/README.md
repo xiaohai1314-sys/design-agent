@@ -12,9 +12,14 @@
   "description": "场景说明",
   "userText": "录制时发送的用户消息（回放原样重放）",
   "attachments": [{ "path": "参考图.png", "kind": "image" }],
+  "imageChannel": { "b64": "<PNG Base64>", "failStatus": 503 },
+  "permissionMode": "auto",
   "trace": { "version": 1, "createdAt": 0, "steps": [] },
   "expect": {
     "toolNames": ["write_todos", "generate_image"],
+    "toolResults": [
+      { "name": "generate_image", "ok": true, "kind": "generate_image", "channelName": "主渠道", "model": "replay-image-v1" }
+    ],
     "finalTextContains": "完成",
     "files": ["renders/出图.png"]
   }
@@ -23,6 +28,12 @@
 
 - `attachments` 可省略；路径相对回放根目录或绝对路径。
 - `files` 校验的是**回放运行根目录**下的产出文件（相对路径）。
+- `absentFiles` 校验失败路径不得产出文件（如渠道报错后不应留下假图）。
+- `toolResults` 按顺序校验工具成功标志、结果 kind 与渠道归属（channelName/model）。
+- `runError` 断言回合级失败事件（`kind` / `messageContains`）；未填时任何 `error` 都算失败。
+- `imageChannel` 让运行器起一个本地 mock 生图渠道：`b64` 为成功返回的 PNG Base64，
+  `failStatus` / `failBody` 为失败时的 HTTP 响应。回放本身不发外网请求。
+- `permissionMode: "auto"` 用于含生图等审批门控工具的基线，避免回放挂起等用户确认。
 
 ## 录制真实轨迹
 

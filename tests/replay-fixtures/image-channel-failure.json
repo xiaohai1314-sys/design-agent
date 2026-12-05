@@ -1,0 +1,70 @@
+{
+  "name": "失败路径-生图渠道全失败后如实收尾",
+  "description": "脚本化模型：调用 generate_image，本地 mock 渠道返回 503；验证工具结果为失败、没有假图产出、模型按系统约束如实告知渠道问题而非伪造渲染或重试刷屏。",
+  "userText": "回放验证生图失败收尾",
+  "permissionMode": "auto",
+  "imageChannel": {
+    "failStatus": 503,
+    "failBody": "replay channel down"
+  },
+  "trace": {
+    "version": 1,
+    "createdAt": 1796469295000,
+    "steps": [
+      {
+        "request": { "messageCount": 2, "lastUserText": "回放验证生图失败收尾" },
+        "chunks": [
+          {
+            "content": "",
+            "tool_call_chunks": [
+              {
+                "name": "generate_image",
+                "args": "{\"prompt\":\"a failing render\",\"image_name\":\"should_not_exist\"}",
+                "id": "call_img_fail_1",
+                "index": 0,
+                "type": "tool_call_chunk"
+              }
+            ],
+            "additional_kwargs": {
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "id": "call_img_fail_1",
+                  "type": "function",
+                  "function": {
+                    "name": "generate_image",
+                    "arguments": "{\"prompt\":\"a failing render\",\"image_name\":\"should_not_exist\"}"
+                  }
+                }
+              ]
+            },
+            "response_metadata": { "finish_reason": "tool_calls", "model_provider": "openai" }
+          }
+        ]
+      },
+      {
+        "request": { "messageCount": 4, "lastUserText": "回放验证生图失败收尾" },
+        "chunks": [
+          {
+            "content": "生图渠道报错，本次未能生成图片；请检查或切换生图渠道后重试。",
+            "tool_call_chunks": [],
+            "additional_kwargs": {},
+            "response_metadata": { "model_provider": "openai" }
+          },
+          {
+            "content": "",
+            "tool_call_chunks": [],
+            "additional_kwargs": {},
+            "response_metadata": { "finish_reason": "stop", "model_provider": "openai" }
+          }
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "toolNames": ["generate_image"],
+    "toolResults": [{ "name": "generate_image", "ok": false }],
+    "finalTextContains": "请检查或切换生图渠道",
+    "absentFiles": ["renders/should_not_exist.png"]
+  }
+}

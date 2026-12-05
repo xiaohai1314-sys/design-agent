@@ -1,0 +1,99 @@
+{
+  "name": "生图链路-渠道成功与交付",
+  "description": "脚本化模型：调用 generate_image（本地 mock 生图渠道成功返回 1x1 PNG）→ deliver 交付 → 收尾。验证渠道归属、产出文件与交付工具序列。",
+  "userText": "回放验证生图链路",
+  "permissionMode": "auto",
+  "imageChannel": {
+    "b64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+  },
+  "trace": {
+    "version": 1,
+    "createdAt": 1796469290000,
+    "steps": [
+      {
+        "request": { "messageCount": 2, "lastUserText": "回放验证生图链路" },
+        "chunks": [
+          {
+            "content": "",
+            "tool_call_chunks": [
+              {
+                "name": "generate_image",
+                "args": "{\"prompt\":\"warm minimal tea room, afternoon light\",\"image_name\":\"replay_tearoom\"}",
+                "id": "call_img_1",
+                "index": 0,
+                "type": "tool_call_chunk"
+              }
+            ],
+            "additional_kwargs": {
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "id": "call_img_1",
+                  "type": "function",
+                  "function": {
+                    "name": "generate_image",
+                    "arguments": "{\"prompt\":\"warm minimal tea room, afternoon light\",\"image_name\":\"replay_tearoom\"}"
+                  }
+                }
+              ]
+            },
+            "response_metadata": { "finish_reason": "tool_calls", "model_provider": "openai" }
+          }
+        ]
+      },
+      {
+        "request": { "messageCount": 4, "lastUserText": "回放验证生图链路" },
+        "chunks": [
+          {
+            "content": "",
+            "tool_call_chunks": [
+              {
+                "name": "deliver",
+                "args": "{\"items\":[{\"path\":\"renders/replay_tearoom.png\"}]}",
+                "id": "call_deliver_1",
+                "index": 0,
+                "type": "tool_call_chunk"
+              }
+            ],
+            "additional_kwargs": {
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "id": "call_deliver_1",
+                  "type": "function",
+                  "function": {
+                    "name": "deliver",
+                    "arguments": "{\"items\":[{\"path\":\"renders/replay_tearoom.png\"}]}"
+                  }
+                }
+              ]
+            },
+            "response_metadata": { "finish_reason": "tool_calls", "model_provider": "openai" }
+          }
+        ]
+      },
+      {
+        "request": { "messageCount": 6, "lastUserText": "回放验证生图链路" },
+        "chunks": [
+          { "content": "回放生图完成", "tool_call_chunks": [], "additional_kwargs": {}, "response_metadata": { "model_provider": "openai" } },
+          { "content": "", "tool_call_chunks": [], "additional_kwargs": {}, "response_metadata": { "finish_reason": "stop", "model_provider": "openai" } }
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "toolNames": ["generate_image", "deliver"],
+    "toolResults": [
+      {
+        "name": "generate_image",
+        "ok": true,
+        "kind": "generate_image",
+        "channelName": "主渠道",
+        "model": "replay-image-v1"
+      },
+      { "name": "deliver", "ok": true }
+    ],
+    "finalTextContains": "回放生图完成",
+    "files": ["renders/replay_tearoom.png"]
+  }
+}
