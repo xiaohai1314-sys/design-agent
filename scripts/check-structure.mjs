@@ -105,6 +105,8 @@ if (oversized.length === 0) {
 
 // ---------------- 2. 类型单一来源（防 WorkspaceState 副本类残留） ----------------
 console.log('\n—— 类型单一来源 ——')
+// owner：该类型必须真实定义在 owner 文件（校验存在，否则守卫指向空处=假守卫）；
+// absent：该类型应已被删除，任何文件（包括原定义处）都不得再定义。
 const UNIQUE_TYPES = [
   { name: 'WorkspaceState', owner: 'src/renderer/src/store/workspaceState.ts' },
   { name: 'ThreadSlice', owner: 'src/renderer/src/store/workspaceState.ts' },
@@ -113,28 +115,46 @@ const UNIQUE_TYPES = [
   { name: 'SiteDraw', owner: 'src/renderer/src/components/planReviewShared.ts' },
   { name: 'SideTab', owner: 'src/renderer/src/components/planReviewShared.ts' },
   { name: 'CanvasPendingAiJob', owner: 'src/renderer/src/components/canvas/CanvasActionNodes.tsx' },
-  { name: 'PendingAiJob', owner: 'src/renderer/src/components/canvas/CanvasActionNodes.tsx' },
-  { name: 'LocalEditPendingJob', owner: 'src/renderer/src/components/canvas/CanvasActionNodes.tsx' }
+  // 以下类型已抽取合并、源码中不应再出现；任何文件定义即违规（含原名与改名副本）
+  { name: 'PendingAiJob', absent: true },
+  { name: 'LocalEditPendingJob', absent: true }
 ]
-for (const t of UNIQUE_TYPES) {
-  const dups = []
-  const scanDirs = t.scope ? [t.scope] : SCAN_DIRS
-  for (const d of scanDirs) {
-    const walkTypes = (dir) => {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        const full = join(dir, entry.name)
-        if (entry.isDirectory()) walkTypes(full)
-        else if (EXTS.has(entry.name.slice(entry.name.lastIndexOf('.')))) {
-          const rel = relative(root, full).replace(/\\/g, '/')
-          if (rel === t.owner) continue
-          const src = readFileSync(full, 'utf8')
-          const re = new RegExp(`^(?:export )?(?:interface|type) ${t.name}[ =<{]`, 'm')
-          if (re.test(src)) dups.push(rel)
-        }
+const typeDefRe = (name) => new RegExp(`^(?:export )?(?:interface|type) ${name}[ =<{]`, 'm')
+/** 在指定目录里找类型定义，返回命中文件列表（skipFile 用于 owner 自身豁免） */
+const findTypeDefs = (name, scanDirs, skipFile) => {
+  const re = typeDefRe(name)
+  const hits = []
+  const walkTypes = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) walkTypes(full)
+      else if (EXTS.has(entry.name.slice(entry.name.lastIndexOf('.')))) {
+        const rel = relative(root, full).replace(/\\/g, '/')
+        if (rel === skipFile) continue
+        if (re.test(readFileSync(full, 'utf8'))) hits.push(rel)
       }
     }
-    walkTypes(join(root, d))
   }
+  for (const d of scanDirs) walkTypes(join(root, d))
+  return hits
+}
+for (const t of UNIQUE_TYPES) {
+  if (t.absent) {
+    const hits = findTypeDefs(t.name, SCAN_DIRS, null)
+    if (hits.length === 0) report(true, t.name, '已删除（任何文件均未定义）')
+    else {
+      report(false, `${t.name} 应已删除，但存在 ${hits.length} 份定义：`)
+      for (const h of hits) console.log(`    ${h}`)
+    }
+    continue
+  }
+  // owner 必须真实定义该类型，否则这条守卫是假的
+  const ownerHasType = typeDefRe(t.name).test(readFileSync(join(root, t.owner), 'utf8'))
+  if (!ownerHasType) {
+    report(false, `${t.name} 守卫失效`, `owner 文件 ${t.owner} 里没有该类型定义（守卫指向空处，请修正清单）`)
+    continue
+  }
+  const dups = findTypeDefs(t.name, t.scope ? [t.scope] : SCAN_DIRS, t.owner)
   if (dups.length === 0) report(true, `${t.name}`, `唯一定义 ${t.owner}`)
   else {
     report(false, `${t.name} 存在 ${dups.length} 份额外定义（唯一来源应为 ${t.owner}）：`)
