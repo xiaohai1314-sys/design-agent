@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, FileText, PanelRight, X } from 'lucide-react'
+import { Activity, ChevronDown, FileText, PanelRight, X } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { McpConnectorHeaderMenu } from '../McpConnectorMenu'
 import { DeliveryPopover } from '../DeliveryPopover'
 import { AssistantTurnView } from '../AssistantTurnView'
 import { TodoBar } from '../TodoBar'
 import { ChatHistoryRail } from './ChatHistoryRail'
+import { TaskRunSummaryModal } from './TaskRunSummaryModal'
 import { InterruptCard } from '../InterruptCard'
 import { ClarifyCard } from '../ClarifyCard'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
@@ -96,6 +97,7 @@ export const ChatView: React.FC<{
   }, [turns])
   const scrollBottomRef = useRef<HTMLDivElement | null>(null)
   const [atBottom, setAtBottom] = useState(true)
+  const [summaryOpen, setSummaryOpen] = useState(false)
 
   useEffect(() => {
     scrollBottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -146,6 +148,12 @@ export const ChatView: React.FC<{
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {turns.some((t) => t.role === 'assistant') && (
+            <Button onClick={() => setSummaryOpen(true)} title="运行摘要：模型/渠道/Token/工具时间线与失败点">
+              <Activity className="w-3.5 h-3.5 text-muted-ink" />
+              <span>运行摘要</span>
+            </Button>
+          )}
           <McpConnectorHeaderMenu
             connectors={mcpConnectors}
             onToggle={toggleMcpConnector}
@@ -284,7 +292,14 @@ export const ChatView: React.FC<{
           )}
         </div>
 
-        <div className="max-w-[780px] w-full mx-auto">
+        <TaskRunSummaryModal
+        open={summaryOpen}
+        onClose={() => setSummaryOpen(false)}
+        turns={turns}
+        taskTitle={activeTask?.title}
+      />
+
+      <div className="max-w-[780px] w-full mx-auto">
           {errorBar}
 
           {latestTodos.length > 0 && !pendingInterrupt && !replacesComposer && !sendError && (

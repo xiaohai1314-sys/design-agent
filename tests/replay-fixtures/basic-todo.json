@@ -1,0 +1,91 @@
+{
+  "name": "基础-待办工具与收尾",
+  "description": "脚本化模型：第 1 步调用 write_todos，第 2 步收尾。用于验证录制/回放机制本身。",
+  "userText": "验证任务回放链路",
+  "trace": {
+    "version": 1,
+    "createdAt": 1796469287522,
+    "steps": [
+      {
+        "request": {
+          "messageCount": 2,
+          "lastUserText": "验证任务回放链路"
+        },
+        "chunks": [
+          {
+            "content": "",
+            "tool_call_chunks": [
+              {
+                "name": "write_todos",
+                "args": "{\"todos\":[{\"content\":\"回放验证步骤\",\"status\":\"in_progress\"}]}",
+                "id": "call_todo_1",
+                "index": 0,
+                "type": "tool_call_chunk"
+              }
+            ],
+            "additional_kwargs": {
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "id": "call_todo_1",
+                  "type": "function",
+                  "function": {
+                    "name": "write_todos",
+                    "arguments": "{\"todos\":[{\"content\":\"回放验证步骤\",\"status\":\"in_progress\"}]}"
+                  }
+                }
+              ]
+            },
+            "response_metadata": {
+              "prompt": 0,
+              "completion": 0,
+              "finish_reason": "tool_calls",
+              "normalized_finish_reason": "tool_call",
+              "model_provider": "openai",
+              "usage": {}
+            }
+          }
+        ]
+      },
+      {
+        "request": {
+          "messageCount": 4,
+          "lastUserText": "验证任务回放链路"
+        },
+        "chunks": [
+          {
+            "content": "回放验证完成",
+            "tool_call_chunks": [],
+            "additional_kwargs": {},
+            "response_metadata": {
+              "prompt": 0,
+              "completion": 0,
+              "model_provider": "openai",
+              "usage": {}
+            }
+          },
+          {
+            "content": "",
+            "tool_call_chunks": [],
+            "additional_kwargs": {},
+            "response_metadata": {
+              "prompt": 0,
+              "completion": 0,
+              "finish_reason": "stop",
+              "normalized_finish_reason": "stop",
+              "model_provider": "openai",
+              "usage": {}
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "toolNames": [
+      "write_todos"
+    ],
+    "finalTextContains": "回放验证完成",
+    "files": []
+  }
+}
