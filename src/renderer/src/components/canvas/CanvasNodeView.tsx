@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import clsx from 'clsx'
 import {
   Columns2,
@@ -28,6 +28,15 @@ import {
 } from './canvasModel'
 import { CompareSliderCard, NOTE_TONE_STYLES, Thumb } from './CanvasParts'
 import { CanvasActionNodeCard } from './CanvasActionNodes'
+import { PanoramaViewer, loadPanoramaDataUrl } from '../PanoramaViewer'
+import { looksLikePanorama } from '../../panorama'
+
+/** 本地文件路径 → file:// URL（视频节点播放用；打包版页面为 file:// 时可播，dev 的 http 源可能被拦，见交付说明） */
+function pathToFileUrl(path: string): string {
+  const normalized = path.replace(/\\/g, '/')
+  const encoded = normalized.split('/').map((seg) => encodeURIComponent(seg)).join('/')
+  return encoded.startsWith('/') ? `file://${encoded}` : `file:///${encoded}`
+}
 
 export interface CanvasNodeViewProps {
   node: CanvasNode
@@ -81,6 +90,7 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
   } = props
   const isSelected = props.isSelected
   const toneStyle = NOTE_TONE_STYLES[node.tone ?? 'amber']
+  const [panoDataUrl, setPanoDataUrl] = useState<string | null>(null)
   return (
               <div
                 key={node.id}
@@ -197,7 +207,7 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                       className="flex-1 resize-none bg-transparent outline-none text-xs text-ink p-2.5 leading-relaxed"
                     />
                   </div>
-                ) : node.type === 'generate' || node.type === 'agent' ? (
+                ) : node.type === 'generate' || node.type === 'agent' || node.type === 'videoGen' ? (
                   <CanvasActionNodeCard
                     node={node}
                     refCount={referenceAttachments(allNodes, allEdges, node.id).length}
@@ -218,11 +228,56 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                       <span className="text-xs text-white truncate">
                         {node.title || (node.path ? baseName(node.path) : '')}
                       </span>
-                      {node.naturalWidth && node.naturalHeight && (
-                        <span className="text-xs text-white/75 font-mono shrink-0 opacity-0 group-hover/node:opacity-100 transition-opacity">
-                          {node.naturalWidth}×{node.naturalHeight}
-                        </span>
-                      )}
+                      <span className="flex items-center gap-2 shrink-0">
+                        {node.path && looksLikePanorama(node) && (
+                          <button
+                            type="button"
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={() => {
+                              void loadPanoramaDataUrl(node.path!)
+                                .then(setPanoDataUrl)
+                                .catch(() => undefined)
+                            }}
+                            className="text-xs text-white bg-white/20 hover:bg-white/35 rounded-chip px-1.5 py-0.5 cursor-pointer"
+                            title="打开全景预览（拖动环视）"
+                          >
+                            全景预览
+                          </button>
+                        )}
+                        {node.naturalWidth && node.naturalHeight && (
+                          <span className="text-xs text-white/75 font-mono opacity-0 group-hover/node:opacity-100 transition-opacity">
+                            {node.naturalWidth}×{node.naturalHeight}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    {panoDataUrl && (
+                      <PanoramaViewer
+                        dataUrl={panoDataUrl}
+                        title={node.title || (node.path ? baseName(node.path) : '')}
+                        onClose={() => setPanoDataUrl(null)}
+                      />
+                    )}
+                  </div>
+                ) : node.type === 'video' ? (
+                  <div className="w-full h-full rounded-card border border-line bg-black overflow-hidden relative shadow-2xs">
+                    {node.path ? (
+                      <video
+                        src={pathToFileUrl(node.path)}
+                        controls
+                        preload="metadata"
+                        className="w-full h-full object-contain"
+                        onPointerDown={(event) => event.stopPropagation()}
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-xs text-white/70">
+                        视频文件缺失
+                      </div>
+                    )}
+                    <div className="absolute inset-x-0 top-0 px-2.5 py-1.5 bg-gradient-to-b from-black/60 to-transparent pointer-events-none">
+                      <span className="text-xs text-white truncate block">
+                        {node.title || (node.path ? baseName(node.path) : '视频')}
+                      </span>
                     </div>
                   </div>
                 ) : (

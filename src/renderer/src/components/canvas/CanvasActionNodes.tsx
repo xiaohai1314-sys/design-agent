@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react'
-import { Box, Play, Sparkles } from 'lucide-react'
+import { Box, Clapperboard, Play, Sparkles } from 'lucide-react'
 import type { AgentAttachment } from '@shared/protocol'
 import { TemplatePickerButton, useTemplateChannelBinding } from '../PromptTemplatePicker'
 import { RenderParamsButton } from '../RenderParamsPanel'
@@ -11,6 +11,7 @@ import {
 import {
   buildAgentTaskText,
   buildGeneratePrompt,
+  buildVideoTaskText,
   createActionNode,
   incomingSourceNodes,
   newEdgeId,
@@ -20,6 +21,14 @@ import {
   type CanvasEdge,
   type CanvasNode
 } from './canvasModel'
+import { buildReusePlan, splitExistingRefs, type ImageRecipe } from '../../imageRecipes'
+import {
+  ensureRecipeTracker,
+  markRecipeFailed,
+  registerRecipe
+} from '../../imageRecipeTracker'
+import { useRecipeChannelSwitch } from '../ImageRecipeHistory'
+import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 
 /**
  * 画布可执行节点（借鉴 Co-Worker 画布的 generate / su-agent 节点，按本仓媒体板形态落地）：
@@ -39,6 +48,8 @@ export interface CanvasPendingAiJob {
   baselinePaths: Set<string>
   sawRunning: boolean
   startedAt: number
+  /** 功能一：本 job 对应的配方 id（超时/失败时标 failed，完成由 tracker 对账回填） */
+  recipeId?: string
 }
 
 /** 节点任务迟迟没有进入 running 时移除占位卡（与 CanvasBoard AI 栏同一口径） */
@@ -59,12 +70,15 @@ export interface CanvasNodeRunDeps {
   setSelection: (s: Set<string>) => void
   /** 新节点放置点（视口中心的世界坐标），由 CanvasBoard 用 clientToWorld 提供 */
   placeCenter: () => { x: number; y: number }
+  /** 当前任务 id（配方登记与对账用） */
+  activeTaskId?: string | null
 }
 
 export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   runActionNode: (node: CanvasNode) => Promise<void>
-  addActionNode: (type: 'generate' | 'agent') => void
+  addActionNode: (type: 'generate' | 'agent' | 'videoGen') => void
   updateNodeData: (id: string, patch: Partial<CanvasNode>) => void
+  reuseRecipe: (recipe: ImageRecipe) => Promise<string>
 } {
   const {
     onRunAiPrompt,
@@ -76,7 +90,8 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     deliverables,
     setNotice,
     setSelection,
-    placeCenter
+    placeCenter,
+    activeTaskId
   } = deps
 
   const updateNodeData = useCallback(
@@ -87,7 +102,7 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   )
 
   const addActionNode = useCallback(
-    (type: 'generate' | 'agent'): void => {
+    (type: 'generate' | 'agent' | 'videoGen'): void => {
       const center = placeCenter()
       const node = createActionNode(type, center.x - 132, center.y - 106, nextZ(nodesRef.current))
       pushHistory()
@@ -120,6 +135,12 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
           return
         }
         text = buildGeneratePrompt(node, refs.length)
+      } else if (node.type === 'videoGen') {
+        if (!(node.prompt ?? '').trim()) {
+          setNotice('先在视频节点里填写视频描述（画面与镜头运动）')
+          return
+        }
+        text = buildVideoTaskText(node, refs)
       } else if (node.type === 'agent') {
         if (!(node.goal ?? '').trim()) {
           setNotice('先在建模节点里填写目标')
@@ -168,6 +189,7 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       window.setTimeout(() => {
         const job = pendingAiJobRef.current
         if (!job || job.placeholderId !== placeholderId || job.sawRunning) return
+        if (job.recipeId) markRecipeFailed(job.recipeId)
         pendingAiJobRef.current = null
         applyGraph(
           nodesRef.current.filter((n) => n.id !== placeholderId),
@@ -184,9 +206,30 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
           edgesRef.current.filter((e) => e.to !== placeholderId)
         )
         setNotice(res.error || 'AI 任务启动失败，请检查模型配置')
+      } else if (node.type === 'generate') {
+        // 功能一：生图节点发起成功 → 登记配方；完成/失败由 tracker 按回合对账回填
+        ensureRecipeTracker()
+        const taskId = activeTaskId ?? undefined
+        const turns = taskId ? (useWorkspaceStore.getState().slices[taskId]?.turns ?? []) : []
+        const userTurn = [...turns]
+          .reverse()
+          .find((t) => t.role === 'user' && t.text === text)
+        const recipe = registerRecipe({
+          createdAt: Date.now(),
+          source: 'canvas',
+          taskId,
+          userTurnId: userTurn?.id,
+          nodeId: node.id,
+          prompt: text,
+          templateName: node.templateName,
+          refPaths: refs.filter((a) => a.kind === 'image').map((a) => a.path)
+        })
+        const job = pendingAiJobRef.current
+        if (job && job.placeholderId === placeholderId) job.recipeId = recipe.id
       }
     },
     [
+      activeTaskId,
       applyGraph,
       deliverables,
       edgesRef,
@@ -198,7 +241,52 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     ]
   )
 
-  return { runActionNode, addActionNode, updateNodeData }
+  const switchChannel = useRecipeChannelSwitch()
+  /**
+   * 功能一 · 一键同款（画布侧）：按配方新建一个生图节点（提示词/模版名回填），
+   * 参考图里仍在画布上的自动连线、已失效的在提示里明示；渠道切回配方渠道。
+   * 只回填不自动运行，由用户点节点上的运行按钮。
+   */
+  const reuseRecipe = useCallback(
+    async (recipe: ImageRecipe): Promise<string> => {
+      const plan = buildReusePlan(recipe)
+      const center = placeCenter()
+      const all = nodesRef.current
+      const node = createActionNode(
+        'generate',
+        center.x - 132,
+        center.y - 106,
+        nextZ(all)
+      )
+      node.prompt = plan.promptText
+      if (plan.templateName) node.templateName = plan.templateName
+      const byPath = new Map(
+        all.filter((n) => n.type === 'image' && n.path).map((n) => [n.path!, n])
+      )
+      const existing = new Set(plan.refPaths.filter((p) => byPath.has(p)))
+      const { attach, missing } = splitExistingRefs(plan.refPaths, existing)
+      const newEdges: CanvasEdge[] = attach.map((p) => ({
+        id: newEdgeId(),
+        from: byPath.get(p)!.id,
+        to: node.id,
+        kind: 'manual' as const
+      }))
+      pushHistory()
+      applyGraph([...all, node], [...edgesRef.current, ...newEdges])
+      setSelection(new Set([node.id]))
+      const notes: string[] = ['已按配方新建生图节点（未自动运行）']
+      const channelNote = await switchChannel(recipe)
+      if (channelNote) notes.push(channelNote)
+      if (attach.length > 0) notes.push(`已连入 ${attach.length} 张参考图`)
+      if (missing.length > 0) {
+        notes.push(`参考图不在当前画布上 ${missing.length} 张，未连入：${missing.join('；')}`)
+      }
+      return notes.join('；')
+    },
+    [applyGraph, edgesRef, nodesRef, placeCenter, pushHistory, setSelection, switchChannel]
+  )
+
+  return { runActionNode, addActionNode, updateNodeData, reuseRecipe }
 }
 
 /** generate / agent 节点卡片：头部（类型+标题）+ 文本域 + 底部（参考图计数 + 运行按钮） */
@@ -212,22 +300,35 @@ export const CanvasActionNodeCard: React.FC<{
   pushHistory: () => void
 }> = ({ node, refCount, refImages, updateNodeData, onRunNode, pushHistory }) => {
   const isGenerate = node.type === 'generate'
+  const isVideo = node.type === 'videoGen'
   const bindChannel = useTemplateChannelBinding()
   const [toolNotice, setToolNotice] = useState<string | null>(null)
   return (
     <div className="w-full h-full rounded-card border border-brand-border bg-surface flex flex-col overflow-hidden shadow-2xs">
       <div className="h-7 shrink-0 px-2.5 flex items-center gap-1.5 text-xs font-medium border-b border-line bg-brand-soft/50 text-brand-deep">
-        {isGenerate ? <Sparkles className="w-3 h-3 shrink-0" /> : <Box className="w-3 h-3 shrink-0" />}
-        <span className="truncate">{node.title || (isGenerate ? '生图节点' : '建模节点')}</span>
+        {isGenerate ? (
+          <Sparkles className="w-3 h-3 shrink-0" />
+        ) : isVideo ? (
+          <Clapperboard className="w-3 h-3 shrink-0" />
+        ) : (
+          <Box className="w-3 h-3 shrink-0" />
+        )}
+        <span className="truncate">
+          {node.title || (isGenerate ? '生图节点' : isVideo ? '视频节点' : '建模节点')}
+        </span>
       </div>
-      {isGenerate ? (
+      {isGenerate || isVideo ? (
         <textarea
           value={node.prompt ?? ''}
           readOnly={Boolean(node.locked)}
           onPointerDown={(event) => event.stopPropagation()}
           onFocus={() => pushHistory()}
           onChange={(event) => updateNodeData(node.id, { prompt: event.target.value })}
-          placeholder="写清画面、材质、光影；把参考图连到本节点左侧即可垫图…"
+          placeholder={
+            isVideo
+              ? '写清画面内容与镜头运动；把一张图连到本节点左侧作首帧（图生视频）…'
+              : '写清画面、材质、光影；把参考图连到本节点左侧即可垫图…'
+          }
           className="flex-1 resize-none bg-transparent outline-none text-xs text-ink p-2.5 leading-relaxed"
         />
       ) : (
@@ -269,7 +370,7 @@ export const CanvasActionNodeCard: React.FC<{
           <TemplatePickerButton
             label="模版"
             onPick={(t) => {
-              updateNodeData(node.id, { prompt: t.prompt })
+              updateNodeData(node.id, { prompt: t.prompt, templateName: t.name })
               void bindChannel(t).then(setToolNotice)
             }}
           />
@@ -281,6 +382,18 @@ export const CanvasActionNodeCard: React.FC<{
               .filter((a) => a.kind === 'image')
               .map((a) => ({ path: a.path, name: a.name }))}
           />
+          <button
+            type="button"
+            onClick={() => updateNodeData(node.id, { panorama: !node.panorama })}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-chip border text-xs cursor-pointer ${
+              node.panorama
+                ? 'border-brand bg-brand-soft text-brand-deep'
+                : 'border-line bg-surface text-secondary-ink hover:bg-surface-hover'
+            }`}
+            title="全景模式：附加等距圆柱投影 2:1 约束段，生成后可在结果图上打开全景预览"
+          >
+            全景{node.panorama ? ' · 开' : ''}
+          </button>
           {node.renderSelection && countRenderSelection(node.renderSelection) > 0 && (
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-chip bg-brand-soft text-brand-deep text-[11px] max-w-full">
               <span className="truncate" title={composeRenderParams(node.renderSelection)}>
@@ -306,7 +419,13 @@ export const CanvasActionNodeCard: React.FC<{
         onPointerDown={(event) => event.stopPropagation()}
       >
         <span className="text-[11px] text-subtle-ink">
-          {refCount > 0 ? `已连入 ${refCount} 张参考图` : '未连入参考图'}
+          {isVideo
+            ? refCount > 0
+              ? `已连入 ${refCount} 张图（首张作首帧）`
+              : '未连入首帧图（文生视频）'
+            : refCount > 0
+              ? `已连入 ${refCount} 张参考图`
+              : '未连入参考图'}
         </span>
         <button
           type="button"
