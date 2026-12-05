@@ -47,6 +47,9 @@ export const TOOL_NAMES = {
   DELIVER: 'deliver',
   GENERATE_IMAGE: 'generate_image',
   GENERATE_VIDEO: 'generate_video',
+  COMPOSE_IMAGE_COMPARE: 'compose_image_compare',
+  ESTIMATE_DEPTH: 'estimate_depth',
+  GENERATE_MESH_DRAFT: 'generate_mesh_draft',
   EDIT_IMAGE_WITH_REF: 'edit_image_with_ref',
   RENDER_WITH_STRUCTURE: 'render_with_structure',
   ASK_IMAGE_EDIT: 'ask_image_edit',
@@ -73,6 +76,8 @@ export const APPROVAL_GATED_TOOL_NAMES: ReadonlySet<BuiltinToolName> = new Set([
   TOOL_NAMES.EXECUTE,
   TOOL_NAMES.GENERATE_IMAGE,
   TOOL_NAMES.GENERATE_VIDEO,
+  TOOL_NAMES.ESTIMATE_DEPTH,
+  TOOL_NAMES.GENERATE_MESH_DRAFT,
   TOOL_NAMES.EDIT_IMAGE_WITH_REF,
   TOOL_NAMES.RENDER_WITH_STRUCTURE
 ])
