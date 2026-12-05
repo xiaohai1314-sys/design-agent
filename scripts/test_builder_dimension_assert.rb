@@ -35,6 +35,46 @@ r3 = DesignAgentDimensionAssert.compare(
 check('没测到 missing', r3[0]['status'], 'missing')
 check('missing 不算通过', DesignAgentDimensionAssert.passed?(r3), false)
 
+# ---------------------------------------------------------------- 尺寸数据文件
+load File.expand_path('../resources/skills/sketchup/scripts/dimension_source.rb', __dir__)
+
+sample = {
+  'schema' => 'design-agent/dimension-source@1', 'unit' => 'mm',
+  'dimensions' => [
+    { 'id' => 'storey_h', 'label' => '层高', 'expectedMm' => 3600, 'toleranceMm' => 10,
+      'provenance' => 'given',
+      'measure' => { 'kind' => 'group_dim', 'name' => '墙体_南侧_01', 'axis' => 'z' } },
+    { 'id' => 'bx_only', 'label' => 'Blender 测点', 'expectedMm' => 100,
+      'measure' => { 'kind' => 'object_dim', 'object' => '墙', 'host' => 'blender' } }
+  ],
+  'components' => [
+    { 'name' => '主楼梯', 'component' => 'stair',
+      'params' => { 'floor_h' => 3600, 'kind' => 'double' }, 'origin' => [100, 200, 0] }
+  ]
+}
+check('数据文件校验通过', DesignAgentDimensionSource.validate(sample), [])
+bad = { 'schema' => 'x@0', 'unit' => 'm',
+        'dimensions' => [{ 'id' => 'a', 'expectedMm' => 1 }, { 'id' => 'a', 'expectedMm' => 2 }] }
+errs = DesignAgentDimensionSource.validate(bad)
+check('坏文件报 schema', errs.any? { |e| e.include?('schema') }, true)
+check('坏文件报单位', errs.any? { |e| e.include?('单位必须为 mm') }, true)
+check('坏文件报重复 id', errs.any? { |e| e.include?('尺寸 id 重复：a') }, true)
+exps = DesignAgentDimensionSource.expectations_for_assert(sample)
+check('期望转 snake_case', exps[0]['expected_mm'], 3600.0)
+check('期望带容差', exps[0]['tolerance_mm'], 10.0)
+check('measure 透传为 source', exps[0]['source']['kind'], 'group_dim')
+check('host 不符不带 source', exps[1].key?('source'), false)
+entry = DesignAgentDimensionSource.component_params(sample, '主楼梯')
+check('按条目名取组件', entry['component'], 'stair')
+check('按条目名取参数', entry['params']['floor_h'], 3600)
+check('按条目名取原点', entry['origin'], [100.0, 200.0, 0.0])
+begin
+  DesignAgentDimensionSource.component_params(sample, '不存在')
+  check('取不到条目报错', '未报错', '应报错')
+rescue RuntimeError => e
+  check('取不到条目报错', e.message.include?('没有组件条目'), true)
+end
+
 puts "通过 #{$pass}，失败 #{$fail.length}"
 $fail.each { |f| puts "  ✗ #{f}" }
 exit($fail.empty? ? 0 : 1)
