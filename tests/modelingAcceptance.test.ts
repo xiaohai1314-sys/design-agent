@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import {
   acceptanceNextStep,
+  applyCorrectionPlan,
   blendRgba,
   buildAcceptanceReport,
+  buildCorrectionReport,
   checkDimensions,
+  correctionNextStep,
+  correctionTotalDeviation,
   dimensionAssertPassed,
+  planDimensionCorrections,
   resizeNearestRgba,
   sideBySideRgba,
   sortDiffsForFix,
   summarizeAcceptance,
   type AcceptanceDiff,
+  type CorrectionMapping,
   type RgbaImage
 } from '../src/runtime/tools/modelingAcceptance'
 
@@ -134,5 +140,112 @@ describe('modelingAcceptance · 叠图像素数学', () => {
     const out = sideBySideRgba(img(2, 2, 0), img(4, 4, 90), 8)
     expect(out.height).toBe(4)
     expect(out.width).toBe(4 + 8 + 4)
+  })
+})
+
+describe('modelingAcceptance · 断言自动修正', () => {
+  const mapping: CorrectionMapping = {
+    storey_h: { component: '主楼梯', param: 'floor_h' },
+    win_w: { component: '南窗', param: 'width' }
+  }
+  const params = { 主楼梯: { floor_h: 3600 }, 南窗: { width: 1500 } }
+
+  it('线性修正：修正量 = 期望 − 实测，参数直改', () => {
+    const results = checkDimensions({ storey_h: 3550 }, [
+      { id: 'storey_h', label: '层高', expectedMm: 3600 }
+    ])
+    const plan = planDimensionCorrections(results, mapping, params)
+    expect(plan.uncorrectable).toEqual([])
+    expect(plan.corrections).toEqual([
+      { dimId: 'storey_h', label: '层高', component: '主楼梯', param: 'floor_h', fromValue: 3600, deltaMm: 50, toValue: 3650 }
+    ])
+    const next = applyCorrectionPlan(params, plan)
+    expect(next.主楼梯.floor_h).toBe(3650)
+    expect(params.主楼梯.floor_h).toBe(3600) // 原参数集不被改动
+  })
+
+  it('scale 映射按比例修正（如实测是参数的 2 倍关系）', () => {
+    const results = checkDimensions({ win_w: 1440 }, [
+      { id: 'win_w', label: '窗宽', expectedMm: 1500 }
+    ])
+    const plan = planDimensionCorrections(results, { win_w: { component: '南窗', param: 'width', scale: 0.5 } }, params)
+    expect(plan.corrections[0].deltaMm).toBe(30)
+    expect(plan.corrections[0].toValue).toBe(1530)
+  })
+
+  it('missing / 映射缺失 / 当前值缺失都列为不可修正并写明原因', () => {
+    const results = checkDimensions({ unmapped: 100, storey_h: 3000 }, [
+      { id: 'ghost', label: '没测到', expectedMm: 100 },
+      { id: 'unmapped', label: '无映射', expectedMm: 900 },
+      { id: 'storey_h', label: '层高', expectedMm: 3600 }
+    ])
+    const plan = planDimensionCorrections(results, { storey_h: { component: '不存在的组件', param: 'floor_h' } }, params)
+    expect(plan.corrections).toEqual([])
+    const reasons = Object.fromEntries(plan.uncorrectable.map((u) => [u.dimId, u.reason]))
+    expect(reasons.ghost).toContain('未测到')
+    expect(reasons.unmapped).toContain('修正映射缺失')
+    expect(reasons.storey_h).toContain('没有 不存在的组件.floor_h')
+  })
+
+  it('修正后参数 ≤ 0 不硬凑', () => {
+    const results = checkDimensions({ win_w: 4000 }, [
+      { id: 'win_w', label: '窗宽', expectedMm: 1500 }
+    ])
+    const plan = planDimensionCorrections(results, mapping, { 南窗: { width: 1500 } })
+    expect(plan.corrections).toEqual([])
+    expect(plan.uncorrectable[0].reason).toContain('≤ 0')
+  })
+
+  it('同一参数被两项映射时逐项累加', () => {
+    const results = checkDimensions({ storey_h: 3550, storey_h2: 3540 }, [
+      { id: 'storey_h', label: '层高', expectedMm: 3600 },
+      { id: 'storey_h2', label: '层高复测', expectedMm: 3600 }
+    ])
+    const plan = planDimensionCorrections(
+      results,
+      { storey_h: { component: '主楼梯', param: 'floor_h' }, storey_h2: { component: '主楼梯', param: 'floor_h' } },
+      params
+    )
+    expect(plan.corrections.map((c) => c.toValue)).toEqual([3650, 3710])
+  })
+
+  it('下一步判定：全过 done / 有可修正 fix / 满 2 轮 stop / 无改善 stop / 无可修正 stop', () => {
+    const okResults = checkDimensions({ storey_h: 3600 }, [{ id: 'storey_h', label: '层高', expectedMm: 3600 }])
+    const okPlan = planDimensionCorrections(okResults, mapping, params)
+    expect(correctionNextStep(0, okResults, okPlan).action).toBe('done')
+
+    const badResults = checkDimensions({ storey_h: 3550 }, [{ id: 'storey_h', label: '层高', expectedMm: 3600 }])
+    const badPlan = planDimensionCorrections(badResults, mapping, params)
+    expect(correctionNextStep(0, badResults, badPlan).action).toBe('fix')
+    expect(correctionNextStep(2, badResults, badPlan).action).toBe('stop')
+    expect(correctionNextStep(2, badResults, badPlan).reason).toContain('禁止宣称通过')
+    // 无改善：上一轮总偏差 50，本轮还是 50
+    expect(correctionNextStep(1, badResults, badPlan, 50).action).toBe('stop')
+    expect(correctionNextStep(1, badResults, badPlan, 50).reason).toContain('未改善')
+    // 有改善则继续
+    expect(correctionNextStep(1, badResults, badPlan, 80).action).toBe('fix')
+    // 剩余全不可修正 → stop
+    const stuckPlan = planDimensionCorrections(badResults, {}, params)
+    expect(correctionNextStep(0, badResults, stuckPlan).action).toBe('stop')
+  })
+
+  it('总偏差只计 fail 项，missing 不计', () => {
+    const results = checkDimensions({ a: 80, b: 230 }, [
+      { id: 'a', label: 'A', expectedMm: 100 },
+      { id: 'b', label: 'B', expectedMm: 200 },
+      { id: 'c', label: 'C', expectedMm: 500 }
+    ])
+    expect(correctionTotalDeviation(results)).toBe(50)
+  })
+
+  it('修正报告列出参数改动与不可修正原因', () => {
+    const results = checkDimensions({ storey_h: 3550 }, [
+      { id: 'storey_h', label: '层高', expectedMm: 3600 },
+      { id: 'ghost', label: '缺测项', expectedMm: 100 }
+    ])
+    const plan = planDimensionCorrections(results, mapping, params)
+    const report = buildCorrectionReport(plan)
+    expect(report).toContain('主楼梯.floor_h 3600 → 3650')
+    expect(report).toContain('[不可修正] 缺测项')
   })
 })
