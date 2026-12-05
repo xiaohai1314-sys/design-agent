@@ -100,11 +100,39 @@ DesignAgentPlanBuilder.build('<工作区>/.design-agent/plans/xxx.plan.json', {
    - 返回 JSON：`status`、墙和洞口数量、各房间地面实测面积、结构外包尺寸 `bounds_mm`（按墙柱外皮计算，与 `plan_verify.py` 严格对齐；另附含飘窗/雨篷/台阶的总外包 `full_bounds_mm`）、`warnings`。单个构件建失败只跳过它自己，错误连构件名写进 `warnings`（形如「墙 W3 建模失败：…」），其余照建、`status` 为 `partial_ok`。不要因为有一条警告就整体重来，按构件名定位后改 plan.json 重建。
 3. **数值 + 视觉双闭环核对（交付前必做）**：
    - **数值核对**：执行 `DesignAgentPlanBuilder.measure`，把返回的 JSON 原样写成 `measure.json`，再运行 cad 技能的 `plan_verify.py --plan … --model measure.json`。有不一致时修正后重建、再核对。
-   - **视觉验收闸门**：数值通过不等于画面无穿插/悬空。建完后调用 `DesignAgentPlanBuilder.export_acceptance_views('<工作区>/renders/qa')`（或在 `build` 参数传 `export_acceptance_dir`）导出轴测、俯视、南立面、西立面四张着色图，用 `read_file` 看图核对并按 [视觉验收规范](references/visual-acceptance.md) 写出【实际所见】与【验收结论】，通过后再导出和 `deliver`。
+   - **视觉验收闸门**：数值通过不等于画面无穿插/悬空。建完后调用 `DesignAgentPlanBuilder.export_acceptance_views('<工作区>/renders/qa')`（或在 `build` 参数传 `export_acceptance_dir`）导出轴测、俯视、南立面、西立面四张着色图，用 `read_file` 看图核对并按 [视觉验收规范](references/visual-acceptance.md) 写出【实际所见】与【验收结论】，通过后再导出和 `deliver`。任务带参考图时还要走规范 §3 的**闭环比对**（定相机同机位导出 → `compose_image_compare` 合成叠图/并排 → 结构化差异清单 → 逐项修正再比对，收敛或满 3 轮为止）；非 plan 流程（自由建模 / trace）给了硬数时，用 `scripts/dimension_assert.rb` 的 `DesignAgentDimensionAssert.check` 做尺寸断言（按组名实测包围盒，pass/fail/missing），补 plan_verify 覆盖不到的场景。
 4. 用户要改尺寸、开间、门窗位置时，改 plan.json 后重新 `build`，不要在模型里手工拉伸墙体（否则下次重建会覆盖，核对也会失效）。
 5. **无 SketchUp / MCP 始终连不上时的 `.glb` 兜底路径**：当用户本机未安装 SketchUp 或连接器确实无法连通、且用户仍需要三维白模预览或交付时，不要卡死等待，直接调用 cad 技能的 `plan_export_glb.py --input <xxx.plan.json|xxx.building.json> --out <工作区>/model.glb` 生成标准 glTF 2.0 白模并通过 `deliver` 交付（桌面端右侧 3D 预览器可直接 360° 旋转查看，也可导入 Blender / Rhino / D5）。
 
 家具、软装仍可沿用客厅预置包的模块，或在 `DesignAgentPlan_Root` 之外另建组。
+
+## 参数化组件库（单独补件 / 深化时用）
+
+plan.json 数据流之外的单独补件（加一樘门、一面幕墙、一段栏杆）不要现写几何，
+用 `scripts/plan_components.rb`（与 Blender 线同一套布局数学与参数口径）：
+
+```ruby
+load '<技能目录>/scripts/plan_components.rb'
+DesignAgentComponents.build_json('railing', { 'length' => 4200, 'height' => 900 },
+                                 name: '栏杆_阳台_01', origin: [0, 0, 0])
+# 返回 JSON：{component, name, parts, bbox_mm, key_dims}，可喂 dimension_assert 断言
+```
+
+| 组件 | kind | 主要参数（默认值） |
+|---|---|---|
+| 门 | `door` | opening_w 900 / opening_h 2100 / double false / with_frame true / frame_w 90 / frame_d 140 / leaf_t 45 |
+| 窗 | `window` | width 1500 / height 1500 / sill 900 / kind fixed（sliding 推拉、floor 落地）/ frame 60 / frame_d 100 / mullion_v 0 |
+| 楼梯 | `stair` | floor_h 3000 / max_riser 175（级数按层高重排）/ tread 260 / kind straight（double 双跑、quarter L 形转角、three 三跑、spiral 螺旋、curved 弧形、scissor 剪刀）/ turn landing（winder 扇形转角，仅 double/quarter）/ direction（quarter 用 left/right，spiral/curved 用 ccw/cw）/ risers1/2/3 各段级数（缺省自动分配）/ winder_count 3 / flight_w 550 / well_gap 100 / rail_h 900 / inner_r（螺旋默认 120、弧形默认 2400）/ outer_r（螺旋默认 1100）/ step_angle 每级转角（度）/ stair_gap 200（剪刀两梯间隔） |
+| 栏杆 | `railing` | length 3000 / height 900 / picket 15 / clear 105（净距上限，实际净距回写 key_dims）/ with_bottom_rail true |
+| 幕墙单元 | `curtain_wall` | width 3600 / height 3300 / bay 1200 / row_h 1650 / mullion 60×120 / transom 80（实际格宽回写 key_dims） |
+
+组件落在 `DA_组件` 图层的一个组里，不进 `DesignAgentPlan_Root`（重建 plan 不会冲掉它）；
+整户型/整栋仍走 plan_builder，不要用组件库拼整户。布局纯函数有桩件测试
+（`npm run test:builder` 里的 test_builder_components.rb）。
+楼梯踏步用叠箱建法（每级从地面叠起），**无踏板+梯梁结构做法**（已确认不需要）；
+近似口径：扇形踏步以绕 Z 旋转的箱体近似楔形（内窄外宽）、螺旋/弧形/扇形转角
+扶手以分段斜杆近似、螺旋中心柱以双向方柱近似圆柱；转角处扶手分段衔接、
+平台处有水平段。
 
 ## 自由创意建模：trace_manifest 保真闸门（无 CAD 源时必走）
 
@@ -159,6 +187,7 @@ python <技能目录>/scripts/trace_validate.py <trace_manifest.json> --model <m
 
 - 建模依据里有平面参考图（户型图、总平面、楼层平面、CAD 导出图或照片等）时，先读取 [平面参考图读取](references/floor-plan-reading.md)，按其中的方法提取布局、对象、尺寸与方向并交接，再回到本文件的主流程建模。该文档只管读图；本图没有依据的内容仍按用户授权在主流程里处理。
 - 建模完成后执行交付前看图验收时，读取 [视觉验收规范](references/visual-acceptance.md) 并按其中的四视角检查清单和回执格式执行。
+- 任务是按单张参考图反推建模（B3.5 参考还原、照片建模）时，先读取 [单图反推依据包流程](references/reverse-modeling-evidence.md)：透视定标（要用户给 1–2 个真实尺寸）→ 深度垫底（有通道才有，没配明示跳过）→ 多视图补图（校验后才可作硬依据），三步产物落成 evidence_pack.json 依据包再开建。曲面/异形主体可用图生 3D 毛坯作形体参考（渠道配了才有 `generate_mesh_draft`）：毛坯进 `REF_毛坯` 图层锁定，照毛坯重建干净模型，毛坯永不直接交付（纪律全文见 blender 技能 references/mesh-draft-workflow.md）。
 - 涉及室内家具布置、墙挂电视/柜体朝向与精装布局验收时，读取 [语义验收清单](references/semantic-validation.md)，配合 `plan_verify.py --strict-coverage` 核对图层覆盖率与室内语义关系。
 
 ## 已知坑
