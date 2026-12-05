@@ -5,6 +5,7 @@ import type { WriteTodosToolData } from '@shared/protocol'
 import type { RuntimeOutbound, TodoItem } from '@shared/protocol'
 import { inheritInterruptedTodos, settleCompletedTodos } from '@shared/todoUtils'
 import { emptySlice } from '../workspaceHelpers'
+import { findRolePreset } from '../../rolePresets'
 
 // 智能体通信切片：发送、挂起回复、中断与运行时事件归约（handleRuntimeEvent）
 // 每个方法体逐行原样外移，行为不变；set/get 仍是完整 WorkspaceState 的句柄。
@@ -35,7 +36,9 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
       sceneParam,
       thinking: get().thinkingEnabled,
       profileId: get().modelSettings?.activeProfileId,
-      profile: get().aiSchemeMode ? 'ai-scheme-v1' : 'default'
+      profile: get().aiSchemeMode ? 'ai-scheme-v1' : 'default',
+      // 首页选中的预设角色：人设作为本会话附加系统指令随发送链路带入 runtime
+      personaPrompt: findRolePreset(get().activeRoleId)?.personaPrompt
     })
 
     if (!res.ok) {
