@@ -1,0 +1,132 @@
+import { useCallback } from 'react'
+import type { AgentAttachment, ProjectDeliverable } from '@shared/protocol'
+import { newNodeId, type CanvasEdge, type CanvasNode } from './canvasModel'
+import type { CanvasPendingAiJob } from './CanvasActionNodes'
+import {
+  VIEWPORT_CAPTURE_HOSTS,
+  buildViewportCaptureTaskText,
+  type ViewportCaptureHostId
+} from '../../viewportCapture'
+
+/** 与 CanvasBoard AI 栏同一口径：任务迟迟没进入 running 就撤占位卡 */
+const CAPTURE_START_TIMEOUT_MS = 120_000
+
+export interface CanvasCaptureDeps {
+  pendingAiJobRef: React.MutableRefObject<CanvasPendingAiJob | null>
+  nodesRef: React.MutableRefObject<CanvasNode[]>
+  edgesRef: React.MutableRefObject<CanvasEdge[]>
+  deliverables: ProjectDeliverable[]
+  applyGraph: (nextNodes: CanvasNode[], nextEdges?: CanvasEdge[]) => void
+  pushHistory: () => void
+  setNotice: (v: string | null) => void
+  setSelection: (v: Set<string>) => void
+  onRunAiPrompt?: (
+    prompt: string,
+    attachments: AgentAttachment[]
+  ) => Promise<{ ok: boolean; error?: string }>
+  /** 当前视口中心的世界坐标（占位卡落点） */
+  getCenterWorld: () => { x: number; y: number }
+}
+
+/**
+ * 视口截取（第 6 项）：渲染层没有 MCP 直连，取图走既有画布 AI 任务通道——
+ * 放一张 generating 占位卡并登记 pendingAiJob，任务文本限定只能用宿主自己的
+ * 视口工具取图、经 deliver 交付；成果落位/失败转便签由 usePendingAiJob 统一处理，
+ * 与节点 AI 任务同一条链路。
+ */
+export function useCanvasCapture(deps: CanvasCaptureDeps): {
+  runCapture: (hostId: ViewportCaptureHostId) => Promise<void>
+} {
+  const {
+    pendingAiJobRef,
+    nodesRef,
+    edgesRef,
+    deliverables,
+    applyGraph,
+    pushHistory,
+    setNotice,
+    setSelection,
+    onRunAiPrompt,
+    getCenterWorld
+  } = deps
+
+  const runCapture = useCallback(
+    async (hostId: ViewportCaptureHostId) => {
+      const host = VIEWPORT_CAPTURE_HOSTS.find((h) => h.id === hostId)
+      if (!host) return
+      if (!onRunAiPrompt) {
+        setNotice('当前会话不支持画布 AI 任务，无法截取视口')
+        return
+      }
+      if (pendingAiJobRef.current) {
+        setNotice('已有画布 AI 任务进行中，请等它完成后再截取')
+        return
+      }
+      pushHistory()
+      const text = buildViewportCaptureTaskText(hostId)
+      const center = getCenterWorld()
+      const placeholderId = newNodeId()
+      const placeholder: CanvasNode = {
+        id: placeholderId,
+        type: 'generate',
+        status: 'generating',
+        x: Math.round(center.x - 130),
+        y: Math.round(center.y - 90),
+        w: 260,
+        h: 180,
+        z: nodesRef.current.reduce((m, n) => Math.max(m, n.z), 0) + 1,
+        title: `视口截取 · ${host.label}`,
+        prompt: text,
+        createdAt: Date.now()
+      }
+      pendingAiJobRef.current = {
+        placeholderId,
+        sourceIds: [],
+        prompt: text,
+        baselinePaths: new Set(deliverables.map((d) => d.path)),
+        sawRunning: false,
+        startedAt: Date.now()
+      }
+      applyGraph([...nodesRef.current, placeholder], edgesRef.current)
+      setSelection(new Set([placeholderId]))
+      setNotice(`正在截取 ${host.label} 视口（${host.requirement}）…`)
+
+      window.setTimeout(() => {
+        const job = pendingAiJobRef.current
+        if (!job || job.placeholderId !== placeholderId || job.sawRunning) return
+        pendingAiJobRef.current = null
+        applyGraph(
+          nodesRef.current.filter((n) => n.id !== placeholderId),
+          edgesRef.current
+        )
+        setNotice('截取任务没有启动，已移除占位卡；请回到对话检查模型或登录状态')
+      }, CAPTURE_START_TIMEOUT_MS)
+
+      const res = await onRunAiPrompt(text, [])
+      if (!res.ok) {
+        if (pendingAiJobRef.current?.placeholderId === placeholderId) {
+          pendingAiJobRef.current = null
+        }
+        applyGraph(
+          nodesRef.current.filter((n) => n.id !== placeholderId),
+          edgesRef.current
+        )
+        setNotice(res.error || '视口截取启动失败，请检查模型配置')
+      }
+    },
+    [
+      applyGraph,
+      deliverables,
+      edgesRef,
+      getCenterWorld,
+      nodesRef,
+      onRunAiPrompt,
+      pendingAiJobRef,
+      pushHistory,
+      setNotice,
+      setSelection
+    ]
+  )
+
+  return { runCapture }
+}

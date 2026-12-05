@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Brush, Eraser, Square, Trash2, Wand2, X } from 'lucide-react'
 import { create } from 'zustand'
-import { imageChannelsOf } from '@shared/imageChannels'
 import type { AgentAttachment } from '@shared/protocol'
 import {
   buildLocalEditTaskText,
@@ -9,9 +8,10 @@ import {
   hasSelection,
   normalizeRect,
   pasteBackDrawParams,
-  resolveLocalEditStrategy,
+  predictLocalEditStrategy,
   selectionBBox,
   type BrushStroke,
+  type LocalEditPrediction,
   type LocalEditSelection,
   type NormRect
 } from '../../localEdit'
@@ -34,8 +34,11 @@ import type { CanvasPendingAiJob } from './CanvasActionNodes'
  * - crop 策略：裁剪选区小图作附件发起图生图，结果交付落位后由本文件 watcher
  *   把编辑结果按原坐标贴回原图合成，再把结果节点指向合成图；
  * - unsupported 策略：编辑层打开即明示原因，确认按钮禁用。
- * 策略按主渠道协议判定（localEdit.ts），降级链实际命中渠道不同时 mask 可能被忽略，
- * 工具结果文案会如实说明。
+ * 策略在打开编辑层时按运行时同款降级链预判（localEdit.ts 的
+ * predictLocalEditStrategy：resolveImageChannels + sortChannelsForRole('edit')
+ * 取实际会命中的首个渠道），预判不支持 mask 就直接走 crop 并在界面明示，
+ * 不再按「主渠道」猜测。残余边界：同一渠道内 /images 失败退 chat 时 mask
+ * 仍可能被忽略，工具结果文案会如实说明。
  */
 
 // ---------- 会话状态（右键菜单打开、宿主渲染，互不经过 CanvasBoard 传参） ----------
@@ -203,8 +206,7 @@ export const LocalEditHost: React.FC<LocalEditHostDeps> = (deps) => {
       key={sessionNode.id}
       node={sessionNode}
       deps={deps}
-      imageGenEnabled={Boolean(imageGen?.enabled)}
-      primaryChannel={imageGen?.enabled ? (imageChannelsOf(imageGen)[0] ?? null) : null}
+      prediction={predictLocalEditStrategy(imageGen ?? undefined)}
       onClose={closeSession}
       registerPaste={(p) => {
         pendingPasteRef.current = p
@@ -218,11 +220,10 @@ export const LocalEditHost: React.FC<LocalEditHostDeps> = (deps) => {
 const LocalEditEditor: React.FC<{
   node: CanvasNode
   deps: LocalEditHostDeps
-  imageGenEnabled: boolean
-  primaryChannel: { protocol?: string; model?: string; editModel?: string } | null
+  prediction: LocalEditPrediction
   onClose: () => void
   registerPaste: (p: PendingPaste) => void
-}> = ({ node, deps, imageGenEnabled, primaryChannel, onClose, registerPaste }) => {
+}> = ({ node, deps, prediction, onClose, registerPaste }) => {
   const [dataUrl, setDataUrl] = useState<string | null>(null)
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null)
   const [display, setDisplay] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
@@ -239,7 +240,7 @@ const LocalEditEditor: React.FC<{
   const draftStrokeRef = useRef<BrushStroke | null>(null)
   const dragStartRef = useRef<{ x: number; y: number } | null>(null)
 
-  const { strategy, reason } = resolveLocalEditStrategy(primaryChannel, imageGenEnabled)
+  const { strategy, reason } = prediction
 
   useEffect(() => {
     let alive = true
