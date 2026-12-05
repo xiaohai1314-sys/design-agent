@@ -104,7 +104,63 @@ runpy.run_path(
 - **尺寸断言**（任务给了层高、开间、洞口尺寸等硬数时）：跑
   `scripts/dimension_assert.py` 把期望值与模型实测比对（pass/fail/missing），
   fail 与 missing 都算未通过，修完再测。期望只能来自任务/图纸/定标结果，
-  不许按模型现状反填。
+  不许按模型现状反填。有 `dimension_source.json` 时期望从它生成（下节 ①）；
+  fail 先走自动修正闭环（下节 ③），不许手工挪物体凑数。
+
+## 精度三规矩（数据源唯一 / 模数吸附 / 断言自动修正）
+
+### ① 数据源唯一：开工先落 dimension_source.json
+
+带尺寸的建模任务开工先在 `<工作区>/<项目>/` 落一份 `dimension_source.json`
+（格式 `design-agent/dimension-source@1`，运行时 `src/runtime/tools/dimensionSource.ts`
+是规格源，宿主侧加载器是 `scripts/dimension_source.py`）：
+
+```json
+{
+  "schema": "design-agent/dimension-source@1",
+  "project": "项目名",
+  "unit": "mm",
+  "datum": { "origin": [0, 0, 0], "elevationBaseMm": 0 },
+  "storeys": [ { "name": "L1", "heightMm": 3600, "elevationMm": 0 } ],
+  "dimensions": [
+    { "id": "storey_h", "label": "层高", "expectedMm": 3600, "toleranceMm": 10,
+      "provenance": "given",
+      "measure": { "kind": "object_dim", "object": "墙体_南侧_01", "axis": "z" } }
+  ],
+  "components": [
+    { "name": "主楼梯", "component": "stair", "params": { "floor_h": 3600, "kind": "double" } }
+  ]
+}
+```
+
+- `dimensions[].id` 与断言 expectation id 同名同义；`provenance` 标来源：
+  `given`（任务/图纸给定）/ `measured`（实测）/ `estimated`（估算，交付时标明）。
+- 组件参数与断言期望**只从这份文件读**：构建用 `parametric_components.py` 的
+  `SOURCE_FILE` + `SOURCE_NAME` 入口；断言把文件路径（或文件内容 dict）直接给
+  `dimension_assert.py` 的 `EXPECTATIONS`。要改尺寸**先改文件再重建**，
+  不许边聊边改数。文件随任务产物落盘，续跑先读它（与 model_state.json 并列）。
+
+### ② 模数吸附：现给参数先吸附，变更必须报
+
+直接传 `PARAMS` 构建时，构建器先把总体尺寸类参数吸附到模数网格
+（长度/层高 100 档、开间类 300 档、角度 45 档）再生成零件，返回值 `snapped`
+逐项列出原值→吸附值——**如实转述，不许静默改数**；`key_dims` 是吸附后的值。
+落位/尺寸来自图纸实测、不能吸附时在 PARAMS 里给 `"snap": {"enabled": false}`
+关闭，或走数据文件入口（文件值原样使用、不吸附）。构造标准值
+（tread / frame / picket / clear 等）、上限值（max_riser）与组件默认值不吸附。
+
+### ③ 断言自动修正：超差改参数重建，最多 2 轮
+
+尺寸断言出 fail 后不要手工挪物体凑数，按闭环走：
+
+1. 按修正映射（尺寸 id → 数据文件里的组件条目.参数，只登记线性关系）算
+   修正量 = 期望 − 实测（运行时 `modelingAcceptance.ts` 的
+   `planDimensionCorrections` 是口径源）；
+2. 修正写回 `dimension_source.json` 对应条目的 params（保持数据源唯一），
+   按新参数重建组件，复跑断言；
+3. 最多 2 轮：全过停、无改善停、满 2 轮停。missing（没测到）、无映射、
+   非线性关系的尺寸不可自动修正，逐项列明原因；
+4. 2 轮后仍不过：如实报告剩余偏差清单（期望/实测/偏差），**禁止宣称通过**。
 
 ## 参数化组件库（门 / 窗 / 楼梯 / 栏杆 / 幕墙单元）
 
@@ -118,6 +174,9 @@ runpy.run_path(
     init_globals={"COMPONENT": "railing", "PARAMS": {"length": 4200, "height": 900},
                   "NAME": "栏杆_阳台_01", "ORIGIN": (0, 0, 0)}
 )
+# 或从尺寸数据文件取参数（数据源唯一，见上「精度三规矩」①）：
+# init_globals={"SOURCE_FILE": r"<工作区>/<项目>/dimension_source.json",
+#               "SOURCE_NAME": "主楼梯"}
 ```
 
 | 组件 | COMPONENT | 主要参数（默认值） |
