@@ -105,7 +105,9 @@ export function parseDimensionSource(input: unknown): DimensionSource {
     if (!isRecord(input.datum)) {
       errors.push('datum 必须是对象')
     } else {
-      const origin = input.datum.origin === undefined ? [0, 0, 0] : asVec3(input.datum.origin)
+      const origin = input.datum.origin === undefined
+        ? ([0, 0, 0] as [number, number, number])
+        : asVec3(input.datum.origin)
       if (origin === null) errors.push('datum.origin 必须是 [x, y, z] 三个有限数（毫米）')
       const base = input.datum.elevationBaseMm === undefined ? 0 : input.datum.elevationBaseMm
       if (!isFiniteNumber(base)) errors.push('datum.elevationBaseMm 必须是有限数（毫米）')

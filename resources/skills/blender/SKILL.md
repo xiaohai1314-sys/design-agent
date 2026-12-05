@@ -139,6 +139,7 @@ runpy.run_path(
   `SOURCE_FILE` + `SOURCE_NAME` 入口；断言把文件路径（或文件内容 dict）直接给
   `dimension_assert.py` 的 `EXPECTATIONS`。要改尺寸**先改文件再重建**，
   不许边聊边改数。文件随任务产物落盘，续跑先读它（与 model_state.json 并列）。
+  `SOURCE_FILE + SOURCE_NAME` 是严格模式：传 `PARAMS` 会直接报错；临时试值请用 `COMPONENT + PARAMS` 草稿模式，草稿不可交付。
 
 ### ② 模数吸附：现给参数先吸附，变更必须报
 

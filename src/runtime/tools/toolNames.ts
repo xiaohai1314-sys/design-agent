@@ -50,6 +50,7 @@ export const TOOL_NAMES = {
   COMPOSE_IMAGE_COMPARE: 'compose_image_compare',
   ESTIMATE_DEPTH: 'estimate_depth',
   GENERATE_MESH_DRAFT: 'generate_mesh_draft',
+  CHECK_MODELING_GATE: 'check_modeling_gate',
   EDIT_IMAGE_WITH_REF: 'edit_image_with_ref',
   RENDER_WITH_STRUCTURE: 'render_with_structure',
   ASK_IMAGE_EDIT: 'ask_image_edit',

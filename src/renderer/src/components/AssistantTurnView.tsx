@@ -20,6 +20,7 @@ import {
   MessageSquareMore,
   Presentation,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   SplitSquareHorizontal,
   Stethoscope,
@@ -30,6 +31,12 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import type { PersistedTurnItem, ToolCallRecord } from '@shared/ipc'
+import type {
+  EstimateDepthToolData,
+  GenerateMeshDraftToolData,
+  ImageCompareToolData,
+  ModelingGateToolData
+} from '@shared/modelingTypes'
 import type {
   AskImageEditToolData,
   AskUserToolData,
@@ -211,6 +218,16 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
       ? (tc.toolData as GenerateImageToolData)
       : null
 
+  const modelingData = (() => {
+    if (!tc.toolData || typeof tc.toolData !== 'object') return null
+    const kind = (tc.toolData as { kind?: string }).kind
+    if (kind === 'image_compare') return tc.toolData as ImageCompareToolData
+    if (kind === 'estimate_depth') return tc.toolData as EstimateDepthToolData
+    if (kind === 'generate_mesh_draft') return tc.toolData as GenerateMeshDraftToolData
+    if (kind === 'modeling_gate') return tc.toolData as ModelingGateToolData
+    return null
+  })()
+
   return (
     <div className="rounded-lg border border-line/70 bg-surface-muted/60 overflow-hidden">
       <button
@@ -236,6 +253,15 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
           <Sparkles className="w-3.5 h-3.5 text-violet-600 shrink-0" />
         ) : pptWbData ? (
           <Presentation className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+        ) : modelingData?.kind === 'modeling_gate' ? (
+          <ShieldCheck
+            className={clsx(
+              'w-3.5 h-3.5 shrink-0',
+              modelingData.readyToDeliver ? 'text-emerald-600' : 'text-amber-600'
+            )}
+          />
+        ) : modelingData ? (
+          <Wrench className="w-3 h-3 text-subtle-ink shrink-0" />
         ) : (
           <Wrench className="w-3 h-3 text-subtle-ink shrink-0" />
         )}
@@ -257,6 +283,25 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
         ) : pptWbData ? (
           <span className="text-subtle-ink truncate flex-1">
             {pptWbData.summary || `${pptWbData.action} (${pptWbData.slideCount ?? 0} 页)`}
+          </span>
+        ) : modelingData?.kind === 'modeling_gate' ? (
+          <span
+            className={clsx(
+              'truncate flex-1',
+              modelingData.readyToDeliver ? 'text-emerald-700' : 'text-amber-700'
+            )}
+          >
+            {modelingData.readyToDeliver
+              ? '建模闸门通过 · 可交付'
+              : `建模闸门未通过 · ${modelingData.blockers.length} 项阻断`}
+          </span>
+        ) : modelingData ? (
+          <span className="text-subtle-ink truncate flex-1">
+            {modelingData.kind === 'image_compare'
+              ? `比对图 · ${modelingData.mode}`
+              : modelingData.kind === 'estimate_depth'
+                ? `深度图 · ${modelingData.channelName || '未知渠道'}`
+                : '网格毛坯 · 参考层不可交付'}
           </span>
         ) : imgEditData ? (
           <span className="text-subtle-ink truncate flex-1">
@@ -394,6 +439,67 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                   <div className="text-xs text-subtle-ink">来源：{h.source}</div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {modelingData && (
+            <div className="space-y-1.5">
+              <div className="font-medium text-brand">建模产物 / 闸门：</div>
+              {modelingData.kind === 'image_compare' && onPreviewDeliverable && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onPreviewDeliverable(
+                      modelingData.outPath,
+                      modelingData.outPath.split(/[\\/]/).pop() || '比对图.png'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 text-xs text-brand hover:underline cursor-pointer"
+                >
+                  <ImageIcon className="w-3 h-3" />
+                  查看比对图
+                </button>
+              )}
+              {modelingData.kind === 'estimate_depth' && onPreviewDeliverable && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onPreviewDeliverable(
+                      modelingData.depthPath,
+                      modelingData.depthPath.split(/[\\/]/).pop() || '深度图.png'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 text-xs text-brand hover:underline cursor-pointer"
+                >
+                  <ImageIcon className="w-3 h-3" />
+                  查看深度图
+                </button>
+              )}
+              {modelingData.kind === 'generate_mesh_draft' && (
+                <div className="text-amber-700">
+                  参考资产：已锁定为不可交付层，请照毛坯重建干净模型。
+                </div>
+              )}
+              {modelingData.kind === 'modeling_gate' && (
+                <div className={clsx('space-y-1', modelingData.readyToDeliver ? 'text-emerald-700' : 'text-amber-700')}>
+                  <div>{modelingData.readyToDeliver ? '闸门通过，可交付' : '闸门未通过，禁止宣称完成'}</div>
+                  {modelingData.blockers.map((b, idx) => (
+                    <div key={idx}>- {b}</div>
+                  ))}
+                  {modelingData.warnings.map((w, idx) => (
+                    <div key={`w-${idx}`}>- 提醒：{w}</div>
+                  ))}
+                </div>
+              )}
+              <div className="font-mono text-[11px] text-subtle-ink break-all">
+                {modelingData.kind === 'image_compare'
+                  ? modelingData.outPath
+                  : modelingData.kind === 'estimate_depth'
+                    ? modelingData.depthPath
+                    : modelingData.kind === 'generate_mesh_draft'
+                      ? modelingData.meshPath
+                      : ''}
+              </div>
             </div>
           )}
 

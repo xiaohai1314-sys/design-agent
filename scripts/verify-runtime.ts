@@ -77,6 +77,8 @@ import {
 } from '../src/runtime/presets'
 import { ROLE_TOOL_ALLOWLISTS, selectToolsForSubagentRole } from '../src/runtime/tools/asyncSubagents'
 import { createImageTools } from '../src/runtime/tools/imageTools'
+import { createModelingTools } from '../src/runtime/tools/modelingTools'
+import { createModelingGateTool } from '../src/runtime/tools/modelingGateTool'
 import {
   checkSingleMcpServer,
   closeAllPooledMcpServers,
@@ -3638,6 +3640,12 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
     ...docTools,
     inspTool,
     ...imageTools,
+    ...createModelingTools({
+      rootDir: tempRoot,
+      signal,
+      recordToolData: () => {}
+    }),
+    createModelingGateTool({ rootDir: tempRoot, recordToolData: () => {} }),
     ...(webTool ? [webTool] : [])
   ]
   const realNames = new Set(allSubTools.map((t) => t.name))

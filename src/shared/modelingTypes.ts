@@ -3,6 +3,22 @@
  * ImageGenChannel.depth / .meshGen 字段以行内 import 类型引用本文件的协议类型。
  */
 
+/** check_modeling_gate 的结构化闸门结果 */
+export interface ModelingGateToolData {
+  kind: 'modeling_gate'
+  readyToDeliver: boolean
+  blockers: string[]
+  warnings: string[]
+  [key: string]: unknown
+}
+
+/** 建模工具的统一结构化数据（UI 卡片按 kind 分支展示） */
+export type ModelingToolData =
+  | ImageCompareToolData
+  | EstimateDepthToolData
+  | GenerateMeshDraftToolData
+  | ModelingGateToolData
+
 /** compose_image_compare 工具的产出记录（建模真实度第 1 项：验收闭环叠图/并排） */
 export interface ImageCompareToolData {
   kind: 'image_compare'

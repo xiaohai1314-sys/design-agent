@@ -535,8 +535,12 @@ def stair_layout(floor_h=3000.0, max_riser=175.0, tread=260.0, width=1050.0,
         # 同井两部双跑：乙梯为甲梯的 X 向镜像（起点在对端，交错上升），沿 Y 并排 + stair_gap
         sub = stair_layout(floor_h=floor_h, max_riser=max_riser, tread=tread,
                            flight_w=flight_w, well_gap=well_gap, landing_d=landing_d,
-                           with_handrail=with_handrail, rail_h=rail_h, turn=turn,
-                           risers1=risers1, risers2=risers2, winder_count=winder_count)
+                           with_handrail=with_handrail, rail_h=rail_h, kind='double',
+                           turn=turn, risers1=risers1, risers2=risers2,
+                           winder_count=winder_count)
+        sub_kd = sub['key_dims']
+        flight1 = sub_kd.get('flight1_risers') or sub_kd.get('a_flight1_risers')
+        flight2 = sub_kd.get('flight2_risers') or sub_kd.get('a_flight2_risers')
         sp = sub['parts']
         min_e = min(p['center'][0] - p['size'][0] / 2 for p in sp)
         max_e = max(p['center'][0] + p['size'][0] / 2 for p in sp)
@@ -556,10 +560,10 @@ def stair_layout(floor_h=3000.0, max_riser=175.0, tread=260.0, width=1050.0,
                 parts.append(q)
         bbox_val = _bbox(parts)
         key.update({'stair_a_risers': n, 'stair_b_risers': n,
-                    'a_flight1_risers': sub['key_dims'].get('flight1_risers'),
-                    'a_flight2_risers': sub['key_dims'].get('flight2_risers'),
-                    'b_flight1_risers': sub['key_dims'].get('flight1_risers'),
-                    'b_flight2_risers': sub['key_dims'].get('flight2_risers'),
+                    'a_flight1_risers': flight1,
+                    'a_flight2_risers': flight2,
+                    'b_flight1_risers': flight1,
+                    'b_flight2_risers': flight2,
                     'stair_gap': stair_gap, 'turn': turn,
                     'overall_w': 2 * sub_w + stair_gap,
                     'total_run': round(max_e - min_e, 2)})

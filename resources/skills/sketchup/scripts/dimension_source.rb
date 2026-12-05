@@ -31,6 +31,19 @@ module DesignAgentDimensionSource
     if !data['unit'].nil? && data['unit'] != 'mm'
       errors << "单位必须为 mm，实际 #{data['unit'].inspect}（不做静默换算，先换成毫米再落文件）"
     end
+    datum = data['datum']
+    if !datum.nil?
+      if !datum.is_a?(Hash)
+        errors << 'datum 必须是对象'
+      else
+        origin = datum['origin'] || [0, 0, 0]
+        unless origin.is_a?(Array) && origin.length == 3 && origin.all? { |v| v.is_a?(Numeric) }
+          errors << 'datum.origin 必须是 [x, y, z] 三个有限数（毫米）'
+        end
+        base = datum['elevationBaseMm'] || 0
+        errors << 'datum.elevationBaseMm 必须是有限数（毫米）' unless base.is_a?(Numeric)
+      end
+    end
     seen = {}
     (data['storeys'] || []).each_with_index do |s, i|
       if !s.is_a?(Hash) || s['name'].to_s.empty?
@@ -75,6 +88,10 @@ module DesignAgentDimensionSource
       errors << "组件条目名重复：#{c['name']}" if seen[c['name']]
       seen[c['name']] = true
       errors << "components[#{i}]（#{c['name']}）.params 必须是对象" unless c['params'].is_a?(Hash)
+      origin = c['origin']
+      if !origin.nil? && !(origin.is_a?(Array) && origin.length == 3 && origin.all? { |v| v.is_a?(Numeric) })
+        errors << "components[#{i}]（#{c['name']}）.origin 必须是 [x, y, z] 三个有限数（毫米）"
+      end
     end
     errors
   end

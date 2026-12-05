@@ -68,7 +68,7 @@ def _resolve_inputs(layout_mod):
     """定下本次构建的 (组件, 参数, 原点, 名称, 吸附变更清单)。
 
     - SOURCE_FILE + SOURCE_NAME：参数只从尺寸数据文件读（数据源唯一），
-      文件值原样使用、不吸附；显式 PARAMS 仅作应急覆盖（逐键盖过文件值）。
+      文件值原样使用、不吸附；禁止 PARAMS 覆盖，临时试值走草稿模式且不可交付。
     - 直接 COMPONENT + PARAMS：现给的参数先过模数吸附（默认开，
       PARAMS['snap'] 可给 {'enabled': False} 关闭或 {'length': m, ...}
       覆盖各档模数），ORIGIN 一并吸附，变更逐项进返回的 snapped。
@@ -79,12 +79,18 @@ def _resolve_inputs(layout_mod):
         if not SOURCE_NAME:
             raise RuntimeError('给了 SOURCE_FILE 时必须同时给 SOURCE_NAME（数据文件里的组件条目名）')
         entry = _load_source().component_params_from_file(SOURCE_FILE, SOURCE_NAME)
-        merged = dict(entry['params'])
-        merged.update(params)
-        merged.pop('snap', None)
+        if params:
+            raise RuntimeError(
+                'SOURCE_FILE + SOURCE_NAME 是严格数据源模式，禁止再用 PARAMS 覆盖；'
+                '需要临时试值请改用 COMPONENT + PARAMS 草稿模式（不可交付）'
+            )
+        if entry.get('component') and COMPONENT and COMPONENT != entry['component']:
+            raise RuntimeError(
+                f"COMPONENT={COMPONENT!r} 与数据文件组件 {entry['component']!r} 不一致"
+            )
         if entry.get('origin') is not None and origin == (0.0, 0.0, 0.0):
             origin = tuple(float(v) for v in entry['origin'])
-        return COMPONENT or entry['component'], merged, origin, NAME or SOURCE_NAME, []
+        return COMPONENT or entry['component'], dict(entry['params']), origin, NAME or SOURCE_NAME, []
 
     snap_cfg = params.pop('snap', None)
     if not COMPONENT:

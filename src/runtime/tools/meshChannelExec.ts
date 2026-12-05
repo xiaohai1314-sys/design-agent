@@ -84,6 +84,11 @@ const PENDING_STATUSES = new Set([
 const SUCCESS_STATUSES = new Set(['succeeded', 'success', 'completed', 'complete', 'done', 'finished'])
 const FAILED_STATUSES = new Set(['failed', 'failure', 'error', 'cancelled', 'canceled', 'expired', 'rejected'])
 
+/** 只认明确成功状态；未知状态即使带结果字段也按 pending，避免拿旧 URL 冒充本轮结果 */
+export function isMeshSuccessStatus(status: string): boolean {
+  return SUCCESS_STATUSES.has(status.trim().toLowerCase())
+}
+
 export function parseMeshPoll(json: unknown, proto: ResolvedMeshGenProtocol): MeshTaskState {
   const rawStatus = getByPath(json, proto.statusField)
   const status = typeof rawStatus === 'string' ? rawStatus.trim().toLowerCase() : ''
@@ -102,7 +107,9 @@ export function parseMeshPoll(json: unknown, proto: ResolvedMeshGenProtocol): Me
   }
   if (status && PENDING_STATUSES.has(status)) return { state: 'pending', rawStatus: status }
   const url = getByPath(json, proto.resultField)
-  if (typeof url === 'string' && url.trim()) return { state: 'success', url: url.trim() }
+  if (typeof url === 'string' && url.trim() && isMeshSuccessStatus(status)) {
+    return { state: 'success', url: url.trim() }
+  }
   return { state: 'pending', rawStatus: status }
 }
 
@@ -125,6 +132,61 @@ export interface MeshRunDeps {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
   pollIntervalMs?: number
   timeoutMs?: number
+  maxDownloadBytes?: number
+  allowedHosts?: ReadonlySet<string>
+}
+
+const DEFAULT_MAX_MESH_DOWNLOAD_BYTES = 256 * 1024 * 1024
+
+function isPrivateHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (h === 'localhost' || h === '::1' || h.endsWith('.localhost')) return true
+  if (/^127(?:\.\d{1,3}){3}$/.test(h) || /^10(?:\.\d{1,3}){3}$/.test(h)) return true
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true
+  if (/^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(h)) return true
+  return /^(169\.254|0\.|100\.64|192\.0\.0|192\.0\.2|198\.18|198\.51\.100|203\.0\.113)\./.test(h)
+}
+
+function assertSafeResultUrl(raw: string, allowedHosts?: ReadonlySet<string>): URL {
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error(`图生 3D 结果地址不是合法 URL：${raw.slice(0, 160)}`)
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new Error(`图生 3D 结果地址协议不允许：${url.protocol}`)
+  }
+  if (allowedHosts && !allowedHosts.has(url.hostname.toLowerCase())) {
+    throw new Error(`图生 3D 结果主机不在白名单：${url.hostname}`)
+  }
+  if (!allowedHosts && isPrivateHost(url.hostname)) {
+    throw new Error(`图生 3D 结果地址指向内网或本机，已拒绝：${url.hostname}`)
+  }
+  return url
+}
+
+async function readLimitedBuffer(res: Response, maxBytes: number): Promise<Buffer> {
+  const declared = Number(res.headers.get('content-length') ?? 0)
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(`网格文件超过大小上限 ${Math.round(maxBytes / 1024 / 1024)}MB（声明 ${declared} bytes）`)
+  }
+  if (!res.body) return Buffer.from(await res.arrayBuffer())
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (!value) continue
+    total += value.byteLength
+    if (total > maxBytes) {
+      await reader.cancel()
+      throw new Error(`网格文件超过大小上限 ${Math.round(maxBytes / 1024 / 1024)}MB`)
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total)
 }
 
 const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
@@ -204,9 +266,14 @@ export async function runMeshGeneration(params: {
     const state = parseMeshPoll(pollJson, proto)
     if (state.state === 'failed') throw new Error(state.message)
     if (state.state === 'success') {
-      const dl = await fetchFn(state.url, { signal })
+      assertSafeResultUrl(state.url, params.deps?.allowedHosts)
+      const dl = await fetchFn(state.url, { signal, redirect: 'error' })
       if (!dl.ok) throw new Error(`下载生成的网格失败：HTTP ${dl.status}`)
-      return { buf: Buffer.from(await dl.arrayBuffer()), model: proto.model, resultUrl: state.url }
+      const maxBytes = params.deps?.maxDownloadBytes ?? DEFAULT_MAX_MESH_DOWNLOAD_BYTES
+      const buf = await readLimitedBuffer(dl, maxBytes)
+      return { buf, model: proto.model, resultUrl: state.url }
     }
   }
 }
+
+export { assertSafeResultUrl }

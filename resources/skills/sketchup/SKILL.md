@@ -141,6 +141,7 @@ DesignAgentComponents.build_json('railing', { 'length' => 4200, 'height' => 900 
   `src/runtime/tools/dimensionSource.ts`，宿主侧加载器是
   `scripts/dimension_source.rb`）。组件参数用
   `DesignAgentComponents.build_from_source('<路径>', '<条目名>')` 只从文件读；
+  这是严格模式：不接受额外 `origin`，组件、参数、落位全部以文件为准；临时试值用 `build` 草稿模式，草稿不可交付。
   断言用 `DesignAgentDimensionAssert.check_source('<路径>')`，期望从文件生成。
   要改尺寸**先改文件再重建**，不许边聊边改数；文件随任务产物落盘。
 - **模数吸附**：`build` 现给参数先吸附到模数网格（长度/层高 100 档、开间类

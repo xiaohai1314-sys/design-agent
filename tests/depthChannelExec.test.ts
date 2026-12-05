@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, it as test } from 'vitest'
 import { normalizeImageGenConfig, sanitizeDepthProtocol } from '../src/shared/imageChannels'
 import {
   buildDepthSubmitBody,

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, it as test } from 'vitest'
 import { normalizeImageGenConfig, sanitizeMeshGenProtocol } from '../src/shared/imageChannels'
 import {
   buildMeshPollUrl,
@@ -6,6 +6,7 @@ import {
   meshExtFromUrl,
   parseMeshPoll,
   parseMeshTaskId,
+  assertSafeResultUrl,
   resolveMeshGenProtocol,
   runMeshGeneration
 } from '../src/runtime/tools/meshChannelExec'
@@ -79,6 +80,7 @@ describe('meshChannelExec resolve / body / parse', () => {
       message: 'bad image'
     })
     expect(parseMeshPoll({ status: 'succeeded' }, proto).state).toBe('failed')
+    expect(parseMeshPoll({ status: 'queued', model_url: 'https://x/stale.glb' }, proto).state).toBe('pending')
   })
 
   test('网格扩展名从 URL 取', () => {
@@ -124,6 +126,13 @@ describe('meshChannelExec run（注入 fetch/sleep）', () => {
     expect(Array.from(out.buf)).toEqual([7, 7, 7])
     expect(out.resultUrl).toBe('https://cdn.example.com/m.glb')
     expect(polls).toBe(2)
+  })
+
+  test('拒绝内网 / 本机结果地址', async () => {
+    expect(() => parseMeshPoll({ status: 'succeeded', model_url: 'https://x/m.glb' }, proto)).not.toThrow()
+    expect(() => assertSafeResultUrl('http://169.254.169.254/latest/meta-data')).toThrow(/内网/)
+    expect(() => assertSafeResultUrl('http://127.0.0.1:8080/m.glb')).toThrow(/内网/)
+    expect(() => assertSafeResultUrl('file:///C:/temp/m.glb')).toThrow(/协议/)
   })
 
   test('任务失败如实抛错', async () => {

@@ -21,6 +21,7 @@ import { createWorkspaceTools } from './tools/workspaceTools'
 import { createImageTools, profileSeesImages, subagentModelProfile } from './tools/imageTools'
 import { createVideoTools } from './tools/videoTools'
 import { createModelingTools } from './tools/modelingTools'
+import { createModelingGateTool } from './tools/modelingGateTool'
 import { createImageDescriber } from './tools/imageDescribe'
 import { createLocalRegulationTools } from './tools/regulationTool'
 import { createDocumentTools } from './tools/documentTool'
@@ -333,6 +334,10 @@ export function createTurnTools(params: TurnToolsParams): {
     ...imageTools,
     ...videoTools,
     ...modelingTools,
+    createModelingGateTool({
+      rootDir,
+      recordToolData: params.recordToolData as never
+    }),
     ...regulationTools,
     ...documentTools,
     ...skillAuthoringTools,

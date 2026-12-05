@@ -705,8 +705,9 @@ module DesignAgentComponents
     load File.expand_path('dimension_source.rb', __dir__) unless defined?(DesignAgentDimensionSource)
     data = DesignAgentDimensionSource.load_source(path)
     entry = DesignAgentDimensionSource.component_params(data, entry_name)
+    raise 'build_from_source 不接受额外 origin：请写进 dimension_source.json' unless origin.nil?
     build(entry['component'], entry['params'], name: entry_name,
-          origin: origin || entry['origin'] || [0, 0, 0], snap: false)
+          origin: entry['origin'] || [0, 0, 0], snap: false)
   end
 
   def self.build_json(kind, params = {}, name: nil, origin: [0, 0, 0])

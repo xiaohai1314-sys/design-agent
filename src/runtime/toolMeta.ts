@@ -16,6 +16,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   [TOOL_NAMES.COMPOSE_IMAGE_COMPARE]: '图像比对合成',
   [TOOL_NAMES.ESTIMATE_DEPTH]: '深度估计',
   [TOOL_NAMES.GENERATE_MESH_DRAFT]: '网格毛坯生成',
+  [TOOL_NAMES.CHECK_MODELING_GATE]: '建模交付闸门',
   [TOOL_NAMES.EDIT_IMAGE_WITH_REF]: '图生图/参考改图',
   [TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS]: '规范检索',
   [TOOL_NAMES.SEARCH_DOCUMENTS]: '文档检索',
@@ -97,6 +98,8 @@ export function toolDelta(name: string, args?: Record<string, unknown>): string 
       return singleLine(a.out_name) || singleLine(a.image_path) || undefined
     case TOOL_NAMES.GENERATE_MESH_DRAFT:
       return singleLine(a.out_name) || singleLine(a.prompt).slice(0, 30) || undefined
+    case TOOL_NAMES.CHECK_MODELING_GATE:
+      return singleLine(a.job_dir) || undefined
     case TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS:
       return singleLine(a.query) || undefined
     case TOOL_NAMES.SEARCH_DOCUMENTS:

@@ -37,6 +37,17 @@ def validate_dimension_source(data) -> list:
         errors.append(f"schema 必须是 {SCHEMA}，实际 {data.get('schema')!r}")
     if data.get('unit') is not None and data.get('unit') != 'mm':
         errors.append(f"单位必须为 mm，实际 {data.get('unit')!r}（不做静默换算，先换成毫米再落文件）")
+    datum = data.get('datum')
+    if datum is not None:
+        if not isinstance(datum, dict):
+            errors.append('datum 必须是对象')
+        else:
+            origin = datum.get('origin', [0, 0, 0])
+            if (not isinstance(origin, (list, tuple)) or len(origin) != 3
+                    or not all(_is_number(v) for v in origin)):
+                errors.append('datum.origin 必须是 [x, y, z] 三个有限数（毫米）')
+            if not _is_number(datum.get('elevationBaseMm', 0)):
+                errors.append('datum.elevationBaseMm 必须是有限数（毫米）')
     seen = set()
     for i, s in enumerate(data.get('storeys') or []):
         if not isinstance(s, dict) or not s.get('name'):

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { isPathWithinRoot } from '@shared/workspacePaths'
 import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import {
@@ -23,7 +24,11 @@ import type { ApprovalGate } from './workspaceTools'
 
 function resolveModelingLocalFile(rootDir: string, input: string): string {
   const cleaned = input.trim()
-  return isAbsolute(cleaned) ? resolve(cleaned) : resolve(rootDir, cleaned)
+  const candidate = isAbsolute(cleaned) ? resolve(cleaned) : resolve(rootDir, cleaned)
+  if (!isPathWithinRoot(rootDir, candidate)) {
+    throw new Error(`文件超出当前工作区范围：${candidate}`)
+  }
+  return candidate
 }
 
 export type ModelingToolData =

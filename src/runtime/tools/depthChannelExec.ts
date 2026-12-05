@@ -11,6 +11,7 @@
  */
 import type { DepthEstimationProtocol } from '../../shared/modelingTypes'
 import { getByPath } from './videoChannelExec'
+import { assertSafeResultUrl } from './meshChannelExec'
 
 export interface ResolvedDepthProtocol {
   model: string
@@ -116,7 +117,8 @@ export async function runDepthEstimation(
   }
   const parsed = parseDepthResult(json, params.proto)
   if (parsed.kind === 'url') {
-    const imgRes = await fetchImpl(parsed.url, { signal: params.signal })
+    assertSafeResultUrl(parsed.url)
+    const imgRes = await fetchImpl(parsed.url, { signal: params.signal, redirect: 'error' })
     if (!imgRes.ok) throw new Error(`深度图下载失败（${imgRes.status}）`)
     return new Uint8Array(await imgRes.arrayBuffer())
   }
