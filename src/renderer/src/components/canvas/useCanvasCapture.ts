@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 import type { McpConnectorInfo } from '@shared/ipc'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import { newNodeId, type CanvasEdge, type CanvasNode } from './canvasModel'
+import { findFreeNodePlacement } from './canvasPlacement'
 import type { CanvasPendingAiJob } from './CanvasActionNodes'
 import {
   VIEWPORT_CAPTURE_HOSTS,
@@ -81,14 +82,16 @@ export function useCanvasCapture(deps: CanvasCaptureDeps): {
       const text = buildViewportCaptureTaskText(hostId)
       const center = getCenterWorld()
       const placeholderId = newNodeId()
+      const size = { w: 260, h: 180 }
+      const pos = findFreeNodePlacement(nodesRef.current, size, center)
       const placeholder: CanvasNode = {
         id: placeholderId,
         type: 'generate',
         status: 'generating',
-        x: Math.round(center.x - 130),
-        y: Math.round(center.y - 90),
-        w: 260,
-        h: 180,
+        x: pos.x,
+        y: pos.y,
+        w: size.w,
+        h: size.h,
         z: nodesRef.current.reduce((m, n) => Math.max(m, n.z), 0) + 1,
         title: `视口截取 · ${host.label}`,
         prompt: text,

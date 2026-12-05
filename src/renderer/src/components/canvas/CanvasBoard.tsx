@@ -50,6 +50,7 @@ import {
   type NoteTone,
   type SnapGuide
 } from './canvasModel'
+import { findFreeNodePlacement } from './canvasPlacement'
 import { renderCanvasToHiResPng } from './canvasExport'
 import { CanvasNodeView } from './CanvasNodeView'
 import { useCanvasNodeRun, usePendingAiJob, type CanvasPendingAiJob } from './CanvasActionNodes'
@@ -609,12 +610,15 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const fitView = useCallback(() => {
     const rect = viewportRef.current?.getBoundingClientRect()
     const bounds = getNodesBoundingBox(nodesRef.current)
-    if (!rect || !bounds) return
+    if (!rect || !bounds) {
+      if (nodesRef.current.length === 0) setNotice('画布为空，没有可适应的内容')
+      return
+    }
     const pad = 72
     const scale = Math.min(
       (rect.width - pad * 2) / Math.max(1, bounds.width),
       (rect.height - pad * 2 - 56) / Math.max(1, bounds.height),
-      1.35
+      1.1
     )
     applyView({
       scale: Math.max(0.1, scale),
@@ -1304,13 +1308,14 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     const center = rect
       ? clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2)
       : { x: 120, y: 120 }
+    const pos = findFreeNodePlacement(nodesRef.current, size, center)
     pushHistory()
     const node: CanvasNode = {
       id: newNodeId(),
       type: 'note',
       tone,
-      x: center.x - size.w / 2,
-      y: center.y - size.h / 2,
+      x: pos.x,
+      y: pos.y,
       w: size.w,
       h: size.h,
       z: nextZ(nodesRef.current),

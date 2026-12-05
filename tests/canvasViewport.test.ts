@@ -6,6 +6,7 @@ import {
   type CanvasNode,
   type CanvasView
 } from '../src/renderer/src/components/canvas/canvasModel'
+import { findFreeNodePlacement } from '../src/renderer/src/components/canvas/canvasPlacement'
 import {
   parseThumbCacheMeta,
   planThumbCacheEviction,
@@ -85,6 +86,34 @@ describe('shouldCullNode 裁剪判定', () => {
         new Set()
       )
     ).toBe(true)
+  })
+})
+
+describe('findFreeNodePlacement 新节点避让', () => {
+  const overlaps = (a: { x: number; y: number; w: number; h: number }, b: CanvasNode): boolean =>
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+
+  it('空画布落在视口中心', () => {
+    const p = findFreeNodePlacement([], { w: 240, h: 180 }, { x: 500, y: 400 })
+    expect(p).toEqual({ x: 380, y: 310 })
+  })
+
+  it('中心已有节点时顺延到不重叠的相邻位置', () => {
+    const existing = [node({ id: 'a', x: 380, y: 310, w: 240, h: 180 })]
+    const size = { w: 240, h: 180 }
+    const p = findFreeNodePlacement(existing, size, { x: 500, y: 400 })
+    expect(overlaps({ ...p, ...size }, existing[0])).toBe(false)
+    expect(Math.abs(p.x - 380) + Math.abs(p.y - 310)).toBeGreaterThan(0)
+  })
+
+  it('连续 12 次新增互不重叠', () => {
+    const placed: CanvasNode[] = []
+    const size = { w: 264, h: 212 }
+    for (let i = 0; i < 12; i++) {
+      const p = findFreeNodePlacement(placed, size, { x: 500, y: 400 })
+      expect(placed.some((n) => overlaps({ ...p, ...size }, n))).toBe(false)
+      placed.push(node({ id: `n${i}`, x: p.x, y: p.y, w: size.w, h: size.h }))
+    }
   })
 })
 

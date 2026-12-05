@@ -212,7 +212,28 @@ async function main() {
         await new Promise((r) => setTimeout(r, 400))
       }
     }
-    record('模版库懒加载', templateOk, `加载 ${templateCount} 条`)
+    record('模版库懒加载', templateOk, `加载 ${templateOk ? templateCount : 0} 条`)
+
+    // 3b. 新建节点避让：连续加 生图/建模/备注 后节点包围盒不重叠
+    if (canvasOpen) {
+      await clickExact('生图节点')
+      await new Promise((r) => setTimeout(r, 300))
+      await clickExact('建模节点')
+      await new Promise((r) => setTimeout(r, 300))
+      await clickExact('备注')
+      await new Promise((r) => setTimeout(r, 500))
+      const state = await evalJs(`(() => {
+        const boxes = [...document.querySelectorAll('[data-canvas-node]')].filter(e => e.offsetParent !== null).map(e => { const r=e.getBoundingClientRect(); return {x:r.left,y:r.top,w:r.width,h:r.height} })
+        const hit = (a,b) => a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y
+        let overlaps = 0
+        for (let i=0;i<boxes.length;i++) for (let j=i+1;j<boxes.length;j++) if (hit(boxes[i],boxes[j])) overlaps++
+        return JSON.stringify({ count: boxes.length, overlaps })
+      })()`)
+      const { count, overlaps } = JSON.parse(state || '{"count":0,"overlaps":1}')
+      record('画布新节点避让', count >= 3 && overlaps === 0, `${count} 个节点，重叠 ${overlaps} 对`)
+    } else {
+      record('画布新节点避让', false, '画布未打开')
+    }
 
     // 画布动作会切回 chat 视图；种子任务初始化时已选中，这里等对话内容出现
     await clickExact('返回')

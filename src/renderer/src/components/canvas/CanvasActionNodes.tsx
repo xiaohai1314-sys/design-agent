@@ -15,6 +15,7 @@ import {
   buildVideoTaskText,
   createActionNode,
   createNodeFromPath,
+  defaultNodeSize,
   incomingSourceNodes,
   isImagePath,
   newEdgeId,
@@ -24,6 +25,7 @@ import {
   type CanvasEdge,
   type CanvasNode
 } from './canvasModel'
+import { findFreeNodePlacement } from './canvasPlacement'
 import { buildReusePlan, splitExistingRefs, type ImageRecipe } from '../../imageRecipes'
 import {
   ensureRecipeTracker,
@@ -107,7 +109,9 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   const addActionNode = useCallback(
     (type: 'generate' | 'agent' | 'videoGen'): void => {
       const center = placeCenter()
-      const node = createActionNode(type, center.x - 132, center.y - 106, nextZ(nodesRef.current))
+      const size = defaultNodeSize(type)
+      const pos = findFreeNodePlacement(nodesRef.current, size, center)
+      const node = createActionNode(type, pos.x, pos.y, nextZ(nodesRef.current))
       pushHistory()
       applyGraph([...nodesRef.current, node])
       setSelection(new Set([node.id]))
