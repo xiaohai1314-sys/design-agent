@@ -3,12 +3,15 @@
 
 :root {
   --shell-sidebar-width: 232px;
-  --bg-canvas: #f6f5f2;
-  --bg-titlebar: #eae7e0;
-  --bg-sidebar: #f2f0eb;
+  /* 分层（对标 Codex）：内容区纯白阅读面 / 侧栏与标题栏暖灰 chrome / 内部块暖灰填充 */
+  --bg-canvas: #ffffff;
+  /* 画布工作区底色：比内容区略深，节点卡片能跳出来（对标 Figma 类画布） */
+  --bg-board: #f5f3ee;
+  --bg-titlebar: #edeae3;
+  --bg-sidebar: #f5f3ed;
   --bg-surface: #ffffff;
-  --bg-surface-muted: #f9f8f5;
-  --bg-surface-hover: #f3f1ec;
+  --bg-surface-muted: #f6f5f2;
+  --bg-surface-hover: #f2f0ea;
 
   --text-ink: #18181b;
   --text-secondary: #3f3f46;
@@ -44,6 +47,7 @@
 /* 暗夜石墨青主题（.dark 类挂载于 <html>） */
 .dark {
   --bg-canvas: #12171a;
+  --bg-board: #0f1417;
   --bg-titlebar: #0e1316;
   --bg-sidebar: #161c20;
   --bg-surface: #1b2227;
@@ -272,6 +276,7 @@
 
 @theme {
   --color-canvas: var(--bg-canvas);
+  --color-board: var(--bg-board);
   --color-titlebar: var(--bg-titlebar);
   --color-sidebar: var(--bg-sidebar);
   --color-surface: var(--bg-surface);

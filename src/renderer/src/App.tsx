@@ -635,7 +635,7 @@ export const App: React.FC = () => {
           onClose={closePage}
         />
         {/* 工具箱 */}
-        <div hidden={activeView !== 'toolbox'}>
+        <div hidden={activeView !== 'toolbox'} className="flex-1 min-h-0 flex flex-col">
           <ToolboxPanel
             initialFeatureCode={initialToolboxCode}
             onClearInitialFeature={() => setInitialToolboxCode(null)}
@@ -645,7 +645,7 @@ export const App: React.FC = () => {
           />
         </div>
         {/* 资料库 */}
-        <div hidden={activeView !== 'library'}>
+        <div hidden={activeView !== 'library'} className="flex-1 min-h-0 flex flex-col">
           <LocalLibraryView
             slices={slices}
             recentFiles={recentFiles}
@@ -659,7 +659,7 @@ export const App: React.FC = () => {
           />
         </div>
         {/* 项目空间 */}
-        <div hidden={activeView !== 'projects'}>
+        <div hidden={activeView !== 'projects'} className="flex-1 min-h-0 flex flex-col">
           <ProjectListView
             projects={projects}
             onBack={() => setActiveView('chat')}
@@ -676,7 +676,7 @@ export const App: React.FC = () => {
           />
         </div>
         {/* AI 画布 */}
-        <div hidden={activeView !== 'canvas'}>
+        <div hidden={activeView !== 'canvas'} className="flex-1 min-h-0 flex flex-col">
           <CanvasBoard
             activeTaskId={activeTaskId}
             activeTaskTitle={activeTask?.title}

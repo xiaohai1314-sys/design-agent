@@ -1398,7 +1398,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
           spaceDown ? 'cursor-grab' : 'cursor-default'
         )}
         style={{
-          backgroundColor: 'var(--bg-canvas)',
+          backgroundColor: 'var(--bg-board)',
           backgroundImage:
             'radial-gradient(circle, rgb(113 113 122 / 0.18) 1px, transparent 1px)',
           backgroundSize: `${Math.max(12, 24 * view.scale)}px ${Math.max(12, 24 * view.scale)}px`,
