@@ -3062,6 +3062,152 @@ async function scenarioSessionPermissionGrant(ctx: VerifyContext): Promise<void>
   console.log('✅ [Session Permission Grant] 「始终允许」跨轮保持，第二轮无重复审批 PASSED!')
 }
 
+
+/**
+ * 任务回放（智能体行为回归）：同一脚本场景先「录制」后「回放」。
+ * 录制阶段经 mock 服务拿到脚本化模型输出并落轨迹；回放阶段模型服务指向死端口
+ * （证明不发网络请求），断言两次运行的「工具调用序列 + 终态」完全一致。
+ */
+async function verifyReplay(tempRoot: string): Promise<void> {
+  const resourcesRoot = resolve(__dirname, '../resources')
+  const skillsRoot = join(resourcesRoot, 'skills')
+  const workspacesBase = join(tempRoot, 'replay-workspaces')
+  const runtimeJs = resolve(__dirname, '../out/main/runtime.js')
+  const rootDir = join(tempRoot, 'replay-root')
+  mkdirSync(rootDir, { recursive: true })
+  const traceFile = join(tempRoot, 'replay-trace.json')
+
+  let llmTurn = 0
+  const server = await startMockServer((req, res) => {
+    let body = ''
+    req.on('data', (c) => (body += c))
+    req.on('end', () => {
+      llmTurn += 1
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive'
+      })
+      if (llmTurn === 1) {
+        res.write(
+          sseChunk({
+            id: 'r1',
+            object: 'chat.completion.chunk',
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: 'assistant',
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call_todo_1',
+                      type: 'function',
+                      function: {
+                        name: 'write_todos',
+                        arguments: JSON.stringify({
+                          todos: [{ content: '回放验证步骤', status: 'in_progress' }]
+                        })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: 'tool_calls'
+              }
+            ]
+          })
+        )
+      } else {
+        res.write(
+          sseChunk({
+            id: 'r2',
+            object: 'chat.completion.chunk',
+            choices: [
+              { index: 0, delta: { role: 'assistant', content: '回放验证完成' }, finish_reason: null }
+            ]
+          })
+        )
+        res.write(
+          sseChunk({
+            id: 'r2',
+            object: 'chat.completion.chunk',
+            choices: [{ index: 0, delta: {}, finish_reason: 'stop' }]
+          })
+        )
+      }
+      res.write('data: [DONE]\n\n')
+      res.end()
+    })
+  })
+
+  const runTurn = (
+    env: Record<string, string>,
+    profile: ReturnType<typeof mockProfile>,
+    threadId: string
+  ): Promise<string[]> => {
+    const child = startRuntime({ runtimeJs, skillsRoot, workspacesBase }, env)
+    const toolNames: string[] = []
+    return new Promise<string[]>((resolveRun, rejectRun) => {
+      const timer = setTimeout(() => {
+        child.kill()
+        rejectRun(new Error('回放场景超时'))
+      }, 30000)
+      child.on('message', (raw: unknown) => {
+        const ev = raw as RuntimeOutbound
+        if (ev.type === 'ready') {
+          child.send({
+            type: 'chat',
+            requestId: 'req_replay_1',
+            threadId,
+            text: '验证任务回放链路',
+            rootDir,
+            projectId: null,
+            transcriptPath: join(rootDir, 'transcript.json'),
+            permissionMode: 'default',
+            modelProfile: profile,
+            profile: 'default'
+          } as RuntimeInbound)
+        } else if (ev.type === 'tool') {
+          toolNames.push(ev.name)
+        } else if (ev.type === 'done') {
+          clearTimeout(timer)
+          child.kill()
+          resolveRun(toolNames)
+        } else if (ev.type === 'error') {
+          clearTimeout(timer)
+          child.kill()
+          rejectRun(new Error(`运行时错误：${ev.message}`))
+        }
+      })
+    })
+  }
+
+  try {
+    const recorded = await runTurn(
+      { DESIGN_AGENT_TRACE_FILE: traceFile },
+      mockProfile(server.baseUrl),
+      'thread_replay_rec'
+    )
+    const trace = JSON.parse(readFileSync(traceFile, 'utf8')) as { version: number; steps: unknown[] }
+    if (trace.version !== 1 || trace.steps.length < 2) {
+      throw new Error(`轨迹录制不完整：${JSON.stringify(trace).slice(0, 200)}`)
+    }
+    const replayed = await runTurn(
+      { DESIGN_AGENT_REPLAY_TRACE: traceFile },
+      mockProfile('http://127.0.0.1:1/v1'),
+      'thread_replay_play'
+    )
+    if (recorded.length === 0 || JSON.stringify(replayed) !== JSON.stringify(recorded)) {
+      throw new Error(
+        `回放工具序列与录制不一致：record=${JSON.stringify(recorded)} replay=${JSON.stringify(replayed)}`
+      )
+    }
+    console.log(`✅ [Replay] 录制 ${trace.steps.length} 步模型交互，回放工具序列一致（${recorded.join(' -> ')}）`)
+  } finally {
+    await server.close()
+  }
+}
+
 async function main(): Promise<void> {
   const tempRoot = makeTempRoot('design-agent-full-verify-')
   const resourcesRoot = resolve(__dirname, '../resources')
@@ -3074,6 +3220,7 @@ async function main(): Promise<void> {
   await verifyOfficeLibs()
   await verifyHardeningChecks(tempRoot)
   await verifyStructureRender(tempRoot)
+  await verifyReplay(tempRoot)
 
   const ctx: VerifyContext = {
     tempRoot,
@@ -4036,6 +4183,15 @@ const run = process.argv.includes('--workspace-boundary-only')
       const tempRoot = mkdtempSync(join(tmpdir(), 'design-agent-subtools-verify-'))
       try {
         await verifySubagentToolRegistry(tempRoot)
+      } finally {
+        rmSync(tempRoot, { recursive: true, force: true })
+      }
+    })()
+  : process.argv.includes('--replay-only')
+  ? (async () => {
+      const tempRoot = makeTempRoot('design-agent-replay-verify-')
+      try {
+        await verifyReplay(tempRoot)
       } finally {
         rmSync(tempRoot, { recursive: true, force: true })
       }

@@ -2,8 +2,22 @@ import { ChatOpenAI } from '@langchain/openai'
 import { ChatAnthropic } from '@langchain/anthropic'
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import type { ModelProviderProfile } from '@shared/protocol'
+import { createReplayModel, wrapModelWithTracing } from './replay'
 
 export function createChatModel(
+  profile: ModelProviderProfile,
+  options: { thinking?: boolean; isSubagent?: boolean } = {}
+): BaseChatModel {
+  // 任务回放：DESIGN_AGENT_REPLAY_TRACE 指向轨迹文件时直接返回脚本模型（不发网络请求、不校验 Key）
+  const replayTrace = process.env.DESIGN_AGENT_REPLAY_TRACE?.trim()
+  if (replayTrace) return createReplayModel(replayTrace)
+  const model = buildRealModel(profile, options)
+  // 任务录制：DESIGN_AGENT_TRACE_FILE 指向轨迹文件时，模型输出按序落盘（见 replay.ts）
+  const traceFile = process.env.DESIGN_AGENT_TRACE_FILE?.trim()
+  return traceFile ? wrapModelWithTracing(model, traceFile) : model
+}
+
+function buildRealModel(
   profile: ModelProviderProfile,
   options: { thinking?: boolean; isSubagent?: boolean } = {}
 ): BaseChatModel {

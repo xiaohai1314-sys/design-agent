@@ -60,12 +60,13 @@ export interface RuntimeEnv {
   workspacesBase: string
 }
 
-export function startRuntime(env: RuntimeEnv): ChildProcess {
+export function startRuntime(env: RuntimeEnv, extraEnv?: Record<string, string>): ChildProcess {
   return fork(env.runtimeJs, [], {
     env: {
       ...process.env,
       DESIGN_AGENT_SKILLS_ROOT: env.skillsRoot,
-      DESIGN_AGENT_WORKSPACES_DIR: env.workspacesBase
+      DESIGN_AGENT_WORKSPACES_DIR: env.workspacesBase,
+      ...extraEnv
     }
   })
 }
