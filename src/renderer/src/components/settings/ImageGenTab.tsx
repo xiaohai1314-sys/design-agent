@@ -11,6 +11,7 @@ import type {
 import { imageChannelsOf } from '@shared/imageChannels'
 import { filterActiveRecognizedCandidates } from '../../store/useWorkspaceStore'
 import { ModelComboInput } from './ModelComboInput'
+import { VideoProtocolFields } from './VideoProtocolFields'
 
 export interface ImageGenTabProps {
   draft: ModelSettingsState
@@ -424,6 +425,14 @@ export function ImageGenTab({
         )
       })()}
 
+      {(() => {
+        const primary = imageChannelsOf(draft.imageGen)[0]
+        if (!primary) return null
+        return (
+          <VideoProtocolFields channel={primary} onUpdateChannel={onUpdateChannel} />
+        )
+      })()}
+
       <div className="rounded-xl border border-line p-3.5 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div>
@@ -598,6 +607,8 @@ export function ImageGenTab({
                   <span>张（结构锁定出图用）</span>
                 </label>
               </div>
+
+              <VideoProtocolFields channel={channel} onUpdateChannel={onUpdateChannel} />
 
               <div className="space-y-2">
                 {renderTestButtons(channel)}
