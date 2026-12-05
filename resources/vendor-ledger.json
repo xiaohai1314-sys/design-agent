@@ -66,6 +66,13 @@
       "modified": "自有代码"
     },
     {
+      "dir": "skills/photogrammetry",
+      "upstream": "本项目自研（自行编写的领域技能）",
+      "version": "随仓库",
+      "license": "本项目私有",
+      "modified": "自有代码"
+    },
+    {
       "dir": "skills/ai-scheme",
       "upstream": "本项目自研（自行编写的领域技能）",
       "version": "随仓库",
