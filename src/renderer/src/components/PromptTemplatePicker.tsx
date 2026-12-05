@@ -2,8 +2,8 @@ import React, { useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { LayoutTemplate, Search, X } from 'lucide-react'
 import {
-  PROMPT_TEMPLATES,
   filterTemplates,
+  loadPromptTemplates,
   matchImageChannel,
   promoteImageChannel,
   templateCategories,
@@ -105,11 +105,13 @@ export const TemplatePickerButton: React.FC<{
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
   const [category, setCategory] = useState<string>('')
   const [query, setQuery] = useState('')
+  // 模版库 1.4MB JSON 懒加载：首次打开弹层时才拉取（loadPromptTemplates 内部缓存）
+  const [templates, setTemplates] = useState<PromptTemplate[] | null>(null)
 
-  const categories = useMemo(() => templateCategories(PROMPT_TEMPLATES), [])
+  const categories = useMemo(() => templateCategories(templates ?? []), [templates])
   const results = useMemo(
-    () => filterTemplates(PROMPT_TEMPLATES, { category: category || undefined, query }),
-    [category, query]
+    () => filterTemplates(templates ?? [], { category: category || undefined, query }),
+    [templates, category, query]
   )
   const shown = results.slice(0, LIST_LIMIT)
 
@@ -120,6 +122,7 @@ export const TemplatePickerButton: React.FC<{
         type="button"
         onClick={() => {
           if (btnRef.current) setAnchor(btnRef.current.getBoundingClientRect())
+          if (!templates) void loadPromptTemplates().then(setTemplates)
         }}
         className="inline-flex items-center gap-1 px-2 py-1 rounded-chip border border-line bg-surface text-xs text-muted-ink hover:text-ink hover:border-brand-border transition-colors cursor-pointer"
       >
@@ -131,7 +134,7 @@ export const TemplatePickerButton: React.FC<{
           <div className="flex items-center gap-2 px-3 py-2 border-b border-line">
             <span className="text-xs font-medium text-ink shrink-0">提示词模版</span>
             <span className="text-[11px] text-subtle-ink shrink-0">
-              共 {PROMPT_TEMPLATES.length} 条 · 点选填入提示词
+              {templates ? `共 ${templates.length} 条 · 点选填入提示词` : '加载中…'}
             </span>
             <div className="flex-1" />
             <button
@@ -182,7 +185,10 @@ export const TemplatePickerButton: React.FC<{
             </div>
           </div>
           <div className="overflow-y-auto" style={{ maxHeight: 300 }}>
-            {shown.length === 0 && (
+            {templates === null && (
+              <div className="px-3 py-6 text-center text-xs text-subtle-ink">模版加载中…</div>
+            )}
+            {templates !== null && shown.length === 0 && (
               <div className="px-3 py-6 text-center text-xs text-subtle-ink">没有匹配的模版</div>
             )}
             {shown.map((t) => (

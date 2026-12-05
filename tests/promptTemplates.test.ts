@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  PROMPT_TEMPLATES,
   filterTemplates,
+  normalizePromptTemplates,
   matchImageChannel,
   normalizeModelName,
   promoteImageChannel,
@@ -10,6 +10,10 @@ import {
   type PromptTemplate
 } from '../src/renderer/src/promptTemplates'
 import type { ImageGenChannel, ImageGenConfig } from '../src/shared/protocol'
+import rawTemplates from '../src/renderer/src/config/promptTemplates.json'
+
+// 模版 JSON 已从主 bundle 拆出（loadPromptTemplates 懒加载）；测试直接静态导入校验数据
+const PROMPT_TEMPLATES = normalizePromptTemplates(rawTemplates)
 
 /**
  * 提示词模版库回归：内置数据完整性（纯文本、无图片字段）、分类/搜索、

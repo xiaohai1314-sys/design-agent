@@ -1,5 +1,4 @@
 import type { ImageGenChannel, ImageGenConfig } from '@shared/protocol'
-import rawTemplates from './config/promptTemplates.json'
 
 /**
  * 提示词模版库（建筑学长官方模版纯文本内置，scripts/build-template-index.mjs 生成）。
@@ -17,9 +16,26 @@ export interface PromptTemplate {
   prompt: string
 }
 
-export const PROMPT_TEMPLATES: PromptTemplate[] = (rawTemplates as PromptTemplate[]).filter(
-  (t) => Boolean(t && typeof t.id === 'string' && typeof t.prompt === 'string' && t.prompt)
-)
+/** 清洗内置 JSON（保留有 id 与提示词正文的条目） */
+export function normalizePromptTemplates(raw: unknown): PromptTemplate[] {
+  return (Array.isArray(raw) ? (raw as PromptTemplate[]) : []).filter(
+    (t) => Boolean(t && typeof t.id === 'string' && typeof t.prompt === 'string' && t.prompt)
+  )
+}
+
+let cachedTemplates: PromptTemplate[] | null = null
+
+/**
+ * 模版库懒加载（1.4MB JSON 不进主 bundle，首次打开模版弹层时才拉取并缓存）。
+ * 弹层之外的调用方（测试、构建脚本）直接用 normalizePromptTemplates 配 JSON 导入。
+ */
+export async function loadPromptTemplates(): Promise<PromptTemplate[]> {
+  if (!cachedTemplates) {
+    const mod = await import('./config/promptTemplates.json')
+    cachedTemplates = normalizePromptTemplates(mod.default)
+  }
+  return cachedTemplates
+}
 
 /** 模版的一级分类（catalogs 首路径首段），按出现顺序去重 */
 export function templateTopCategory(t: PromptTemplate): string {
