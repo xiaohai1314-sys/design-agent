@@ -230,6 +230,8 @@ export interface ImageGenChannel {
   roles?: ImageChannelRole[]
   /** 单次请求最多可传的参考图数量；未设置按协议默认（Ark 10 张，OpenAI 兼容层 1 张） */
   maxRefImages?: number
+  /** 视频任务协议配置（功能三，类型在 videoTypes.ts）；未配置/未启用时该渠道不参与视频生成 */
+  video?: import('./videoTypes').ImageVideoProtocol
 }
 
 export interface ImageGenConfig {

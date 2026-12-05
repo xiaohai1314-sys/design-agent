@@ -30,6 +30,27 @@ function sanitizeRoles(raw: unknown): ImageChannelRole[] | undefined {
   return roles.length > 0 ? [...new Set(roles)] : undefined
 }
 
+/** 视频协议子配置清洗（功能三）：只保留已知字段，enabled 仅显式 true 才开启 */
+export function sanitizeVideoProtocol(
+  raw: unknown
+): import('./videoTypes').ImageVideoProtocol | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const v = raw as Record<string, unknown>
+  const str = (k: string): string | undefined =>
+    typeof v[k] === 'string' && (v[k] as string).trim() ? (v[k] as string).trim() : undefined
+  const out: import('./videoTypes').ImageVideoProtocol = {
+    enabled: v.enabled === true,
+    model: str('model'),
+    submitPath: str('submitPath'),
+    pollPath: str('pollPath'),
+    taskIdField: str('taskIdField'),
+    statusField: str('statusField'),
+    resultField: str('resultField'),
+    firstFrameField: str('firstFrameField')
+  }
+  return out
+}
+
 function sanitizeChannel(raw: Partial<ImageGenChannel>, index: number): ImageGenChannel {
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `channel-${index + 1}`,
@@ -47,7 +68,9 @@ function sanitizeChannel(raw: Partial<ImageGenChannel>, index: number): ImageGen
       ? { maxRefImages: Math.floor(raw.maxRefImages) }
       : {}),
     // 从 CC Switch 导入时记录的 uid：保留下来，脱敏 Key 才能反查到真实 Key
-    ...(typeof raw.ccUid === 'string' && raw.ccUid.trim() ? { ccUid: raw.ccUid.trim() } : {})
+    ...(typeof raw.ccUid === 'string' && raw.ccUid.trim() ? { ccUid: raw.ccUid.trim() } : {}),
+    // 视频任务协议（功能三）：不清洗就会在规范化时被剥掉
+    ...(raw.video ? { video: sanitizeVideoProtocol(raw.video) } : {})
   }
 }
 
