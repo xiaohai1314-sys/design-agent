@@ -94,6 +94,57 @@ runpy.run_path(
 - 楼板取外包矩形，异形平面要手动改；脚本只建白模和纯色材质，真实材质、灯光、渲染仍按下面的流程做。
 - 建完先视口截图核对，再继续材质和渲染。
 
+## 交付前验收：视觉闭环 + 尺寸断言（必做）
+
+交付三维模型前必须完成双闭环，细则见 [视觉验收闭环协议](references/visual-acceptance.md)：
+
+- **视觉闭环**（有参考图时）：定相机 → 同机位渲染 → 用 `compose_image_compare` 工具
+  合成叠图/并排比对图 → 看图列结构化差异清单 → 按清单修正 → 同机位重渲再比对，
+  直到收敛或满 3 轮。只看单张渲染图、只报「物体数量对」不算验收。
+- **尺寸断言**（任务给了层高、开间、洞口尺寸等硬数时）：跑
+  `scripts/dimension_assert.py` 把期望值与模型实测比对（pass/fail/missing），
+  fail 与 missing 都算未通过，修完再测。期望只能来自任务/图纸/定标结果，
+  不许按模型现状反填。
+
+## 参数化组件库（门 / 窗 / 楼梯 / 栏杆 / 幕墙单元）
+
+深化或补件时不要现捏构造细部，用组件库：给尺寸参数，出带门套/框料/分格的组件，
+返回的 `bbox_mm` 与 `key_dims` 可直接喂 `dimension_assert.py` 断言。
+
+```python
+import runpy
+runpy.run_path(
+    r"<技能目录>/scripts/parametric_components.py",
+    init_globals={"COMPONENT": "railing", "PARAMS": {"length": 4200, "height": 900},
+                  "NAME": "栏杆_阳台_01", "ORIGIN": (0, 0, 0)}
+)
+```
+
+| 组件 | COMPONENT | 主要参数（默认值） |
+|---|---|---|
+| 门 | `door` | opening_w 900 / opening_h 2100 / double false / with_frame true / frame_w 90 / frame_d 140 / leaf_t 45 |
+| 窗 | `window` | width 1500 / height 1500 / sill 900 / kind fixed（sliding 推拉、floor 落地）/ frame 60 / frame_d 100 / mullion_v 0 |
+| 楼梯 | `stair` | floor_h 3000 / max_riser 175（级数按层高重排）/ tread 260 / kind straight（double 双跑、quarter L 形转角、three 三跑、spiral 螺旋、curved 弧形、scissor 剪刀）/ turn landing（winder 扇形转角，仅 double/quarter）/ direction（quarter 用 left/right，spiral/curved 用 ccw/cw）/ risers1/2/3 各段级数（缺省自动分配）/ winder_count 3 / flight_w 550 / well_gap 100 / rail_h 900 / inner_r（螺旋默认 120、弧形默认 2400）/ outer_r（螺旋默认 1100）/ step_angle 每级转角（度）/ stair_gap 200（剪刀两梯间隔） |
+| 栏杆 | `railing` | length 3000 / height 900 / picket 15 / clear 105（净距上限，实际净距回写 key_dims）/ with_bottom_rail true |
+| 幕墙单元 | `curtain_wall` | width 3600 / height 3300 / bay 1200 / row_h 1650 / mullion 60×120 / transom 80（实际格宽回写 key_dims） |
+
+- 几何数学在 `scripts/components_layout.py`（纯函数，与 SketchUp 线同一套口径），
+  构建器只负责落物体；组件各自一个集合，零件命名 `<组件名>_<零件名>`。
+- 楼梯踏步用叠箱建法（每级从地面叠起），与 plan_to_blender 的白模口径一致；
+  **无踏板+梯梁结构做法**（已确认不需要）。楼梯近似口径：扇形踏步以绕 Z 旋转的
+  箱体近似楔形（内窄外宽）、螺旋/弧形/扇形转角扶手以分段斜杆近似、螺旋中心柱
+  以双向方柱近似圆柱；转角处扶手分段衔接、平台处有水平段。
+  幕墙布局原点在左下角，构建器已自动居中平移，ORIGIN 按组件底部中心给即可。
+
+## 单图反推建模（按照片/效果图还原时）
+
+先按 [单图反推依据包流程](references/reverse-modeling-evidence.md) 备齐依据包
+（定标 + 深度或跳过说明 + 补图置信标注，格式与 SketchUp 线共用），再开建；
+进深与背面等图里没有的信息逐项列明是估算还是常规构造补的，交付时请用户裁决。
+主体是曲面/异形、盒体定标不适用时，若渠道配了图生 3D 协议可用
+`generate_mesh_draft` 取网格毛坯作形体参考，按 [网格毛坯工作流](references/mesh-draft-workflow.md)
+执行：毛坯进锁定参考层，照毛坯重建干净模型再断言验收，毛坯永不直接交付。
+
 ## 出结构锁定条件图（线稿 + 深度）
 
 白模做完、相机视角定好后，先出两张条件图，再交给 `render_with_structure` 出效果图：
