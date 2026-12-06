@@ -224,9 +224,9 @@ const REG_PRESET_POOL = [
 
 const MODELING_PILLS = [
   { label: '图片转 CAD', code: 'B3.1', prompt: '请根据我上传的户型图/平面图提取轴网与空间尺寸并转化为规范 CAD/DXF 平面图：' },
-  { label: '组件复刻', code: 'B3.5', prompt: '请根据参考图在已连接的建模软件中构建精细家具/构件三维模型：' },
-  { label: '照图建模', code: 'B3.6', prompt: '请根据我的参考图与空间尺寸，在已连接的三维建模软件中还原空间建筑结构与主要体块：' },
-  { label: '局部改模型', code: 'B3.10', prompt: '请结合当前建模场景或局部修改需求，对三维模型进行局部精细调整与替换：' }
+  { label: '组件复刻', code: 'B3.6', prompt: '请根据参考图在已连接的建模软件中构建精细家具/构件三维模型：' },
+  { label: '照图建模', code: 'B3.5', prompt: '请根据我的参考图与空间尺寸，在已连接的三维建模软件中还原空间建筑结构与主要体块：' },
+  { label: '局部改模型', code: 'B3.8', prompt: '请结合当前建模场景或局部修改需求，对三维模型进行局部精细调整与替换：' }
 ]
 
 export interface QuickPresetSceneConfig {
@@ -477,7 +477,7 @@ export const ModeEcosystemPanel: React.FC<{
   }
 
   if (mode === 'modeling') {
-    const recommendedCodes = ['B3.1', 'B3.5', 'B3.6', 'B3.10']
+    const recommendedCodes = ['B3.1', 'B3.5', 'B3.6', 'B3.8']
     const modelingCards = recommendedCodes
       .map((code) => FEATURE_CATALOG.find((f) => f.featureCode === code))
       .filter((x): x is FeatureCatalogItem => Boolean(x))

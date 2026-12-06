@@ -262,7 +262,7 @@ async function main() {
         const mk = (type, x, y, buttons) => new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', button: 0, buttons })
         el.dispatchEvent(mk('pointerdown', sx, sy, 1))
         window.dispatchEvent(mk('pointermove', sx + 90, sy + 70, 1))
-        return JSON.stringify({ ok: true, x: r.left, y: r.top })
+        return JSON.stringify({ ok: true, x: parseFloat(el.style.left || '0'), y: parseFloat(el.style.top || '0') })
       })()`)
       await new Promise((r) => setTimeout(r, 350))
       const dragEnd = await evalJs(`(() => {
@@ -271,7 +271,7 @@ async function main() {
         const r = el.getBoundingClientRect()
         window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + r.width / 2 + 90, clientY: r.top + r.height / 2 + 70, pointerId: 1, pointerType: 'mouse', button: 0, buttons: 0 }))
         el.removeAttribute('data-smoke-drag')
-        return JSON.stringify({ ok: true, x: r.left, y: r.top })
+        return JSON.stringify({ ok: true, x: parseFloat(el.style.left || '0'), y: parseFloat(el.style.top || '0') })
       })()`)
       const a = JSON.parse(dragStart || '{}')
       const b = JSON.parse(dragEnd || '{}')
@@ -328,6 +328,31 @@ async function main() {
       record('画布分组重命名', ok, ok ? '分组已改名' : '分组/重命名链路未通过')
     } else {
       record('画布分组重命名', false, '画布未打开')
+    }
+
+    // 3e. 小窗口自适应：缩小视口后所有节点仍应落在画布可视区内
+    if (canvasOpen) {
+      await send('Emulation.setDeviceMetricsOverride', {
+        width: 560,
+        height: 420,
+        deviceScaleFactor: 1,
+        mobile: false
+      })
+      await new Promise((r) => setTimeout(r, 650))
+      const fitState = await evalJs(`(() => {
+        const vp = document.querySelector('[data-canvas-viewport]')
+        if (!vp) return JSON.stringify({ ok: false, reason: 'no-viewport' })
+        const vr = vp.getBoundingClientRect()
+        const boxes = [...document.querySelectorAll('[data-canvas-node]')].filter(e => e.offsetParent !== null).map(e => e.getBoundingClientRect())
+        const inside = boxes.length > 0 && boxes.every(b => b.left >= vr.left - 2 && b.top >= vr.top - 2 && b.right <= vr.right + 2 && b.bottom <= vr.bottom + 2)
+        return JSON.stringify({ ok: inside, count: boxes.length, w: Math.round(vr.width), h: Math.round(vr.height) })
+      })()`)
+      await send('Emulation.clearDeviceMetricsOverride')
+      await new Promise((r) => setTimeout(r, 500))
+      const fit = JSON.parse(fitState || '{}')
+      record('小窗口节点自适应', Boolean(fit.ok), fit.ok ? `${fit.count} 个节点全部在 ${fit.w}x${fit.h} 视口内` : '缩窗后仍有节点越界')
+    } else {
+      record('小窗口节点自适应', false, '画布未打开')
     }
 
     // 画布动作会切回 chat 视图；种子任务初始化时已选中，这里等对话内容出现

@@ -4,11 +4,11 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
-import { resolvePathWithinRoot } from '@shared/workspacePaths'
 import { editedPlanPath, planStem } from '@shared/planPaths'
 import type { PlanReviewAnswer } from '@shared/protocol'
 import { resolveToolCallId } from './callId'
 import { TOOL_NAMES } from './toolNames'
+import { resolveTarget } from './workspaceTools'
 
 const execFileAsync = promisify(execFile)
 /** 内联进上下文的 JSON 上限，超过就只回路径，让模型自己 read_file */
@@ -30,20 +30,26 @@ export function createPlanTools(params: {
   pythonExe: string
   skillsRoot: string
   signal?: AbortSignal
+  /** 用户上传的附件（桌面/下载目录）只读白名单，允许作为输入文件读取 */
+  allowedReadPaths?: string[]
   /** 弹出平面审核框并等用户确认；不给（如子智能体）就不提供 review_plan */
   waitForPlanReview?: (toolCallId: string, planPath: string, prepPath: string, hint: string) => Promise<PlanReviewAnswer>
 }): DynamicStructuredTool[] {
   const scriptDir = join(params.skillsRoot, 'cad', 'scripts')
   const plansDir = join(params.rootDir, '.design-agent', 'plans')
 
-  const inside = (value: string | undefined, label: string): string => {
+  const inside = (value: string | undefined, label: string, allowAttachments = false): string => {
     if (!value?.trim()) throw new Error(`缺少 ${label}`)
-    return resolvePathWithinRoot(params.rootDir, value.trim())
+    return resolveTarget(
+      params.rootDir,
+      value.trim(),
+      allowAttachments ? (params.allowedReadPaths ?? []) : []
+    )
   }
 
   /** out 只能写派生产物的扩展名：这几个工具不弹审批，不能让它覆盖工作区里的设计文件 */
   const outPathOf = (value: string, allowed: string[]): string => {
-    const target = inside(value, 'out')
+    const target = inside(value, 'out', false)
     if (!allowed.some((ext) => target.toLowerCase().endsWith(ext))) {
       throw new Error(`out 只能是 ${allowed.join(' / ')} 文件`)
     }
@@ -179,7 +185,7 @@ export function createPlanTools(params: {
       out: z.string().optional().describe('输出路径，默认 .design-agent/plans/<图名>.plan.json；必须以 .plan.json 结尾')
     }),
     func: async (input) => {
-      const source = inside(input.file, 'file')
+      const source = inside(input.file, 'file', true)
       const outPath = input.out ? outPathOf(input.out, ['.plan.json']) : defaultOut(source, '.plan.json')
       const args = [source, '--out', outPath, ...extractArgs(input)]
       const result = await run('plan_extract.py', args)
@@ -208,7 +214,7 @@ export function createPlanTools(params: {
       out: z.string().optional().describe('输出路径，默认 .design-agent/plans/<图名>.building.json；必须以 .building.json 结尾')
     }),
     func: async ({ file, auto, levels, storey, heights, elev_frames, elev_files, no_auto_elev, wall_layer, building_type, out }) => {
-      const source = inside(file, 'file')
+      const source = inside(file, 'file', true)
       const outPath = out ? outPathOf(out, ['.building.json']) : defaultOut(source, '.building.json')
       const args = [source, '--out', outPath]
       if (auto) args.push('--auto')
@@ -216,7 +222,7 @@ export function createPlanTools(params: {
       if (storey) args.push('--storey', String(storey))
       if (heights?.trim()) args.push('--heights', heights.trim())
       for (const ef of elev_frames ?? []) args.push('--elev-frame', ef)
-      for (const efile of elev_files ?? []) args.push('--elev-file', inside(efile, 'elev_files'))
+      for (const efile of elev_files ?? []) args.push('--elev-file', inside(efile, 'elev_files', true))
       if (no_auto_elev) args.push('--no-auto-elev')
       if (wall_layer) args.push('--wall-layer', wall_layer)
       if (building_type) args.push('--building-type', building_type)
@@ -264,7 +270,7 @@ export function createPlanTools(params: {
       const args = ['--plan', target, '--no-image']
       if (building_type) args.push('--building-type', building_type)
       if (ceiling_height) args.push('--ceiling-height', String(ceiling_height))
-      if (rules) args.push('--rules', inside(rules, 'rules'))
+      if (rules) args.push('--rules', inside(rules, 'rules', true))
       const result = await run('plan_codecheck.py', args)
       const report = loadJson(target.replace(/\.plan\.json$|\.json$/, '.codecheck.json'))
       return render(result, target.replace(/\.plan\.json$|\.json$/, '.codecheck.md'), report)
@@ -297,7 +303,7 @@ export function createPlanTools(params: {
       const args = ['--plan', target, '--out', outPath]
       let priceSource: string | undefined
       if (prices) {
-        priceSource = inside(prices, 'prices')
+        priceSource = inside(prices, 'prices', true)
       } else {
         // 用户没有指定项目单价表时，回退到设置页维护的全局造价单价库
         const globalLibrary = process.env.DESIGN_AGENT_PRICE_LIBRARY || ''
@@ -336,7 +342,7 @@ export function createPlanTools(params: {
         return '家具校验只接受单层 plan.json，请对每层的 plan.json 分别调用。'
       }
       const outPath = out ? outPathOf(out, ['.dxf']) : defaultOut(target.replace(/\.plan\.json$/, ''), '.furnish.dxf')
-      const args = ['--plan', target, '--furniture', inside(furniture, 'furniture'), '--out', outPath]
+      const args = ['--plan', target, '--furniture', inside(furniture, 'furniture', true), '--out', outPath]
       if (min_passage) args.push('--min-passage', String(min_passage))
       if (tol) args.push('--tol', String(tol))
       const result = await run('plan_furnish.py', args)

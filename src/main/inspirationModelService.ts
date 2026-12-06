@@ -20,7 +20,7 @@ import type {
   InspirationRebuildProgress,
   InspirationRebuildResult
 } from '@shared/protocol'
-import { CLIP_MODEL_FILES, CLIP_MODEL_ID, CLIP_MODEL_TOTAL_BYTES } from '@shared/clipModel'
+import { CLIP_DEFAULT_BASE, CLIP_MODEL_FILES, CLIP_MODEL_ID, CLIP_MODEL_TOTAL_BYTES } from '@shared/clipModel'
 import {
   encodeVector,
   getClipEngine,
@@ -120,9 +120,19 @@ export async function downloadClipModel(
           }
           rmSync(dest, { force: true })
         }
-        const resp = await fetch(spec.url, { signal: AbortSignal.timeout(30000) }).catch((err: unknown) => {
+        const base = (process.env.DESIGN_AGENT_CLIP_MODEL_BASE?.trim() || CLIP_DEFAULT_BASE).replace(/\/+$/, '')
+        const url = spec.url.replace(CLIP_DEFAULT_BASE, base)
+        // 30 秒只约束「建连 + 拿到响应头」；大文件下载不再被总时长掐断（读取阶段另有 60 秒空闲超时）
+        const controller = new AbortController()
+        const connectTimer = setTimeout(() => controller.abort(), 30000)
+        let resp: Response
+        try {
+          resp = await fetch(url, { signal: controller.signal })
+        } catch (err: unknown) {
           throw new Error(`连接下载地址失败（${spec.name}）：${err instanceof Error ? err.message : String(err)}`)
-        })
+        } finally {
+          clearTimeout(connectTimer)
+        }
         if (!resp.ok || !resp.body) {
           throw new Error(`下载 ${spec.name} 失败（HTTP ${resp.status}）：请检查网络后重试`)
         }

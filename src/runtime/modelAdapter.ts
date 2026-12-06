@@ -124,10 +124,10 @@ export function asAiMessage(chunk: unknown): AIMessage | null {
   return chunk instanceof AIMessage || chunk instanceof AIMessageChunk ? (chunk as AIMessage) : null
 }
 
-/** 工具调用带 configurable.toolCallId（callId.ts 解析用）；invoke 配置类型未声明该键 */
-export function toolInvokeConfig(toolCallId: string): Record<string, unknown> {
+/** 工具调用带 configurable.toolCallId（callId.ts 解析用）；透传 signal 以便用户「停止」能取消长工具 */
+export function toolInvokeConfig(toolCallId: string, signal?: AbortSignal): Record<string, unknown> {
   return {
-    signal: undefined,
+    signal,
     configurable: { toolCallId }
   } as Record<string, unknown>
 }

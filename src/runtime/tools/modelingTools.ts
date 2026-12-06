@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
-import { isPathWithinRoot } from '@shared/workspacePaths'
+import { dirname, join } from 'node:path'
 import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import {
@@ -21,14 +20,14 @@ import { meshExtFromUrl, resolveMeshGenProtocol, runMeshGeneration } from './mes
 import { composeOverlayPng, composeSideBySidePng } from './imageOverlay'
 import { TOOL_NAMES } from './toolNames'
 import type { ApprovalGate } from './workspaceTools'
+import { resolveTarget } from './workspaceTools'
 
-function resolveModelingLocalFile(rootDir: string, input: string): string {
-  const cleaned = input.trim()
-  const candidate = isAbsolute(cleaned) ? resolve(cleaned) : resolve(rootDir, cleaned)
-  if (!isPathWithinRoot(rootDir, candidate)) {
-    throw new Error(`文件超出当前工作区范围：${candidate}`)
-  }
-  return candidate
+function resolveModelingLocalFile(
+  rootDir: string,
+  input: string,
+  allowedReadPaths: string[] = []
+): string {
+  return resolveTarget(rootDir, input, allowedReadPaths)
 }
 
 export type ModelingToolData =
@@ -50,6 +49,8 @@ export function createModelingTools(params: {
   imageGenConfig?: ImageGenConfig
   signal?: AbortSignal
   requireApproval?: ApprovalGate
+  /** 用户上传的附件（桌面/下载目录）只读白名单，允许作为输入图读取 */
+  allowedReadPaths?: string[]
   recordToolData: (toolCallId: string, data: ModelingToolData) => void
 }): DynamicStructuredTool[] {
   const compareTool = new DynamicStructuredTool({
@@ -64,8 +65,8 @@ export function createModelingTools(params: {
     }),
     func: async ({ mode, base_image_path, top_image_path, out_name }, runManager, config) => {
       const callId = resolveToolCallId(runManager, config)
-      const basePath = resolveModelingLocalFile(params.rootDir, base_image_path)
-      const topPath = resolveModelingLocalFile(params.rootDir, top_image_path)
+      const basePath = resolveModelingLocalFile(params.rootDir, base_image_path, params.allowedReadPaths)
+      const topPath = resolveModelingLocalFile(params.rootDir, top_image_path, params.allowedReadPaths)
       for (const [label, p] of [
         ['基准图', basePath],
         ['待比对图', topPath]
@@ -110,7 +111,7 @@ export function createModelingTools(params: {
       }),
       func: async ({ image_path, out_name }, runManager, config) => {
         const callId = resolveToolCallId(runManager, config)
-        const sourcePath = resolveModelingLocalFile(params.rootDir, image_path)
+        const sourcePath = resolveModelingLocalFile(params.rootDir, image_path, params.allowedReadPaths)
         if (!existsSync(sourcePath)) throw new Error(`参考图不存在：${sourcePath}`)
         if (params.requireApproval) {
           await params.requireApproval(
@@ -176,7 +177,7 @@ export function createModelingTools(params: {
         let sourcePath: string | undefined
         let imageDataUrl: string | undefined
         if (image_path) {
-          sourcePath = resolveModelingLocalFile(params.rootDir, image_path)
+          sourcePath = resolveModelingLocalFile(params.rootDir, image_path, params.allowedReadPaths)
           if (!existsSync(sourcePath)) throw new Error(`参考图不存在：${sourcePath}`)
           imageDataUrl = `data:${mimeForExt(sourcePath)};base64,${readFileSync(sourcePath).toString('base64')}`
         }

@@ -73,7 +73,7 @@ export interface ThreadSlice {
   latestTodos: TodoItem[]
 }
 
-interface PreviewTarget {
+export interface PreviewTarget {
   path: string
   title: string
   compareBeforePath?: string

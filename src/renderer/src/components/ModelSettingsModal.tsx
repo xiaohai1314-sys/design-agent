@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { LlmTab } from './settings/LlmTab'
 import { ImageGenTab } from './settings/ImageGenTab'
 import { CcSwitchImportDialog } from './settings/CcSwitchImportDialog'
@@ -106,20 +106,25 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   const [ccSearch, setCcSearch] = useState('')
   const [ccProbes, setCcProbes] = useState<Record<string, ProbeResultState>>({})
 
+  const wasOpenRef = useRef(false)
   useEffect(() => {
-    if (open) {
+    const justOpened = open && !wasOpenRef.current
+    wasOpenRef.current = open
+    if (!open) return
+    // 只在打开时重置页签与探活状态；保存后 settings 回写不应清掉刚展示的探活告警
+    if (justOpened) {
       setTab(initialTab ?? 'llm')
-    }
-    if (open && settings) {
-      setDraft(structuredClone(settings))
-      setSelectedId(settings.activeProfileId || settings.profiles[0]?.id || '')
       setProfileProbe(null)
       setVisionProbe(null)
       setImageProbes({})
       setSaveProbeWarnings([])
       void refreshRecognizedCandidates()
     }
-    if (open && generalSettings) {
+    if (settings) {
+      setDraft(structuredClone(settings))
+      setSelectedId(settings.activeProfileId || settings.profiles[0]?.id || '')
+    }
+    if (generalSettings) {
       setGenDraft({ ...generalSettings })
     }
   }, [open, initialTab, settings, generalSettings])

@@ -37,6 +37,7 @@ import {
 import { McpConnectorTogglePanel } from '../McpConnectorMenu'
 import { ComposerPromptTools } from '../ComposerPromptTools'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
+import { useShallow } from 'zustand/react/shallow'
 
 export type RegulationScope = 'comprehensive' | 'retrieve' | 'qa'
 
@@ -119,7 +120,37 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     stopTask,
     thinkingEnabled,
     toggleMcpConnector
-  } = useWorkspaceStore()
+  } = useWorkspaceStore(
+    useShallow((s) => ({
+      activeTaskId: s.activeTaskId,
+      aiSchemeMode: s.aiSchemeMode,
+      attachConversationRef: s.attachConversationRef,
+      ccSwitchLoading: s.ccSwitchLoading,
+      composerMode: s.composerMode,
+      draftAnnotations: s.draftAnnotations,
+      draftConversationRefs: s.draftConversationRefs,
+      importAndActivateCandidate: s.importAndActivateCandidate,
+      mcpConnectors: s.mcpConnectors,
+      modelSettings: s.modelSettings,
+      openFilePreview: s.openFilePreview,
+      permissionMode: s.permissionMode,
+      pptSelection: s.pptSelection,
+      recentFiles: s.recentFiles,
+      refreshCcSwitchCandidates: s.refreshCcSwitchCandidates,
+      refreshMcpConnectors: s.refreshMcpConnectors,
+      refreshRecentFiles: s.refreshRecentFiles,
+      removeAnnotationRef: s.removeAnnotationRef,
+      removeConversationRef: s.removeConversationRef,
+      setActiveProfileId: s.setActiveProfileId,
+      setAiSchemeMode: s.setAiSchemeMode,
+      setPermissionMode: s.setPermissionMode,
+      setPptSelection: s.setPptSelection,
+      setThinkingEnabled: s.setThinkingEnabled,
+      stopTask: s.stopTask,
+      thinkingEnabled: s.thinkingEnabled,
+      toggleMcpConnector: s.toggleMcpConnector
+    }))
+  )
 
   const {
     isHomeEmpty,
@@ -353,6 +384,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
               onChange={(e) => setInputText(e.target.value)}
               onPaste={handlePaste}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return
                 if (slash.handleKeyDown(e)) return
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()

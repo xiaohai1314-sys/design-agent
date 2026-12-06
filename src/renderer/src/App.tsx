@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
-import type { AgentAttachment, Deliverable, SceneParam } from '@shared/protocol'
+import type { AgentAttachment, SceneParam } from '@shared/protocol'
 import type { CalibrationLayerTemplate, ProjectSummary } from '@shared/ipc'
 import type { FeatureSubmission } from './features/taskForm/compose'
 import {
   filterActiveRecognizedCandidates,
-  useWorkspaceStore,
   type ComposerMode
 } from './store/useWorkspaceStore'
+import { useAppBindings } from './hooks/useAppBindings'
 import { ComposerCard } from './components/chat/ComposerCard'
 import { ChatView } from './components/chat/ChatView'
 import { HomeView } from './components/home/HomeView'
@@ -56,7 +56,6 @@ export const App: React.FC = () => {
     recentFiles,
     regulationStats,
     generalSettings,
-    slices,
     permissionMode,
     thinkingEnabled,
     aiSchemeMode,
@@ -111,8 +110,17 @@ export const App: React.FC = () => {
     setWorkbenchOpen,
     setWorkbenchTab,
     refreshSkills,
-    openFilePreview
-  } = useWorkspaceStore()
+    openFilePreview,
+    running,
+    pendingInterrupt,
+    pendingAskUser,
+    pendingImageEdit,
+    pendingPlanReview,
+    latestTodos,
+    turnCount,
+    runningTaskIds,
+    deliverables
+  } = useAppBindings()
 
   const [inputText, setInputText] = useState('')
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('llm')
@@ -171,32 +179,6 @@ export const App: React.FC = () => {
   }, [init])
 
   const activeTask = tasks.find((t) => t.id === activeTaskId) ?? null
-  const activeSlice = activeTaskId ? slices[activeTaskId] : undefined
-  const turns = activeSlice?.turns ?? []
-  // 交付物汇总：按助手轮次编号，同一路径只保留最近一次交付
-  const deliverables = (() => {
-    const all: Array<Deliverable & { turnNumber: number }> = []
-    let turnNo = 0
-    for (const t of turns) {
-      if (t.role !== 'assistant') continue
-      turnNo += 1
-      for (const d of t.deliverables ?? []) all.push({ ...d, turnNumber: turnNo })
-    }
-    const seen = new Set<string>()
-    return all
-      .reverse()
-      .filter((d) => {
-        if (seen.has(d.path)) return false
-        seen.add(d.path)
-        return true
-      })
-  })()
-  const running = activeSlice?.running ?? false
-  const pendingInterrupt = activeSlice?.pendingInterrupt ?? null
-  const pendingAskUser = activeSlice?.pendingAskUser ?? null
-  const pendingImageEdit = activeSlice?.pendingImageEdit ?? null
-  const pendingPlanReview = activeSlice?.pendingPlanReview ?? null
-  const latestTodos = activeSlice?.latestTodos ?? []
 
   const configuredProfiles = (modelSettings?.profiles ?? []).filter((p) =>
     Boolean(p.apiKey?.trim())
@@ -251,7 +233,7 @@ export const App: React.FC = () => {
   }
 
   const handleFillFeature = async (sub: FeatureSubmission): Promise<void> => {
-    if (!activeTaskId || turns.length > 0) {
+    if (!activeTaskId || turnCount > 0) {
       await createNewTask({ title: sub.title })
     }
     setActiveView('chat')
@@ -421,6 +403,7 @@ export const App: React.FC = () => {
         setAttachments(filesToSend)
         annotationsToSend.forEach(attachAnnotationRef)
         convRefsToSend.forEach(attachConversationRef)
+        setActiveScenePreset(activeScenePreset); setSceneParamValues(sceneParamValues)
       }
     }
   }
@@ -445,6 +428,7 @@ export const App: React.FC = () => {
       setAttachments([])
       clearDraftAnnotations()
       clearDraftConversationRefs()
+      setActiveScenePreset(null); setSceneParamValues({})
     }
     // 任务进行中不能并发发送：排到队尾，本轮结束后自动发出，不再静默丢弃。
     // 本任务还有没发完的排队消息时也排到后面，保证先按先发
@@ -470,7 +454,7 @@ export const App: React.FC = () => {
   const enabledConnectors = mcpConnectors.filter((c) => c.enabled)
 
   const replacesComposer = Boolean(pendingAskUser || pendingImageEdit || pendingPlanReview)
-  const isHomeEmpty = turns.length === 0 && !replacesComposer && !pendingInterrupt
+  const isHomeEmpty = turnCount === 0 && !replacesComposer && !pendingInterrupt
   const showTodoBar =
     !isHomeEmpty &&
     latestTodos.length > 0 &&
@@ -479,9 +463,7 @@ export const App: React.FC = () => {
     !sendError
   const templateAttachment = attachments.find((a) => a.role === 'ppt_template')
   const headline = MODE_HEADLINE[composerMode]
-  const activeProj = projects.find(
-    (p) => p.id === (activeTask?.projectId ?? activeProjectId)
-  )
+  const activeProj = projects.find((p) => p.id === (activeTask?.projectId ?? activeProjectId))
 
   const composerCard = !replacesComposer ? (
     <ComposerCard
@@ -542,7 +524,7 @@ export const App: React.FC = () => {
                 {
                   id: tid,
                   title: t.title,
-                  running: Boolean(slices[tid]?.running),
+                  running: runningTaskIds.includes(tid),
                   active: activeView === 'chat' && activeTaskId === tid
                 }
               ]
@@ -616,7 +598,7 @@ export const App: React.FC = () => {
         tasks={tasks}
         activeTaskId={activeTaskId}
         taskSnapshots={taskSnapshots}
-        isTaskRunning={(id) => Boolean(slices[id]?.running)}
+        isTaskRunning={(id) => runningTaskIds.includes(id)}
         searchInputRef={taskSearchInputRef}
         onSelectTask={(id) => void selectTask(id)}
         onDeleteTask={(id) => void deleteTask(id)}
@@ -647,7 +629,7 @@ export const App: React.FC = () => {
         {/* 资料库 */}
         <div hidden={activeView !== 'library'} className="flex-1 min-h-0 flex flex-col">
           <LocalLibraryView
-            slices={slices}
+            active={activeView === 'library'}
             recentFiles={recentFiles}
             onPreview={(p, t) => openFilePreview(p, t)}
             onAttachToNewTask={(att) => {
@@ -678,7 +660,7 @@ export const App: React.FC = () => {
         {/* AI 画布 */}
         <div hidden={activeView !== 'canvas'} className="flex-1 min-h-0 flex flex-col">
           <ErrorBoundary name="AI 画布"><CanvasBoard
-            activeTaskId={activeTaskId}
+            activeTaskId={activeTaskId} active={activeView === 'canvas'}
             activeTaskTitle={activeTask?.title}
             workspaceRoot={activeTask?.rootDir}
             deliverables={deliverables}
@@ -769,7 +751,6 @@ export const App: React.FC = () => {
             mcpConnectors={mcpConnectors}
             toggleMcpConnector={(name, enabled) => void toggleMcpConnector(name, enabled!)}
             refreshMcpConnectors={refreshMcpConnectors}
-            turns={turns as never}
             running={running}
             pendingInterrupt={pendingInterrupt as never}
             resolveInterrupt={resolveInterrupt}

@@ -13,6 +13,9 @@ import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import type { TaskSummary, McpConnectorInfo, PersistedTurnItem } from '@shared/ipc'
 import type { PendingInterruptState, PendingAskUserState } from '../../store/workspaceState'
 import type { TodoItem, AskAnswer } from '@shared/protocol'
+import { useWorkspaceStore } from '../../store/useWorkspaceStore'
+
+const EMPTY_TURNS: PersistedTurnItem[] = []
 
 /**
  * 会话主面板（chat 视图）：header + 消息流 + 底部（错误条 / TodoBar / 打断卡 / 提问卡 / 输入卡）。
@@ -24,7 +27,6 @@ export const ChatView: React.FC<{
   mcpConnectors: McpConnectorInfo[]
   toggleMcpConnector: (name: string, enabled?: boolean) => void
   refreshMcpConnectors: (force?: boolean) => Promise<void> | void
-  turns: PersistedTurnItem[]
   running: boolean
   pendingInterrupt: PendingInterruptState | null
   resolveInterrupt: (taskId: string, decision: import('@shared/protocol').AgentDecision) => void
@@ -61,7 +63,6 @@ export const ChatView: React.FC<{
     mcpConnectors,
     toggleMcpConnector,
     refreshMcpConnectors,
-    turns,
     running,
     pendingInterrupt,
     resolveInterrupt,
@@ -85,6 +86,11 @@ export const ChatView: React.FC<{
     dispatchSend,
     handleBranchTurn
   } = props
+
+  // 活动轮的 turns 由本组件直接订阅：流式 token 只让 ChatView 重渲染，不波及 App 整棵树
+  const turns = useWorkspaceStore((s) =>
+    s.activeTaskId ? (s.slices[s.activeTaskId]?.turns ?? EMPTY_TURNS) : EMPTY_TURNS
+  )
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const historyMarks = useMemo(() => {

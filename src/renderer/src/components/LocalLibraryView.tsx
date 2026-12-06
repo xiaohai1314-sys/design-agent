@@ -17,13 +17,16 @@ import {
 import clsx from 'clsx'
 import type { LocalLibraryEntry, LocalLibrarySnapshot, RecentFileEntry } from '@shared/ipc'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
-import type { ThreadSlice } from '../store/useWorkspaceStore'
+import { useWorkspaceStore, type ThreadSlice } from '../store/useWorkspaceStore'
 import { EmptyState } from './ui/EmptyState'
 import { Button } from './ui/Button'
 import { Badge } from './ui/Badge'
 
+const EMPTY_SLICES: Record<string, ThreadSlice> = {}
+
 interface LocalLibraryViewProps {
-  slices: Record<string, ThreadSlice>
+  /** 资料库页当前是否可见；不可见时不订阅 slices，避免随流式 token 空转重渲染 */
+  active?: boolean
   recentFiles: RecentFileEntry[]
   onPreview: (path: string, title: string) => void
   onAttachToNewTask: (attachment: AgentAttachment) => void
@@ -116,11 +119,13 @@ const LibraryImageThumb: React.FC<{
 }
 
 export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
-  slices,
+  active = false,
   recentFiles,
   onPreview,
   onAttachToNewTask
 }) => {
+  // 仅在可见时订阅 slices：隐藏时返回稳定空对象，避免随流式 token 空转重渲染
+  const slices = useWorkspaceStore((s) => (active ? s.slices : EMPTY_SLICES))
   const [filter, setFilter] = useState<'all' | 'image' | 'cad3d' | 'doc'>('all')
   const [query, setQuery] = useState('')
   const [snapshot, setSnapshot] = useState<LocalLibrarySnapshot | null>(null)

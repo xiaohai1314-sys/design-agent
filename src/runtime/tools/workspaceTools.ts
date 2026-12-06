@@ -11,7 +11,7 @@ import type { TodoItem, WriteTodosToolData } from '@shared/protocol'
 import { resolveToolCallId } from './callId'
 import { TOOL_NAMES } from './toolNames'
 
-function resolveTarget(
+export function resolveTarget(
   rootDir: string,
   inputPath?: string,
   allowedReadPaths: string[] = [],

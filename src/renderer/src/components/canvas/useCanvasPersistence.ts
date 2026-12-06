@@ -33,17 +33,21 @@ export function useCanvasPersistence(opts: CanvasPersistenceOptions): {
   const versionRef = useRef(0)
   const loadedVersionRef = useRef(0)
   const dirtyRef = useRef(false)
+  // opts 每次渲染都是新对象；用 ref 承接，保证 flush 引用稳定，避免卸载清理在每帧都触发落盘
+  const optsRef = useRef(opts)
+  optsRef.current = opts
 
   const flush = useCallback(() => {
-    const target = opts.getTarget()
+    const o = optsRef.current
+    const target = o.getTarget()
     if (!target.key) return
     const generation = generationRef.current
     const version = ++versionRef.current
     const payload = {
       version: 2 as const,
-      nodes: opts.getNodes(),
-      edges: opts.getEdges(),
-      view: opts.getView(),
+      nodes: o.getNodes(),
+      edges: o.getEdges(),
+      view: o.getView(),
       updatedAt: Date.now()
     }
     saveCanvasViewLocal(target.key, payload.view)
@@ -57,17 +61,17 @@ export function useCanvasPersistence(opts: CanvasPersistenceOptions): {
         })
         if (generation !== generationRef.current || version < loadedVersionRef.current) return
         loadedVersionRef.current = version
-        opts.onResult(Boolean(res.ok), res.ok ? undefined : res.error)
+        o.onResult(Boolean(res.ok), res.ok ? undefined : res.error)
         if (res.ok) {
           dirtyRef.current = false
-          opts.onSaved()
+          o.onSaved()
         }
       })
       .catch((err) => {
         if (generation !== generationRef.current) return
-        opts.onResult(false, err instanceof Error ? err.message : String(err))
+        o.onResult(false, err instanceof Error ? err.message : String(err))
       })
-  }, [opts])
+  }, [])
 
   return {
     flush,

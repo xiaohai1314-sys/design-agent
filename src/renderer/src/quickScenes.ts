@@ -36,7 +36,7 @@ export const QUICK_SCENES: Array<{
   },
   {
     title: '建筑规范检索与效果图精修',
-    featureCode: 'B8.2',
+    featureCode: 'C1.2',
     desc: '支持本地建筑规范知识库条文核验与 13 类室内/建筑效果图生成改图',
     prompt:
       '请帮我检索无障碍卫生间轮椅回转空间和抓杆尺寸的国家与北京规范要求，并附上条文引用。',

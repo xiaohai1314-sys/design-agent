@@ -134,6 +134,7 @@ export function createTurnTools(params: TurnToolsParams): {
     rootDir,
     imageGenConfig: params.imageGenConfig,
     signal,
+    allowedReadPaths,
     requireApproval: params.requireApproval,
     recordToolData: params.recordToolData as never
   })
@@ -181,6 +182,7 @@ export function createTurnTools(params: TurnToolsParams): {
     pythonExe: params.pythonExe,
     skillsRoot,
     signal,
+    allowedReadPaths,
     waitForPlanReview: params.waitForPlanReview as never
   })
   const imageReviewTool = params.visionProfile

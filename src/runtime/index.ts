@@ -413,7 +413,7 @@ export async function runAgentLoop(params: {
       }
 
       try {
-        const rawOutput = await targetTool.invoke(callArgs, toolInvokeConfig(callId))
+        const rawOutput = await targetTool.invoke(callArgs, toolInvokeConfig(callId, signal))
         const safeOutput = params.offloadRootDir
           ? offloadLargeToolOutput({
               rootDir: params.offloadRootDir,
@@ -666,7 +666,7 @@ async function applySuspendedResolution(params: {
     setApprovedSuspendedCallId(pendingSuspension.toolCallId)
     setCurrentActiveToolCallId(pendingSuspension.toolCallId)
     try {
-      const rawOutput = await targetTool.invoke(pendingSuspension.args, toolInvokeConfig(pendingSuspension.toolCallId))
+      const rawOutput = await targetTool.invoke(pendingSuspension.args, toolInvokeConfig(pendingSuspension.toolCallId, signal))
       const safeOutput = offloadLargeToolOutput({
         rootDir,
         toolCallId: pendingSuspension.toolCallId,

@@ -18,10 +18,11 @@ const HOST_PROCESS_NAMES: Record<string, string[]> = {
   'computer-use': []
 }
 
-/** 宿主最低支持版本：低于该版本时连接器保持关闭（SketchUp 2022 / 3ds Max 2023 / Rhino 8 / Blender 3.0） */
+/** 宿主最低支持版本：低于该版本时连接器保持关闭（SketchUp 2022 / 3ds Max 2023 / Revit 2023 / Rhino 8 / Blender 3.0） */
 const HOST_MIN_VERSION: Record<string, { value: number; label: string }> = {
   sketchup: { value: 2022, label: '2022' },
   '3dsmax': { value: 2023, label: '2023' },
+  revit: { value: 2023, label: '2023' },
   rhino: { value: 8, label: '8' },
   blender: { value: 3000, label: '3.0' },
   indesign: { value: 2022, label: '2022' },
@@ -37,6 +38,10 @@ export function parseHostVersion(name: string, hostPath?: string): { value: numb
   }
   if (name === '3dsmax') {
     const m = /3ds ?Max[ _-]?(\d{4})/i.exec(hostPath)
+    return m ? { value: Number(m[1]), label: m[1] } : null
+  }
+  if (name === 'revit') {
+    const m = /Revit[ _-]?(\d{4})/i.exec(hostPath)
     return m ? { value: Number(m[1]), label: m[1] } : null
   }
   if (name === 'rhino') {
@@ -760,6 +765,12 @@ export class McpConnectorManager {
           this.findExeInSubdirs(join(pf, 'Bricsys'), 'BricsCAD', 'bricscad.exe')
         )
       }
+      if (name === 'revit') {
+        return (
+          this.findExeInSubdirs(join(pf, 'Autodesk'), 'Revit', 'Revit.exe') ??
+          this.findExeInSubdirs(join(pf86, 'Autodesk'), 'Revit', 'Revit.exe')
+        )
+      }
       if (name === 'blender') {
         return (
           this.findExeInSubdirs(join(pf, 'Blender Foundation'), 'Blender', 'blender.exe') ??
@@ -834,6 +845,7 @@ export class McpConnectorManager {
     const orderedKeys = [
       'sketchup',
       'multicad',
+      'revit',
       'blender',
       '3dsmax',
       'rhino',

@@ -6,6 +6,7 @@ import {
   type CanvasNode,
   type CanvasView
 } from '../src/renderer/src/components/canvas/canvasModel'
+import { computeFitView } from '../src/renderer/src/components/canvas/canvasFit'
 import { findFreeNodePlacement } from '../src/renderer/src/components/canvas/canvasPlacement'
 import {
   parseThumbCacheMeta,
@@ -161,5 +162,32 @@ describe('thumbCache 纯逻辑', () => {
     expect(doomed).toContain('f3.jpg')
     expect(doomed).not.toContain('f4.jpg')
     expect(planThumbCacheEviction(files.slice(0, 5), 8, 6)).toEqual([])
+  })
+})
+
+describe('computeFitView（窗口变小时把节点等比缩进视口）', () => {
+  const bounds = { minX: 100, minY: 100, width: 1200, height: 800 }
+
+  it('小视口下缩放后整块内容落在视口内', () => {
+    const v = computeFitView(bounds, { w: 600, h: 400 })
+    const left = v.x + bounds.minX * v.scale
+    const right = v.x + (bounds.minX + bounds.width) * v.scale
+    const top = v.y + bounds.minY * v.scale
+    const bottom = v.y + (bounds.minY + bounds.height) * v.scale
+    expect(left).toBeGreaterThanOrEqual(0)
+    expect(right).toBeLessThanOrEqual(600)
+    expect(top).toBeGreaterThanOrEqual(0)
+    expect(bottom).toBeLessThanOrEqual(400)
+  })
+
+  it('大视口不会把内容放大超过 1.1 倍', () => {
+    expect(computeFitView(bounds, { w: 4000, h: 3000 }).scale).toBeLessThanOrEqual(1.1)
+  })
+
+  it('极小视口有缩放下限，不会出现 0 或负值', () => {
+    const v = computeFitView(bounds, { w: 50, h: 50 })
+    expect(v.scale).toBeGreaterThanOrEqual(0.1)
+    expect(Number.isFinite(v.x)).toBe(true)
+    expect(Number.isFinite(v.y)).toBe(true)
   })
 })

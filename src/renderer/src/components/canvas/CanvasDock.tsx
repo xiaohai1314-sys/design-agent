@@ -122,19 +122,25 @@ export const CanvasDock: React.FC<CanvasDockProps> = ({
     const wrap = wrapRef.current
     if (!wrap) return
     let ro: ResizeObserver | null = null
+    let host: HTMLElement | null = null
+    const update = (): void => setViewportWidth((host ?? wrap).clientWidth || wrap.clientWidth)
     const attach = (): void => {
-      const host = wrap.offsetParent as HTMLElement | null
-      if (!host) return
-      const update = (): void => setViewportWidth(host.clientWidth || wrap.clientWidth)
+      const next = wrap.offsetParent as HTMLElement | null
+      if (!next) return
+      if (next !== host) {
+        host = next
+        ro?.disconnect()
+        ro = new ResizeObserver(update)
+        ro.observe(host)
+      }
       update()
-      ro = new ResizeObserver(update)
-      ro.observe(host)
     }
+    // 画布容器初始 display:none 时 offsetParent 为空；观察 wrap 自身，隐藏→可见时盒子从 0 变化会触发回调
+    const wrapRo = new ResizeObserver(attach)
+    wrapRo.observe(wrap)
     attach()
-    // 画布视图挂载在 display:none 的容器里时 offsetParent 初始为空，显示后补一次测量
-    const raf = requestAnimationFrame(attach)
     return () => {
-      cancelAnimationFrame(raf)
+      wrapRo.disconnect()
       ro?.disconnect()
     }
   }, [])

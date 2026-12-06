@@ -7,7 +7,8 @@
 export const CLIP_MODEL_ID = 'chinese-clip-vit-base-patch16'
 export const CLIP_VECTOR_DIM = 512
 
-const HF_BASE = 'https://huggingface.co/Xenova/chinese-clip-vit-base-patch16/resolve/main'
+export const CLIP_DEFAULT_BASE = 'https://huggingface.co/Xenova/chinese-clip-vit-base-patch16/resolve/main'
+const HF_BASE = CLIP_DEFAULT_BASE
 
 export interface ClipModelFileSpec {
   /** 落盘文件名（模型目录根下） */

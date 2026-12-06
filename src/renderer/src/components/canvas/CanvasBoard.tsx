@@ -61,8 +61,10 @@ import { CanvasToolbar } from './CanvasToolbar'
 import { CanvasDock } from './CanvasDock'
 import { CanvasSearchOverlay } from './CanvasSearchOverlay'
 import { computeFocusView } from './canvasSearch'
+import { computeFitView } from './canvasFit'
 import { useCanvasPackage } from './useCanvasPackage'
 import { useCanvasPersistence } from './useCanvasPersistence'
+import { useCanvasViewportFit } from './useCanvasViewportFit'
 import { useCanvasCapture } from './useCanvasCapture'
 import {
   CanvasAiBar,
@@ -89,6 +91,8 @@ interface CanvasBoardProps {
   mcpConnectors?: McpConnectorInfo[]
   running?: boolean
   hasPendingInteraction?: boolean
+  /** 画布当前是否可见；不可见时停用 window 级键盘/粘贴监听，避免劫持其他页面 */
+  active?: boolean
   onBack: () => void
   onOpenPreview: (path: string, title: string) => void
   onSendToComposer: (items: AgentAttachment[]) => void
@@ -112,6 +116,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   mcpConnectors,
   running = false,
   hasPendingInteraction = false,
+  active = true,
   onBack,
   onOpenPreview,
   onSendToComposer,
@@ -157,6 +162,8 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const futureRef = useRef<HistorySnapshot[]>([])
   const clipboardNodesRef = useRef<CanvasNode[]>([])
   const pendingLoadRef = useRef<string | null>(null)
+  // 视口自适应 hook 回填适配函数，供载入/切任务后手动触发一次
+  const fitContentRef = useRef<(w: number, h: number) => void>(() => {})
   const applyGraphRef = useRef<(nextNodes: CanvasNode[], nextEdges?: CanvasEdge[]) => void>(() => {})
   const storageMetaRef = useRef<{ key: string; scope: Scope; rootDir?: string }>({
     key: '',
@@ -207,20 +214,6 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const flushPersist = persistence.flush
   const persistenceGenerationRef = persistence.generationRef
 
-  // 监测视口尺寸供小地图使用
-  useEffect(() => {
-    const el = viewportRef.current
-    if (!el) return
-    const update = (): void => {
-      const r = el.getBoundingClientRect()
-      setViewportSize({ w: r.width, h: r.height })
-    }
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
-
   // 载入当前作用域画布（优先磁盘 .design-agent/canvas.json，无盘文件时自动迁移 localStorage）
   useEffect(() => {
     let cancelled = false
@@ -245,6 +238,11 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
       futureRef.current = []
       setHistoryCounts({ past: 0, future: 0 })
       setStorageMode(fromDisk ? 'disk' : 'local')
+      // 保存的视图可能来自更大的窗口；当前窗口放不下时按内容适配，避免节点飘到视口外
+      const rect = viewportRef.current?.getBoundingClientRect()
+      if (rect && rect.width > 0 && rect.height > 0) {
+        fitContentRef.current(rect.width, rect.height)
+      }
     }
 
     void window.designAgent.canvas
@@ -364,6 +362,15 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     viewRef.current = next
     setView(next)
   }, [])
+
+  useCanvasViewportFit({
+    viewportRef,
+    nodesRef,
+    viewRef,
+    applyView,
+    onSize: setViewportSize,
+    fitRef: fitContentRef
+  })
 
   const pushHistory = useCallback(() => {
     pastRef.current.push({
@@ -614,17 +621,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
       if (nodesRef.current.length === 0) setNotice('画布为空，没有可适应的内容')
       return
     }
-    const pad = 72
-    const scale = Math.min(
-      (rect.width - pad * 2) / Math.max(1, bounds.width),
-      (rect.height - pad * 2 - 56) / Math.max(1, bounds.height),
-      1.1
-    )
-    applyView({
-      scale: Math.max(0.1, scale),
-      x: (rect.width - bounds.width * scale) / 2 - bounds.minX * scale,
-      y: (rect.height - 48 - bounds.height * scale) / 2 - bounds.minY * scale
-    })
+    applyView(computeFitView(bounds, { w: rect.width, h: rect.height }))
   }, [applyView])
 
   /** 搜索定位：节点平移到视口中心（保持缩放）+ 选中 + 闪烁高亮 */
@@ -668,6 +665,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
 
   // 键盘快捷键（带完整依赖，输入态完全不劫持）
   useEffect(() => {
+    if (!active) return
     const isTyping = (target: EventTarget | null): boolean => {
       const el = target as HTMLElement | null
       if (!el) return false
@@ -771,8 +769,11 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
+      // 切走或重新挂载时清掉空格平移态，避免回到画布后首击误触发平移
+      spaceRef.current = false
+      setSpaceDown(false)
     }
-  }, [deleteSelected, duplicateSelected, fitView, groupSelected, redo, resetZoom, undo, ungroupSelected])
+  }, [active, deleteSelected, duplicateSelected, fitView, groupSelected, redo, resetZoom, undo, ungroupSelected])
 
   const onViewportPointerDown = (event: React.PointerEvent): void => {
     if (menu) setMenu(null)
@@ -936,6 +937,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
 
   // 粘贴：系统剪贴板有图片时存图上板，否则若有复制的画布节点则粘贴节点
   useEffect(() => {
+    if (!active) return
     const onPaste = (event: ClipboardEvent): void => {
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
@@ -973,7 +975,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [addFilesAt, clientToWorld, duplicateSelected, workspaceRoot])
+  }, [active, addFilesAt, clientToWorld, duplicateSelected, workspaceRoot])
 
   // 拖拽文件进画布：自动通过 importAsset 本地化外部文件，彻底解决重启后丢授权变灰
   const onDrop = async (event: React.DragEvent): Promise<void> => {
@@ -1430,6 +1432,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
       {/* 无限画布视口 */}
       <div
         ref={viewportRef}
+        data-canvas-viewport="1"
         className={clsx(
           'relative flex-1 min-h-0 overflow-hidden',
           spaceDown ? 'cursor-grab' : 'cursor-default'
