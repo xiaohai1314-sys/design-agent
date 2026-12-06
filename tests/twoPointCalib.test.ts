@@ -69,11 +69,11 @@ const baseInput = {
 function makeInput(yawDeg: number, pitchDeg = 0, jitterPx = 0) {
   const yaw = (yawDeg * Math.PI) / 180
   const pitch = (pitchDeg * Math.PI) / 180
-  // Z-up 右手系：相机绕 X 俯仰后绕 Z 偏航；forward = Rz(yaw)·Rx(pitch)·(0,1,0)
+  // Z-up 右手系：right 绕 Z 偏航，forward 在竖直方向带俯仰，up=cross(forward,right) 保严格正交
   const axes = {
     right: [Math.cos(yaw), -Math.sin(yaw), 0] as [number, number, number],
-    up: [-Math.sin(yaw) * Math.sin(pitch), Math.cos(yaw) * Math.sin(pitch), Math.cos(pitch)] as [number, number, number],
-    forward: [Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)] as [number, number, number]
+    up: [Math.sin(yaw) * Math.sin(pitch), Math.cos(yaw) * Math.sin(pitch), Math.cos(pitch)] as [number, number, number],
+    forward: [Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), -Math.sin(pitch)] as [number, number, number]
   }
   const cam: [number, number, number] = [-axes.forward[0] * 8000, -axes.forward[1] * 8000, 1600]
   const shift = (pt: ImagePoint, dx: number, dy: number): ImagePoint => ({ x: pt.x + dx, y: pt.y + dy })
@@ -107,11 +107,10 @@ const CITY_POINT_1500_3000 = projectPoint(F, W, H, CAM, AXES, [1500, 0, 3000])
 function expectPoseExact(
   out: ReturnType<typeof calibrateTwoPoint>,
   input: typeof baseInput,
-  opts: { tolPx?: number; fTol?: number; points?: Array<[[number, number, number], ImagePoint]> } = {}
+  opts: { tolPx?: number; points?: Array<[[number, number, number], ImagePoint]> } = {}
 ) {
   const tolPx = opts.tolPx ?? 0.5
   const loose = opts.tolPx !== undefined && opts.tolPx > 0.5
-  const fTol = opts.fTol ?? 1
   const pose = out.pose
   const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
   expect(Math.abs(pose.fPx - F)).toBeLessThan(3)
@@ -197,7 +196,7 @@ describe('twoPointCalib 两点透视闭式定标', () => {
     expect(out.mode).toBe('closed-form')
     expect(out.pose.up[2]).toBeGreaterThan(0.99)
     expect(out.pose.positionMm[2]).toBeGreaterThan(0)
-    expectPoseExact(out, input, { tolPx: 20 })
+    expectPoseExact(out, input, { tolPx: 2 })
   })
 
   it('已知线段两端重合 → 明确报错而非 Infinity 机位', () => {
