@@ -37,6 +37,41 @@ describe('参数定义', () => {
     expect(arch.params.some((p) => p.key === 'plants')).toBe(true)
   })
 
+  it('景观 / 规划 / 其他三类各有专属字段，不再是通用项的重复页签', () => {
+    const landscape = renderCategoryDef('landscape')
+    const planning = renderCategoryDef('planning')
+    const other = renderCategoryDef('other')
+
+    expect(landscape.params.map((p) => p.key)).toEqual(
+      expect.arrayContaining(['landscapeType', 'planting', 'time', 'lighting'])
+    )
+    expect(planning.params.map((p) => p.key)).toEqual(
+      expect.arrayContaining(['planScale', 'planView', 'planStyle', 'time'])
+    )
+    expect(other.params.map((p) => p.key)).toEqual(
+      expect.arrayContaining(['otherType', 'otherNote', 'time'])
+    )
+    // 三个类别的专属字段互不串台
+    expect(planning.params.some((p) => p.key === 'landscapeType')).toBe(false)
+    expect(other.params.some((p) => p.key === 'planScale')).toBe(false)
+    expect(landscape.params.some((p) => p.key === 'otherType')).toBe(false)
+    // 每类都有属于自己的首项，点开页签就能看到差异
+    expect(landscape.params[0].key).toBe('landscapeType')
+    expect(planning.params[0].key).toBe('planScale')
+    expect(other.params[0].key).toBe('otherType')
+  })
+
+  it('切换类别后旧类别的专属值被丢弃，通用值保留', () => {
+    const from: RenderParamSelection = {
+      category: 'interior',
+      values: { interiorStyle: '侘寂', time: '黄昏18点' }
+    }
+    const switched = sanitizeRenderSelection({ ...from, category: 'planning' })
+    expect(switched.values).toEqual({ time: '黄昏18点' })
+    expect(countRenderSelection(switched)).toBe(1)
+    expect(composeRenderParams(switched)).toBe('场景时间：黄昏18点')
+  })
+
   it('环境光影恰为学长同款 16 种', () => {
     const lighting = renderCategoryDef('architecture').params.find((p) => p.key === 'lighting')
     expect(lighting?.options).toHaveLength(16)
@@ -44,8 +79,7 @@ describe('参数定义', () => {
     expect(lighting?.options).toContain('蓝调时刻')
   })
 
-  it('室内类多一项室内风格，其余类不带', () => {
-    const interior = renderCategoryDef('interior')
+  it('室内类多一项室内风格，其余类不带', () => {    const interior = renderCategoryDef('interior')
     expect(interior.params.find((p) => p.key === 'interiorStyle')?.options).toEqual([
       '现代简约',
       '新中式',

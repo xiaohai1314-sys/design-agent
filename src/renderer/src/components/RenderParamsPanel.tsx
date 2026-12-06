@@ -150,7 +150,8 @@ const RenderParamsPanelBody: React.FC<{
             key={c.id}
             type="button"
             onClick={() => {
-              setDraft((prev) => ({ category: c.id, values: prev.values }))
+              // 切类别时丢弃该类别不认识的值，避免旧专属字段计入选中数/被收藏
+              setDraft((prev) => sanitizeRenderSelection({ category: c.id, values: prev.values }))
               setExpandedKey(null)
             }}
             className={`px-2 py-0.5 rounded-chip text-[11px] border transition-colors cursor-pointer ${

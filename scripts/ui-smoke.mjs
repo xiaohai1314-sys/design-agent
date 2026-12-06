@@ -473,6 +473,19 @@ async function main() {
       b.click(); return true
     })()`)
     await new Promise((r) => setTimeout(r, 400))
+    // 规划渲染页签必须有自己的专属字段，不能只重复通用参数（用户会以为点了没反应）
+    const planningFields = await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '规划渲染' && b.offsetParent !== null)
+      if (!b) return false
+      b.click(); return true
+    })()`)
+    await new Promise((r) => setTimeout(r, 300))
+    const planningShown = await evalJs(`(() => {
+      const shell = [...document.querySelectorAll('div')].find(d => d.className.includes('z-[89]'))
+      const text = shell?.textContent || ''
+      return text.includes('规划尺度') && text.includes('表现视角') && text.includes('图纸风格')
+    })()`)
+    record('规划渲染专属参数', Boolean(planningFields && planningShown), planningShown ? '规划尺度 / 表现视角 / 图纸风格齐全' : '页签仍只有通用参数')
     const popoverState = JSON.parse(
       (await evalJs(`(() => {
         const confirm = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '确认' && b.offsetParent !== null)

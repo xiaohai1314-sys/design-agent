@@ -93,6 +93,47 @@ label: '材质细节',
 options: ['写实纹理', '质感细腻', '高清细节', '粗糙原始质感']
 }
 
+/** 景观：植物配置与场地类型是区分于通用项的专属字段 */
+const PARAM_LANDSCAPE_TYPE: RenderParamDef = {
+key: 'landscapeType',
+label: '景观类型',
+options: ['公园绿地', '居住区景观', '商业广场', '滨水景观', '校园景观', '屋顶花园', '庭院景观']
+}
+const PARAM_PLANTING: RenderParamDef = {
+key: 'planting',
+label: '植物配置',
+options: ['草坪为主', '乔灌结合', '多层混植', '四季有景', '低维护植物']
+}
+
+/** 规划：尺度、视角与表现手法 */
+const PARAM_PLAN_SCALE: RenderParamDef = {
+key: 'planScale',
+label: '规划尺度',
+options: ['总平面图', '片区鸟瞰', '城市肌理', '街区尺度', '场地概念']
+}
+const PARAM_PLAN_VIEW: RenderParamDef = {
+key: 'planView',
+label: '表现视角',
+options: ['正鸟瞰', '斜鸟瞰', '轴测', '人视', '局部放大']
+}
+const PARAM_PLAN_STYLE: RenderParamDef = {
+key: 'planStyle',
+label: '图纸风格',
+options: ['写实模型', '分析图风格', '黑白线稿', '彩色总平', '概念拼贴']
+}
+
+/** 其他：用途由用户自己指定，避免与前三类的专属字段混淆 */
+const PARAM_OTHER_TYPE: RenderParamDef = {
+key: 'otherType',
+label: '渲染用途',
+options: ['产品展示', '概念示意', '汇报插图', '社交媒体', '竞赛展板', '其他']
+}
+const PARAM_OTHER_NOTE: RenderParamDef = {
+key: 'otherNote',
+label: '特别要求',
+options: ['保持简洁', '突出主体', '强调材质', '偏艺术化', '严格写实']
+}
+
 const COMMON_PARAMS: RenderParamDef[] = [
 PARAM_TIME,
 PARAM_LIGHTING,
@@ -149,9 +190,21 @@ options: ['现代简约', '新中式', '意式', '侘寂', '奶油风', '工业�
 ...COMMON_PARAMS
 ]
 },
-{ id: 'landscape', label: '景观渲染', params: [...COMMON_PARAMS]},
-{ id: 'planning', label: '规划渲染', params: [...COMMON_PARAMS]},
-{ id: 'other', label: '其他渲染', params: [...COMMON_PARAMS]}
+{
+id: 'landscape',
+label: '景观渲染',
+params: [PARAM_LANDSCAPE_TYPE, PARAM_PLANTING, ...COMMON_PARAMS]
+},
+{
+id: 'planning',
+label: '规划渲染',
+params: [PARAM_PLAN_SCALE, PARAM_PLAN_VIEW, PARAM_PLAN_STYLE, ...COMMON_PARAMS]
+},
+{
+id: 'other',
+label: '其他渲染',
+params: [PARAM_OTHER_TYPE, PARAM_OTHER_NOTE, ...COMMON_PARAMS]
+}
 ]
 
 export function renderCategoryDef(id: RenderCategoryId): RenderCategoryDef {
