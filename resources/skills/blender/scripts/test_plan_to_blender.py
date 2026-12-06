@@ -46,6 +46,9 @@ class TestBlenderUnitScale(unittest.TestCase):
         self.assertEqual(_storey_height({'walls': [{'height': 3000}]}), 3.0)
         self.assertEqual(_storey_height({'units': 'm', 'walls': [{'height': 3.2}]}), 3.2)
         self.assertEqual(_storey_height({}), 3.0)
+        # 顶层 building.json 声明 units=m，单层 floor.plan 省略 units 时必须继承
+        self.assertEqual(_storey_height({}, 'm'), 3.0)
+        self.assertEqual(_storey_height({'storey': {'height': 3.2}}, 'm'), 3.2)
 
 
 if __name__ == '__main__':

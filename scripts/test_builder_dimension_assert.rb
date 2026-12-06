@@ -92,6 +92,15 @@ scales = DesignAgentDimensionAssert.transformation_scales(
 check('变换矩阵 x 轴缩放', scales[0], 1.5)
 check('变换矩阵 y 轴缩放', scales[1], 2.0)
 check('变换矩阵 z 轴缩放', scales[2], 1.0)
+
+# 齐次因子：scaling(2.0) 把 w 放在 m[15]=0.5，前三列模长全为 1.0
+w_scales = DesignAgentDimensionAssert.transformation_scales(
+  [1.0, 0, 0, 0,  0, 1.0, 0, 0,  0, 0, 1.0, 0,  0, 0, 0, 0.5]
+)
+check('齐次因子 w=0.5 时 x 缩放', w_scales[0], 2.0)
+check('齐次因子 w=0.5 时 y 缩放', w_scales[1], 2.0)
+check('齐次因子 w=0.5 时 z 缩放', w_scales[2], 2.0)
+
 puts "通过 #{$pass}，失败 #{$fail.length}"
 $fail.each { |f| puts "  ✗ #{f}" }
 exit($fail.empty? ? 0 : 1)

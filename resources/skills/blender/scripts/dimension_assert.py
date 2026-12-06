@@ -23,6 +23,8 @@ source.kind 支持：
 - object_pos：某物体原点在 axis 上的坐标（毫米，测洞口位置类）
 - object_top_z：某物体包围盒顶面 Z（毫米，测窗顶/梁底标高类）
 - distance：两点（毫米数组 a/b）之间的距离
+- edge_length：按物体名 + edge_index 取真实边长（场景米 → 毫米；斜墙用）
+- object_distance：两个具名物体原点之间的真实欧氏距离（source.to 指定第二个物体）
 
 数据源唯一（精度三缺口第 1 项）：EXPECTATIONS 也可以直接给尺寸数据文件
 （dimension_source.json 的路径，或读出的 dict）——期望由同目录

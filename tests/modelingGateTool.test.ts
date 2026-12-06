@@ -15,6 +15,8 @@ describe('modelingGateTool 轮次持久化', () => {
 
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 
+  const SOURCE = 'dimension_source.json'
+  const EVIDENCE = 'evidence_pack.json'
   const gatePath = () => join(jobDir, 'modeling/gate.json')
   const gateState = () => JSON.parse(readFileSync(gatePath(), 'utf8'))
 
@@ -31,6 +33,30 @@ describe('modelingGateTool 轮次持久化', () => {
     await tool.func({ job_dir: jobDir, correction_round: true }, {} as never, {} as never)
 
     expect(gateState().correctionRounds).toBe(1)
+  })
+
+  it('refresh 时源文件被删会清空旧状态，不残留上一轮收敛/pass', async () => {
+    mkdirSync(join(jobDir, 'modeling'), { recursive: true })
+    writeFileSync(gatePath(), JSON.stringify({
+      schema: 'design-agent/modeling-gate@1',
+      visualRounds: 1,
+      correctionRounds: 0,
+      blockers: [],
+      warnings: [],
+      readyToDeliver: true,
+      dimensionSourcePath: join(jobDir, SOURCE),
+      evidencePackPath: join(jobDir, EVIDENCE),
+      visualSummary: { total: 1, openHigh: 0, openMedium: 0, fixed: 1, converged: true },
+      dimensionResults: [{ id: 'h', label: '层高', expectedMm: 3000, measuredMm: 3000, deviationMm: 0, toleranceMm: 10, status: 'pass' }]
+    }))
+    // 源文件都已不存在
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
+
+    expect(gateState().dimensionResults).toEqual([])
+    expect(gateState().dimensionSourcePath).toBeUndefined()
+    expect(text).toContain('缺 dimension_source.json')
+    expect(text).toContain('缺视觉验收差异清单')
   })
 
   it('dimensions.json 内容非法时清空旧 dimensionResults，不残留上一轮 pass', async () => {

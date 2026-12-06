@@ -76,6 +76,17 @@ export function createModelingGateTool(params: {
       // 依据包只要登记过就强制重读内容，杜绝仅靠 warnings 放行的漏洞
       let evidencePack: EvidencePack | undefined
       if (refresh || !state.evidencePackPath || visual_round || correction_round) {
+        // refresh 时先清掉依赖文件的旧状态：文件被删/损坏必须如实报缺，
+        // 不能继续拿上一轮 gate.json 里的 pass/收敛状态蒙混过关。
+        if (refresh) {
+          state = {
+            ...state,
+            dimensionSourcePath: undefined,
+            evidencePackPath: undefined,
+            visualSummary: undefined,
+            dimensionResults: []
+          }
+        }
         if (existsSync(sourcePath)) {
           parseDimensionSource(readJsonIfExists(sourcePath))
           state = { ...state, dimensionSourcePath: sourcePath }

@@ -116,6 +116,16 @@ describe('宿主 snake_case 尺寸结果归一化', () => {
     expect(state.readyToDeliver).toBe(true)
   })
 
+  it('不信任原始 status：缺测标 pass 仍判 missing，超差标 pass 仍判 fail', () => {
+    const results = normalizeDimensionResults([
+      { id: 'missing_one', label: '缺测', expected_mm: 3000, measured_mm: null, status: 'pass' },
+      { id: 'over_tol', label: '超差', expected_mm: 3000, measured_mm: 3500, tolerance_mm: 10, status: 'pass' }
+    ])
+    expect(results[0].status).toBe('missing')
+    expect(results[1].status).toBe('fail')
+    expect(results[1].deviationMm).toBe(500)
+  })
+
   it('连续 3 轮视觉未收敛时准确阻断', () => {
     const state = evaluateModelingGate({
       state: emptyModelingGateState(),

@@ -55,8 +55,8 @@ def _floor_center(min_value, size_meters: float, units: str) -> float:
     return _mm(min_value, units) + size_meters / 2.0
 
 
-def _storey_height(plan: dict) -> float:
-    units = (plan.get('units') or 'mm')
+def _storey_height(plan: dict, default_units: str = 'mm') -> float:
+    units = (plan.get('units') or default_units)
     height = (plan.get('storey') or {}).get('height')
     if height:
         return _mm(height, units)
@@ -162,7 +162,7 @@ def build() -> dict:
 
     for level_index, (name, elevation, plan) in enumerate(_iter_levels(data)):
         level_units = plan.get('units') or units
-        height = _storey_height(plan)
+        height = _storey_height(plan, units)
         col = _collection(f'L{level_index + 1}_{name}')
         stats['levels'] += 1
 

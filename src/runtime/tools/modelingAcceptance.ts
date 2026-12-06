@@ -537,17 +537,28 @@ export function normalizeDimensionResult(raw: unknown): DimensionCheckResult | n
   const measuredMm = pick('measured_mm', 'measuredMm')
   const deviationMm = pick('deviation_mm', 'deviationMm')
   const toleranceMm = pick('tolerance_mm', 'toleranceMm')
-  const status = pick('status', 'status')
   const num = (v: unknown): number | null =>
     typeof v === 'number' && Number.isFinite(v) ? v : null
+  const measured = num(measuredMm)
+  const expected = num(expectedMm)
+  const tolerance = num(toleranceMm) ?? DEFAULT_DIMENSION_TOLERANCE_MM
+  // 不信任宿主写的 status：缺测/超差项若原始 JSON 标为 'pass' 会直接放过闸门。
+  // 一律按 measured/expected/tolerance 重算 deviation 与 status。
+  const deviation = measured === null || expected === null ? null : Math.round((measured - expected) * 10) / 10
+  const status =
+    measured === null || expected === null
+      ? 'missing'
+      : Math.abs(measured - expected) <= tolerance
+        ? 'pass'
+        : 'fail'
   return {
     id,
     label: typeof r.label === 'string' ? r.label : id,
-    expectedMm: num(expectedMm) ?? 0,
-    measuredMm: num(measuredMm),
-    deviationMm: num(deviationMm),
-    toleranceMm: num(toleranceMm) ?? DEFAULT_DIMENSION_TOLERANCE_MM,
-    status: status === 'pass' || status === 'fail' || status === 'missing' ? status : 'missing'
+    expectedMm: expected ?? 0,
+    measuredMm: measured,
+    deviationMm: deviation,
+    toleranceMm: tolerance,
+    status
   }
 }
 
