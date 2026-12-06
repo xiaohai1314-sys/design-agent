@@ -196,6 +196,11 @@ runpy.run_path(
   以双向方柱近似圆柱；转角处扶手分段衔接、平台处有水平段。
   幕墙布局原点在左下角，构建器已自动居中平移，ORIGIN 按组件底部中心给即可。
 
+### 确定性精度工具（单图反推必用）
+
+- `calibrate_perspective`：给图像宽高 + X/Y 方向各两条平行线 + 已知长度线段的像素端点，闭式解焦距、姿态、机位并写回 evidence_pack.json，产出 Blender/SketchUp 验收相机脚本；前提不满足时如实标注退化原因。禁止只凭截图心算焦距和机位。
+- `plan_dimension_correction`：尺寸断言 fail 后按映射表生成修正计划（含防震荡判定），写回 dimension_source.json 后重建复测，最多 2 轮。
+
 ## 单图反推建模（按照片/效果图还原时）
 
 先按 [单图反推依据包流程](references/reverse-modeling-evidence.md) 备齐依据包

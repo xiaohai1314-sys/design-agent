@@ -35,7 +35,9 @@ import type {
   EstimateDepthToolData,
   GenerateMeshDraftToolData,
   ImageCompareToolData,
-  ModelingGateToolData
+  ModelingGateToolData,
+  PerspectiveCalibrationToolData,
+  DimensionCorrectionToolData
 } from '@shared/modelingTypes'
 import type {
   AskImageEditToolData,
@@ -225,6 +227,8 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
     if (kind === 'estimate_depth') return tc.toolData as EstimateDepthToolData
     if (kind === 'generate_mesh_draft') return tc.toolData as GenerateMeshDraftToolData
     if (kind === 'modeling_gate') return tc.toolData as ModelingGateToolData
+    if (kind === 'perspective_calibration') return tc.toolData as PerspectiveCalibrationToolData
+    if (kind === 'dimension_correction') return tc.toolData as DimensionCorrectionToolData
     return null
   })()
 
@@ -301,7 +305,11 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
               ? `比对图 · ${modelingData.mode}`
               : modelingData.kind === 'estimate_depth'
                 ? `深度图 · ${modelingData.channelName || '未知渠道'}`
-                : '网格毛坯 · 参考层不可交付'}
+                : modelingData.kind === 'perspective_calibration'
+                    ? `透视定标 · ${modelingData.mode || '一点透视'}`
+                    : modelingData.kind === 'dimension_correction'
+                      ? `尺寸修正 · 第 ${modelingData.correctionCount} 轮`
+                      : '网格毛坯 · 参考层不可交付'}
           </span>
         ) : imgEditData ? (
           <span className="text-subtle-ink truncate flex-1">
@@ -489,6 +497,21 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                   {modelingData.warnings.map((w, idx) => (
                     <div key={`w-${idx}`}>- 提醒：{w}</div>
                   ))}
+                </div>
+              )}
+              {modelingData.kind === 'image_compare' && (modelingData.edgeIoU !== undefined || modelingData.meanEdgeDistancePx !== undefined) && (
+                <div className="text-xs text-subtle-ink">
+                  结构贴合：IoU {modelingData.edgeIoU?.toFixed(3) ?? '—'} · 平均边缘偏差 {modelingData.meanEdgeDistancePx?.toFixed(1) ?? '—'}px
+                </div>
+              )}
+              {modelingData.kind === 'perspective_calibration' && (
+                <div className="text-xs text-subtle-ink">
+                  焦距 {modelingData.f35Mm?.toFixed(1) ?? '—'}mm · 比例 {modelingData.scaleMmPerPx?.toFixed(3) ?? '—'} mm/px · {modelingData.evidencePath}
+                </div>
+              )}
+              {modelingData.kind === 'dimension_correction' && (
+                <div className="text-xs text-subtle-ink">
+                  修正 {modelingData.correctionCount} 项 · 不可自动修正 {modelingData.uncorrectableCount} 项 · {modelingData.reason}
                 </div>
               )}
               <div className="font-mono text-[11px] text-subtle-ink break-all">

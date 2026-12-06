@@ -83,6 +83,10 @@ describe('modelingAcceptance · 尺寸断言', () => {
     expect(dimensionAssertPassed(results)).toBe(false)
   })
 
+  it('空断言结果不算通过（缺测不能蒙混过关）', () => {
+    expect(dimensionAssertPassed([])).toBe(false)
+  })
+
   it('全部在容差内 → 通过', () => {
     const results = checkDimensions({ a: 100 }, [{ id: 'a', label: 'A', expectedMm: 105 }])
     expect(dimensionAssertPassed(results)).toBe(true)

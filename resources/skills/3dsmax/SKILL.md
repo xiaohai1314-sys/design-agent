@@ -69,3 +69,9 @@ description: 操作用户本机正在运行的 Autodesk 3ds Max（2023–2027）
 - `objects[].id` 用稳定编号（`构件类型_功能_编号`），跨轮次不变；Max 侧同时给对象设同名节点名，靠名字定位。
 - 续跑（用户说「继续」「再调整」）先读本文件，在既有对象上改；出新版本用 v2 文件名，创建后不再写旧文件。
 - 破坏性清理只删本文件 `objects` 里登记的对象，绝不按通配符猜范围。
+
+
+### 确定性精度工具（单图反推必用）
+
+- `calibrate_perspective`：给图像宽高 + X/Y 方向各两条平行线 + 已知长度线段的像素端点，闭式解焦距、姿态、机位并写回 evidence_pack.json，产出 Blender/SketchUp 验收相机脚本；前提不满足时如实标注退化原因。禁止只凭截图心算焦距和机位。
+- `plan_dimension_correction`：尺寸断言 fail 后按映射表生成修正计划（含防震荡判定），写回 dimension_source.json 后重建复测，最多 2 轮。

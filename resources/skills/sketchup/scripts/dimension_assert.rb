@@ -64,7 +64,7 @@ module DesignAgentDimensionAssert
   end
 
   def self.passed?(results)
-    results.all? { |r| r['status'] == 'pass' }
+    !results.empty? && results.all? { |r| r['status'] == 'pass' }
   end
 
   # 在活动模型里按名找组/组件（递归，含嵌套组）。
@@ -150,7 +150,9 @@ module DesignAgentDimensionAssert
           ent, world_tr = hit
           bb = ent.definition.bounds
           scales = transformation_scales(world_tr)
-          dims = [bb.width.to_f, bb.depth.to_f, bb.height.to_f]
+          # Geom::BoundingBox 的 width=X、height=Y、depth=Z（与直觉相反）：
+          # 层高是 Z 就必须取 bb.depth，不能直接写 bb.height。
+          dims = [bb.width.to_f, bb.height.to_f, bb.depth.to_f]
           measured[exp['id']] = local_dim_mm(dims[axis], scales[axis])
         when 'world_bounds'
           hit = find_named(model.entities, src['name'].to_s).first

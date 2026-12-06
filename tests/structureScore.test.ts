@@ -69,6 +69,21 @@ describe('structureScore', () => {
     expect(scoreStructure(ref, blank).ok).toBe(false)
   })
 
+  it('两图都无边缘时不判为满分通过', () => {
+    const blank = decodePngToGray(makePng(128, 128, () => {}))
+    const score = scoreStructure(blank, blank)
+    expect(score.iou).toBe(0)
+    expect(score.ok).toBe(false)
+  })
+
+  it('输出图全空白时平均边缘偏差不爆成 INF', () => {
+    const ref = decodePngToGray(makePng(128, 128, rectOutline(0, 0)))
+    const blank = decodePngToGray(makePng(128, 128, () => {}))
+    const score = scoreStructure(ref, blank)
+    expect(Number.isFinite(score.meanEdgeDistancePx)).toBe(true)
+    expect(score.meanEdgeDistancePx).toBeLessThan(1000)
+  })
+
   it('输出尺寸不同也能比较（先缩放到参考图尺寸）', () => {
     const ref = decodePngToGray(makePng(128, 128, rectOutline(0, 0)))
     // 64px 图里画等比缩小一半的矩形，避免越界

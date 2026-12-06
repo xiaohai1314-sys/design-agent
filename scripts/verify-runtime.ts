@@ -1554,8 +1554,8 @@ async function verifyStructureRender(tempRoot: string): Promise<void> {
         captures.push(JSON.parse(body) as Record<string, unknown>)
         imgCalls += 1
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        // 第 3 次（漂移重试）故意返回不可解析的数据，验证「算不出分时保留首次结果」
-        const payload = imgCalls === 3 ? Buffer.from('not-a-png').toString('base64') : TINY_PNG_BASE64
+        // 第 2 次（漂移重试）故意返回不可解析的数据，验证「算不出分时保留首次结果」
+        const payload = imgCalls === 2 ? Buffer.from('not-a-png').toString('base64') : TINY_PNG_BASE64
         res.end(JSON.stringify({ data: [{ b64_json: payload }] }))
       })
       return
@@ -1609,7 +1609,7 @@ async function verifyStructureRender(tempRoot: string): Promise<void> {
     if (!out.includes('struct_01.png') || !existsSync(join(rootDir, 'renders', 'struct_01.png'))) {
       throw new Error(`render_with_structure did not write output: ${out}`)
     }
-    if (!out.includes('结构贴合度')) {
+    if (!/结构贴合度|结构漂移：IoU/.test(out)) {
       throw new Error(`render_with_structure should report structure score: ${out}`)
     }
 

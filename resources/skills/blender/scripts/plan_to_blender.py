@@ -176,7 +176,8 @@ def build() -> dict:
             length = math.hypot(dx, dy)
             if length <= 0:
                 continue
-            thickness = _mm(wall.get('thickness') or 200, level_units)
+            # 缺省 200/400 是 plan.json 的毫米常量；units=m/cm 时不能再走 _mm 放大 1000 倍
+            thickness = _mm(wall['thickness'], level_units) if wall.get('thickness') else 200.0 * MM_TO_M
             wall_h = _member_height(wall.get('height'), height, level_units)
             rot = math.atan2(dy, dx)
             obj = _add_box(
@@ -225,8 +226,8 @@ def build() -> dict:
             _add_box(
                 col, f'COL_{column.get("id") or stats["columns"] + 1}',
                 cx, cy, elevation + column_h / 2.0,
-                _mm(column.get('width') or 400, level_units),
-                _mm(column.get('depth') or 400, level_units),
+                _mm(column['width'], level_units) if column.get('width') else 400.0 * MM_TO_M,
+                _mm(column['depth'], level_units) if column.get('depth') else 400.0 * MM_TO_M,
                 column_h, 0.0, column_mat
             )
             stats['columns'] += 1

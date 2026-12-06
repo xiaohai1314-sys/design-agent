@@ -147,12 +147,13 @@ export function edgeIoU(a: Uint8Array, b: Uint8Array): number {
     if (av && bv) inter++
     if (av || bv) union++
   }
-  return union === 0 ? 1 : inter / union
+  // 两图都无边缘：无结构可比对，不能判为满分通过
+  return union === 0 ? 0 : inter / union
 }
 
 /** Chamfer 距离变换（3/4 近似），返回每个像素到最近边缘的像素距离 */
 export function distanceTransform(mask: Uint8Array, w: number, h: number): Float32Array {
-  const INF = 1e9
+  const INF = Math.hypot(w, h) * 2
   const d = new Float32Array(w * h)
   for (let i = 0; i < d.length; i++) d[i] = mask[i] ? 0 : INF
 
@@ -190,15 +191,17 @@ export function meanEdgeDistance(
   h: number
 ): number {
   const dist = distanceTransform(to, w, h)
+  // 输出图没有任何边缘时距离变换残留 INF；用图的对角线/3 作为有界惩罚值，
+  // 既不会把平均值爆成上千万像素，也明确表示「所有参考边缘都找不到」。
+  const maxDistance = Math.hypot(w, h) / 3
   let sum = 0
   let count = 0
   for (let i = 0; i < from.length; i++) {
     if (!from[i]) continue
-    sum += dist[i]
+    sum += Number.isFinite(dist[i]) ? dist[i] / 3 : maxDistance
     count++
   }
-  if (count === 0) return 0
-  return sum / count / 3
+  return count === 0 ? 0 : sum / count
 }
 
 export interface ScoreOptions {

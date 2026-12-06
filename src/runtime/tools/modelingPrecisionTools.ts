@@ -9,6 +9,7 @@ import {
 } from './evidencePack'
 import {
   estimateBoxFromFrontFace,
+  isLevelCamera,
   pixelDistance,
   scaleFromKnownLength,
   vanishingPoint,
@@ -61,11 +62,10 @@ export function createModelingPrecisionTools(params: {
         b: z.object({ x: z.number(), y: z.number() })
       })).optional().describe('两点透视：竖直方向线段（门窗边/墙角，≥2 条做俯仰拍检测）'),
       fallback_f35: z.number().positive().optional().describe('两点透视退化时的回退焦距（35mm 等效 mm），缺省 35'),
-      // 一点透视盒体估计输入
-      line_a1: z.object({ x: z.number(), y: z.number() }).optional().describe('一点透视：X 方向平行线 1 起点（像素）'),
-      line_a2: z.object({ x: z.number(), y: z.number() }).optional().describe('一点透视：X 方向平行线 1 终点'),
-      line_b1: z.object({ x: z.number(), y: z.number() }).optional().describe('一点透视：X 方向平行线 2 起点'),
-      line_b2: z.object({ x: z.number(), y: z.number() }).optional().describe('一点透视：X 方向平行线 2 终点'),
+      line_a1: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 1 起点（两种模式都必填）'),
+      line_a2: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 1 终点（两种模式都必填）'),
+      line_b1: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 2 起点（两种模式都必填）'),
+      line_b2: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 2 终点（两种模式都必填）'),
       front_width_px: z.number().positive().optional().describe('一点透视：主体正面宽（像素）'),
       front_height_px: z.number().positive().optional().describe('一点透视：主体正面高（像素）'),
       back_height_px: z.number().positive().optional().describe('一点透视：主体背面高（像素）'),
@@ -133,7 +133,7 @@ export function createModelingPrecisionTools(params: {
           ],
           // 落盘的是 calibrateTwoPoint 实际求出的灭点，不是标线中点
           vanishingPoints: out.vanishingPoints,
-          levelCamera: pack.calibration?.levelCamera,
+          levelCamera: isLevelCamera(out.vanishingPoints[0], out.vanishingPoints[1], args.image_width!, args.image_height!),
           twoPoint: {
             mode: out.mode,
             f35Mm: out.pose.f35Mm,
@@ -197,8 +197,7 @@ export function createModelingPrecisionTools(params: {
           ],
           vanishingPoints: [vp1 as ImagePoint],
           box,
-          // 单灭点无法判定地平线倾角，是否水平拍摄沿用依据包既有标注（或缺省），
-          // 不做伪造判定；两点透视接入后可用 isLevelCamera(vp1, vp2, w, h) 计算。
+          // 一点透视只有单灭点，无法判地平线倾角，沿用依据包既有标注（或缺省），不伪造判定
           levelCamera: pack.calibration?.levelCamera
         }
         lines.push(

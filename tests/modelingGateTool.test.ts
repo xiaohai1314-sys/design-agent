@@ -59,6 +59,25 @@ describe('modelingGateTool 轮次持久化', () => {
     expect(text).toContain('缺视觉验收差异清单')
   })
 
+  it('依据包登记路径存在但 refresh 后文件被删 → blocker 而非 warning 放行', async () => {
+    mkdirSync(join(jobDir, 'modeling'), { recursive: true })
+    writeFileSync(gatePath(), JSON.stringify({
+      schema: 'design-agent/modeling-gate@1',
+      visualRounds: 0, correctionRounds: 0, blockers: [], warnings: [], readyToDeliver: true,
+      evidencePackPath: join(jobDir, 'evidence_pack.json'),
+    }))
+    // 文件存在但内容缺 sourceImage：refresh 会载入内容，这里验证的是「登记但无法校验」场景
+    const recorded: Array<{ blockers: string[] }> = []
+    const tool = createModelingGateTool({
+      rootDir: root,
+      recordToolData: (_id: string, data: unknown) => recorded.push(data as { blockers: string[] })
+    })
+    await tool.func({ job_dir: jobDir }, {} as never, { configurable: { toolCallId: 'gate-evidence-test' } } as never)
+    expect(recorded).toHaveLength(1)
+    expect(recorded[0].blockers.some((b) => b.includes('依据包已登记'))).toBe(true)
+    expect(gateState().readyToDeliver).toBe(false)
+  })
+
   it('dimensions.json 内容非法时清空旧 dimensionResults，不残留上一轮 pass', async () => {
     // 先写一份有 pass 结果的 gate
     mkdirSync(join(jobDir, 'modeling'), { recursive: true })

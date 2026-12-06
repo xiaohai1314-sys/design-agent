@@ -35,6 +35,9 @@ r3 = DesignAgentDimensionAssert.compare(
 check('没测到 missing', r3[0]['status'], 'missing')
 check('missing 不算通过', DesignAgentDimensionAssert.passed?(r3), false)
 
+# 空断言结果不能算通过（否则缺测时误判闸门通过）
+check('空结果不算通过', DesignAgentDimensionAssert.passed?([]), false)
+
 # ---------------------------------------------------------------- 尺寸数据文件
 load File.expand_path('../resources/skills/sketchup/scripts/dimension_source.rb', __dir__)
 

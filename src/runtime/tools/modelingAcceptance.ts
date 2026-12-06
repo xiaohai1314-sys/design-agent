@@ -174,7 +174,7 @@ status: Math.abs(deviationMm) <= toleranceMm? ('pass' as const): ('fail' as cons
 }
 
 export function dimensionAssertPassed(results: DimensionCheckResult[]): boolean {
-return results.every((r) => r.status === 'pass')
+return results.length > 0 && results.every((r) => r.status === 'pass')
 }
 
 // ---------- 报告 ----------

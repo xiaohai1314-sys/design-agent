@@ -28,6 +28,9 @@ class TestCompareDimensions(unittest.TestCase):
         self.assertEqual(results[0]['deviation_mm'], 150.0)
         self.assertFalse(assert_passed(results))
 
+    def test_empty_results_are_not_pass(self):
+        self.assertFalse(assert_passed([]))
+
     def test_missing_is_not_pass(self):
         results = compare_dimensions(
             {},

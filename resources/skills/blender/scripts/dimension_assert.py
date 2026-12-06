@@ -71,7 +71,7 @@ def compare_dimensions(measured: dict, expectations: list, default_tolerance_mm:
 
 
 def assert_passed(results: list) -> bool:
-    return all(r['status'] == 'pass' for r in results)
+    return bool(results) and all(r['status'] == 'pass' for r in results)
 
 
 def _measure_scene(expectations: list) -> dict:
@@ -157,7 +157,8 @@ def main() -> dict:
         'results': results,
     }
     if OUT_JSON:
-        os.makedirs(os.path.dirname(OUT_JSON), exist_ok=True)
+        out_dir = os.path.dirname(os.path.abspath(OUT_JSON))
+        os.makedirs(out_dir, exist_ok=True)
         with open(OUT_JSON, 'w', encoding='utf-8') as fh:
             json.dump(report, fh, ensure_ascii=False, indent=2)
     return report

@@ -217,3 +217,9 @@ python <技能目录>/scripts/trace_validate.py <trace_manifest.json> --model <m
 ## 已知坑
 
 - 阴影开关在 `model.shadow_info`，不在 `rendering_options`。
+
+
+### 确定性精度工具（单图反推必用）
+
+- `calibrate_perspective`：给图像宽高 + X/Y 方向各两条平行线 + 已知长度线段的像素端点，闭式解焦距、姿态、机位并写回 evidence_pack.json，产出 Blender/SketchUp 验收相机脚本；前提不满足时如实标注退化原因。禁止只凭截图心算焦距和机位。
+- `plan_dimension_correction`：尺寸断言 fail 后按映射表生成修正计划（含防震荡判定），写回 dimension_source.json 后重建复测，最多 2 轮。

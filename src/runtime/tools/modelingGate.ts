@@ -64,8 +64,8 @@ export function evaluateModelingGate(input: {
     blockers.push(...ready.blockers)
     warnings.push(...ready.warnings)
   } else if (input.evidencePackPath || evidencePackPath) {
-    // 已写包但本轮未载入内容时，不伪造通过状态
-    warnings.push('依据包已登记但未在本轮校验内容，请重新载入 evidence_pack.json 做就绪检查')
+    // 已登记路径但本轮未载入内容：文件不存在或无法校验都按 blocker 处理，不能只警告放行
+    blockers.push('依据包已登记但未在本轮校验内容（或文件已不存在），请重新载入 evidence_pack.json 做就绪检查')
   }
 
   if (!visualSummary) {
