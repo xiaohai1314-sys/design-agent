@@ -435,13 +435,18 @@ async function main() {
     const threeChunkSource = modelChunkName
       ? readFileSync(join(ROOT, 'out/renderer/assets', modelChunkName), 'utf8')
       : ''
+    // 只统计 .current 的赋值，不依赖压缩器把 true 写成 !0 还是 true；
+    // 同时断言资源释放函数确实被打进产物，避免变量改名后误报。
     const dirtyWrites = threeChunkSource
-      ? (threeChunkSource.match(/renderDirtyRef\.current\s*=\s*!?0|renderDirtyRef\.current\s*=\s*!0|renderDirtyRef\.current\s*=\s*true/g) || []).length
+      ? (threeChunkSource.match(/renderDirtyRef\.current\s*=\s*[^;,)]+/g) || []).length
       : 0
+    const hasDispose = threeChunkSource?.includes('disposeSceneResources') ?? false
     record(
       '3D 场景树显隐刷新',
-      dirtyWrites >= 8,
-      threeChunkSource ? `构建产物中 ${dirtyWrites} 处置脏` : '未找到 ModelViewerPanel chunk'
+      dirtyWrites >= 8 && hasDispose,
+      threeChunkSource
+        ? `构建产物中 ${dirtyWrites} 处置脏，资源释放${hasDispose ? '已打入' : '缺失'}`
+        : '未找到 ModelViewerPanel chunk'
     )
   } finally {
     try {

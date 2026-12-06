@@ -47,6 +47,16 @@ describe('previewOrigin 分源', () => {
     expect(isPathWithinRoot(parsed.root, parsed.file)).toBe(false)
   })
 
+  it('传入的 rootDir 不包含文件时回退到文件父目录，避免跨目录预览 403', () => {
+    // 右侧文件树当前目录是子目录（如 renders/），预览目标却是父目录的交付物
+    const file = 'C:/work/project/report.html'
+    const staleBrowseDir = 'C:/work/project/renders'
+    const u = new URL(previewUrlFor(file, staleBrowseDir))
+    const parsed = parsePreviewPath(u.pathname)!
+    expect(parsed.root).toBe('c:/work/project')
+    expect(isPathWithinRoot(parsed.root, parsed.file)).toBe(true)
+  })
+
   it('格式不对的 pathname 返回 null', () => {
     expect(parsePreviewPath('/C:/foo.html')).toBeNull()
     expect(parsePreviewPath('/__root__/')).toBeNull()

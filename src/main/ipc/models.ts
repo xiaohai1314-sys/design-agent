@@ -150,7 +150,7 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
           const key = await resolveCcSwitchKey(deps.pythonExe, payload.ccUid)
           if (key) apiKey = key
         }
-        if ((!apiKey || isMaskedKey(apiKey)) && originOk && savedProfile?.apiKey) {
+        if ((!apiKey || isMaskedKey(apiKey)) && savedOriginOk && savedProfile?.apiKey) {
           apiKey = savedProfile.apiKey
         }
       }

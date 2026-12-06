@@ -34,12 +34,21 @@ export function previewHostForRoot(root: string): string {
 
 export function previewUrlFor(filePath: string, rootDir?: string): string {
   const fileNorm = filePath.replace(/\\/g, '/')
-  const root = normalizePreviewRoot(rootDir || fileNorm.slice(0, fileNorm.lastIndexOf('/')))
-  const encodedRoot = encodeURIComponent(root)
+  const normalizedRoot = rootDir ? normalizePreviewRoot(rootDir) : ''
+  const fileLower = fileNorm.toLowerCase()
+  // 只在文件确实落在传入 rootDir 内时才用它分源。注册表里当前工作目录可能已经
+  // 切到子目录（renders/），而预览目标是父目录的交付物；直接用它当 root 会被
+  // 主进程的 isPathWithinRoot 拒绝，导致「资料库 / 跨目录 HTML 预览」必报 403。
+  const usableRoot =
+    normalizedRoot &&
+    (fileLower === normalizedRoot || fileLower.startsWith(`${normalizedRoot}/`))
+      ? normalizedRoot
+      : normalizePreviewRoot(fileNorm.slice(0, fileNorm.lastIndexOf('/')))
+  const encodedRoot = encodeURIComponent(usableRoot)
   const encodedFile = encodeURI(fileNorm)
     .replace(/#/g, '%23')
     .replace(/\?/g, '%3F')
-  return `agent-preview://${previewHostForRoot(root)}${ROOT_MARKER}${encodedRoot}/${encodedFile}`
+  return `agent-preview://${previewHostForRoot(usableRoot)}${ROOT_MARKER}${encodedRoot}/${encodedFile}`
 }
 
 /** 解析预览 URL 的 pathname；格式不对返回 null */
