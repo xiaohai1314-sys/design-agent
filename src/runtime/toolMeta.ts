@@ -14,6 +14,8 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   [TOOL_NAMES.GENERATE_IMAGE]: '生成图片',
   [TOOL_NAMES.GENERATE_VIDEO]: '生成视频',
   [TOOL_NAMES.COMPOSE_IMAGE_COMPARE]: '图像比对合成',
+  [TOOL_NAMES.CALIBRATE_PERSPECTIVE]: '透视定标',
+  [TOOL_NAMES.PLAN_DIMENSION_CORRECTION]: '尺寸修正计划',
   [TOOL_NAMES.ESTIMATE_DEPTH]: '深度估计',
   [TOOL_NAMES.GENERATE_MESH_DRAFT]: '网格毛坯生成',
   [TOOL_NAMES.CHECK_MODELING_GATE]: '建模交付闸门',
@@ -94,6 +96,10 @@ export function toolDelta(name: string, args?: Record<string, unknown>): string 
       return singleLine(a.video_name) || singleLine(a.prompt).slice(0, 30) || undefined
     case TOOL_NAMES.COMPOSE_IMAGE_COMPARE:
       return singleLine(a.out_name) || singleLine(a.mode) || undefined
+    case TOOL_NAMES.CALIBRATE_PERSPECTIVE:
+      return shortPathLabel(strOf(a.evidence_pack)) || undefined
+    case TOOL_NAMES.PLAN_DIMENSION_CORRECTION:
+      return shortPathLabel(strOf(a.dimensions_json)) || undefined
     case TOOL_NAMES.ESTIMATE_DEPTH:
       return singleLine(a.out_name) || singleLine(a.image_path) || undefined
     case TOOL_NAMES.GENERATE_MESH_DRAFT:

@@ -3663,7 +3663,7 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
       recordToolData: () => {}
     }),
     createModelingGateTool({ rootDir: tempRoot, recordToolData: () => {} }),
-    ...createModelingPrecisionTools({ rootDir: tempRoot, recordToolData: () => {} }),
+    ...createModelingPrecisionTools({ rootDir: tempRoot, allowedReadPaths: [], recordToolData: () => {} }),
     ...(webTool ? [webTool] : [])
   ]
   const realNames = new Set(allSubTools.map((t) => t.name))

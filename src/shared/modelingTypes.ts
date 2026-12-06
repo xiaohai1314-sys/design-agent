@@ -48,6 +48,10 @@ export interface ImageCompareToolData {
   basePath: string
   topPath: string
   outPath: string
+  /** 参考图 vs 渲染图边缘 IoU（图片解码失败时不写入） */
+  edgeIoU?: number
+  /** 边缘平均像素距离（图片解码失败时不写入） */
+  meanEdgeDistancePx?: number
 }
 
 /**

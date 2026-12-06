@@ -77,8 +77,47 @@ describe('P1 精度闭环工具', () => {
 
     expect(text).toContain('修正计划')
     expect(text).toContain('总偏差：50.0mm')
-    expect(text).toContain('nextStep')
-    expect(recorded[0]).toMatchObject({ kind: 'dimension_correction', correctionCount: 1 })
+    // 防震荡触发时必须明确给出 stop，不能只含 nextStep 字样就放过
+    expect(text).toContain('nextStep：stop')
+    expect(recorded[0]).toMatchObject({ kind: 'dimension_correction', correctionCount: 1, nextStep: 'stop' })
+  })
+
+  it('plan_dimension_correction 总偏差只汇总 fail 项（pass 项容差抖动不计入）', async () => {
+    const reportPath = join(root, 'dimensions.json')
+    // 10 项 pass 各偏 3mm（容差内）+ 1 项 fail 偏 50mm → 总偏差必须是 50 而非 80
+    const results = Array.from({ length: 10 }, (_, i) => ({
+      id: `ok_${i}`, label: `通过项${i}`, expected_mm: 3000, measured_mm: 3003, status: 'pass'
+    }))
+    results.push({ id: 'bad', label: '超差项', expected_mm: 3000, measured_mm: 3050, status: 'fail' })
+    writeFileSync(reportPath, JSON.stringify({ results }))
+    const tool = tools().find((t) => t.name === TOOL_NAMES.PLAN_DIMENSION_CORRECTION)!
+    const text = String(await tool.func({
+      dimensions_json: 'dimensions.json',
+      mapping: { bad: { component: 'Wall', param: 'height' } },
+      current_params: { Wall: { height: 3000 } },
+      rounds_used: 0
+    }, {} as never, {} as never))
+    expect(text).toContain('总偏差：50.0mm')
+  })
+
+  it('calibrate_perspective 已知线段 ≠ 正面宽时 scaleFront 与 localScale 数学一致', async () => {
+    const ref = join(root, 'ref.png')
+    writeFileSync(ref, 'png')
+    const tool = tools().find((t) => t.name === TOOL_NAMES.CALIBRATE_PERSPECTIVE)!
+    // 已知线段 2100mm 长 70px → localScale=30 mm/px；正面宽 400px → 等效真实宽 12000mm
+    await tool.func({
+      reference_image: 'ref.png',
+      evidence_pack: 'evidence_pack.json',
+      line_a1: pt(0, 0), line_a2: pt(100, 10),
+      line_b1: pt(0, 20), line_b2: pt(100, 25),
+      known_mm: 2100, known_p1: pt(0, 0), known_p2: pt(70, 0),
+      front_width_px: 400, front_height_px: 80,
+      back_height_px: 60, receding_dx_px: 20,
+      create_if_missing: true
+    }, {} as never, {} as never)
+    const pack = JSON.parse(readFileSync(join(root, 'evidence_pack.json'), 'utf8'))
+    expect(pack.calibration.box.scaleFrontMmPerPx).toBe(30)
+    expect(pack.calibration.box.estHeightMm).toBe(80 * 30)
   })
 
   it('plan_dimension_correction 报告缺测时无修正项但如实返回', async () => {

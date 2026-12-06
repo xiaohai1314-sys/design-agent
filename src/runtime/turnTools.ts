@@ -146,6 +146,7 @@ export function createTurnTools(params: TurnToolsParams): {
   // P1 精度闭环：透视定标与尺寸修正计划（纯函数已就位，这里接成正式工具）
   const precisionTools = createModelingPrecisionTools({
     rootDir,
+    allowedReadPaths,
     recordToolData: params.recordToolData
   })
 

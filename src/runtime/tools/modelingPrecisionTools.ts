@@ -9,8 +9,6 @@ import {
 } from './evidencePack'
 import {
   estimateBoxFromFrontFace,
-  horizonYAt,
-  intersectLines,
   pixelDistance,
   scaleFromKnownLength,
   vanishingPoint,
@@ -19,11 +17,13 @@ import {
 } from './perspectiveCalib'
 import {
   buildCorrectionReport,
+  correctionTotalDeviation,
   normalizeDimensionResults,
   planDimensionCorrections,
   correctionNextStep
 } from './modelingAcceptance'
 import { resolveToolCallId } from './callId'
+import { resolveTarget } from './workspaceTools'
 import { TOOL_NAMES } from './toolNames'
 
 /**
@@ -33,20 +33,17 @@ import { TOOL_NAMES } from './toolNames'
  */
 export function createModelingPrecisionTools(params: {
   rootDir: string
+  /** 用户上传附件（桌面/下载目录）只读白名单：参考图可从这里读 */
+  allowedReadPaths?: string[]
   recordToolData: (toolCallId: string, data: unknown) => void
 }): DynamicStructuredTool[] {
-  const resolveInside = (rel: string): string => {
-    try {
-      return resolvePathWithinRoot(params.rootDir, rel)
-    } catch {
-      return resolvePathWithinRoot(params.rootDir, rel.replace(/^[/\\]+/, ''))
-    }
-  }
+  // 工作区写入/报告路径走严格根内校验，不静默改写越界路径
+  const resolveInside = (rel: string): string => resolvePathWithinRoot(params.rootDir, rel)
 
   const calibrate = new DynamicStructuredTool({
     name: TOOL_NAMES.CALIBRATE_PERSPECTIVE,
     description:
-      '单图透视定标：从参考图上量出的两组平行线（灭点/地平线）、已知真实长度的线段、正面宽高与背面高度，确定性反算比例与盒体估计，并把结果（含 assumptions）写回 evidence_pack.json。只做估算，关键尺寸仍须用户给定并用尺寸断言复核。',
+      '单图透视定标：从参考图上量出的两条平行线（求灭点）、已知真实长度的线段、正面宽高与背面高度，确定性反算比例与盒体估计，并把结果（含 assumptions）写回 evidence_pack.json。前提：已知长度线段必须位于正立面平面上（如立面分缝、正立面窗宽）；量门洞等退缩面会低估比例。只做估算，关键尺寸仍须用户给定并用尺寸断言复核。',
     schema: z.object({
       reference_image: z.string().min(1).describe('参考图在工作区内的路径'),
       evidence_pack: z.string().min(1).describe('evidence_pack.json 的工作区内路径'),
@@ -54,7 +51,7 @@ export function createModelingPrecisionTools(params: {
       line_a2: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 1 终点'),
       line_b1: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 2 起点'),
       line_b2: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 2 终点'),
-      known_mm: z.number().positive().describe('已知真实长度（毫米）'),
+      known_mm: z.number().positive().describe('已知真实长度（毫米），该线段须位于正立面平面上'),
       known_p1: z.object({ x: z.number(), y: z.number() }).describe('已知长度线段起点（像素）'),
       known_p2: z.object({ x: z.number(), y: z.number() }).describe('已知长度线段终点（像素）'),
       front_width_px: z.number().positive().describe('主体正面宽（像素）'),
@@ -65,7 +62,9 @@ export function createModelingPrecisionTools(params: {
     }),
     func: async (args, runManager, config) => {
       const callId = resolveToolCallId(runManager, config)
-      const imagePath = resolveInside(args.reference_image)
+      // 参考图可能来自用户附件（桌面/下载目录白名单），读路径走 resolveTarget；
+      // 依据包是工作区写入路径，走严格根内校验，越界直接报错不静默改写。
+      const imagePath = resolveTarget(params.rootDir, args.reference_image, params.allowedReadPaths)
       const evidencePath = resolveInside(args.evidence_pack)
       if (!existsSync(imagePath)) throw new Error(`参考图不存在：${imagePath}`)
       if (!existsSync(evidencePath) && !args.create_if_missing) {
@@ -74,8 +73,12 @@ export function createModelingPrecisionTools(params: {
 
       const l1: ImageLine = { a: args.line_a1, b: args.line_a2 }
       const l2: ImageLine = { a: args.line_b1, b: args.line_b2 }
-      const vp1 = intersectLines(l1, l2)
+      const vp1 = vanishingPoint(l1, l2)
       if (!vp1) throw new Error('两条 X 方向线近乎平行，无法求灭点；请重新标线')
+      // 已知线段在该平面上的比例（mm/px）。注意它量的是哪块平面：
+      // 盒体估计统一用「已知线段比例 × 正面像素宽」折算正面等效真实宽，
+      // 保证 scaleFrontMmPerPx === localScale（若已知线段不在正立面平面，
+      // 结果会偏 —— 该前提已写进 box.assumptions 一并落盘）。
       const pixelLen = pixelDistance(args.known_p1, args.known_p2)
       const localScale = scaleFromKnownLength(args.known_mm, pixelLen)
       if (!localScale) throw new Error('已知线段的像素长度为 0，无法定标')
@@ -84,7 +87,7 @@ export function createModelingPrecisionTools(params: {
         frontHeightPx: args.front_height_px,
         backHeightPx: args.back_height_px,
         recedingDxPx: args.receding_dx_px,
-        knownWidthMm: args.known_mm
+        knownWidthMm: localScale * args.front_width_px
       })
       if (!box) throw new Error('盒体估计参数非法（宽/高/已知长度必须为正，退缩位移非负）')
 
@@ -104,9 +107,9 @@ export function createModelingPrecisionTools(params: {
         ],
         vanishingPoints: [vp1 as ImagePoint],
         box,
-        levelCamera: vp1.y > 0 && horizonYAt(vp1, vp1, args.reference_image.length) === null
-          ? false
-          : pack.calibration?.levelCamera
+        // 单灭点无法判定地平线倾角，是否水平拍摄沿用依据包既有标注（或缺省），
+        // 不做伪造判定；两点透视接入后可用 isLevelCamera(vp1, vp2, w, h) 计算。
+        levelCamera: pack.calibration?.levelCamera
       }
       const updated: EvidencePack = { ...pack, calibration }
       mkdirSync(dirname(evidencePath), { recursive: true })
@@ -128,7 +131,7 @@ export function createModelingPrecisionTools(params: {
   const correct = new DynamicStructuredTool({
     name: TOOL_NAMES.PLAN_DIMENSION_CORRECTION,
     description:
-      '尺寸修正计划：读取宿主 dimension_assert 报告（兼容 snake_case）与 dimension_source.json，按映射表确定性产出要改的组件参数、不可修项与防震荡 nextStep。不直接改文件，回写后请重建模型并重跑断言。',
+      '尺寸修正计划：读取宿主 dimension_assert 报告（dimensions.json，兼容 snake_case），由调用方提供尺寸 id → 组件参数映射（mapping）与当前参数（current_params），确定性产出修正计划、不可修项与防震荡 nextStep。不直接改文件，也不代读 dimension_source.json —— mapping 与 current_params 请从 dimension_source.json 与宿主参数里如实抄录，回写后重建模型并重跑断言。',
     schema: z.object({
       dimensions_json: z.string().min(1).describe('宿主实测报告 dimensions.json 的工作区内路径'),
       mapping: z.record(z.object({
@@ -149,7 +152,8 @@ export function createModelingPrecisionTools(params: {
       if (results.length === 0) throw new Error('报告里没有可用的 dimension 结果（全部缺测或格式非法）')
 
       const plan = planDimensionCorrections(results, args.mapping, args.current_params)
-      const total = results.reduce((s, r) => s + Math.abs(r.deviationMm ?? 0), 0)
+      // 与 correctionNextStep 同一口径：只汇总 fail 项，pass 项的容差内抖动不计入
+      const total = correctionTotalDeviation(results)
       const step = correctionNextStep(args.rounds_used ?? 0, results, plan, args.prev_total_deviation_mm)
       params.recordToolData(callId, {
         kind: 'dimension_correction',
@@ -170,6 +174,3 @@ export function createModelingPrecisionTools(params: {
 
   return [calibrate, correct]
 }
-
-// 保持 vanishingPoint 在模块内被引用（供后续两点透视扩展使用，不对外暴露）
-void vanishingPoint
