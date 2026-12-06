@@ -9,7 +9,7 @@ import * as mammoth from 'mammoth'
 import ExcelJS from 'exceljs'
 import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
-import type { PptProposal, RuntimeInbound, RuntimeOutbound } from '../src/shared/protocol'
+import type { ImageGenConfig, PptProposal, RuntimeInbound, RuntimeOutbound } from '../src/shared/protocol'
 import { parsePptxDeck } from '../src/shared/pptParser'
 import { applyPptProposalToFile } from '../src/main/pptPatcher'
 import { CadPreviewService } from '../src/main/cadService'
@@ -78,6 +78,7 @@ import {
 } from '../src/runtime/presets'
 import { ROLE_TOOL_ALLOWLISTS, selectToolsForSubagentRole } from '../src/runtime/tools/asyncSubagents'
 import { createImageTools } from '../src/runtime/tools/imageTools'
+import { createVideoTools } from '../src/runtime/tools/videoTools'
 import { createModelingTools } from '../src/runtime/tools/modelingTools'
 import { createModelingGateTool } from '../src/runtime/tools/modelingGateTool'
 import {
@@ -3608,27 +3609,33 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
     signal,
     recordToolData: () => {}
   })
+  const subagentImageGenConfig: ImageGenConfig = {
+    enabled: true,
+    baseUrl: 'http://127.0.0.1:1/v1',
+    apiKey: 'test-key',
+    model: 'test-image-model',
+    // 声明为方舟渠道（多参考图），并开启深度 / 毛坯 / 视频协议：
+    // estimate_depth / generate_mesh_draft / generate_video 都是条件注册的，
+    // 不打开对应协议就不会被构造，审批闸门检查会误报「未注册」
+    channels: [
+      {
+        id: 'primary',
+        name: '主渠道',
+        enabled: true,
+        baseUrl: 'http://127.0.0.1:1/v1',
+        apiKey: 'test-key',
+        model: 'test-image-model',
+        protocol: 'ark',
+        roles: ['structure'],
+        depth: { enabled: true },
+        meshGen: { enabled: true },
+        video: { enabled: true }
+      }
+    ]
+  }
   const imageTools = createImageTools({
     rootDir: tempRoot,
-    imageGenConfig: {
-      enabled: true,
-      baseUrl: 'http://127.0.0.1:1/v1',
-      apiKey: 'test-key',
-      model: 'test-image-model',
-      // 声明为方舟渠道（多参考图），让 render_with_structure 也挂载进来参与注册检查
-      channels: [
-        {
-          id: 'primary',
-          name: '主渠道',
-          enabled: true,
-          baseUrl: 'http://127.0.0.1:1/v1',
-          apiKey: 'test-key',
-          model: 'test-image-model',
-          protocol: 'ark',
-          roles: ['structure']
-        }
-      ]
-    },
+    imageGenConfig: subagentImageGenConfig,
     signal,
     requireApproval: async () => {},
     waitForImageEdit: async () => ({ action: 'cancel' }),
@@ -3643,7 +3650,15 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
     ...imageTools,
     ...createModelingTools({
       rootDir: tempRoot,
+      imageGenConfig: subagentImageGenConfig,
       signal,
+      recordToolData: () => {}
+    }),
+    ...createVideoTools({
+      rootDir: tempRoot,
+      imageGenConfig: subagentImageGenConfig,
+      signal,
+      requireApproval: async () => {},
       recordToolData: () => {}
     }),
     createModelingGateTool({ rootDir: tempRoot, recordToolData: () => {} }),

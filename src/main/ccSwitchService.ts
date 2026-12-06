@@ -568,6 +568,20 @@ export async function resolveCcSwitchKey(pythonExe: string, uid: string): Promis
   return hit?.apiKey ?? ''
 }
 
+/** 按 uid 取候选（含真实 baseUrl 与 Key）；缓存未命中时重新发现一次。仅供主进程做同源校验 */
+export async function findCcSwitchCandidate(
+  pythonExe: string,
+  uid: string
+): Promise<CcSwitchCandidate | null> {
+  let hit = ccSwitchCandidatesCache.find((c) => c.uid === uid)
+  if (!hit) {
+    const res = await discoverCcSwitchCandidates(pythonExe)
+    ccSwitchCandidatesCache = res.candidates ?? []
+    hit = ccSwitchCandidatesCache.find((c) => c.uid === uid)
+  }
+  return hit ?? null
+}
+
 /** 补齐带 ccUid 但 Key 为空的条目：Key 从主进程缓存取，不经过界面 */
 export async function resolveCcSwitchEntry<T extends { apiKey: string; ccUid?: string }>(
   pythonExe: string,

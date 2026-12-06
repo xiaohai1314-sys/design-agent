@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import type { ModelPreviewResult } from '@shared/ipc'
+import { isPathWithinRoot } from '@shared/workspacePaths'
 
 /**
  * 三维模型 → GLB 转换（纯函数，无 Electron 依赖）。
@@ -438,7 +439,8 @@ export async function convertModelToGlb(
           const m = /^\s*mtllib\s+(.+?)\s*$/.exec(line)
           if (m) {
             const mtlPath = isAbsolute(m[1]) ? m[1] : resolve(dir, m[1].trim())
-            if (existsSync(mtlPath)) {
+            // 只读模型所在目录内的 mtl：OBJ 里的 mtllib 是外部输入，不能借它读任意路径
+            if (existsSync(mtlPath) && isPathWithinRoot(dir, mtlPath)) {
               fileList.AddFile(m[1].trim(), new Uint8Array(readFileSync(mtlPath)))
             }
           }

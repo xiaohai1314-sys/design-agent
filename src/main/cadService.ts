@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import type { CadPreviewResult } from '@shared/ipc'
 import { decodeDxfBuffer, parseDxfPreview } from './cadParse'
-import { getComputePool } from './computePool'
+import { getComputePool, WorkerUnavailableError } from './computePool'
 
 /** CAD 预览：DWG→DXF 转换与缓存留在主进程，DXF 解析下沉到 compute worker */
 export class CadPreviewService {
@@ -68,8 +68,9 @@ export class CadPreviewService {
       try {
         // 解析下沉到 worker：主线程不再执行 DXF 词法与 65k 图元展开这类 CPU 密集任务
         return await getComputePool().parseDxf(dxfPath)
-      } catch {
-        // worker 不可用（如 tsx 单测或异常打包）时回退主进程解析，功能不中断
+      } catch (err) {
+        // 只有 worker 根本拉不起来才回退主进程；坏图报错原样上抛，不在主线程重跑一遍
+        if (!(err instanceof WorkerUnavailableError)) throw err
         return parseDxfPreview(decodeDxfBuffer(readFileSync(dxfPath)))
       }
     } catch (err) {

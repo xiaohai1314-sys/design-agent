@@ -6,6 +6,7 @@ import { sameOrigin } from '@shared/urlOrigin'
 import {
   fetchChannelModels,
   fillCcSwitchKeys,
+  findCcSwitchCandidate,
   refreshCcSwitchCandidates,
   resolveCcSwitchKey,
   testModelProfileConnection,
@@ -56,14 +57,22 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
       profile.id === 'vision'
         ? savedSettings.vision
         : savedSettings.profiles.find((p) => p.id === profile.id)
-    // 只有请求的 baseUrl 与已保存配置同源时才回填真实 Key，防止把 Key 发往任意地址
-    if (!savedSource || !sameOrigin(profile.baseUrl, savedSource.baseUrl)) return profile
+    // 只有请求的 baseUrl 与可信来源同源时才回填真实 Key，防止把 Key 发往任意地址。
+    // 可信来源除已保存配置外还包括 CC Switch 候选本身：导入弹窗里点「测试连接」时
+    // 候选尚未保存（savedSource 为 undefined），不放行会拿着空 Key 必然失败。
+    let trusted = Boolean(savedSource && sameOrigin(profile.baseUrl, savedSource.baseUrl))
+    if (!trusted && profile.ccUid) {
+      const candidate = await findCcSwitchCandidate(deps.pythonExe, profile.ccUid)
+      trusted = Boolean(candidate && sameOrigin(profile.baseUrl, candidate.baseUrl))
+    }
+    if (!trusted) return profile
+
     let target = profile
     if (profile.ccUid && (!profile.apiKey || isMaskedKey(profile.apiKey))) {
       const key = await deps.ccSwitch.resolveKey(profile.ccUid)
       if (key) target = { ...profile, apiKey: key }
     }
-    return restoreSecrets(target, savedSource)
+    return savedSource ? restoreSecrets(target, savedSource) : target
   }
   ipcMain.handle(
     IPC_CHANNELS.ModelsTestConnection,
@@ -117,7 +126,12 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
           : payload.ccUid
             ? savedSettings.profiles.find((p) => p.ccUid === payload.ccUid)
             : undefined
-        const originOk = Boolean(savedProfile && sameOrigin(payload.baseUrl, savedProfile.baseUrl))
+        let originOk = Boolean(savedProfile && sameOrigin(payload.baseUrl, savedProfile.baseUrl))
+        // 未保存的 CC Switch 候选：用它自己的 baseUrl 做同源校验，允许导入前拉取模型列表
+        if (!originOk && payload.ccUid) {
+          const candidate = await findCcSwitchCandidate(deps.pythonExe, payload.ccUid)
+          originOk = Boolean(candidate && sameOrigin(payload.baseUrl, candidate.baseUrl))
+        }
         if (payload.ccUid && (!apiKey || isMaskedKey(apiKey)) && originOk) {
           const key = await resolveCcSwitchKey(deps.pythonExe, payload.ccUid)
           if (key) apiKey = key

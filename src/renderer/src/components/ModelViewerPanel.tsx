@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { disposeSceneResources } from './modelViewerScene'
+import { clearSceneGroup, disposeSceneResources } from './modelViewerScene'
 import {
   Box,
   Grid3X3,
@@ -382,7 +382,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   useEffect(() => {
     const mg = measureGroupRef.current
     if (!mg) return
-    mg.clear()
+    clearSceneGroup(mg)
     renderDirtyRef.current = true
     if (measurePts.length === 0) return
     const r = stats ? Math.max(...stats.size) * 0.012 : 0.08
@@ -405,7 +405,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   useEffect(() => {
     const group = markersGroupRef.current
     if (!group) return
-    group.clear()
+    clearSceneGroup(group)
     renderDirtyRef.current = true
     const radius = stats ? Math.max(...stats.size) * 0.015 : 0.1
     const geom = new THREE.SphereGeometry(Math.max(0.02, radius), 16, 16)
@@ -660,6 +660,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
                 onClick={() => {
                   for (const obj of sceneObjectsMapRef.current.values()) obj.visible = true
                   setTreeNodes((prev) => prev.map((x) => ({ ...x, visible: true })))
+                  renderDirtyRef.current = true
                 }}
                 className="text-[10px] text-teal-400 hover:underline font-normal cursor-pointer"
               >
@@ -695,10 +696,9 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
                         onChange={(e) => {
                           const obj = sceneObjectsMapRef.current.get(n.uuid)
                           if (obj) obj.visible = e.target.checked
+                          renderDirtyRef.current = true
                           setTreeNodes((prev) =>
-                            prev.map((x) =>
-                              x.uuid === n.uuid ? { ...x, visible: e.target.checked } : x
-                            )
+                            prev.map((x) => (x.uuid === n.uuid ? { ...x, visible: e.target.checked } : x))
                           )
                         }}
                       />

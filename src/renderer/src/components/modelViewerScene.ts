@@ -1,8 +1,8 @@
 import * as THREE from 'three'
 
 /** 释放场景里所有几何/材质/纹理，避免切换模型时显存泄漏 */
-export function disposeSceneResources(scene: THREE.Scene): void {
-  scene.traverse((obj) => {
+export function disposeSceneResources(root: THREE.Object3D): void {
+  root.traverse((obj) => {
     const node = obj as THREE.Mesh & THREE.Line & THREE.Points
     node.geometry?.dispose?.()
     const material = node.material
@@ -15,4 +15,10 @@ export function disposeSceneResources(scene: THREE.Scene): void {
       m.dispose()
     }
   })
+}
+
+/** 清空一个分组前先释放子节点的几何/材质，避免反复重绘时显存只增不减 */
+export function clearSceneGroup(group: THREE.Object3D): void {
+  disposeSceneResources(group)
+  group.clear()
 }
