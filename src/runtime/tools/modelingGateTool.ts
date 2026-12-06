@@ -12,6 +12,7 @@ import {
 } from './modelingGate'
 import { parseDimensionSource } from './dimensionSource'
 import { normalizeDimensionResults, summarizeAcceptance, type AcceptanceDiff } from './modelingAcceptance'
+import { normalizeGeometryLintReport } from './modelingGate'
 import { resolveToolCallId } from './callId'
 import { TOOL_NAMES } from './toolNames'
 
@@ -20,6 +21,7 @@ const SOURCE_PATH = 'dimension_source.json'
 const EVIDENCE_PATH = 'evidence_pack.json'
 const DIFFS_PATH = 'acceptance/diffs.json'
 const DIMENSIONS_PATH = 'acceptance/dimensions.json'
+const GEOMETRY_LINT_PATH = 'geometry/geometry_lint.json'
 
 function readJsonIfExists(path: string): unknown {
   if (!existsSync(path)) return null
@@ -48,7 +50,7 @@ export function createModelingGateTool(params: {
   return new DynamicStructuredTool({
     name: TOOL_NAMES.CHECK_MODELING_GATE,
     description:
-      '建模交付闸门：读取 modeling/gate.json 任务包状态（或按需刷新 dimension_source/evidence_pack/acceptance 报告），输出 readyToDeliver 与 blockers。未通过前不得宣称模型完成或交付。',
+      '建模交付闸门：读取 modeling/gate.json 任务包状态（或按需刷新 dimension_source/evidence_pack/acceptance/geometry_lint 报告），输出 readyToDeliver 与 blockers。未通过前不得宣称模型完成或交付。geometry/geometry_lint.json 存在时会校验几何体检（穿插/悬空/法线）结果，有 high 级问题会阻断交付。',
     schema: z.object({
       job_dir: z.string().min(1).describe('建模任务包目录（工作区内相对路径或绝对路径）'),
       init: z.boolean().optional().describe('不存在时是否创建空 gate.json'),
@@ -69,6 +71,7 @@ export function createModelingGateTool(params: {
       const evidencePath = join(jobDir, EVIDENCE_PATH)
       const diffsPath = join(jobDir, DIFFS_PATH)
       const dimensionsPath = join(jobDir, DIMENSIONS_PATH)
+      const lintPath = join(jobDir, GEOMETRY_LINT_PATH)
 
       if (visual_round) state = { ...state, visualRounds: state.visualRounds + 1 }
       if (correction_round) state = { ...state, correctionRounds: state.correctionRounds + 1 }
@@ -105,9 +108,20 @@ export function createModelingGateTool(params: {
           const results = normalizeDimensionResults(report?.results)
           state = { ...state, dimensionResults: results }
         }
+        if (existsSync(lintPath)) {
+          // P3-2：宿主跑了 geometry_lint 就登记路径；内容在 evaluateModelingGate 里校验
+          state = { ...state, geometryLintPath: lintPath }
+        }
       } else if (state.evidencePackPath && existsSync(state.evidencePackPath)) {
         // 未强制刷新时仍从登记路径重读，避免用旧状态蒙混过关
         evidencePack = readJsonIfExists(state.evidencePackPath) as EvidencePack
+      }
+
+      // geometry_lint 内容每次都从登记路径重读：文件被删/损坏必须如实报 blocker
+      let geometryLint = undefined
+      const lintReadPath = state.geometryLintPath ?? (existsSync(lintPath) ? lintPath : undefined)
+      if (lintReadPath && existsSync(lintReadPath)) {
+        geometryLint = normalizeGeometryLintReport(readJsonIfExists(lintReadPath))
       }
 
       const next = evaluateModelingGate({
@@ -118,7 +132,9 @@ export function createModelingGateTool(params: {
         visualRounds: state.visualRounds,
         correctionRounds: state.correctionRounds,
         visualSummary: state.visualSummary,
-        dimensionResults: state.dimensionResults
+        dimensionResults: state.dimensionResults,
+        geometryLint,
+        geometryLintPath: state.geometryLintPath ?? (geometryLint ? lintPath : undefined)
       })
 
       mkdirSync(dirname(gatePath), { recursive: true })

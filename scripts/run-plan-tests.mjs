@@ -14,7 +14,9 @@ const suites = [
   [join(root, 'scripts', 'test_plan_scripts.py')],
   ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'rhino', 'scripts'), '-p', 'test_plan_to_rhino.py'],
   ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'blender', 'scripts'), '-p', 'test_plan_to_blender_measure.py'],
-  ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'blender', 'scripts'), '-p', 'test_plan_to_blender_build.py']
+  ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'blender', 'scripts'), '-p', 'test_plan_to_blender_build.py'],
+  ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'cad', 'scripts'), '-p', 'test_geometry_lint_core.py'],
+  ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'blender', 'scripts'), '-p', 'test_geometry_lint.py']
 ]
 
 for (const args of suites) {

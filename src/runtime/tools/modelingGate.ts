@@ -18,6 +18,8 @@ export interface ModelingGateState {
   correctionRounds: number
   visualSummary?: AcceptanceSummary
   dimensionResults?: DimensionCheckResult[]
+  /** geometry_lint 报告路径（P3-2 几何体检）；登记过就必须本轮校验内容 */
+  geometryLintPath?: string
   blockers: string[]
   warnings: string[]
   readyToDeliver: boolean
@@ -34,6 +36,28 @@ export function emptyModelingGateState(): ModelingGateState {
   }
 }
 
+/** geometry_lint.json（宿主 Python/Ruby 产出）的宽松形状：camel/snake 双口径 */
+export interface GeometryLintSummary {
+  passed?: boolean
+  issue_count?: number
+  issueCount?: number
+  high_count?: number
+  highCount?: number
+}
+
+export function normalizeGeometryLintReport(raw: unknown): GeometryLintSummary | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const report = raw as GeometryLintSummary & { issues?: Array<{ severity?: string }> }
+  // 不信任宿主自报的 passed：只要有 high 级 issue 就判未过
+  const issues = Array.isArray(report.issues) ? report.issues : []
+  const high = issues.filter((i) => i && i.severity === 'high').length
+  return {
+    passed: high === 0,
+    issue_count: typeof report.issue_count === 'number' ? report.issue_count : report.issueCount,
+    high_count: high
+  }
+}
+
 /** 统一闸门：所有“不许宣称完成”的规则在这里收敛成 readyToDeliver。 */
 export function evaluateModelingGate(input: {
   state: ModelingGateState
@@ -44,6 +68,8 @@ export function evaluateModelingGate(input: {
   correctionRounds?: number
   visualSummary?: AcceptanceSummary
   dimensionResults?: DimensionCheckResult[]
+  geometryLint?: GeometryLintSummary
+  geometryLintPath?: string
   maxVisualRounds?: number
   maxCorrectionRounds?: number
 }): ModelingGateState {
@@ -98,6 +124,20 @@ export function evaluateModelingGate(input: {
     blockers.push(`尺寸自动修正轮次 ${correctionRounds} 超过上限 ${maxCorrection}`)
   }
 
+  // P3-2 几何体检：登记过 geometry_lint 路径就必须本轮校验内容（文件缺失/损坏都算 blocker）；
+  // 报告存在但有 high 级问题（穿插/悬空/翻转/反转）同样禁止宣称交付。
+  const geometryLintPath = input.geometryLintPath ?? input.state.geometryLintPath
+  const geometryLint = input.geometryLint
+  if (geometryLintPath || geometryLint) {
+    if (!geometryLint) {
+      blockers.push('geometry_lint 已登记但未在本轮校验内容（或文件已不存在），请重跑宿主 geometry_lint 并登记报告')
+    } else if (geometryLint.passed !== true) {
+      blockers.push(
+        `几何体检未通过：high 级问题 ${geometryLint.high_count ?? '?'} 项（穿插/悬空/法线翻转/整体反转），须定点修复后重跑`
+      )
+    }
+  }
+
   return {
     schema: 'design-agent/modeling-gate@1',
     dimensionSourcePath,
@@ -106,6 +146,7 @@ export function evaluateModelingGate(input: {
     correctionRounds,
     visualSummary,
     dimensionResults,
+    geometryLintPath,
     blockers,
     warnings,
     readyToDeliver: blockers.length === 0

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   emptyModelingGateState,
-  evaluateModelingGate
+  evaluateModelingGate,
+  normalizeGeometryLintReport
 } from '../src/runtime/tools/modelingGate'
 import { normalizeDimensionResults, summarizeAcceptance, type AcceptanceDiff } from '../src/runtime/tools/modelingAcceptance'
 import type { EvidencePack } from '../src/runtime/tools/evidencePack'
@@ -151,5 +152,66 @@ describe('宿主 snake_case 尺寸结果归一化', () => {
     })
     expect(state.readyToDeliver).toBe(false)
     expect(state.blockers.join('\n')).toContain('尺寸自动修正轮次 3 超过上限 2')
+  })
+})
+
+describe('geometry_lint 几何体检接入闸门', () => {
+  const base = () => ({
+    state: emptyModelingGateState(),
+    dimensionSourcePath: 'job/dimension_source.json',
+    evidencePack: goodEvidence,
+    visualRounds: 1,
+    visualSummary: summarizeAcceptance(diffs()),
+    dimensionResults: dims
+  })
+
+  it('有 high 级 issue（snake_case 报告）时阻断交付，不信任宿主自报 passed', () => {
+    const state = evaluateModelingGate({
+      ...base(),
+      geometryLint: normalizeGeometryLintReport({
+        schema: 'design-agent/geometry-lint@1',
+        passed: true, // 宿主自报通过，但 issues 里有 high —— 必须不信
+        issues: [{ kind: 'clash', severity: 'high', pair: 'stair/wall', overlap_mm3: 120000000 }],
+        issue_count: 1
+      })
+    })
+    expect(state.readyToDeliver).toBe(false)
+    expect(state.blockers.join('\n')).toContain('几何体检未通过')
+    expect(state.geometryLintPath).toBeUndefined()
+  })
+
+  it('干净报告（0 issue）不阻断，且路径登记进状态', () => {
+    const state = evaluateModelingGate({
+      ...base(),
+      geometryLint: normalizeGeometryLintReport({ passed: true, issues: [], issue_count: 0 }),
+      geometryLintPath: 'job/geometry/geometry_lint.json'
+    })
+    expect(state.readyToDeliver).toBe(true)
+    expect(state.geometryLintPath).toBe('job/geometry/geometry_lint.json')
+  })
+
+  it('登记了路径但本轮没载入内容（文件被删/损坏）时阻断', () => {
+    const state = evaluateModelingGate({
+      ...base(),
+      geometryLintPath: 'job/geometry/geometry_lint.json'
+    })
+    expect(state.readyToDeliver).toBe(false)
+    expect(state.blockers.join('\n')).toContain('geometry_lint 已登记但未在本轮校验内容')
+  })
+
+  it('medium 级 issue 不阻断交付', () => {
+    const state = evaluateModelingGate({
+      ...base(),
+      geometryLint: normalizeGeometryLintReport({
+        issues: [{ kind: 'column_offset', severity: 'medium', offset_mm: 30 }],
+        issue_count: 1
+      })
+    })
+    expect(state.readyToDeliver).toBe(true)
+  })
+
+  it('normalizeGeometryLintReport 对损坏输入返回 undefined（后续按缺内容阻断）', () => {
+    expect(normalizeGeometryLintReport(null)).toBeUndefined()
+    expect(normalizeGeometryLintReport('junk')).toBeUndefined()
   })
 })
