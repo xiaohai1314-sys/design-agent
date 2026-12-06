@@ -1,0 +1,41 @@
+import { readFileSync } from 'node:fs'
+import type { ClipEngine } from '../runtime/tools/clipEngine'
+import { decodeVector, isClipModelReady } from '../runtime/tools/clipVectors'
+import { getComputePool } from './computePool'
+
+/**
+ * 主进程侧 CLIP 向量入口：优先走 compute worker；worker 不可用时才在主进程兜底。
+ *
+ * 兜底必须用动态导入——静态 import 会把 onnxruntime 的原生库拖进主进程启动路径，
+ * 而索引重建只是设置页里的低频操作，不该为它常驻一份 377MB 模型的运行时。
+ */
+
+async function fallbackEngine(modelDir: string): Promise<ClipEngine | null> {
+  if (!isClipModelReady(modelDir)) return null
+  const { getClipEngine } = await import('../runtime/tools/clipEngine')
+  return getClipEngine(modelDir)
+}
+
+export async function clipEmbedText(modelDir: string, text: string): Promise<Float32Array> {
+  try {
+    const vec = decodeVector(await getComputePool().clipEmbedText(modelDir, text))
+    if (vec) return vec
+  } catch {
+    // worker 不可用，落到主进程兜底
+  }
+  const engine = await fallbackEngine(modelDir)
+  if (!engine) throw new Error('向量模型未就绪')
+  return engine.embedText(text)
+}
+
+export async function clipEmbedImage(modelDir: string, imagePath: string): Promise<Float32Array> {
+  try {
+    const vec = decodeVector(await getComputePool().clipEmbedImage(modelDir, imagePath))
+    if (vec) return vec
+  } catch {
+    // worker 不可用，落到主进程兜底
+  }
+  const engine = await fallbackEngine(modelDir)
+  if (!engine) throw new Error('向量模型未就绪')
+  return engine.embedImage(readFileSync(imagePath))
+}

@@ -21,11 +21,8 @@ import type {
   InspirationRebuildResult
 } from '@shared/protocol'
 import { CLIP_DEFAULT_BASE, CLIP_MODEL_FILES, CLIP_MODEL_ID, CLIP_MODEL_TOTAL_BYTES } from '@shared/clipModel'
-import {
-  encodeVector,
-  getClipEngine,
-  isClipModelReady
-} from '../runtime/tools/clipEngine'
+import { encodeVector, isClipModelReady } from '../runtime/tools/clipVectors'
+import { clipEmbedImage, clipEmbedText } from './clipCompute'
 
 /**
  * 灵感库向量模型管理 + 应用内重建索引（设置页「本地规范知识库」页签的后端）。
@@ -695,10 +692,10 @@ export async function rebuildInspirationIndex(params: {
 
   // 向量：模型就绪才算；未就绪只写元数据并在结果里注明（vectorsComputed=false）
   const clipDir = params.clipModelDir?.trim() ?? ''
-  const engine = clipDir ? await getClipEngine(clipDir) : null
+  const vectorsEnabled = isClipModelReady(clipDir)
   let textVectorCount = 0
   let imageVectorCount = 0
-  if (engine) {
+  if (vectorsEnabled) {
     const textForRecord = (rec: InspirationIndexRecord): string =>
       [
         rec.title,
@@ -713,7 +710,7 @@ export async function rebuildInspirationIndex(params: {
     for (let i = 0; i < records.length; i++) {
       const rec = records[i]
       try {
-        rec.textVector = encodeVector(await engine.embedText(textForRecord(rec)))
+        rec.textVector = encodeVector(await clipEmbedText(clipDir, textForRecord(rec)))
         textVectorCount += 1
       } catch (err) {
         errors.push({ path: rec.id, error: `文本向量失败：${err instanceof Error ? err.message : String(err)}` })
@@ -726,7 +723,7 @@ export async function rebuildInspirationIndex(params: {
       const img = imagePaths[i]
       if (!img) continue
       try {
-        records[i].imageVector = encodeVector(await engine.embedImage(readFileSync(img)))
+        records[i].imageVector = encodeVector(await clipEmbedImage(clipDir, img))
         imageVectorCount += 1
       } catch (err) {
         errors.push({ path: img, error: `图像向量失败：${err instanceof Error ? err.message : String(err)}` })
@@ -738,11 +735,13 @@ export async function rebuildInspirationIndex(params: {
   }
 
   params.onProgress?.({ phase: 'write', done: records.length, total: records.length })
+  // 以实际产出为准：模型文件在但加载/推理全失败时不能谎报「已算向量」
+  const vectorsComputed = vectorsEnabled && textVectorCount + imageVectorCount > 0
   const index = {
     version: 2,
     generatedAt: new Date().toISOString(),
     recordCount: records.length,
-    ...(engine ? { vectorModel: CLIP_MODEL_ID, vectorDim: 512 } : {}),
+    ...(vectorsComputed ? { vectorModel: CLIP_MODEL_ID, vectorDim: 512 } : {}),
     records
   }
   const outPath = join(folder, INDEX_OUT)
@@ -757,10 +756,10 @@ export async function rebuildInspirationIndex(params: {
     assetCount: records.filter((r) => r.kind === 'asset').length,
     textVectorCount,
     imageVectorCount,
-    vectorsComputed: Boolean(engine),
+    vectorsComputed,
     errors: errors.slice(0, MAX_REPORTED_ERRORS),
     errorCount: errors.length,
-    ...(engine
+    ...(vectorsComputed
       ? {}
       : {
           error: isClipModelReady(clipDir)

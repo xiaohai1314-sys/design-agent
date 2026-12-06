@@ -1,8 +1,9 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as ort from 'onnxruntime-node'
 import jpeg from 'jpeg-js'
 import { PNG } from 'pngjs'
+import { CLIP_MODEL_FILE, CLIP_VOCAB_FILE, isClipModelReady } from './clipVectors'
 
 /**
  * Chinese-CLIP ViT-B/16 (Xenova ONNX) 本地推理引擎 —— spike 验证版（spike/clipEngine.mjs）的 TS 移植。
@@ -16,9 +17,6 @@ import { PNG } from 'pngjs'
  * - 模型目录约定：<dir>/model_fp16.onnx + <dir>/vocab.txt（见 @shared/clipModel）。
  *   文件缺失时 getClipEngine 返回 null，调用方自动退化（灵感检索退回纯关键词），不硬失败。
  */
-
-export const CLIP_MODEL_FILE = 'model_fp16.onnx'
-export const CLIP_VOCAB_FILE = 'vocab.txt'
 
 // ---------------------------------------------------------------- 分词（BERT WordPiece）
 export class BertTokenizer {
@@ -229,33 +227,6 @@ export function imageToTensor(img: DecodedImage): Float32Array {
   return out
 }
 
-// ---------------------------------------------------------------- 向量编解码（索引存储格式：base64 Float32）
-export function encodeVector(vec: Float32Array): string {
-  return Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength).toString('base64')
-}
-
-/** 解码索引里的向量；格式不对时返回 null（该条退化为纯关键词） */
-export function decodeVector(b64: string | undefined): Float32Array | null {
-  if (!b64) return null
-  try {
-    const buf = Buffer.from(b64, 'base64')
-    if (buf.byteLength === 0 || buf.byteLength % 4 !== 0) return null
-    const out = new Float32Array(buf.byteLength / 4)
-    for (let i = 0; i < out.length; i++) out[i] = buf.readFloatLE(i * 4)
-    return out
-  } catch {
-    return null
-  }
-}
-
-/** 余弦相似度（向量已归一化时即点积） */
-export function cosine(a: Float32Array, b: Float32Array): number {
-  let s = 0
-  const n = Math.min(a.length, b.length)
-  for (let i = 0; i < n; i++) s += a[i] * b[i]
-  return s
-}
-
 // ---------------------------------------------------------------- CLIP 会话
 export class ClipEngine {
   private session!: ort.InferenceSession
@@ -379,13 +350,6 @@ export class ClipEngine {
 }
 
 // ---------------------------------------------------------------- 引擎单例（按模型目录缓存）
-export function isClipModelReady(modelDir: string | undefined): boolean {
-  if (!modelDir?.trim()) return false
-  return (
-    existsSync(join(modelDir, CLIP_MODEL_FILE)) && existsSync(join(modelDir, CLIP_VOCAB_FILE))
-  )
-}
-
 let engineCache: { dir: string; promise: Promise<ClipEngine> } | null = null
 
 /**

@@ -1,22 +1,22 @@
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import type { CadPreviewResult } from '@shared/ipc'
+import type { CadPreviewResult, ModelPreviewResult } from '@shared/ipc'
 
 interface PendingTask {
-  resolve: (result: CadPreviewResult) => void
+  resolve: (result: unknown) => void
   reject: (error: Error) => void
 }
 
 interface WorkerReply {
   id: number
   ok: boolean
-  result?: CadPreviewResult
+  result?: unknown
   error?: string
 }
 
 /**
- * 轻量 compute worker 池：把 CPU 密集解析从 Electron 主线程移出。
- * 当前承载 DXF 解析；后续 3D/CLIP/缩略图可复用同一 worker 消息协议。
+ * 轻量 compute worker 池：把 CPU 密集任务从 Electron 主线程移出。
+ * 当前承载 DXF 解析、三维模型转换与 CLIP 向量推理。
  */
 class ComputePool {
   private worker: Worker | null = null
@@ -30,7 +30,7 @@ class ComputePool {
       const task = this.pending.get(msg.id)
       if (!task) return
       this.pending.delete(msg.id)
-      if (msg.ok && msg.result) task.resolve(msg.result)
+      if (msg.ok) task.resolve(msg.result)
       else task.reject(new Error(msg.error ?? '计算任务失败'))
     })
     worker.on('error', (err) => this.failAll(err instanceof Error ? err : new Error(String(err))))
@@ -47,20 +47,39 @@ class ComputePool {
     this.worker = null
   }
 
-  parseDxf(path: string): Promise<CadPreviewResult> {
+  private request<T>(message: Record<string, unknown>): Promise<T> {
     const worker = this.ensureWorker()
     const id = ++this.seq
-    return new Promise<CadPreviewResult>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
-      worker.postMessage({ id, kind: 'dxf', path })
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, { resolve: resolve as (result: unknown) => void, reject })
+      worker.postMessage({ id, ...message })
     })
+  }
+
+  parseDxf(path: string): Promise<CadPreviewResult> {
+    return this.request<CadPreviewResult>({ kind: 'dxf', path })
+  }
+
+  convertModel(filePath: string, cacheDir: string): Promise<ModelPreviewResult> {
+    return this.request<ModelPreviewResult>({ kind: 'model', filePath, cacheDir })
+  }
+
+  /** 返回 base64 编码的 Float32 向量，与索引存储格式一致 */
+  clipEmbedText(modelDir: string, text: string): Promise<string> {
+    return this.request<string>({ kind: 'clip-text', modelDir, text })
+  }
+
+  clipEmbedImage(modelDir: string, path: string): Promise<string> {
+    return this.request<string>({ kind: 'clip-image', modelDir, path })
   }
 
   /** 应用退出时终止 worker；下次调用会重新拉起 */
   dispose(): void {
-    this.worker?.terminate()
+    const worker = this.worker
     this.worker = null
-    this.pending.clear()
+    if (!worker) return
+    this.failAll(new Error('compute worker 已关闭'))
+    void worker.terminate()
   }
 }
 
