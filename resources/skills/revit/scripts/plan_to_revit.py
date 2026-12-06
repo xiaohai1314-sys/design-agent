@@ -46,13 +46,25 @@ def mm(value, units: str) -> float:
     return v
 
 
+def _default_thickness_mm() -> float:
+    return 200.0
+
+
+def _default_column_mm() -> float:
+    return 400.0
+
+
+def _default_height_mm() -> float:
+    return 3000.0
+
+
 def level_height(plan: dict) -> float:
     storey = plan.get('storey') or {}
     if storey.get('height'):
-        return float(storey['height'])
-    heights = [float(w.get('height') or 0) for w in plan.get('walls') or []]
+        return mm(storey['height'], plan.get('units') or 'mm')
+    heights = [mm(w.get('height') or 0, plan.get('units') or 'mm') for w in plan.get('walls') or []]
     heights = [h for h in heights if h > 0]
-    return max(heights) if heights else 3000.0
+    return max(heights) if heights else _default_height_mm()
 
 
 def wall_point(wall: dict, distance: float, units: str) -> dict:
@@ -89,7 +101,7 @@ def polygon_centroid(points: list) -> dict:
     return {'x': round(cx / (3.0 * area2), 1), 'y': round(cy / (3.0 * area2), 1)}
 
 
-def build_level(plan: dict, level_index: int, name: str, elevation: float) -> dict:
+def build_level(plan: dict, level_index: int, name: str, elevation: float, level=None) -> dict:
     units = plan.get('units') or 'mm'
     height = level_height(plan)
     walls_out: list[dict] = []
@@ -111,8 +123,8 @@ def build_level(plan: dict, level_index: int, name: str, elevation: float) -> di
             'category': 'OST_Walls',
             'p0': p0,
             'p1': p1,
-            'thickness': mm(wall.get('thickness') or 200, units),
-            'height': mm(wall.get('height') or height, units),
+            'thickness': mm(wall['thickness'], units) if wall.get('thickness') else _default_thickness_mm(),
+            'height': mm(wall['height'], units) if wall.get('height') else height,
             'baseOffset': 0
         })
 
@@ -156,9 +168,9 @@ def build_level(plan: dict, level_index: int, name: str, elevation: float) -> di
                 'x': mm(column['center'][0], units),
                 'y': mm(column['center'][1], units)
             },
-            'width': mm(column.get('width') or 400, units),
-            'depth': mm(column.get('depth') or 400, units),
-            'height': mm(column.get('height') or height, units)
+            'width': mm(column['width'], units) if column.get('width') else _default_column_mm(),
+            'depth': mm(column['depth'], units) if column.get('depth') else _default_column_mm(),
+            'height': mm(column['height'], units) if column.get('height') else height
         })
 
     for room in plan.get('rooms') or []:
@@ -175,7 +187,7 @@ def build_level(plan: dict, level_index: int, name: str, elevation: float) -> di
         })
 
     return {
-        'level': {'name': name, 'elevation': elevation},
+        'level': {'name': name, 'elevation': elevation, 'sourceLevel': level if level is not None else level_index},
         'walls': walls_out,
         'openings': openings_out,
         'columns': columns_out,
@@ -213,6 +225,7 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
     columns: list[dict] = []
     rooms: list[dict] = []
     floors: list[dict] = []
+    plan_bounds: dict[str, dict] = {}
     assumptions: list[str] = []
 
     if 'floors' in data and isinstance(data['floors'], list):
@@ -223,7 +236,7 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
                 continue
             elevation = float(floor.get('elevation') or 0)
             name = floor.get('name') or f'Level {floor.get("level", index + 1)}'
-            part = build_level(plan, len(levels), name, elevation)
+            part = build_level(plan, len(levels), name, elevation, floor.get('level'))
             levels.append(part['level'])
             walls.extend(part['walls'])
             openings.extend(part['openings'])
@@ -232,10 +245,16 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
             boundary = floor_rect(part['bounds'], plan.get('units') or units, plan.get('floor_outline'))
             if with_floor and boundary:
                 floors.append({'level': len(levels) - 1, 'elevation': elevation, 'boundaryPoints': boundary})
+            plan_bounds.setdefault(str(floor.get('level', index + 1)), {
+            'min_x': mm((part['bounds'] or {}).get('min_x') or 0, plan.get('units') or units),
+            'min_y': mm((part['bounds'] or {}).get('min_y') or 0, plan.get('units') or units),
+            'width': mm((part['bounds'] or {}).get('width') or 0, plan.get('units') or units),
+            'depth': mm((part['bounds'] or {}).get('depth') or 0, plan.get('units') or units),
+        })
     else:
         elevation = float(level_elevation or 0)
         name = level_name or 'Level 1'
-        part = build_level(data, 0, name, elevation)
+        part = build_level(data, 0, name, elevation, data.get('level'))
         levels.append(part['level'])
         walls.extend(part['walls'])
         openings.extend(part['openings'])
@@ -244,6 +263,12 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
         boundary = floor_rect(part['bounds'], units, part.get('floor_outline'))
         if with_floor and boundary:
             floors.append({'level': 0, 'elevation': elevation, 'boundaryPoints': boundary})
+        plan_bounds[str(data.get('level', 1))] = {
+            'min_x': mm((part['bounds'] or {}).get('min_x') or 0, units),
+            'min_y': mm((part['bounds'] or {}).get('min_y') or 0, units),
+            'width': mm((part['bounds'] or {}).get('width') or 0, units),
+            'depth': mm((part['bounds'] or {}).get('depth') or 0, units),
+        }
 
     if floors:
         assumptions.append('楼板边界取前置展开层给出的房间外轮廓包络；带凹口或弧形轮廓需在 Revit 里细化。')
@@ -263,7 +288,13 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
         'columns': columns,
         'floors': floors,
         'rooms': rooms,
-        'sourceBounds': (data.get('bounds') or {}),
+        'sourceBounds': plan_bounds or {str(data.get('level', 1)): {
+            'min_x': mm((data.get('bounds') or {}).get('min_x') or 0, units),
+            'min_y': mm((data.get('bounds') or {}).get('min_y') or 0, units),
+            'width': mm((data.get('bounds') or {}).get('width') or 0, units),
+            'depth': mm((data.get('bounds') or {}).get('depth') or 0, units),
+        } if data.get('bounds') else {}},
+        'sourceLevels': [lv.get('sourceLevel', i) for i, lv in enumerate(levels)],
         'summary': {
             'levels': len(levels),
             'walls': len(walls),
@@ -277,10 +308,10 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
 
 
 def measure(out_path: Path, plan_path: Path | None = None) -> dict:
-    """从 revit-plan 指令清单回读成 plan_verify.py 能吃的 measure.json（不连 Revit）。
+    """从 revit-plan 指令清单回读成 plan_verify.py 能吃的 measure.json。
 
-    真正建完 Revit 模型后也可按同一字段从 Revit API 回读；这里先把指令清单本身
-    当作理论实测值，打通 measure → plan_verify.py 的 ±5mm 闭环。
+    注意：当前回读的是指令清单本身（理论实测值），只闭环「指令自洽」，
+    尚未连接 Revit API 做真机回读；真机回读按同一字段填 measure.json 即可。
     """
     instructions = json.loads(Path(out_path).read_text(encoding='utf-8'))
     result = {'status': 'ok'}
@@ -297,13 +328,24 @@ def measure(out_path: Path, plan_path: Path | None = None) -> dict:
                    for i, c in enumerate(c for c in instructions['columns'] if c['level'] == level_index)]
         rooms = [{'id': r.get('number') or f'R{i}', 'name': r.get('name') or '', 'area_m2': r.get('area_m2') or 0}
                  for i, r in enumerate(r for r in instructions['rooms'] if r['level'] == level_index)]
-        return {'level': level_index, 'walls': walls, 'openings': openings, 'columns': columns, 'rooms': rooms,
-                'bounds_mm': instructions.get('sourceBounds') or None}
+        return {'level': level_index, 'walls': walls, 'openings': openings, 'columns': columns, 'rooms': rooms}
 
+    source_levels = instructions.get('sourceLevels') or list(range(len(instructions.get('levels') or [])))
     if len(instructions.get('levels') or []) > 1:
-        result['floors'] = [collect(i) for i in range(len(instructions['levels']))]
+        result['floors'] = [
+            {**collect(i), 'level': source_levels[i]}
+            for i in range(len(instructions['levels']))
+        ]
+        bounds = instructions.get('sourceBounds') or {}
+        for floor in result['floors']:
+            floor['bounds_mm'] = bounds.get(str(floor['level']))
     else:
         result.update(collect(0))
+        result['level'] = source_levels[0] if source_levels else 1
+        single_bounds = instructions.get('sourceBounds') or {}
+        if isinstance(single_bounds, dict) and len(single_bounds) == 1 and next(iter(single_bounds.values()), {}).get('width') is not None:
+            single_bounds = next(iter(single_bounds.values()))
+        result['bounds_mm'] = single_bounds or None
     return result
 
 

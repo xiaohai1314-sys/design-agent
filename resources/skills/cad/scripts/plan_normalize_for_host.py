@@ -6,9 +6,10 @@ SketchUp 的 plan_builder_floor.rb 在建墙前先把 curve 弧墙展开成弦�
 同样 id 规则），三宿主必须在喂给各自 builder 前走同一套展开，否则同一个弧墙
 在四软件里墙 id / 洞口宽度对不上，plan_verify.py 会报假差异。
 
-本模块另外给出楼板真实外轮廓与楼梯洞：plan.json 的 rooms[].polygon 是房间净空，
-外轮廓由 rooms 的有向并集近似（正交 L/U 平面足够；带弧墙时先用展开后的墙中心
-包络补洞），column_cuts 保留为柱占位，stair_cuts 为上层楼板应挖的洞。
+本模块另外给出楼板真实外轮廓与楼梯洞：rooms[].polygon 是房间净空，
+floor_outline 优先取 plan.roof.outline（L/U 形原样保留），否则由 rooms 的有向
+并集网格求出真实并集外轮廓（不是 AABB 外包矩形）；column_cuts 保留为柱占位，
+stair_cuts 按 plan_verify.py 的 stairs_up 口径筛选上层楼板要挖的洞。
 """
 from __future__ import annotations
 
@@ -21,7 +22,60 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 from plan_curve import expand_curved_walls  # noqa: E402
-from plan_geom import bbox_of, polygon_area  # noqa: E402
+from plan_geom import bbox_of, polygon_area, point_in_polygon  # noqa: E402
+
+
+def _union_outline(rooms: list) -> list:
+    """房间净空多边形的并集外轮廓：正交网格采样后取边界环，L/U 形不会被 AABB 填平。"""
+    polys = [r['polygon'] for r in rooms if isinstance(r.get('polygon'), list)
+             and len(r['polygon']) >= 3 and r.get('type') != 'void' and abs(polygon_area(r['polygon'])) > 1.0]
+    if not polys:
+        return []
+    all_points = [p for poly in polys for p in poly]
+    xs = sorted({round(float(p[0]), 4) for p in all_points})
+    ys = sorted({round(float(p[1]), 4) for p in all_points})
+    if len(xs) < 2 or len(ys) < 2:
+        return []
+    centers = [(xs[i] + xs[i + 1]) / 2.0 for i in range(len(xs) - 1)]
+    mid_ys = [(ys[j] + ys[j + 1]) / 2.0 for j in range(len(ys) - 1)]
+    filled = [[any(point_in_polygon((x, y), poly) for poly in polys) for x in centers] for y in mid_ys]
+    edges = []
+    for j, y in enumerate(mid_ys):
+        for i, x in enumerate(centers):
+            if not filled[j][i]:
+                continue
+            if j == 0 or not filled[j - 1][i]:
+                edges.append((xs[i], ys[j], xs[i + 1], ys[j]))
+            if j == len(mid_ys) - 1 or not filled[j + 1][i]:
+                edges.append((xs[i], ys[j + 1], xs[i + 1], ys[j + 1]))
+            if i == 0 or not filled[j][i - 1]:
+                edges.append((xs[i], ys[j], xs[i], ys[j + 1]))
+            if i == len(centers) - 1 or not filled[j][i + 1]:
+                edges.append((xs[i + 1], ys[j], xs[i + 1], ys[j + 1]))
+    # 相邻边首尾串成环：正交轮廓上每个顶点出度 2，沿边走到起点即可
+    if not edges:
+        return []
+    start = (edges[0][0], edges[0][1])
+    ring = [start]
+    current = start
+    remaining = edges[:]
+    while remaining:
+        nxt = next(((x1, y1) if (x0, y0) == current else (x0, y0)
+                    for x0, y0, x1, y1 in remaining
+                    if (x0, y0) == current or (x1, y1) == current), None)
+        if nxt is None:
+            break
+        for idx, (x0, y0, x1, y1) in enumerate(remaining):
+            if (x0, y0) == current or (x1, y1) == current:
+                remaining.pop(idx)
+                break
+        ring.append(nxt)
+        current = nxt
+        if current == start:
+            break
+    if len(ring) >= 4 and ring[-1] == start:
+        ring.pop()
+    return [[x, y] for x, y in ring] if len(ring) >= 3 else []
 
 
 def normalize_level(plan: dict, include_floors: bool = True, include_stairs: bool = True) -> dict:
@@ -45,19 +99,17 @@ def normalize_level(plan: dict, include_floors: bool = True, include_stairs: boo
     out['rooms'] = rooms
 
     if include_floors:
-        outlines = [r['polygon'] for r in rooms if isinstance(r.get('polygon'), list) and len(r['polygon']) >= 3 and r.get('type') != 'void']
-        outlines = [p for p in outlines if abs(polygon_area(p)) > 1.0]
-        if outlines:
-            xs = [p[0] for poly in outlines for p in poly]
-            ys = [p[1] for poly in outlines for p in poly]
-            out['floor_outline'] = [[min(xs), min(ys)], [max(xs), min(ys)], [max(xs), max(ys)], [min(xs), max(ys)]]
-        elif plan.get('bounds'):
+        roof = plan.get('roof') or {}
+        outline = [list(p) for p in roof.get('outline') or [] if len(p) >= 2]
+        if len(outline) < 3:
+            outline = _union_outline(rooms)
+        if not outline and plan.get('bounds'):
             b = plan['bounds']
-            out['floor_outline'] = [[0, 0], [float(b.get('width') or 0), 0],
-                                    [float(b.get('width') or 0), float(b.get('depth') or 0)],
-                                    [0, float(b.get('depth') or 0)]]
-        else:
-            out['floor_outline'] = []
+            x0 = float(b.get('min_x') or 0)
+            y0 = float(b.get('min_y') or 0)
+            w, d = float(b.get('width') or 0), float(b.get('depth') or 0)
+            outline = [[x0, y0], [x0 + w, y0], [x0 + w, y0 + d], [x0, y0 + d]]
+        out['floor_outline'] = outline
     return out
 
 
@@ -74,22 +126,37 @@ def normalize_plan(data: dict, include_floors: bool = True, include_stairs: bool
     return out
 
 
+def stairs_up(plan: dict, above_plan: dict | None) -> list:
+    """与 plan_verify.stairs_up 同口径：本层楼梯洞落在上层外轮廓里才算通上来。"""
+    if not above_plan:
+        return []
+    stairs = plan.get('stairs') or []
+    outline = (above_plan.get('roof') or {}).get('outline') or (above_plan.get('floor_outline') or [])
+    if not outline or len(outline) < 3:
+        return stairs
+    return [s for s in stairs if s.get('hole') and point_in_polygon(_centroid(s['hole']), outline)]
+
+
+def _centroid(poly):
+    return (sum(p[0] for p in poly) / len(poly), sum(p[1] for p in poly) / len(poly))
+
+
 def floor_holes(plan: dict, below_plan: dict | None = None, tol_mm: float = 500.0) -> list:
-    """上层楼板要挖的洞：本层 stair_cuts（剔除下层没通上来的梯段）+ column_cuts。"""
+    """上层楼板要挖的洞：本层 stair_cuts（按 plan_verify 口径核对下层通上来的梯段）+ column_cuts。"""
     holes = []
+    # 本层楼梯从这里通到上层：核对它是否落在 upper 的轮廓里（plan_verify 的 below_holes）
+    above_holes = []
+    if below_plan:
+        above_holes = [_centroid(s['hole']) for s in stairs_up(below_plan, plan) if s.get('hole')]
     for room in plan.get('rooms') or []:
         for cut in room.get('floor_cuts') or []:
             if cut.get('kind') == 'column':
                 holes.append(cut['polygon'])
-            elif cut.get('kind') == 'stair' and below_plan:
-                hole = next((s.get('hole') for s in below_plan.get('stairs') or [] if s.get('id') == cut.get('stair')), None)
-                if hole:
-                    c = (sum(p[0] for p in hole) / len(hole), sum(p[1] for p in hole) / len(hole))
-                    below = [(sum(p[0] for p in r['polygon']) / len(r['polygon']),
-                              sum(p[1] for p in r['polygon']) / len(r['polygon']))
-                             for r in below_plan.get('rooms') or [] if r.get('type') == 'stair' and len(r.get('polygon') or []) >= 3]
-                    if any(math.dist(c, b) <= tol_mm for b in below):
-                        holes.append(cut['polygon'])
+            elif cut.get('kind') == 'stair' and above_holes:
+                # plan_verify 口径：本层 stair_cuts 的洞口中心与下层通上来的楼梯洞
+                # 500mm 内即算连通；跨层楼梯 id 未必同名，不能按 id 比对。
+                if any(math.dist(_centroid(cut['polygon']), b) <= tol_mm for b in above_holes):
+                    holes.append(cut['polygon'])
     return holes
 
 

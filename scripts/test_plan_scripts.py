@@ -23,6 +23,8 @@ LAYOUT_SCRIPTS = ROOT / "resources" / "skills" / "residential-cad-planlayout" / 
 sys.path.insert(0, str(LAYOUT_SCRIPTS))
 REVIT_SCRIPTS = ROOT / "resources" / "skills" / "revit" / "scripts"
 sys.path.insert(0, str(REVIT_SCRIPTS))
+RHINO_SCRIPTS = ROOT / "resources" / "skills" / "rhino" / "scripts"
+sys.path.insert(0, str(RHINO_SCRIPTS))
 REPORT_SCRIPTS = ROOT / "resources" / "skills" / "report-pack" / "scripts"
 sys.path.insert(0, str(REPORT_SCRIPTS))
 
@@ -35,6 +37,7 @@ import plan_dxf as pdx  # noqa: E402
 import plan_to_revit as previt  # noqa: E402
 import plan_normalize_for_host as pnh  # noqa: E402
 import plan_verify as pv  # noqa: E402
+import plan_to_rhino as prhino  # noqa: E402
 import pipeline_status as pstat  # noqa: E402
 
 PASS, FAIL = [], []
@@ -961,15 +964,18 @@ def test_furnish_checks():
 
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "布置.dxf")
-        pf.write_dxf(plan, placed, findings, out)
-        import ezdxf
-
-        doc = ezdxf.readfile(out)
-        layers = {layer.dxf.name for layer in doc.layers}
-        check("DXF 写出墙 / 房间 / 家具 / 标注四个图层", {"A-WALL", "A-ROOM", "A-FURN", "A-CHECK"} <= layers, True)
-        furniture = [e for e in doc.modelspace() if e.dxf.layer == "A-FURN" and e.dxftype() == "LWPOLYLINE"]
-        check("DXF 里六件家具轮廓", len(furniture), 6)
-        check("DXF 单位是毫米", doc.units, 4)
+        try:
+            import ezdxf
+        except ImportError:
+            print("  ⏭ 跳过 DXF 写出/回读断言：未安装 ezdxf")
+        else:
+            pf.write_dxf(plan, placed, findings, out)
+            doc = ezdxf.readfile(out)
+            layers = {layer.dxf.name for layer in doc.layers}
+            check("DXF 写出墙 / 房间 / 家具 / 标注四个图层", {"A-WALL", "A-ROOM", "A-FURN", "A-CHECK"} <= layers, True)
+            furniture = [e for e in doc.modelspace() if e.dxf.layer == "A-FURN" and e.dxftype() == "LWPOLYLINE"]
+            check("DXF 里六件家具轮廓", len(furniture), 6)
+            check("DXF 单位是毫米", doc.units, 4)
 
 
 def test_align_floors():
@@ -2122,7 +2128,11 @@ def test_revise_site_and_storey():
 
 def test_calibration_workbench():
     print("\n图纸校准台：体检分幅 + 单层轻量悬停矢量 + 平立剖冲突诊断与一键裁决")
-    import ezdxf
+    try:
+        import ezdxf
+    except ImportError:
+        print("  ⚠️ 没有 ezdxf，跳过")
+        return
 
     cal_script = ROOT / "resources" / "skills" / "cad" / "scripts" / "plan_calibrate.py"
     ext_script = ROOT / "resources" / "skills" / "cad" / "scripts" / "plan_extract.py"
@@ -2252,7 +2262,11 @@ def test_calibration_workbench():
 
 def test_calibration_dxf_export():
     section("校准台：导出标准分层 DXF（1F-WALL / 1F-DOOR …，可被 plan_extract 认回来）")
-    import ezdxf
+    try:
+        import ezdxf
+    except ImportError:
+        print("  ⚠️ 没有 ezdxf，跳过")
+        return
 
     cal_script = ROOT / "resources" / "skills" / "cad" / "scripts" / "plan_calibrate.py"
     plan = {
@@ -2841,15 +2855,18 @@ def test_p3_host_normalization():
 
     upper = {
         **plan,
-        "rooms": [{**plan["rooms"][0], "stair_cuts": [{"stair": "S1",
+        "roof": {"outline": plan["rooms"][0]["polygon"]},
+        "rooms": [{**plan["rooms"][0], "stair_cuts": [{"stair": "S2",
                     "polygon": [[1000, 1000], [2000, 1000], [2000, 2000], [1000, 2000]]}]}],
     }
     below = {**plan,
-             "stairs": [{"id": "S1", "hole": [[1000, 1000], [2000, 1000], [2000, 2000], [1000, 2000]]}],
-             "rooms": [{**plan["rooms"][0], "type": "stair"}]}
+             "stairs": [{"id": "S1", "hole": [[1000, 1000], [2000, 1000], [2000, 2000], [1000, 2000]]}]}
     holes = pnh.floor_holes(pnh.normalize_level(upper), pnh.normalize_level(below))
-    check("上层楼板挖楼梯洞", len(holes), 1)
+    check("上层楼板挖楼梯洞（跨层 id 不同也认）", len(holes), 1)
     check("下层没对应楼梯时不挖", pnh.floor_holes(pnh.normalize_level(upper), pnh.normalize_level(plan)), [])
+
+    l_upper = {**upper, "roof": {"outline": [[0, 0], [500, 0], [500, 500], [0, 500]]}}
+    check("楼梯洞不在上层轮廓内时不挖", pnh.floor_holes(pnh.normalize_level(l_upper), pnh.normalize_level(below)), [])
 
 
 def test_p3_revit_measure_loop():
@@ -2870,6 +2887,68 @@ def test_p3_revit_measure_loop():
     check("measure 墙长", measured["walls"][0]["length"], 4000)
     check("measure 洞口 id 保留", [o["id"] for o in measured["openings"]], ["D1", "N1"])
     check("measure 房间面积", measured["rooms"][0]["area_m2"], 12.0)
+
+
+def _two_floor_building():
+    base = bedroom_plan()
+    first = json.loads(json.dumps(base))
+    second = json.loads(json.dumps(base))
+    second["rooms"][0]["id"] = "R2"
+    second["rooms"][0]["name"] = "二层卧室"
+    return {
+        "schema": "design-agent/building@1",
+        "floors": [
+            {"level": 1, "name": "一层", "elevation": 0, "plan": first},
+            {"level": 2, "name": "二层", "elevation": 2800, "plan": second},
+        ],
+    }
+
+
+def _build_revit_from(building):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "building.json"
+        path.write_text(json.dumps(building, ensure_ascii=False), encoding="utf-8")
+        return previt.build(path, None, None, True)
+
+
+def test_p3_measure_levels_and_unit_defaults():
+    section("P3 复验：层号 / 单位默认值 / Rhino 包围盒")
+    building = _two_floor_building()
+    instructions = _build_revit_from(building)
+    check("Revit 层号取自 building.level", [lv["sourceLevel"] for lv in instructions["levels"]], [1, 2])
+    check("Blender 层号取自 building.level", [lv[3] for lv in __import__('plan_to_blender')._iter_levels(building)], [1, 2])
+    check("Rhino 层号取自 building.level", [lv[3] for lv in prhino._iter_levels(building)], [1, 2])
+    check("Rhino 层号回读", prhino.measure_levels(building), [1, 2])
+    check("Revit m 单位缺省墙厚不变", previt._default_thickness_mm(), 200.0)
+    check("Revit m 单位缺省层高不变", previt._default_height_mm(), 3000.0)
+
+    class P:
+        def __init__(self, x, y, z):
+            self.X, self.Y, self.Z = x, y, z
+
+    dims = [P(x, y, z) for x, y, z in [
+        (0, 0, 0), (4, 0, 0), (4, 3, 0), (0, 3, 0),
+        (0, 0, 2.8), (4, 0, 2.8), (4, 3, 2.8), (0, 3, 2.8),
+    ]]
+    check("Rhino 8 点包围盒 X", prhino.bounding_dims_mm(dims)[0], 4.0)
+    check("Rhino 8 点包围盒 Y", prhino.bounding_dims_mm(dims)[1], 3.0)
+    check("Rhino 8 点包围盒 Z", prhino.bounding_dims_mm(dims)[2], 2.8)
+    check("Rhino 南北墙按自身轴向读长厚", prhino.wall_spans_mm(dims, 1.0, (0, 0), (0, 3))[1] > 1e9, False)
+
+
+def test_p3_two_floor_measure_loop():
+    section("P3 复验：双层 building.json 的 measure → plan_verify 闭环")
+    building = _two_floor_building()
+    instructions = _build_revit_from(building)
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "revit-plan.json"
+        out.write_text(json.dumps(instructions, ensure_ascii=False), encoding="utf-8")
+        measured = previt.measure(out)
+    levels = [f["level"] for f in measured["floors"]]
+    check("measure 层号与 plan_verify 配对", levels, [1, 2])
+    passed, issues = pv.compare(building, measured)
+    check("双层 measure 无差异", issues, [])
+    check("双层 measure 通过项数 >0", passed > 0, True)
 
 
 def test_pipeline_status():

@@ -16,15 +16,42 @@ import json
 import math
 import os
 import sys
+from pathlib import Path
 
 _CAD_SCRIPTS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'cad', 'scripts'))
 if _CAD_SCRIPTS not in sys.path:
     sys.path.insert(0, _CAD_SCRIPTS)
 from plan_normalize_for_host import normalize_plan, floor_holes  # noqa: E402
 
-import rhinoscriptsyntax as rs
+try:
+    import rhinoscriptsyntax as rs
+except ImportError:  # 无 Rhino 环境下也能 import 本模块做纯函数单测
+    rs = None
 
 PLAN_JSON = globals().get('PLAN_JSON') or os.environ.get('PLAN_JSON', '')
+
+
+def _default_thickness_mm() -> float:
+    """plan.json 省略墙厚时的毫米常量，不能被 _mm 当输入单位再放大。"""
+    return 200.0
+
+
+def _default_column_mm() -> float:
+    return 400.0
+
+
+def _default_height_mm() -> float:
+    return 3000.0
+
+
+def bounding_dims_mm(dims) -> tuple[float, float, float]:
+    """rs.BoundingBox 官方 8 点顺序：0..3 底面、4..7 顶面，对角点 6=(maxX,maxY,maxZ)。"""
+    if not dims or len(dims) < 8:
+        return 0.0, 0.0, 0.0
+    lower, upper = dims[0], dims[6]
+    return (abs(float(upper.X) - float(lower.X)),
+            abs(float(upper.Y) - float(lower.Y)),
+            abs(float(upper.Z) - float(lower.Z)))
 
 
 def _doc_scale() -> float:
@@ -46,27 +73,30 @@ def _mm(value, units: str) -> float:
     return v
 
 
-def _storey_height(plan: dict) -> float:
+def _storey_height(plan: dict, units: str = 'mm') -> float:
     height = (plan.get('storey') or {}).get('height')
     if height:
-        return float(height)
-    walls = [float(w.get('height') or 0) for w in plan.get('walls') or []]
+        return _mm(height, units)
+    walls = [_mm(w.get('height') or 0, units) for w in plan.get('walls') or []]
     walls = [h for h in walls if h > 0]
-    return max(walls) if walls else 3000.0
+    return max(walls) if walls else _default_height_mm()
 
 
 def _iter_levels(data: dict):
+    """(name, elevation_mm, plan, level) —— level 保留 building.json 原始层号供 plan_verify 配对。"""
     if isinstance(data.get('floors'), list):
         for index, floor in enumerate(data['floors']):
             plan = floor.get('plan')
             if isinstance(plan, dict):
+                level = floor.get('level', index + 1)
                 yield (
-                    floor.get('name') or f"Level {floor.get('level', index + 1)}",
-                    float(floor.get('elevation') or 0),
-                    plan
+                    floor.get('name') or f"Level {level}",
+                    _mm(floor.get('elevation') or 0, plan.get('units') or data.get('units') or 'mm'),
+                    plan,
+                    level
                 )
         return
-    yield 'Level 1', 0.0, data
+    yield 'Level 1', 0.0, data, data.get('level', 1)
 
 
 def _box(cx, cy, cz, sx, sy, sz, rot_z, scale):
@@ -76,8 +106,10 @@ def _box(cx, cy, cz, sx, sy, sz, rot_z, scale):
     corners = []
     for dz in (-hz, hz):
         for dx, dy in ((-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)):
-            x = cx + dx * cos_r - dy * sin_r
-            y = cy + dx * sin_r + dy * cos_r
+            # 局部 +X 沿墙方向 (cos,sin)，局部 +Y 沿法向 (sin,-cos)：与 Blender 的
+            # atan2(dy,dx) 盒体口径一致，南北墙 3000×200 不会被读成 200×3000。
+            x = cx + dx * cos_r + dy * sin_r
+            y = cy + dx * sin_r - dy * cos_r
             corners.append((x * scale, y * scale, (cz + dz) * scale))
     return corners
 
@@ -92,19 +124,20 @@ def _add_box(name, layer, corners):
 
 
 def build() -> dict:
-    data = normalize_plan(json.loads(open(PLAN_JSON, 'r', encoding='utf-8').read()))
+    data = normalize_plan(json.loads(Path(PLAN_JSON).read_text(encoding='utf-8')))
     units = data.get('units') or 'mm'
     scale = _doc_scale()
     stats = {'levels': 0, 'walls': 0, 'openings': 0, 'columns': 0, 'floors': 0, 'rooms': 0,
              'failedOpenings': 0}
 
-    for level_index, (name, elevation, plan) in enumerate(_iter_levels(data)):
+    for level_index, (name, elevation, plan, level) in enumerate(_iter_levels(data)):
         level_units = plan.get('units') or units
-        height = _storey_height(plan)
+        height = _storey_height(plan, level_units)
         layer = f'DA_L{level_index + 1}_{name}'
         if not rs.IsLayer(layer):
             rs.AddLayer(layer)
         stats['levels'] += 1
+        openings_out = []
 
         wall_objs = {}
         for i, wall in enumerate(plan.get('walls') or []):
@@ -116,14 +149,15 @@ def build() -> dict:
             length = math.hypot(dx, dy)
             if length <= 0:
                 continue
-            thickness = _mm(wall.get('thickness') or 200, level_units)
-            wall_h = _mm(wall.get('height') or height, level_units)
+            thickness = _mm(wall['thickness'], level_units) if wall.get('thickness') else _default_thickness_mm()
+            wall_h = _mm(wall.get('height'), level_units) if wall.get('height') else height
             rot = math.atan2(dy, dx)
             corners = _box((x0 + x1) / 2.0, (y0 + y1) / 2.0, elevation + wall_h / 2.0,
                            length, thickness, wall_h, rot, scale)
             obj = _add_box(f'W{i + 1}_{wall.get("id") or i + 1}', layer, corners)
             if obj:
-                for key, value in (('da_level', level_index), ('da_kind', 'wall'), ('da_id', wall.get('id'))):
+                for key, value in (('da_level', level), ('da_kind', 'wall'), ('da_id', wall.get('id')),
+                                   ('da_axis', f'{x0},{y0}|{x1},{y1}')):
                     rs.SetUserText(obj, key, str(value))
                 wall_objs[wall.get('id')] = (obj, (x0, y0), rot, thickness)
                 stats['walls'] += 1
@@ -153,9 +187,31 @@ def build() -> dict:
                 try:
                     result = rs.BooleanDifference([wall_obj], [cutter], delete_input=True)
                     stats['openings'] += 1
-                    # 布尔差集会重建墙体，后续洞口要挂在新对象上
+                    openings_out.append({'id': opening.get('id'), 'wall': opening.get('wall'),
+                                         'width': width, 'sill': sill, 'height': open_h})
+                    # BooleanDifference 删除输入并返回新 GUID；后续洞口必须挂在新墙上
                     if result:
                         wall_objs[opening.get('wall')] = (result[0], (sx, sy), rot, thickness)
+                    else:
+                        wall_objs[opening.get('wall')] = (None, (sx, sy), rot, thickness)
+                    # 布尔会删掉 cutter，保留一个不可见的空盒承载洞口实测元数据
+                    proxy = _add_box(
+                        f'OPEN_{opening.get("id") or stats["openings"]}', layer,
+                        _box(cx, cy, elevation + sill + open_h / 2.0,
+                             width, thickness * 2.5, open_h, rot, scale)
+                    )
+                    if proxy:
+                        for key, value in (('da_level', level), ('da_kind', 'opening'),
+                                           ('da_id', opening.get('id')), ('da_wall', opening.get('wall')),
+                                           ('da_open_width', width), ('da_open_sill', sill), ('da_open_height', open_h)):
+                            try:
+                                rs.SetUserText(proxy, key, str(value))
+                            except Exception:
+                                pass
+                        try:
+                            rs.HideObject(proxy)
+                        except Exception:
+                            pass
                 except Exception:
                     stats['failedOpenings'] += 1
                     rs.DeleteObject(cutter)
@@ -165,16 +221,16 @@ def build() -> dict:
                 continue
             cx = _mm(column['center'][0], level_units)
             cy = _mm(column['center'][1], level_units)
-            column_h = _mm(column.get('height') or height, level_units)
+            column_h = _mm(column.get('height'), level_units) if column.get('height') else height
             obj = _add_box(
                 f'COL_{column.get("id") or stats["columns"] + 1}', layer,
                 _box(cx, cy, elevation + column_h / 2.0,
-                     _mm(column.get('width') or 400, level_units),
-                     _mm(column.get('depth') or 400, level_units),
+                     _mm(column['width'], level_units) if column.get('width') else _default_column_mm(),
+                     _mm(column['depth'], level_units) if column.get('depth') else _default_column_mm(),
                      column_h, 0.0, scale)
             )
             if obj:
-                for key, value in (('da_level', level_index), ('da_kind', 'column'), ('da_id', column.get('id'))):
+                for key, value in (('da_level', level), ('da_kind', 'column'), ('da_id', column.get('id'))):
                     rs.SetUserText(obj, key, str(value))
                 stats['columns'] += 1
 
@@ -187,24 +243,28 @@ def build() -> dict:
             x0, y0 = min(p[0] for p in outline), min(p[1] for p in outline)
             x1, y1 = max(p[0] for p in outline), max(p[1] for p in outline)
             obj = _add_box(
-                f'FLOOR_{level_index + 1}', layer,
+                f'FLOOR_{level}', layer,
                 _box((x0 + x1) / 2.0, (y0 + y1) / 2.0, elevation - 50.0,
                      x1 - x0, y1 - y0, 100.0, 0.0, scale)
             )
             if obj:
+                for key, value in (('da_level', level), ('da_kind', 'floor'), ('da_id', f'FLOOR_{level}')):
+                    rs.SetUserText(obj, key, str(value))
                 for hi, hole in enumerate(holes):
                     if len(hole) < 3:
                         continue
                     hx0, hy0 = min(p[0] for p in hole), min(p[1] for p in hole)
                     hx1, hy1 = max(p[0] for p in hole), max(p[1] for p in hole)
                     cutter = _add_box(
-                        f'FLOOR_HOLE_{level_index + 1}_{hi}', layer,
+                        f'FLOOR_HOLE_{level}_{hi}', layer,
                         _box((hx0 + hx1) / 2.0, (hy0 + hy1) / 2.0, elevation - 50.0,
                              hx1 - hx0, hy1 - hy0, 120.0, 0.0, scale)
                     )
                     if cutter and obj:
                         try:
-                            rs.BooleanDifference([obj], [cutter], delete_input=True)
+                            result = rs.BooleanDifference([obj], [cutter], delete_input=True)
+                            if result:
+                                obj = result[0]  # 必须更新 GUID，否则第 2 个洞口操作已删对象
                         except Exception:
                             rs.DeleteObject(cutter)
                 stats['floors'] += 1
@@ -220,7 +280,7 @@ def build() -> dict:
             try:
                 dot = rs.AddTextDot(room.get('name') or room.get('id') or '房间', point)
                 if dot:
-                    for key, value in (('da_level', level_index), ('da_kind', 'room'), ('da_id', room.get('id')),
+                    for key, value in (('da_level', level), ('da_kind', 'room'), ('da_id', room.get('id')),
                                        ('da_name', room.get('name') or ''), ('da_area', room.get('area_m2') or 0)):
                         rs.SetUserText(dot, key, str(value))
                 stats['rooms'] += 1
@@ -230,29 +290,65 @@ def build() -> dict:
     return stats
 
 
+def wall_spans_mm(dims, doc_scale: float, start=None, end=None) -> tuple[float, float]:
+    """沿墙中心线方向量长度、法向量量厚度，避免把南北墙按世界 AABB 读反。"""
+    width, depth, height = bounding_dims_mm(dims)
+    if start and end and math.dist(start, end) > 1e-9:
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        L = math.hypot(dx, dy)
+        ux, uy = dx / L, dy / L
+        corners = [(float(p.X) / doc_scale, float(p.Y) / doc_scale) for p in dims[:8]]
+        along = [x * ux + y * uy for x, y in corners]
+        across = [-x * uy + y * ux for x, y in corners]
+        return max(along) - min(along), max(across) - min(across)
+    return width / doc_scale, depth / doc_scale
+
+
+def measure_levels(data: dict) -> list:
+    """measure 的层号必须与 building.json 原始 level 一致（plan_verify 按字符串配对）。"""
+    if isinstance(data.get('floors'), list):
+        return [f.get('level', i + 1) for i, f in enumerate(data['floors'])]
+    return [data.get('level', 1)]
+
+
 def measure() -> dict:
-    """按 plan_verify.py 的契约回读 Rhino 白模（对象UserText 记录 da_kind/da_id/da_level）。"""
+    """按 plan_verify.py 的契约回读 Rhino 白模（UserText 记录 da_kind/da_id/da_level）。"""
     result = {'status': 'ok'}
     objects = rs.AllObjects() or []
+    scale = _doc_scale()
 
-    def collect(level_index: int):
+    def collect(level):
         walls, openings, columns, rooms = [], [], [], []
         xs, ys = [], []
         for obj in objects:
-            if str(rs.GetUserText(obj, 'da_level', '')) != str(level_index):
+            if str(rs.GetUserText(obj, 'da_level', '')) != str(level):
                 continue
             kind = rs.GetUserText(obj, 'da_kind', '')
             dims = rs.BoundingBox(obj)
-            if not dims or len(dims) < 2:
+            if not dims or len(dims) < 8:
                 continue
-            width = abs(dims[1].X - dims[0].X)
-            depth = abs(dims[1].Y - dims[0].Y)
-            height = abs(dims[0].Z - dims[3].Z) if len(dims) > 3 else 0.0
+            width, depth, height = bounding_dims_mm(dims)
+            width, depth, height = width / scale, depth / scale, height / scale
             ident = rs.GetUserText(obj, 'da_id', '') or obj
             if kind == 'wall':
-                walls.append({'id': ident, 'length': round(width, 1), 'thickness': round(depth, 1), 'height': round(height, 1)})
-                xs += [dims[0].X, dims[1].X]
-                ys += [dims[0].Y, dims[1].Y]
+                # 墙按自身朝向取长/厚：世界 AABB 会把南北墙读成长=厚、厚=长
+                axis = rs.GetUserText(obj, 'da_axis', '') or ''
+                start = end = None
+                if ',' in axis:
+                    try:
+                        start, end = (tuple(float(v) for v in side.split(',')) for side in axis.split('|'))
+                    except ValueError:
+                        start = end = None
+                length, thickness = wall_spans_mm(dims, scale, start, end)
+                walls.append({'id': ident, 'length': round(length, 1),
+                              'thickness': round(thickness, 1), 'height': round(height, 1)})
+                xs += [float(p.X) / scale for p in dims]
+                ys += [float(p.Y) / scale for p in dims]
+            elif kind == 'opening':
+                openings.append({'id': ident, 'wall': rs.GetUserText(obj, 'da_wall', ''),
+                                 'width': round(float(rs.GetUserText(obj, 'da_open_width', '0') or 0), 1),
+                                 'sill': round(float(rs.GetUserText(obj, 'da_open_sill', '0') or 0), 1),
+                                 'height': round(float(rs.GetUserText(obj, 'da_open_height', '0') or 0), 1)})
             elif kind == 'column':
                 columns.append({'id': ident, 'width': round(width, 1), 'depth': round(depth, 1), 'height': round(height, 1)})
             elif kind == 'room':
@@ -260,15 +356,17 @@ def measure() -> dict:
                               'area_m2': round(float(rs.GetUserText(obj, 'da_area', '0') or 0), 2)})
         bounds = None
         if xs and ys:
-            bounds = {'width': round(max(xs) - min(xs), 1), 'depth': round(max(ys) - min(ys), 1)}
-        return {'level': level_index, 'walls': walls, 'openings': openings,
+            bounds = {'min_x': round(min(xs), 1), 'min_y': round(min(ys), 1),
+                      'width': round(max(xs) - min(xs), 1), 'depth': round(max(ys) - min(ys), 1)}
+        return {'level': level, 'walls': walls, 'openings': openings,
                 'columns': columns, 'rooms': rooms, 'bounds_mm': bounds}
 
-    data = json.loads(open(PLAN_JSON, 'r', encoding='utf-8').read())
-    if isinstance(data.get('floors'), list):
-        result['floors'] = [collect(i) for i in range(len(data['floors']))]
+    data = json.loads(Path(PLAN_JSON).read_text(encoding='utf-8'))
+    levels = measure_levels(data)
+    if len(levels) > 1:
+        result['floors'] = [collect(level) for level in levels]
     else:
-        result.update(collect(0))
+        result.update(collect(levels[0]))
     return result
 
 
@@ -278,4 +376,5 @@ def main():
     print(json.dumps(build(), ensure_ascii=False))
 
 
-main()
+if __name__ == '__main__' and globals().get('PLAN_JSON'):
+    main()
