@@ -174,6 +174,7 @@ def _add_floor(col, level_index: int, floor_plan: dict, elevation: float, units:
     # 凹角不会被实心包络填平；洞口再做布尔差集。
     ys = sorted({round(float(p[1]), 4) for poly in outlines for p in poly})
     strips = []
+    built = 0  # 条带序号要在所有扫描行之间递增，否则 L 形多行重名 FLOOR_1_1
     for y_top, y_bot in zip(ys, ys[1:]):
         mid_y = (y_top + y_bot) / 2.0
         spans = []
@@ -187,7 +188,6 @@ def _add_floor(col, level_index: int, floor_plan: dict, elevation: float, units:
             xs.sort()
             for i in range(0, len(xs) - 1, 2):
                 spans.append((xs[i], xs[i + 1]))
-        built = 0
         for xa, xb in spans:
             if xb - xa <= 1e-6:
                 continue

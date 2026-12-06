@@ -41,11 +41,18 @@ class FakeRhino:
     def PlaneFromFrame(self, origin, x_dir, y_dir):
         return {'origin': origin, 'x': x_dir, 'y': y_dir}
 
-    def BoundingBox(self, obj, plane=None):
+    def CapPlanarHoles(self, obj):
+        # 官方口径：就地封口原对象，返回 bool，绝不返回新 GUID
+        self.capped = True
+        return True
+
+    def BoundingBox(self, obj, plane=None, in_world_coords=True):
         if plane is None:
             return obj['bbox']
         ox, oy, _ = plane['origin']
         ux, uy, _ = plane['x']
+        if in_world_coords:
+            return obj['bbox']  # 真机默认：角点仍是世界坐标
         pts = []
         for p in obj['bbox']:
             dx, dy = p.X - ox, p.Y - oy
@@ -80,8 +87,8 @@ class TestRhinoMeasure(unittest.TestCase):
             self.assertAlmostEqual(dot, 0.0, places=6)
 
     def test_45_degree_wall_measured_by_oriented_bounding_box(self):
-        """45° 斜墙必须走 rs.BoundingBox(obj, plane) 真测几何：世界 AABB 会读成 4200×4200，
-        即使 UserText 里残留了错的设计值也不能照抄。"""
+        """45° 斜墙必须走 rs.BoundingBox(obj, plane, False) 真测几何：世界 AABB 会读成
+        对角投影，即使 UserText 里残留了错的设计值也不能照抄。"""
         corners = ptr._box(2000.0, 2000.0, 1400.0, 4000, 200, 2800, math.pi / 4, 1.0)
         wall = {'bbox': [Point(*p) for p in corners],
                 'da_axis': '0,0|4000,4000',
@@ -89,7 +96,8 @@ class TestRhinoMeasure(unittest.TestCase):
                 'da_wall_length': '99999', 'da_wall_thickness': '88888'}
         old = ptr.rs
         try:
-            ptr.rs = FakeRhino([wall])
+            fake = FakeRhino([wall])
+            ptr.rs = fake
             obb = ptr.wall_obb_dims_mm(wall, wall['da_axis'], 1.0)
         finally:
             ptr.rs = old
@@ -97,6 +105,59 @@ class TestRhinoMeasure(unittest.TestCase):
         length, thickness = obb
         self.assertAlmostEqual(length, 4000.0, places=6)
         self.assertAlmostEqual(thickness, 200.0, places=6)
+
+    def test_bounding_box_world_coords_default_returns_world_points(self):
+        """真机 in_world_coords 默认 True：必须显式传 False 才拿局部角点，
+        否则 45° 斜墙读出对角投影（约 2687×2970）而非 4000×200。"""
+        corners = ptr._box(2000.0, 2000.0, 1400.0, 4000, 200, 2800, math.pi / 4, 1.0)
+        wall = {'bbox': [Point(*p) for p in corners]}
+        fake = FakeRhino([wall])
+        plane = fake.PlaneFromFrame((0, 0, 0), (math.cos(math.pi / 4), math.sin(math.pi / 4), 0),
+                                    (-math.sin(math.pi / 4), math.cos(math.pi / 4), 0))
+        world = fake.BoundingBox(wall, plane)
+        length_w = abs(world[6].X - world[0].X)
+        self.assertGreater(length_w, 2400)  # 世界系下 X 跨度是对角投影，不是 4000
+        local = fake.BoundingBox(wall, plane, False)
+        self.assertAlmostEqual(abs(local[6].X - local[0].X), 4000.0, places=4)
+
+    def test_cap_planar_holes_returns_bool_and_keeps_guid(self):
+        """官方 rs.CapPlanarHoles 就地封口返回 bool；obj 绝不能被覆盖成 True。"""
+        class FloorRhino:
+            def __init__(self):
+                self.obj = 'floor-guid'
+                self.capped = False
+                self.names = []
+
+            def AddPolyline(self, pts):
+                return 'curve-guid'
+
+            def ExtrudeCurveStraight(self, curve, direction, length):
+                return self.obj
+
+            def DeleteObject(self, obj):
+                pass
+
+            def CapPlanarHoles(self, obj):
+                self.capped = True
+                return True  # 官方返回 bool
+
+            def ObjectName(self, obj, name):
+                self.names.append((obj, name))
+
+            def ObjectLayer(self, obj, layer):
+                pass
+
+        stub = FloorRhino()
+        old = ptr.rs
+        try:
+            ptr.rs = stub
+            result = ptr._add_polygon_floor('FLOOR_1', None, [(0, 0), (4000, 0), (4000, 3000), (0, 3000)], 0.0, 1.0)
+        finally:
+            ptr.rs = old
+        self.assertTrue(stub.capped)
+        # obj 仍是原 GUID，不能被布尔值 True 覆盖
+        self.assertEqual(result, 'floor-guid')
+        self.assertEqual(stub.names[0][0], 'floor-guid')
 
     def test_wall_obb_unavailable_falls_back_to_axis_projection(self):
         # rs 不可用（rs=None）时走轴投影兜底，不能抛异常

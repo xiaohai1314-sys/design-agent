@@ -356,6 +356,18 @@ class TestBlenderBuild(unittest.TestCase):
                   and str(o.da.get('da_level')) == '5']
         self.assertTrue(level5)
 
+    def test_l_shape_multi_row_strips_have_unique_names(self):
+        """L 形楼板拆多条扫描行：条带序号必须跨行递增，不能每行重置成 FLOOR_1_1。"""
+        plan = _plan_with_rooms(1, roof_outline=[[0, 0], [4000, 0], [4000, 3000], [2000, 3000], [2000, 1500], [0, 1500]])
+        self._write_plan(plan)
+        stats = ptb.build()
+        names = sorted(o.name for o in self.stub.scene.objects
+                       if o.da.get('da_kind') == 'floor')
+        self.assertEqual(stats['floors'], 1)
+        self.assertEqual(len(names), 2)
+        self.assertEqual(names[0], 'FLOOR_1_1')
+        self.assertEqual(names[1], 'FLOOR_1_2')
+
     def test_m_unit_wall_defaults_not_inflated(self):
         """units='m' 时缺省墙厚 200mm=0.2m，不能被 _mm 再放大。"""
         plan = _plan_with_rooms(1, units='m')

@@ -133,10 +133,9 @@ def _add_polygon_floor(name, layer, pts, elevation_mm, scale):
         obj = rs.ExtrudeCurveStraight(curve, (0, 0, 0), (0, 0, 100.0 * scale))
         rs.DeleteObject(curve)
         if obj:
+            # CapPlanarHoles 就地封口原对象，返回 bool 而非 GUID；返回值不能赋回 obj
             try:
-                capped = rs.CapPlanarHoles(obj)
-                if capped:
-                    obj = capped
+                rs.CapPlanarHoles(obj)
             except Exception:
                 pass
     except Exception:
@@ -342,7 +341,8 @@ def wall_obb_dims_mm(obj, axis: str, doc_scale: float):
         ux, uy = dx / span, dy / span
         origin = (start[0] * doc_scale, start[1] * doc_scale, 0.0)
         plane = rs.PlaneFromFrame(origin, (ux, uy, 0.0), (-uy, ux, 0.0))
-        obb = rs.BoundingBox(obj, plane)
+        # in_world_coords 默认 True（角点仍在世界系），必须显式 False 才拿平面局部坐标
+        obb = rs.BoundingBox(obj, plane, False)
         if not obb or len(obb) < 8:
             return None
         length, thickness, _ = bounding_dims_mm(obb)
