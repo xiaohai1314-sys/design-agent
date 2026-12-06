@@ -124,13 +124,21 @@ def _add_box(name, layer, corners):
 
 
 def _add_polygon_floor(name, layer, pts, elevation_mm, scale):
-    """按真实 L/U 轮廓挤出楼板；没有曲线 API 时退回包络盒。"""
+    """按真实 L/U 轮廓挤出楼板；挤出面是开口的（无顶无底），必须 CapPlanarHoles
+    封成封闭实体，否则 BooleanDifference 挖洞失败。没有曲线 API 时退回包络盒。"""
     try:
         curve = rs.AddPolyline([(x * scale, y * scale, (elevation_mm - 100.0) * scale) for x, y in pts] + [
             (pts[0][0] * scale, pts[0][1] * scale, (elevation_mm - 100.0) * scale)
         ])
         obj = rs.ExtrudeCurveStraight(curve, (0, 0, 0), (0, 0, 100.0 * scale))
         rs.DeleteObject(curve)
+        if obj:
+            try:
+                capped = rs.CapPlanarHoles(obj)
+                if capped:
+                    obj = capped
+            except Exception:
+                pass
     except Exception:
         x0, y0 = min(p[0] for p in pts), min(p[1] for p in pts)
         x1, y1 = max(p[0] for p in pts), max(p[1] for p in pts)
@@ -172,15 +180,11 @@ def build() -> dict:
             thickness = _mm(wall['thickness'], level_units) if wall.get('thickness') else _default_thickness_mm()
             wall_h = _mm(wall.get('height'), level_units) if wall.get('height') else height
             rot = math.atan2(dy, dx)
-            local_box = _oriented_local_box((x0 + x1) / 2.0, (y0 + y1) / 2.0,
-                                            elevation + wall_h / 2.0,
-                                            length, thickness, wall_h, rot)
             corners = _box((x0 + x1) / 2.0, (y0 + y1) / 2.0, elevation + wall_h / 2.0,
                            length, thickness, wall_h, rot, scale)
             obj = _add_box(f'W{i + 1}_{wall.get("id") or i + 1}', layer, corners)
             wall_meta = (('da_level', level), ('da_kind', 'wall'), ('da_id', wall.get('id')),
-                         ('da_axis', f'{x0},{y0}|{x1},{y1}'),
-                         ('da_wall_length', length), ('da_wall_thickness', thickness))
+                         ('da_axis', f'{x0},{y0}|{x1},{y1}'))
             if obj:
                 for key, value in wall_meta:
                     rs.SetUserText(obj, key, str(value))
@@ -262,15 +266,17 @@ def build() -> dict:
                     rs.SetUserText(obj, key, str(value))
                 stats['columns'] += 1
 
-        outline = plan.get('floor_outline') or []
+        polygons = plan.get('floor_polygons') or []
         below_plan = None
         if level_index > 0 and isinstance(data.get('floors'), list):
             below_plan = data['floors'][level_index - 1].get('plan')
         holes = floor_holes(plan, below_plan)
-        if len(outline) >= 3:
-            pts = [(_mm(p[0], level_units), _mm(p[1], level_units)) for p in outline]
-            obj = _add_polygon_floor(f'FLOOR_{level}', layer, pts, elevation, scale)
-            floor_meta = (('da_level', level), ('da_kind', 'floor'), ('da_id', f'FLOOR_{level}'))
+        for pi, poly in enumerate(polygons):
+            if len(poly) < 3:
+                continue
+            pts = [(_mm(p[0], level_units), _mm(p[1], level_units)) for p in poly]
+            obj = _add_polygon_floor(f'FLOOR_{level}_{pi + 1}', layer, pts, elevation, scale)
+            floor_meta = (('da_level', level), ('da_kind', 'floor'), ('da_id', f'FLOOR_{level}_{pi + 1}'))
             if obj:
                 for key, value in floor_meta:
                     rs.SetUserText(obj, key, str(value))
@@ -281,7 +287,7 @@ def build() -> dict:
                     hx0, hy0 = min(p[0] for p in hole_pts), min(p[1] for p in hole_pts)
                     hx1, hy1 = max(p[0] for p in hole_pts), max(p[1] for p in hole_pts)
                     cutter = _add_box(
-                        f'FLOOR_HOLE_{level}_{hi}', layer,
+                        f'FLOOR_HOLE_{level}_{pi + 1}_{hi}', layer,
                         _box((hx0 + hx1) / 2.0, (hy0 + hy1) / 2.0, elevation - 50.0,
                              hx1 - hx0, hy1 - hy0, 120.0, 0.0, scale)
                     )
@@ -317,15 +323,36 @@ def build() -> dict:
     return stats
 
 
-def _oriented_local_box(cx, cy, cz, sx, sy, sz, rot_z):
-    """墙的局部定向盒（毫米），供定向包围盒测量；与文档单位无关。"""
-    return _box(cx, cy, cz, sx, sy, sz, rot_z, 1.0)
+def wall_obb_dims_mm(obj, axis: str, doc_scale: float):
+    """按墙轴线建局部平面后 rs.BoundingBox(obj, plane) 取定向包围盒，真测模型几何的长/厚。
+
+    世界 AABB 对 45° 斜墙失效（读成 4200×4200）；抄 UserText 设计值则墙被改过也测不出来。
+    只有定向包围盒不可用时才返回 None 让调用方走轴投影兜底。
+    """
+    if rs is None or not axis or ',' not in axis:
+        return None
+    try:
+        start_s, end_s = axis.split('|')
+        start = tuple(float(v) for v in start_s.split(','))
+        end = tuple(float(v) for v in end_s.split(','))
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        span = math.hypot(dx, dy)
+        if span <= 1e-9:
+            return None
+        ux, uy = dx / span, dy / span
+        origin = (start[0] * doc_scale, start[1] * doc_scale, 0.0)
+        plane = rs.PlaneFromFrame(origin, (ux, uy, 0.0), (-uy, ux, 0.0))
+        obb = rs.BoundingBox(obj, plane)
+        if not obb or len(obb) < 8:
+            return None
+        length, thickness, _ = bounding_dims_mm(obb)
+        return length / doc_scale, thickness / doc_scale
+    except Exception:
+        return None
 
 
-def wall_spans_mm(dims, doc_scale: float, start=None, end=None, local_length=None, local_thickness=None) -> tuple[float, float]:
-    """优先用建模记录的墙局部长/厚；没有时用世界 AABB 在墙轴上的投影。"""
-    if local_length is not None and local_thickness is not None:
-        return float(local_length), float(local_thickness)
+def wall_spans_mm(dims, doc_scale: float, start=None, end=None) -> tuple[float, float]:
+    """轴投影兜底：把世界 AABB 角点投到墙轴向。对斜墙仍会高估，仅在定向包围盒不可用时用。"""
     width, depth, _ = bounding_dims_mm(dims)
     if start and end and math.dist(start, end) > 1e-9:
         dx, dy = end[0] - start[0], end[1] - start[1]
@@ -365,21 +392,20 @@ def measure() -> dict:
             width, depth, height = width / scale, depth / scale, height / scale
             ident = rs.GetUserText(obj, 'da_id', '') or obj
             if kind == 'wall':
-                # 墙按自身朝向取长/厚：世界 AABB 会把南北墙读成长=厚、厚=长
+                # 墙按自身朝向真测长/厚：优先定向包围盒（rs.BoundingBox(obj, plane)），
+                # 世界 AABB 会把南北墙读成长=厚、45° 斜墙读成 4200×4200；不抄 UserText 设计值。
                 axis = rs.GetUserText(obj, 'da_axis', '') or ''
-                start = end = None
-                if ',' in axis:
-                    try:
-                        start, end = (tuple(float(v) for v in side.split(',')) for side in axis.split('|'))
-                    except ValueError:
-                        start = end = None
-                local_length = rs.GetUserText(obj, 'da_wall_length', '') or None
-                local_thickness = rs.GetUserText(obj, 'da_wall_thickness', '') or None
-                length, thickness = wall_spans_mm(
-                    dims, scale, start, end,
-                    float(local_length) if local_length else None,
-                    float(local_thickness) if local_thickness else None
-                )
+                obb = wall_obb_dims_mm(obj, axis, scale)
+                if obb is not None:
+                    length, thickness = obb
+                else:
+                    start = end = None
+                    if ',' in axis:
+                        try:
+                            start, end = (tuple(float(v) for v in side.split(',')) for side in axis.split('|'))
+                        except ValueError:
+                            start = end = None
+                    length, thickness = wall_spans_mm(dims, scale, start, end)
                 walls.append({'id': ident, 'length': round(length, 1),
                               'thickness': round(thickness, 1), 'height': round(height, 1)})
                 xs += [float(p.X) / scale for p in dims]

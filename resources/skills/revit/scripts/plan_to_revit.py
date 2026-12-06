@@ -195,6 +195,7 @@ def build_level(plan: dict, level_index: int, name: str, elevation: float, level
         'columns': columns_out,
         'rooms': rooms_out,
         'bounds': plan.get('bounds') or {},
+        'floor_polygons': plan.get('floor_polygons') or [],
         'floor_outline': plan.get('floor_outline') or []
     }
 
@@ -238,7 +239,8 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
             plan = floor.get('plan')
             if not isinstance(plan, dict):
                 continue
-            elevation = float(floor.get('elevation') or 0)
+            # 标高也要换算：units='m' 时二层 2.8 必须是 2800mm，不能当 2.8mm
+            elevation = mm(floor.get('elevation') or 0, plan.get('units') or units)
             name = floor.get('name') or f'Level {floor.get("level", index + 1)}'
             part = build_level(plan, len(levels), name, elevation, floor.get('level'), units)
             levels.append(part['level'])
@@ -246,9 +248,12 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
             openings.extend(part['openings'])
             columns.extend(part['columns'])
             rooms.extend(part['rooms'])
-            boundary = floor_rect(part['bounds'], plan.get('units') or units, plan.get('floor_outline'))
-            if with_floor and boundary:
-                floors.append({'level': len(levels) - 1, 'elevation': elevation, 'boundaryPoints': boundary})
+            # 楼板按 floor_polygons 环列表逐块建：两间房隔内墙是两块板，不能只取第一环
+            for pi, poly in enumerate(plan.get('floor_polygons') or []):
+                boundary = floor_rect(part['bounds'], plan.get('units') or units, poly)
+                if with_floor and boundary:
+                    floors.append({'level': len(levels) - 1, 'elevation': elevation,
+                                   'boundaryPoints': boundary, 'id': f'FLOOR_{floor.get("level", index + 1)}_{pi + 1}'})
             plan_bounds.setdefault(str(floor.get('level', index + 1)), {
             'min_x': mm((part['bounds'] or {}).get('min_x') or 0, plan.get('units') or units),
             'min_y': mm((part['bounds'] or {}).get('min_y') or 0, plan.get('units') or units),
@@ -264,9 +269,11 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
         openings.extend(part['openings'])
         columns.extend(part['columns'])
         rooms.extend(part['rooms'])
-        boundary = floor_rect(part['bounds'], units, part.get('floor_outline'))
-        if with_floor and boundary:
-            floors.append({'level': 0, 'elevation': elevation, 'boundaryPoints': boundary})
+        for pi, poly in enumerate(part.get('floor_polygons') or []):
+            boundary = floor_rect(part['bounds'], units, poly)
+            if with_floor and boundary:
+                floors.append({'level': 0, 'elevation': elevation,
+                               'boundaryPoints': boundary, 'id': f'FLOOR_{data.get("level", 1)}_{pi + 1}'})
         plan_bounds[str(data.get('level', 1))] = {
             'min_x': mm((part['bounds'] or {}).get('min_x') or 0, units),
             'min_y': mm((part['bounds'] or {}).get('min_y') or 0, units),

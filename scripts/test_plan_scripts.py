@@ -2877,6 +2877,49 @@ def test_p3_host_normalization():
     check("楼梯洞不在上层轮廓内时不挖", pnh.floor_holes(pnh.normalize_level(l_upper), pnh.normalize_level(below)), [])
 
 
+def test_p3_floor_polygon_contract():
+    section("P3 三轮复验：floor_polygons/floor_outline 契约与多环链路")
+    plan = bedroom_plan()
+    # 契约：floor_polygons 恒为环列表，floor_outline 恒为单个 2D 环
+    with_roof = pnh.normalize_level({**plan, "roof": {"outline": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]}})
+    check("有 roof.outline 时 polygons 是环列表", len(with_roof["floor_polygons"]), 1)
+    check("有 roof.outline 时 outline 是 2D 环", len(with_roof["floor_outline"]), 4)
+
+    three_rooms = {**plan, "rooms": [
+        {**plan["rooms"][0], "id": f"R{i + 1}",
+         "polygon": [[i * 4200, 0], [i * 4200 + 4000, 0], [i * 4200 + 4000, 3000], [i * 4200, 3000]]}
+        for i in range(3)
+    ]}
+    norm3 = pnh.normalize_level(three_rooms)
+    check("3 间房 polygons 有 3 环", len(norm3["floor_polygons"]), 3)
+    check("floor_outline 取第一环", norm3["floor_outline"] == norm3["floor_polygons"][0], True)
+
+    # Revit 3 间房（无 roof.outline）曾因把 3D 环列表当 2D 点列做 p[0]*scale 直接 TypeError
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "plan.json"
+        path.write_text(json.dumps(three_rooms, ensure_ascii=False), encoding="utf-8")
+        instructions = previt.build(path, None, None, True)
+    check("Revit 3 间房建 3 块楼板", instructions["summary"]["floors"], 3)
+
+    # Revit 多层 units='m' 的 elevation 必须换算毫米（2.8m → 2800mm）
+    building_m = {
+        "schema": "design-agent/building@1", "units": "m",
+        "floors": [
+            {"level": 1, "name": "一层", "elevation": 0.0, "plan": bedroom_plan()},
+            {"level": 2, "name": "二层", "elevation": 2.8, "plan": bedroom_plan()},
+        ],
+    }
+    m_instr = _build_revit_from(building_m)
+    check("Revit m 单位标高换算", [lv["elevation"] for lv in m_instr["levels"]], [0.0, 2800.0])
+
+    # stairs_up 的 3 间房上层轮廓：3D 环列表喂 point_in_polygon 曾 ValueError
+    below = {**plan, "stairs": [{"id": "S1", "hole": [[500, 500], [1500, 500], [1500, 1500], [500, 1500]]}]}
+    up = pnh.stairs_up(pnh.normalize_level(below), norm3)
+    check("3 间房上层轮廓下楼梯洞仍判通", len(up), 1)
+    out_of = pnh.stairs_up(pnh.normalize_level(below), pnh.normalize_level(three_rooms), )
+    check("洞在轮廓内才通", len(out_of), 1)
+
+
 def test_p3_revit_measure_loop():
     section("P3-1 Revit measure → plan_verify ±5mm 闭环")
     plan = bedroom_plan()

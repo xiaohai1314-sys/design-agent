@@ -160,10 +160,9 @@ def _apply_boolean(target, cutter) -> bool:
 
 
 def _add_floor(col, level_index: int, floor_plan: dict, elevation: float, units: str, mat,
-               holes: list | None = None) -> bool:
+               holes: list | None = None, level=None) -> bool:
     """按真实外轮廓建楼板：矩形直接建盒，L/U 形按轮廓拆成若干个轴对齐矩形条带挖洞。"""
-    outlines = floor_plan.get('floor_polygons') or ([floor_plan['floor_outline']] if floor_plan.get('floor_outline') else [])
-    outlines = [p for p in outlines if len(p) >= 3]
+    outlines = [p for p in (floor_plan.get('floor_polygons') or []) if len(p) >= 3]
     if not outlines:
         return False
     holes = holes or []
@@ -188,15 +187,17 @@ def _add_floor(col, level_index: int, floor_plan: dict, elevation: float, units:
             xs.sort()
             for i in range(0, len(xs) - 1, 2):
                 spans.append((xs[i], xs[i + 1]))
+        built = 0
         for xa, xb in spans:
             if xb - xa <= 1e-6:
                 continue
+            built += 1
             obj = _add_box(col, f'FLOOR_{level_index + 1}_{built}',
                            (_mm(xa, units) + _mm(xb, units)) / 2.0,
                            (_mm(y_top, units) + _mm(y_bot, units)) / 2.0,
                            elevation - 50.0 * MM_TO_M,
                            _mm(xb - xa, units), _mm(y_bot - y_top, units), 100.0 * MM_TO_M, 0.0, mat)
-            obj['da_level'] = level_index
+            obj['da_level'] = level
             obj['da_kind'] = 'floor'
             strips.append(obj)
     if not strips:
@@ -349,7 +350,7 @@ def build() -> dict:
         if level_index > 0 and isinstance(data.get('floors'), list):
             below_plan = data['floors'][level_index - 1].get('plan')
         if _add_floor(col, level_index, plan, elevation, level_units,
-                      floor_mat, floor_holes(plan, below_plan)):
+                      floor_mat, floor_holes(plan, below_plan), level):
             stats['floors'] += 1
 
         for room in plan.get('rooms') or []:

@@ -102,17 +102,18 @@ def normalize_level(plan: dict, include_floors: bool = True, include_stairs: boo
 
     if include_floors:
         roof = plan.get('roof') or {}
-        outlines = [list(p) for p in roof.get('outline') or [] if len(p) >= 2]
-        if len(outlines) < 3:
-            outlines = _union_outline(rooms)
-        if not outlines and plan.get('bounds'):
+        roof_ring = [list(p)[:2] for p in roof.get('outline') or [] if len(p) >= 2]
+        polygons = [roof_ring] if len(roof_ring) >= 3 else _union_outline(rooms)
+        if not polygons and plan.get('bounds'):
             b = plan['bounds']
             x0 = float(b.get('min_x') or 0)
             y0 = float(b.get('min_y') or 0)
             w, d = float(b.get('width') or 0), float(b.get('depth') or 0)
-            outlines = [[[x0, y0], [x0 + w, y0], [x0 + w, y0 + d], [x0, y0 + d]]]
-        out['floor_outline'] = outlines
-        out['floor_polygons'] = outlines
+            polygons = [[[x0, y0], [x0 + w, y0], [x0 + w, y0 + d], [x0, y0 + d]]]
+        # 契约：floor_polygons 恒为环列表 list[list[point]]（多连通块/roof 环都装在列表里），
+        # floor_outline 恒为单个 2D 环 list[point]（兼容只吃单环的旧调用方）。两者维度绝不能混。
+        out['floor_polygons'] = polygons
+        out['floor_outline'] = list(polygons[0]) if polygons else []
     return out
 
 
@@ -134,10 +135,11 @@ def stairs_up(plan: dict, above_plan: dict | None) -> list:
     if not above_plan:
         return []
     stairs = plan.get('stairs') or []
-    outline = (above_plan.get('roof') or {}).get('outline') or (above_plan.get('floor_outline') or [])
-    if not outline or len(outline) < 3:
-        return stairs
-    return [s for s in stairs if s.get('hole') and point_in_polygon(_centroid(s['hole']), outline)]
+    polygons = (above_plan.get('floor_polygons') or [])
+    if polygons:
+        return [s for s in stairs if s.get('hole')
+                and any(point_in_polygon(_centroid(s['hole']), poly) for poly in polygons)]
+    return stairs
 
 
 def _centroid(poly):
