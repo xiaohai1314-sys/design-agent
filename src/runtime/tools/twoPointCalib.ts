@@ -5,14 +5,15 @@
  * 长度的线段，闭式解出相机焦距、旋转姿态与机位，产出可直接执行的
  * Blender / SketchUp 验收相机脚本：机位数学锁死后，叠图偏差即纯模型误差。
  *
- * 数学口径（标准右手相机系 +X 右 / +Y 上 / −Z 前，与 Blender 一致）：
- * - 求解器内部用 (x右, y上, z前) 的中间系，归一化水平轴方向
- *   d1=(vp1−c, f)、d2=(vp2−c, f)，d3=cross(d1,d2) 后按 y>0 翻正；
+ * 数学口径（标准右手相机系 +X 右 / +Y 上 / −Z 前；世界 Z-up，与 Blender/SketchUp 一致）：
+ * - uRay(p)=norm(p−c, −f) 是像素射线在相机系的方向，灭点方向同式；
+ * - 两水平世界轴 d1/d2 由灭点射线定出，世界 +X 朝向由已知线段像素方向 u2−u1 确定；
+ *   竖直世界轴 d3=cross(d1,d2)，按 z>0 翻正；退化时 d2 重正交化为 cross(d3,d1)；
  * - 焦距闭式解：d1·d2=0 ⇒ f² = −(vp1−c)·(vp2−c)（图像坐标点积）；
- * - 世界轴由灭点方向定义：e0=横向、e1=竖直、e2=进深，原点在已知线段中点；
- * - 机位：已知线段两端射线 C+sᵢ·rᵢ = pᵢ 与 ±L 锚点联立严格解出；
- * - 输出 pose 是标准右手相机轴：right/up 为相机 X/Y，forward 为相机 +Z
- *   （指向后方，Blender 相机看向 −Z）；满足 right×up=−forward，det=+1。
+ * - 世界系 e0/e1/e2 = d1/d2/d3（X 横向、Y 进深、Z 竖直），原点在已知线段中点；
+ * - 机位：C+sᵢ·rᵢ=pᵢ（p1=(-L/2,0,0), p2=(+L/2,0,0)）严格联立解出；
+ * - 输出相机轴直接取 Rᵀ 的三列：right=(d1.x,d2.x,d3.x)、up=(d1.y,d2.y,d3.y)、
+ *   forward=(−d1.z,−d2.z,−d3.z)（相机 −Z 即视线方向）；right×up=−forward，det=+1。
  *
  * 诚实口径（禁止强套公式）：主点近似中心、两方向正交、近水平三前提不满足
  * （根号内 ≤ 0、f35 出合理区间、竖线明显汇聚）时按 fallback-focal 退化：
@@ -134,7 +135,7 @@ export function calibrateTwoPoint(input: TwoPointInput): TwoPointCalibration {
   const assumptions: string[] = [
     '主点近似图像中心（图未做明显非对称裁切/移轴）',
     '两组水平结构方向严格正交（直角墙角）',
-    '已知长度线段中点视为世界原点（位于正立面上）；世界系由灭点方向定义：e1=正面横向、e2=进深、e3=竖直向上，单位毫米',
+    '已知长度线段中点视为世界原点；世界系 e0/e1/e2 = d1/d2/d3（X 横向、Y 进深、Z 竖直向上），单位毫米',
     '相机 roll 由 up 方向近似（近水平拍摄下滚转角可忽略）'
   ]
 
@@ -172,65 +173,62 @@ export function calibrateTwoPoint(input: TwoPointInput): TwoPointCalibration {
     )
   }
 
-  // ---- 姿态：内部 (x右,y上,z前) 中间系，输出转标准右手相机 (X右,Y上,Z后) ----
-  // d1/d2 为两水平世界轴在中间系的单位方向、d3 为竖直世界轴方向；
-  // 闭式解下 d1·d2=0，fallback-focal 时重正交化 d2=d1×d3 保三轴正交。
-  const d1raw = normalize({ x: vp1.x - c.x, y: c.y - vp1.y, z: fPx })
-  const d2raw = normalize({ x: vp2.x - c.x, y: c.y - vp2.y, z: fPx })
-  const flip = d2raw.y < 0
-  const d1n = flip ? { x: -d1raw.x, y: -d1raw.y, z: -d1raw.z } : d1raw
-  const d2n0 = flip ? { x: -d2raw.x, y: -d2raw.y, z: -d2raw.z } : d2raw
-  // 竖直行翻正（y>0）：d3 是直线方向，± 等价；按 y 符号统一可消除
-  // 机位竖直分量的镜像（求解器内部 z 前视口径下 cross(d1,d2) 的 y 为负）。
-  const d3n = normalize(cross(d1n, d2n0))
-  const d3 = d3n.y < 0 ? { x: -d3n.x, y: -d3n.y, z: -d3n.z } : d3n
-  // 退化模式下 d1n·d2n0≠0：重正交化进深行 d2 = d1 × d3（保持 y 翻正后的
-  // (d1横向, d3竖直, d2进深) 为右手系，否则 Blender 相机矩阵 det=-1 镜像）。
-  const d2n = normalize(cross(d1n, d3))
+  // ---- 姿态：标准右手相机系 (X右,Y上,−Z前)，世界 Z-up ----
+  // uRay 同时用于灭点方向与像素射线：标准相机系下第三分量为 −f。
+  const uRay = (p: ImagePoint): Vec3 => normalize({ x: p.x - c.x, y: c.y - p.y, z: -fPx })
+  const d1 = uRay(vp1)
+  const d2 = uRay(vp2)
+  // 用已知线段在图像上的左右关系确定世界 +X 朝向，不靠 d2.y<0 的浮点噪声判断
+  const u1 = uRay(input.knownP1)
+  const u2 = uRay(input.knownP2)
+  const chord: Vec3 = { x: u2.x - u1.x, y: u2.y - u1.y, z: u2.z - u1.z }
+  if (d1.x * chord.x + d1.y * chord.y + d1.z * chord.z < 0) {
+    d1.x = -d1.x; d1.y = -d1.y; d1.z = -d1.z
+  }
+  // 竖直世界轴 = cross(d1,d2)，按 z>0 翻正（方向 ± 本就等价）
+  const d3 = normalize(cross(d1, d2))
+  if (d3.z < 0) {
+    d2.x = -d2.x; d2.y = -d2.y; d2.z = -d2.z
+    d3.x = -d3.x; d3.y = -d3.y; d3.z = -d3.z
+  }
+  // 闭式解下本就正交；fallback-focal 下强制 det([d1;d2;d3])=+1
+  const d2n = normalize(cross(d3, d1))
 
   // ---- 机位：已知线段中点为世界原点，端点射线与 ±L 锚点联立解相机位置 ----
-  // 求解器世界系：e0=横向（d1）、e1=竖直（d3）、e2=进深（d2）；R 行序须与之一致。
+  // 世界系 e0/e1/e2 = d1/d2/d3（横向/进深/竖直）；world→cam 行 = d1/d2/d3。
   const L = input.knownMm
   if (!(L > 0)) throw new Error('已知长度必须为正')
   const worldRay = (p: ImagePoint): [number, number, number] => {
-    const uCam = normalize({ x: p.x - c.x, y: c.y - p.y, z: fPx })
+    const uCam = uRay(p)
     // cam → world = Rᵀ：world_j = d_j · uCam（d_j 是世界轴 j 在相机系下的方向）
     return [
-      d1n.x * uCam.x + d1n.y * uCam.y + d1n.z * uCam.z,
-      d3.x * uCam.x + d3.y * uCam.y + d3.z * uCam.z,
-      d2n.x * uCam.x + d2n.y * uCam.y + d2n.z * uCam.z
+      d1.x * uCam.x + d1.y * uCam.y + d1.z * uCam.z,
+      d2n.x * uCam.x + d2n.y * uCam.y + d2n.z * uCam.z,
+      d3.x * uCam.x + d3.y * uCam.y + d3.z * uCam.z
     ]
   }
   const r1 = worldRay(input.knownP1)
   const r2 = worldRay(input.knownP2)
-  if (!(Math.abs(r2[2]) > 1e-9)) {
+  if (!(Math.abs(r2[1]) > 1e-9)) {
     throw new Error('已知线段端点射线无进深分量差异（两端同深），无法解机位：请选与相机有明显前后高差的线段')
   }
-  // C + s1·r1 = p1、C + s2·r2 = p2，p2−p1 = ±L·e0（flip 后 e0 反向）：
-  // 进深分量：s2·r2[2] = s1·r1[2]；横向分量：s2·r2[0] − s1·r1[0] = ±L
-  const Lsigned = flip ? -L : L
-  const s1 = Lsigned / ((r1[2] * r2[0]) / r2[2] - r1[0])
-  const s2 = (s1 * r1[2]) / r2[2]
+  // C + s1·r1 = p1、C + s2·r2 = p2，p2−p1 = L·e0；
+  // 进深分量：s2·r2[1] = s1·r1[1]；横向分量：s2·r2[0] − s1·r1[0] = L
+  const s1 = L / ((r1[1] * r2[0]) / r2[1] - r1[0])
+  const s2 = (s1 * r1[1]) / r2[1]
   if (!(s1 > 0) || !(s2 > 0)) {
     throw new Error('已知线段解出负深度：标线与已知长度不匹配（检查 mm 数与端点是否对应）')
   }
-  // 求出的机位：相机在 e1（竖直）方向为视高；d3 已按 y>0 翻正，
-  // p1World 与 flip 共同决定 e0 一侧，勿再额外翻 d1/d3。
-  const p1World: [number, number, number] = flip ? [L / 2, 0, 0] : [-L / 2, 0, 0]
+  const p1World: [number, number, number] = [-L / 2, 0, 0]
   const positionMm: [number, number, number] = [
     p1World[0] - s1 * r1[0],
     p1World[1] - s1 * r1[1],
     p1World[2] - s1 * r1[2]
   ]
-  // d1/d3/d2 是三个世界轴在中间相机系下的分量；世界系相机轴 =
-  // (d1.x,d3.x,d2.x) / (d1.y,d3.y,d2.y) / (d1.z,d3.z,d2.z)。
-  // 第三轴是相机 +Z（指向后方，Blender 看向 −Z）。三者规范正交，
-  // 满足 right×up=forward（此处 forward 指后方）→ det([right,up,−forward])=+1。
-  const right: [number, number, number] = [d1n.x, d3.x, d2n.x]
-  const up: [number, number, number] = [d1n.y, d3.y, d2n.y]
-  // 相机真实视线方向 = −Z 后向轴；对外 forward 表示「看向场景深处」。
-  const axisBack: [number, number, number] = [d1n.z, d3.z, d2n.z]
-  const forward: [number, number, number] = [-axisBack[0], -axisBack[1], -axisBack[2]]
+  // 输出相机轴 = Rᵀ 的三列；第三列取 −d3 得相机视线（−Z 前视，Z-up 世界）。
+  const right: [number, number, number] = [d1.x, d2n.x, d3.x]
+  const up: [number, number, number] = [d1.y, d2n.y, d3.y]
+  const forward: [number, number, number] = [-d1.z, -d2n.z, -d3.z]
   // 正立面（进深=0）沿视线的深度：position 与原点连线在 forward 上的投影
   const depthToFront = Math.abs(
     (0 - positionMm[0]) * forward[0] +
@@ -267,11 +265,10 @@ function buildBlenderScript(pose: CameraPose, mode: TwoPointCalibration['mode'])
   const [rx, ry, rz] = pose.right
   const [ux, uy, uz] = pose.up
   const [fx, fy, fz] = pose.forward
-  // 旋转矩阵直接由 (right, up, -forward) 行构成（相机看向 -Z），
-  // 避免 to_track_quat 强行丢掉轻微 roll。
+  // 旋转矩阵由 (right, up, −forward) 行构成，避免 to_track_quat 丢掉轻微 roll。
   return [
     `# 验收相机（两点透视定标 ${mode === 'closed-form' ? '闭式解' : '回退焦距'}：f35=${pose.f35Mm.toFixed(1)}mm）`,
-    `# 世界系由灭点方向定义：X=正面横向、Y=进深、Z=竖直向上，原点在已知线段中点（正立面），单位米。`,
+    `# 世界系 Z-up：X=正面横向、Y=进深、Z=竖直向上，原点在已知线段中点（正立面），单位米。`,
     `# 机位数学锁死后，同机位叠图偏差即纯模型几何误差；脚本只建/更新「验收相机」。`,
     `import bpy, mathutils`,
     `_SCENE = bpy.context.scene`,

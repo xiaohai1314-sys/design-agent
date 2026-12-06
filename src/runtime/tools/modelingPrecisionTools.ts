@@ -147,7 +147,7 @@ export function createModelingPrecisionTools(params: {
         lines.push(
           `两点透视定标已写入：${evidencePath.replace(/\\/g, '/')}（${out.mode === 'closed-form' ? '闭式解' : '回退焦距'}）`,
           `焦距 f35=${out.pose.f35Mm.toFixed(1)}mm；正立面比例 ${out.pose.scaleMmPerPx.toFixed(3)} mm/px`,
-          `机位（世界系 mm，e0=横向/e1=进深/e2=竖直，原点在已知线段中点）：(${out.pose.positionMm.map((v) => v.toFixed(0)).join(', ')})`,
+          `机位（世界系 mm，X=横向/Y=进深/Z=竖直向上，原点在已知线段中点）：(${out.pose.positionMm.map((v) => v.toFixed(0)).join(', ')})`,
           `验收相机脚本（宿主重建后先执行它锁机位，再渲染叠图）：`,
           `--- Blender Python ---`,
           out.blenderScript,
