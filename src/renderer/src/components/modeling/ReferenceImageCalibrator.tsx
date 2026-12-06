@@ -19,8 +19,8 @@ import {
 export interface ReferenceImageCalibratorProps {
   /** 参考图 URL（preview:// 或 data:） */
   imageUrl: string
-  /** 图像原生宽高（加载后由组件自己取，也可外部传入覆盖） */
-  onConfirm: (lines: CalibLines, knownMm: number) => void
+  /** 确认回调：5 条线的图像像素坐标 + 已知毫米数 + 图像原生宽高（calibrateTwoPoint 必需） */
+  onConfirm: (lines: CalibLines, knownMm: number, imageSize: { w: number; h: number }) => void
   onCancel: () => void
 }
 
@@ -44,11 +44,32 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
   const [activeRole, setActiveRole] = useState<CalibRole>('x1')
   const [knownMm, setKnownMm] = useState('')
   const [drag, setDrag] = useState<
-    | { kind: 'pan'; sx: number; sy: number; panX: number; panY: number }
+    | { kind: 'pan'; sx: number; sy: number }
     | { kind: 'endpoint'; role: CalibRole; end: 'a' | 'b' }
     | { kind: 'line-body'; role: CalibRole; grabImg: Pt; origLine: Line }
     | null
   >(null)
+  // 空格按住平移（ref 避免 keydown/keyup 触发重渲染）
+  const spaceHeldRef = useRef(false)
+  // lines 的镜像 ref：pointerup 回调读最新值而不把整个 lines 挂进依赖
+  const linesRef = useRef(lines)
+  linesRef.current = lines
+
+  useEffect(() => {
+    const down = (e: KeyboardEvent): void => {
+      if (e.code === 'Space') spaceHeldRef.current = true
+    }
+    const up = (e: KeyboardEvent): void => {
+      if (e.code === 'Space') spaceHeldRef.current = false
+    }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      spaceHeldRef.current = false
+    }
+  }, [])
 
   // 图像加载：记录原生尺寸并适配视图
   useEffect(() => {
@@ -94,10 +115,6 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
     (e: React.PointerEvent) => {
       const imgPt = toImage(e)
       // 优先命中已有线的端点/线身（屏幕距离阈值 8px）
-      const rect = containerRef.current?.getBoundingClientRect()
-      const screenPt = rect
-        ? { x: e.clientX - rect.left, y: e.clientY - rect.top }
-        : { x: 0, y: 0 }
       let hit: { role: CalibRole; kind: 'endpoint' | 'line-body'; end?: 'a' | 'b' } | null = null
       let bestDist = 8 / view.scale
       for (const role of CALIB_LINE_ORDER) {
@@ -144,11 +161,15 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
         ;(e.target as Element).setPointerCapture?.(e.pointerId)
         return
       }
-      // 空线：在 activeRole 上开始画新线
+      // 空白处按下：中键或按住空格 → 平移；否则在 activeRole 上开始画新线
+      if (e.button === 1 || spaceHeldRef.current) {
+        setDrag({ kind: 'pan', sx: e.clientX, sy: e.clientY })
+        ;(e.target as Element).setPointerCapture?.(e.pointerId)
+        return
+      }
       setLines((prev) => ({ ...prev, [activeRole]: { a: imgPt, b: imgPt } }))
       setDrag({ kind: 'endpoint', role: activeRole, end: 'b' })
       ;(e.target as Element).setPointerCapture?.(e.pointerId)
-      void screenPt
     },
     [lines, activeRole, toImage, view.scale]
   )
@@ -158,7 +179,7 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
       if (!drag) return
       if (drag.kind === 'pan') {
         setView((v) => panBy(v, e.clientX - drag.sx, e.clientY - drag.sy))
-        setDrag({ ...drag, sx: e.clientX, sy: e.clientY })
+        setDrag({ kind: 'pan', sx: e.clientX, sy: e.clientY })
         return
       }
       const imgPt = toImage(e)
@@ -186,21 +207,18 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
   )
 
   const onPointerUp = useCallback(() => {
-    // 画完一条线自动跳到下一个未完成的角色
-    setDrag((d) => {
-      if (d?.kind === 'endpoint') {
-        setLines((prev) => {
-          const next = CALIB_LINE_ORDER.find((r) => {
-            const l = prev[r]
-            return !l || Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y) < 1e-6
-          })
-          if (next) setActiveRole(next)
-          return prev
-        })
-      }
-      return null
+    // 画完一条线自动跳到下一个未完成的角色（顶部读当前状态，不在 updater 里嵌套 setState）
+    if (drag?.kind !== 'endpoint') {
+      setDrag(null)
+      return
+    }
+    const next = CALIB_LINE_ORDER.find((r) => {
+      const l = linesRef.current[r]
+      return !l || Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y) < 1e-6
     })
-  }, [])
+    setDrag(null)
+    if (next) setActiveRole(next)
+  }, [drag])
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -231,10 +249,10 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
   }
 
   const confirm = () => {
-    if (!complete) return
+    if (!complete || !imageSize) return
     const mm = Number(knownMm)
     if (!(mm > 0)) return
-    onConfirm(lines as CalibLines, mm)
+    onConfirm(lines as CalibLines, mm, imageSize)
   }
 
   return (
@@ -336,12 +354,12 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
               strokeWidth={2}
             />
           )}
-          {check?.horizon?.length === 2 && (
+          {check?.horizon && check.horizon.length >= 2 && (
             <line
               x1={imageToScreen(check.horizon[0], view).x}
               y1={imageToScreen(check.horizon[0], view).y}
-              x2={imageToScreen(check.horizon[1], view).x}
-              y2={imageToScreen(check.horizon[1], view).y}
+              x2={imageToScreen(check.horizon[check.horizon.length - 1], view).x}
+              y2={imageToScreen(check.horizon[check.horizon.length - 1], view).y}
               stroke="#a855f7"
               strokeWidth={1}
               strokeDasharray="6 4"
@@ -362,14 +380,18 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
             </div>
           ))}
         </div>
-        {check?.parallelWarning && (
-          <div className="pointer-events-none absolute bottom-3 left-3 rounded bg-rose-900/80 px-2 py-1 text-xs text-rose-100">
-            {check.parallelWarning}
-          </div>
-        )}
-        {check?.verticalWarning && (
-          <div className="pointer-events-none absolute bottom-3 left-3 rounded bg-amber-800/80 px-2 py-1 text-xs text-amber-100">
-            {check.verticalWarning}
+        {(check?.parallelWarning || check?.verticalWarning) && (
+          <div className="pointer-events-none absolute bottom-3 left-3 max-w-md space-y-1">
+            {check?.parallelWarning && (
+              <div className="rounded bg-rose-900/80 px-2 py-1 text-xs text-rose-100">
+                {check.parallelWarning}
+              </div>
+            )}
+            {check?.verticalWarning && (
+              <div className="rounded bg-amber-800/80 px-2 py-1 text-xs text-amber-100">
+                {check.verticalWarning}
+              </div>
+            )}
           </div>
         )}
       </div>

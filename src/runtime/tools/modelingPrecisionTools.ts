@@ -104,6 +104,10 @@ export function createModelingPrecisionTools(params: {
         args.line_y1b !== undefined &&
         args.line_y2a !== undefined &&
         args.line_y2b !== undefined
+      // X 方向两条线两种模式都必须给，防调用方漏传直接 TypeError
+      if (args.line_a1 === undefined || args.line_a2 === undefined || args.line_b1 === undefined || args.line_b2 === undefined) {
+        throw new Error('入参不全：X 方向两条平行线（line_a1/a2/b1/b2）两种定标模式都必须给出')
+      }
 
       const lines: string[] = []
       let calibration: EvidencePack['calibration']
@@ -127,10 +131,8 @@ export function createModelingPrecisionTools(params: {
             ...(pack.calibration?.knownDimensions ?? []).filter((d) => d.label !== '透视定标已知长度'),
             { label: '透视定标已知长度', mm: args.known_mm }
           ],
-          vanishingPoints: [
-            { x: (args.line_a1!.x + args.line_a2!.x) / 2, y: (args.line_a1!.y + args.line_a2!.y) / 2 },
-            { x: (args.line_y1a!.x + args.line_y1b!.x) / 2, y: (args.line_y1a!.y + args.line_y1b!.y) / 2 }
-          ],
+          // 落盘的是 calibrateTwoPoint 实际求出的灭点，不是标线中点
+          vanishingPoints: out.vanishingPoints,
           levelCamera: pack.calibration?.levelCamera,
           twoPoint: {
             mode: out.mode,
@@ -163,12 +165,10 @@ export function createModelingPrecisionTools(params: {
       } else {
         // 一点透视盒体估计（原路径）
         if (
-          args.line_a1 === undefined || args.line_a2 === undefined ||
-          args.line_b1 === undefined || args.line_b2 === undefined ||
           args.front_width_px === undefined || args.front_height_px === undefined ||
           args.back_height_px === undefined || args.receding_dx_px === undefined
         ) {
-          throw new Error('入参不全：两点透视需 image_width/height + Y 方向两条平行线；一点透视需 line_a*/line_b* + front/back/receding')
+          throw new Error('入参不全：两点透视需 image_width/height + Y 方向两条平行线；一点透视需 front_width_px/front_height_px/back_height_px/receding_dx_px')
         }
         const l1: ImageLine = { a: args.line_a1, b: args.line_a2 }
         const l2: ImageLine = { a: args.line_b1, b: args.line_b2 }

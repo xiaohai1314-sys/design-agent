@@ -16,21 +16,31 @@
     )
 
 三步（对应建模精度专项报告 P2-3）：
-1. 姿态归正：PCA 主轴对齐世界 X/Y，底部支撑面 min_z 归零落地；
-2. 尺度锁定：按 knownDimensions（总高或总宽）等比缩放；
+1. 姿态归正：固定 Blender Z-up 竖直轴，仅对顶点 XY 投影做 2D PCA 绕 Z 旋转
+   （对齐主立面朝向），再把 min_z 归零落地。不做 3D PCA——任何高度>进深的
+   建筑（高层/塔楼）会被把竖直方向当主轴旋转放倒。
+2. 尺度锁定：归正重测后按 knownDimensions（总高或总宽）等比缩放，再重新
+   落地（缩放会把 min_z 再次拉离 0）。
 3. 轮廓硬校验（可选）：从验收相机渲染毛坯剪影，与参考图前景掩膜算 IoU；
-   低于 0.55 判形体失真，登记警告并退出非零码，禁止照歪毛坯描模。
+   低于 0.55 判形体失真，REGISTER_RESULT.distorted=true 并 raise 非零退出，
+   禁止照歪毛坯描模。渲染设置 try/finally 恢复，临时文件清理。
 
 毛坯只作参考层：配准后的毛坯锁定放置，照它重建干净模型再走尺寸断言。
 """
 from __future__ import annotations
 
+import importlib.util
 import os
+import sys
 
 import bpy
 import mathutils
 import numpy as np
-from mathutils import Vector
+
+# runpy.run_path 不把脚本目录加进 sys.path：自卷导入 core 模块须显式插路径
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
 
 from mesh_draft_register_core import (
     MIN_SILHOUETTE_IOU,
@@ -40,22 +50,17 @@ from mesh_draft_register_core import (
     silhouette_iou,
 )
 
+DRAFT_PATH = globals().get('DRAFT_PATH') or os.environ.get('DRAFT_PATH', '')
 KNOWN_HEIGHT_MM = globals().get('KNOWN_HEIGHT_MM') or os.environ.get('KNOWN_HEIGHT_MM', 0)
 KNOWN_WIDTH_MM = globals().get('KNOWN_WIDTH_MM') or os.environ.get('KNOWN_WIDTH_MM', 0)
 OUT_PATH = globals().get('OUT_PATH') or os.environ.get('OUT_PATH', '')
 REFERENCE_MASK = globals().get('REFERENCE_MASK') or os.environ.get('REFERENCE_MASK', '')
 
-DRAFT_PATH = globals().get('DRAFT_PATH') or os.environ.get('DRAFT_PATH', '')
-
 def _log(msg: str) -> None:
     print(f'[register_mesh_draft] {msg}')
 
-def _clear_scene_objects() -> None:
-    for obj in list(bpy.data.objects):
-        if obj.type in {'MESH'}:
-            bpy.data.objects.remove(obj, do_unlink=True)
-
 def _import_draft(path: str) -> bpy.types.Object:
+    """导入毛坯并把多网格合并为单个对象（不 join 只返回会丢掉其余网格）。"""
     if not path or not os.path.isfile(path):
         raise RuntimeError(f'毛坯文件不存在：{path}')
     ext = os.path.splitext(path)[1].lower()
@@ -72,55 +77,64 @@ def _import_draft(path: str) -> bpy.types.Object:
     meshes = [o for o in new if o.type == 'MESH']
     if not meshes:
         raise RuntimeError('导入后没有网格物体：毛坯文件为空或损坏')
-    # 合并为单评估对象：选中全部网格并设为活动
-    for o in bpy.context.selected_objects:
-        o.select_set(False)
-    for o in meshes:
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = meshes[0]
-    return meshes[0]
+    if len(meshes) > 1:
+        # 多网格 GLB/FBX 常见：真 join 合并，否则测量/缩放只覆盖 meshes[0]
+        for o in bpy.context.selected_objects:
+            o.select_set(False)
+        for o in meshes:
+            o.select_set(True)
+        bpy.context.view_layer.objects.active = meshes[0]
+        bpy.ops.object.join()
+        obj = bpy.context.view_layer.objects.active
+    else:
+        obj = meshes[0]
+    bpy.ops.object.select_all(action='DESELECT')
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    return obj
 
-def _align_and_ground(obj: bpy.types.Object) -> dict:
-    """PCA 主轴对齐 X/Y + min_z 归零。返回归正信息。"""
+def _world_verts(obj: bpy.types.Object) -> list[mathutils.Vector]:
     dg = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
     mesh = dg.to_mesh()
     verts = [obj.matrix_world @ v.co for v in mesh.vertices]
     dg.to_mesh_clear()
-    if len(verts) < 8:
-        raise RuntimeError('毛坯顶点过少，无法做 PCA 归正')
+    return verts
 
-    axes = pca_axes(np.array([[v.x, v.y, v.z] for v in verts]))
-    # 前两主轴（展开最大的两轴）对齐世界 X/Y；第三轴翻到竖直向上
-    ax1 = Vector(axes[:, 0]); ax2 = Vector(axes[:, 1]); ax3 = Vector(axes[:, 2])
-    if ax3.z < 0:
-        ax3 = -ax3
-        ax2 = ax2.cross(ax1).normalized()
+def _align_and_ground(obj: bpy.types.Object) -> dict:
+    """XY 投影 2D PCA 绕 Z 旋转对齐主立面 + min_z 归零。固定 Z-up 竖直。"""
+    verts = _world_verts(obj)
+    if len(verts) < 8:
+        raise RuntimeError('毛坯顶点过少，无法做姿态归正')
+
+    # 2D PCA：只对 XY 投影求主轴（协方差 2x2），绕 Z 旋转对齐——竖直轴不动
+    xy = np.array([[v.x, v.y] for v in verts])
+    xy_mean = xy.mean(axis=0)
+    centered = xy - xy_mean
+    cov = np.cov(centered.T)
+    eigvals, eigvecs = np.linalg.eigh(cov)
+    ax2d = eigvecs[:, np.argsort(eigvals)[::-1]]  # 列 0 = 水平展开最大的主轴
+    # 旋转矩阵把主轴转到世界 X（det 恒 +1，无镜像）
+    yaw = np.arctan2(ax2d[1, 0], ax2d[0, 0])
+    cos_y, sin_y = float(np.cos(yaw)), float(np.sin(yaw))
     rot = mathutils.Matrix((
-        (ax1.x, ax1.y, ax1.z),
-        (ax2.x, ax2.y, ax2.z),
-        (ax3.x, ax3.y, ax3.z),
+        (cos_y, -sin_y, 0.0),
+        (sin_y, cos_y, 0.0),
+        (0.0, 0.0, 1.0),
     ))
-    obj.matrix_world = rot.inverted().to_4x4() @ obj.matrix_world
+    obj.matrix_world = rot.to_4x4() @ obj.matrix_world
     bpy.context.view_layer.update()
 
     # min_z 归零落地
-    dg = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    mesh = dg.to_mesh()
-    world_z = [(obj.matrix_world @ v.co).z for v in mesh.vertices]
-    dg.to_mesh_clear()
-    min_z = min(world_z)
+    min_z = min(v.z for v in _world_verts(obj))
     obj.location.z -= min_z
     bpy.context.view_layer.update()
-    return {'minZBefore': min_z, 'axes': [[c for c in ax] for ax in (ax1, ax2, ax3)]}
+    return {'minZBefore': min_z, 'yawRad': float(yaw)}
 
 def _measure(obj: bpy.types.Object) -> dict:
-    dg = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    mesh = dg.to_mesh()
-    coords = [obj.matrix_world @ v.co for v in mesh.vertices]
-    dg.to_mesh_clear()
-    if not coords:
+    verts = _world_verts(obj)
+    if not verts:
         raise RuntimeError('毛坯无顶点')
-    xs = [v.x for v in coords]; ys = [v.y for v in coords]; zs = [v.z for v in coords]
+    xs = [v.x for v in verts]; ys = [v.y for v in verts]; zs = [v.z for v in verts]
     return {
         'widthM': max(xs) - min(xs),
         'depthM': max(ys) - min(ys),
@@ -137,66 +151,101 @@ def _apply_scale(obj: bpy.types.Object, factor: float) -> None:
     bpy.context.view_layer.update()
 
 def _render_silhouette_and_iou(obj: bpy.types.Object, mask_path: str, cam_obj) -> float:
-    """从验收相机渲染毛坯剪影，与参考图前景掩膜算 IoU。"""
-    from PIL import Image
+    """从验收相机渲染毛坯剪影，与参考图前景掩膜算 IoU。渲染设置恢复、临时文件清理。"""
     scene = bpy.context.scene
-    scene.camera = cam_obj
-    scene.render.engine = 'BLENDER_WORKBENCH'
-    scene.display.shading.light = 'FLAT'
-    scene.display.shading.color_type = 'UNIFORM'
-    scene.render.film_transparent = True
-    scene.render.image_settings.file_format = 'PNG'
+    # 备份渲染设置，finally 恢复（不破坏用户现场）
+    backup = {
+        'engine': scene.render.engine,
+        'film_transparent': scene.render.film_transparent,
+        'filepath': scene.render.filepath,
+        'format': scene.render.image_settings.file_format,
+        'camera': scene.camera,
+    }
+    hidden: list[tuple[bpy.types.Object, bool]] = []
     tmp_png = os.path.join(os.path.dirname(mask_path), '_draft_silhouette_tmp.png')
-    scene.render.filepath = tmp_png
-    # 只显示毛坯
-    for o in bpy.data.objects:
-        if o.type == 'MESH' and o is not obj:
-            o.hide_render = True
-    bpy.ops.render.render(write_still=True)
-    sil_img = np.array(Image.open(tmp_png).convert('RGBA'))[:, :, 3]
-    mask_img = (
-        np.array(Image.open(mask_path).convert('RGBA'))[:, :, 3]
-        if mask_path.lower().endswith('.png')
-        else np.array(Image.open(mask_path).convert('L'))
-    )
-    return silhouette_iou(sil_img, mask_img)
+    try:
+        scene.camera = cam_obj
+        scene.render.engine = 'BLENDER_WORKBENCH'
+        scene.display.shading.light = 'FLAT'
+        scene.display.shading.color_type = 'UNIFORM'
+        scene.render.film_transparent = True
+        scene.render.image_settings.file_format = 'PNG'
+        scene.render.filepath = tmp_png
+        for o in bpy.data.objects:
+            if o.type == 'MESH' and o is not obj:
+                hidden.append((o, o.hide_render))
+                o.hide_render = True
+        bpy.ops.render.render(write_still=True)
+        # Blender 自带 Python 通常没有 Pillow：用 bpy.data.images.load 读像素
+        img = bpy.data.images.load(tmp_png)
+        try:
+            w, h = img.size
+            px = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)
+            sil_alpha = (px[:, :, 3] * 255).astype(np.uint8)
+        finally:
+            bpy.data.images.remove(img)
+        mask_img = bpy.data.images.load(mask_path)
+        try:
+            mw, mh = mask_img.size
+            mp = np.array(mask_img.pixels[:], dtype=np.float32).reshape(mh, mw, 4)
+            mask_alpha = (mp[:, :, 3] * 255).astype(np.uint8)
+        finally:
+            bpy.data.images.remove(mask_img)
+        return silhouette_iou(sil_alpha, mask_alpha)
+    finally:
+        scene.render.engine = backup['engine']
+        scene.render.film_transparent = backup['film_transparent']
+        scene.render.filepath = backup['filepath']
+        scene.render.image_settings.file_format = backup['format']
+        scene.camera = backup['camera']
+        for o, was_hidden in hidden:
+            o.hide_render = was_hidden
+        if os.path.isfile(tmp_png):
+            os.remove(tmp_png)
 
 def main() -> None:
     if not DRAFT_PATH:
         raise RuntimeError('缺少 DRAFT_PATH：请传入毛坯文件路径')
     _log(f'毛坯：{DRAFT_PATH}')
-    _clear_scene_objects()
     obj = _import_draft(DRAFT_PATH)
 
     before = _measure(obj)
     _log(f"归正前：宽 {before['widthM']*1000:.0f}mm 深 {before['depthM']*1000:.0f}mm 高 {before['heightM']*1000:.0f}mm min_z={before['minZ']*1000:.0f}mm")
 
+    # 顺序：归正 → 重测 → 按归正后尺寸缩放 → 重新落地（缩放把 min_z 再拉离 0）
     align_info = _align_and_ground(obj)
-    _log(f"PCA 归正完成：min_z 从 {align_info['minZBefore']*1000:.0f}mm 归零")
+    _log(f"姿态归正完成：绕 Z 旋转 {align_info['yawRad']:.3f} rad，min_z 从 {align_info['minZBefore']*1000:.0f}mm 归零")
 
-    # 尺度锁定
+    aligned = _measure(obj)
     factor = None
     if KNOWN_HEIGHT_MM:
-        factor = scale_lock_factor(float(KNOWN_HEIGHT_MM), before['heightM'])
+        factor = scale_lock_factor(float(KNOWN_HEIGHT_MM), aligned['heightM'])
         if factor is not None:
-            _log(f"按总高 {KNOWN_HEIGHT_MM}mm 锁定尺度：缩放 {factor:.4f}")
+            _log(f"按总高 {KNOWN_HEIGHT_MM}mm 锁定尺度（归正后实测高 {aligned['heightM']*1000:.0f}mm）：缩放 {factor:.4f}")
     if factor is None and KNOWN_WIDTH_MM:
-        factor = scale_lock_factor(float(KNOWN_WIDTH_MM), before['widthM'])
+        factor = scale_lock_factor(float(KNOWN_WIDTH_MM), aligned['widthM'])
         if factor is not None:
-            _log(f"按总宽 {KNOWN_WIDTH_MM}mm 锁定尺度：缩放 {factor:.4f}")
+            _log(f"按总宽 {KNOWN_WIDTH_MM}mm 锁定尺度（归正后实测宽 {aligned['widthM']*1000:.0f}mm）：缩放 {factor:.4f}")
     if factor is None:
         _log('警告：未提供 KNOWN_HEIGHT_MM / KNOWN_WIDTH_MM（或毛坯尺寸非法），尺度未锁定')
     if factor is not None:
         _apply_scale(obj, factor)
+        if abs(_measure(obj)['minZ']) > 1e-6:
+            obj.location.z -= _measure(obj)['minZ']
+            bpy.context.view_layer.update()
+            _log('缩放后重新落地 min_z=0')
 
     after = _measure(obj)
     _log(f"配准后：宽 {after['widthM']*1000:.0f}mm 深 {after['depthM']*1000:.0f}mm 高 {after['heightM']*1000:.0f}mm min_z={after['minZ']*1000:.1f}mm")
 
     # 导出配准后毛坯
     out_path = OUT_PATH or os.path.splitext(DRAFT_PATH)[0] + '_registered.glb'
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    parent = os.path.dirname(out_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     bpy.ops.object.select_all(action='DESELECT')
     obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
     bpy.ops.export_scene.gltf(filepath=out_path, export_format='GLB', use_selection=True)
     _log(f'已导出：{out_path}')
 
@@ -211,16 +260,20 @@ def main() -> None:
             if iou >= 0:
                 _log(f'轮廓 IoU：{iou:.3f}（门槛 {MIN_SILHOUETTE_IOU}）')
                 if silhouette_distorted(iou):
-                    _log('⛔ 轮廓 IoU 低于门槛：毛坯形体失真，禁止照歪毛坯描模——改走定标/常规建模')
+                    raise RuntimeError(
+                        f'轮廓 IoU {iou:.3f} 低于门槛 {MIN_SILHOUETTE_IOU}：毛坯形体失真，'
+                        '禁止照歪毛坯描模——改走定标/常规建模（REGISTER_RESULT 已登记）'
+                    )
             else:
                 _log('警告：剪影与掩膜尺寸不一致或全空，IoU 未计算')
     else:
         _log('未提供 REFERENCE_MASK，跳过轮廓硬校验（形体失真风险由后续叠图环节兜底）')
 
-    # 结果写入 globals 供调用方读取
+    # 结果写入 globals 供调用方读取（失真时上面 raise 前已写入）
     globals()['REGISTER_RESULT'] = {
         'outPath': out_path,
         'before': before,
+        'aligned': aligned,
         'after': after,
         'scaleFactor': factor,
         'silhouetteIoU': iou,
@@ -228,4 +281,11 @@ def main() -> None:
         'distorted': silhouette_distorted(iou),
     }
 
-main()
+try:
+    main()
+except RuntimeError as exc:
+    # 失真等业务失败：先落 REGISTER_RESULT 再以异常退出（runpy 调用方捕获）
+    globals().setdefault('REGISTER_RESULT', {'distorted': 'error' in str(exc) or '失真' in str(exc)})
+    globals()['REGISTER_ERROR'] = str(exc)
+    _log(f'⛔ 失败：{exc}')
+    raise

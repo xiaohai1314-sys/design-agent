@@ -110,13 +110,15 @@ export function distanceToSegment(p: Pt, l: Line): number {
 
 export type CalibRole = 'x1' | 'x2' | 'y1' | 'y2' | 'known'
 
-/** 4 线定标状态：X/Y 方向各两条 + 已知长度线段 */
+/** 4 线定标状态：X/Y 方向各两条 + 已知长度线段 + 可选竖直参考线（俯仰拍检测） */
 export interface CalibLines {
   x1: Line
   x2: Line
   y1: Line
   y2: Line
   known: Line
+  /** 可选：≥2 条竖直参考线（门窗边/墙角）才做竖向汇聚检测 */
+  verticalSegments?: Line[]
 }
 
 export const CALIB_LINE_ORDER: CalibRole[] = ['x1', 'x2', 'y1', 'y2', 'known']
@@ -163,14 +165,19 @@ export function liveCheck(lines: CalibLines, imageW: number, imageH: number): Li
   }
   // 竖直偏斜：known 线当作竖直参考不合适——这里只看 X/Y 线与画面轴的夹角是否过小
   let verticalWarning: string | null = null
-  const skew = (l: Line): number => {
-    const dx = Math.abs(l.b.x - l.a.x)
-    const dy = Math.abs(l.b.y - l.a.y)
-    return dx / (dx + dy)
-  }
-  const ySkews = [lines.y1, lines.y2].map(skew)
-  if (ySkews.some((s) => s > 0.35)) {
-    verticalWarning = 'Y 方向线偏斜明显：可能存在竖向汇聚（俯仰拍），定标会按回退焦距处理'
+  // 竖向汇聚检测只针对可选的竖直参考线（门窗边/墙角等竖直线段），由调用方
+  // 传 segments；y1/y2 本身是水平进深线，拿它们的横向偏斜判断会把正常
+  // 水平测线误报成「竖向汇聚」。
+  const vertical = lines.verticalSegments
+  if (vertical && vertical.length >= 2) {
+    const converged = vertical.filter((s) => {
+      const dx = Math.abs(s.b.x - s.a.x)
+      const dy = Math.abs(s.b.y - s.a.y)
+      return dy > 1e-6 && dx / dy > 0.12
+    }).length
+    if (converged >= 2) {
+      verticalWarning = '竖直参考线明显偏斜：可能存在竖向汇聚（俯仰拍），定标会按回退焦距处理'
+    }
   }
   let parallelWarning: string | null = null
   if (!vpX) parallelWarning = 'X 方向两条线近乎平行：灭点在画外极远处或标线有误（单点透视可改用盒体估计路径）'

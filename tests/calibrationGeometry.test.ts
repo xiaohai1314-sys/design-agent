@@ -132,12 +132,29 @@ describe('calibrationGeometry 定标状态', () => {
     expect(c.parallelWarning).toContain('X 方向')
   })
 
-  it('liveCheck 竖向偏斜警告', () => {
+  it('liveCheck 竖向偏斜警告（只看竖直参考线，不拿水平测线误报）', () => {
+    // 正常水平测线（含明显斜的进深线）不触发竖向警告
+    const ok = liveCheck({ ...full, y1: line(100, 100, 180, 0) }, 1000, 800)
+    expect(ok.verticalWarning).toBeNull()
+    // ≥2 条竖直参考线偏斜 >12% 才报
     const c = liveCheck(
-      { ...full, y1: line(100, 100, 180, 0), y2: full.y2 },
+      {
+        ...full,
+        verticalSegments: [
+          { a: { x: 500, y: 100 }, b: { x: 580, y: 700 } },
+          { a: { x: 700, y: 100 }, b: { x: 790, y: 700 } }
+        ]
+      },
       1000,
       800
     )
-    expect(c.verticalWarning).toContain('偏斜')
+    expect(c.verticalWarning).toContain('竖直参考线')
+    // 1 条偏斜样本不足不判
+    const one = liveCheck(
+      { ...full, verticalSegments: [{ a: { x: 500, y: 100 }, b: { x: 580, y: 700 } }] },
+      1000,
+      800
+    )
+    expect(one.verticalWarning).toBeNull()
   })
 })

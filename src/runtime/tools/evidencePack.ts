@@ -103,7 +103,8 @@ export function evidenceReadiness(pack: EvidencePack): EvidenceReadiness {
       warnings.push(`补图 ${view.path}（${view.view}）尚未做一致性校验`)
     }
   }
-  if (pack.calibration && !pack.calibration.box) {
+  // 只有一点透视盒体估计才需要警告进深未知；两点透视定标已闭式解出进深比例
+  if (pack.calibration && !pack.calibration.box && !pack.calibration.twoPoint) {
     warnings.push('定标只有比例、没有盒体估计：进深方向仍是未知量，建模时逐项向用户确认')
   }
   return { ready: blockers.length === 0, blockers, warnings }

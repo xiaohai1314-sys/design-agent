@@ -114,6 +114,14 @@ describe('twoPointCalib 两点透视闭式定标', () => {
     expect(Math.abs(pz)).toBeCloseTo(1600, -1)
     expect(out.blenderScript).toContain('验收相机')
     expect(out.sketchupScript).toContain('focal_length')
+    // SketchUp API 数值按英寸解释：positionMm 各分量必须 /25.4 写入，
+    // 且换算前后数值差 25.4 倍（8 英寸 ≈ 203.2mm，直传毫米会放大 25.4 倍）
+    const [pxMm] = out.pose.positionMm
+    const inch = Number(/Geom::Point3d\.new\((-?[\d.]+)/.exec(out.sketchupScript)![1])
+    expect(inch).toBeCloseTo(pxMm / 25.4, 1)
+    expect(Math.abs(pxMm / inch - 25.4)).toBeLessThan(0.01)
+    // out.vanishingPoints 是求出的真实灭点（非标线中点）
+    expect(out.vanishingPoints[0].x).not.toBeCloseTo((baseInput.lineA.a.x + baseInput.lineA.b.x) / 2)
   })
 
   it('竖线明显汇聚判三点透视 → 回退焦距并在 assumptions 标注', () => {
@@ -127,6 +135,15 @@ describe('twoPointCalib 两点透视闭式定标', () => {
     expect(out.assumptions.join('\n')).toContain('焦距为回退值 28mm')
     expect(out.assumptions.join('\n')).toContain('三点透视')
     expect(out.pose.f35Mm).toBeCloseTo(28, 3)
+    // 退化模式下 R 仍必须严格正交（d2 由 d3×d1 重正交化）：
+    const { forward, right, up } = out.pose
+    const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    expect(dot(forward, right)).toBeCloseTo(0, 6)
+    expect(dot(forward, up)).toBeCloseTo(0, 6)
+    expect(dot(right, up)).toBeCloseTo(0, 6)
+    for (const v of [forward, right, up]) {
+      expect(Math.hypot(v[0], v[1], v[2])).toBeCloseTo(1, 6)
+    }
   })
 
   it('两灭点同侧（根号内 ≤ 0）→ assumptions 标注回退原因', () => {

@@ -69,6 +69,8 @@ export interface CameraPose {
 export interface TwoPointCalibration {
   /** closed-form 闭式解 / fallback-focal 回退焦距退化 */
   mode: 'closed-form' | 'fallback-focal'
+  /** 实际求出的两灭点（像素坐标），供依据包如实落盘 */
+  vanishingPoints: [ImagePoint, ImagePoint]
   pose: CameraPose
   /** 定标成立的前提与退化原因（原文写进 evidence_pack.assumptions） */
   assumptions: string[]
@@ -172,15 +174,21 @@ export function calibrateTwoPoint(input: TwoPointInput): TwoPointCalibration {
   }
 
   // ---- 姿态：相机系方向（y 翻为向上）→ 世界轴在相机系下的方向（R 的行）----
+  // d1/d2 来自灭点方向；闭式解下 d1·d2=0，但 fallback-focal 用回退焦距时
+  // d1·d2 ≠ 0，必须重正交化，否则 R 非正交（Rᵀ ≠ R⁻¹），worldRay 畸变、
+  // forward/right/up 模长 |d| = sinθ < 1 连单位向量都不是。
   const d1raw = normalize({ x: vp1.x - c.x, y: c.y - vp1.y, z: fPx })
   const d2raw = normalize({ x: vp2.x - c.x, y: c.y - vp2.y, z: fPx })
-  const d3Raw = cross(d1raw, d2raw)
-  // cross 朝下说明 (vp1,vp2) 标注顺序使竖直轴反向：翻横向轴与竖直轴（两者符号
+  // d3（竖直行）= d1×d2 归一化——退化模式下它不是单位向量
+  const d3n = normalize(cross(d1raw, d2raw))
+  // 竖直行朝下说明 (vp1,vp2) 标注顺序使竖直轴反向：翻横向轴与竖直轴（符号
   // 本就任意），保留进深轴方向，保证 forward 指向场景深处、竖直轴朝上
-  const flip = d3Raw.y < 0
-  const d1 = flip ? { x: -d1raw.x, y: -d1raw.y, z: -d1raw.z } : d1raw
-  const d3 = flip ? { x: -d3Raw.x, y: -d3Raw.y, z: -d3Raw.z } : d3Raw
-  const d2 = d2raw
+  const flip = d3n.y < 0
+  const d1n = flip ? { x: -d1raw.x, y: -d1raw.y, z: -d1raw.z } : d1raw
+  const d3 = flip ? { x: -d3n.x, y: -d3n.y, z: -d3n.z } : d3n
+  // 退化模式下补正交：d2 = d3 × d1 归一化（闭式解下本来就正交，重算不变）
+  const d2 = normalize(cross(d3, d1n))
+  const d1 = d1n
 
   // ---- 机位：已知线段中点锚为世界原点（p1=(-L/2,0,0)、p2=(+L/2,0,0)，
   //      位于正立面 y=0 平面），端点射线与锚点联立解相机位置 ----
@@ -237,6 +245,7 @@ export function calibrateTwoPoint(input: TwoPointInput): TwoPointCalibration {
 
   return {
     mode,
+    vanishingPoints: [vp1, vp2],
     pose,
     assumptions,
     blenderScript: buildBlenderScript(pose, mode),
@@ -250,7 +259,11 @@ function fmt(v: number, digits = 6): string {
 
 function buildBlenderScript(pose: CameraPose, mode: TwoPointCalibration['mode']): string {
   const [px, py, pz] = pose.positionMm
+  const [rx, ry, rz] = pose.right
+  const [ux, uy, uz] = pose.up
   const [fx, fy, fz] = pose.forward
+  // 旋转矩阵直接由 (right, up, -forward) 行构成（相机看向 -Z），
+  // 避免 to_track_quat 强行丢掉轻微 roll。
   return [
     `# 验收相机（两点透视定标 ${mode === 'closed-form' ? '闭式解' : '回退焦距'}：f35=${pose.f35Mm.toFixed(1)}mm）`,
     `# 世界系由灭点方向定义：X=正面横向、Y=进深、Z=竖直向上，原点在已知线段中点（正立面），单位米。`,
@@ -259,35 +272,45 @@ function buildBlenderScript(pose: CameraPose, mode: TwoPointCalibration['mode'])
     `_SCENE = bpy.context.scene`,
     `_CAM_DATA = bpy.data.cameras.get("验收相机") or bpy.data.cameras.new("验收相机")`,
     `_CAM_DATA.lens = ${fmt(pose.f35Mm, 2)}`,
+    `_CAM_DATA.sensor_width = 36.0`,
     `_CAM_DATA.sensor_fit = 'HORIZONTAL'`,
     `_OBJ = bpy.data.objects.get("验收相机") or bpy.data.objects.new("验收相机", _CAM_DATA)`,
     `if _OBJ.name not in _SCENE.collection.objects:`,
     `    _SCENE.collection.objects.link(_OBJ)`,
     `_OBJ.location = (${fmt(px / 1000, 3)}, ${fmt(py / 1000, 3)}, ${fmt(pz / 1000, 3)})  # 米`,
-    `_DIR = mathutils.Vector((${fmt(fx)}, ${fmt(fy)}, ${fmt(fz)}))`,
-    `_OBJ.rotation_euler = _DIR.to_track_quat('-Z', 'Y').to_euler()`,
+    `_R = mathutils.Matrix((`,
+    `    (${fmt(rx)}, ${fmt(ry)}, ${fmt(rz)}),`,
+    `    (${fmt(ux)}, ${fmt(uy)}, ${fmt(uz)}),`,
+    `    (${fmt(-fx)}, ${fmt(-fy)}, ${fmt(-fz)}),`,
+    `))  # 行 = (right, up, -forward)：相机看向自身 -Z`,
+    `_OBJ.matrix_world = _R.inverted().to_4x4()`,
+    `_OBJ.matrix_world.translation = (${fmt(px / 1000, 3)}, ${fmt(py / 1000, 3)}, ${fmt(pz / 1000, 3)})`,
     `_SCENE.camera = _OBJ`
   ].join('\n')
 }
 
 function buildSketchupScript(pose: CameraPose): string {
   const [px, py, pz] = pose.positionMm
-  const [fx, fy, fz] = pose.forward
   const [ux, uy, uz] = pose.up
-  // SketchUp 单位由 model.options 设定；这里按毫米写入（target = 沿前向看原点）
-  const tx = px + fx * Math.hypot(px, py, pz)
-  const ty = py + fy * Math.hypot(px, py, pz)
-  const tz = pz + fz * Math.hypot(px, py, pz)
+  const [fx, fy, fz] = pose.forward
+  // SketchUp Ruby API 数值一律按英寸解释：毫米必须 / 25.4 换算成英寸写入。
+  // API：Sketchup::Camera.new(eye, target, up) 构造；Sketchup::Camera 没有
+  // eye=/target=/up= setter，page.camera= 也不存在——激活走 model.active_view.camera=。
+  const inch = (mm: number): string => fmt(mm / 25.4, 4)
+  const dist = Math.hypot(px, py, pz)
+  const targetMm: [number, number, number] = [px + fx * dist, py + fy * dist, pz + fz * dist]
   return [
-    `# 验收相机（两点透视定标：f35=${pose.f35Mm.toFixed(1)}mm，eye 单位毫米、朝向世界原点）`,
+    `# 验收相机（两点透视定标：f35=${pose.f35Mm.toFixed(1)}mm；SketchUp API 数值按英寸传入）`,
     `model = Sketchup.active_model`,
     `page = model.pages["验收相机"] || model.pages.add("验收相机")`,
-    `cam = Sketchup::Camera.new`,
-    `cam.eye = [${fmt(px, 2)}, ${fmt(py, 2)}, ${fmt(pz, 2)}]`,
-    `cam.target = [${fmt(tx, 2)}, ${fmt(ty, 2)}, ${fmt(tz, 2)}]`,
-    `cam.up = [${fmt(ux, 4)}, ${fmt(uy, 4)}, ${fmt(uz, 4)}]`,
+    `cam = Sketchup::Camera.new(`,
+    `  Geom::Point3d.new(${inch(px)}, ${inch(py)}, ${inch(pz)}),`,
+    `  Geom::Point3d.new(${inch(targetMm[0])}, ${inch(targetMm[1])}, ${inch(targetMm[2])}),`,
+    `  Geom::Vector3d.new(${fmt(ux, 4)}, ${fmt(uy, 4)}, ${fmt(uz, 4)})`,
+    `)`,
     `cam.focal_length = ${fmt(pose.f35Mm, 2)}`,
     `page.camera = cam`,
-    `model.active_camera = cam`
+    `view = model.active_view`,
+    `view.camera = cam`
   ].join('\n')
 }
