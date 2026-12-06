@@ -17,6 +17,7 @@ import { downloadClipModel, getClipModelStatus, rebuildInspirationIndex } from '
 import { isMaskedKey, maskSecrets, restoreSecrets } from '../security'
 import type { MainIpcDeps } from './types'
 import { assertRequestedFoldersApproved } from './settingsFolderGuard'
+import { keyBackfillAllowed } from './keyBackfill'
 
 /** 模型配置域：设置读写 / 测活 / 拉取模型列表 / CLIP 模型 / 灵感库向量索引重建 / CC Switch */
 export function registerModelsIpc(deps: MainIpcDeps): void {
@@ -60,12 +61,19 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
     // 只有请求的 baseUrl 与可信来源同源时才回填真实 Key，防止把 Key 发往任意地址。
     // 可信来源除已保存配置外还包括 CC Switch 候选本身：导入弹窗里点「测试连接」时
     // 候选尚未保存（savedSource 为 undefined），不放行会拿着空 Key 必然失败。
-    let trusted = Boolean(savedSource && sameOrigin(profile.baseUrl, savedSource.baseUrl))
-    if (!trusted && profile.ccUid) {
-      const candidate = await findCcSwitchCandidate(deps.pythonExe, profile.ccUid)
-      trusted = Boolean(candidate && sameOrigin(profile.baseUrl, candidate.baseUrl))
+    let candidateBaseUrl: string | undefined
+    if (!savedSource && profile.ccUid) {
+      candidateBaseUrl = (await findCcSwitchCandidate(deps.pythonExe, profile.ccUid))?.baseUrl
     }
-    if (!trusted) return profile
+    if (
+      !keyBackfillAllowed({
+        requestedBaseUrl: profile.baseUrl,
+        savedBaseUrl: savedSource?.baseUrl,
+        candidateBaseUrl
+      })
+    ) {
+      return profile
+    }
 
     let target = profile
     if (profile.ccUid && (!profile.apiKey || isMaskedKey(profile.apiKey))) {
@@ -126,12 +134,18 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
           : payload.ccUid
             ? savedSettings.profiles.find((p) => p.ccUid === payload.ccUid)
             : undefined
-        let originOk = Boolean(savedProfile && sameOrigin(payload.baseUrl, savedProfile.baseUrl))
-        // 未保存的 CC Switch 候选：用它自己的 baseUrl 做同源校验，允许导入前拉取模型列表
-        if (!originOk && payload.ccUid) {
-          const candidate = await findCcSwitchCandidate(deps.pythonExe, payload.ccUid)
-          originOk = Boolean(candidate && sameOrigin(payload.baseUrl, candidate.baseUrl))
+        const savedOriginOk = Boolean(
+          savedProfile && sameOrigin(payload.baseUrl, savedProfile.baseUrl)
+        )
+        let candidateBaseUrl: string | undefined
+        if (!savedOriginOk && payload.ccUid) {
+          candidateBaseUrl = (await findCcSwitchCandidate(deps.pythonExe, payload.ccUid))?.baseUrl
         }
+        const originOk = keyBackfillAllowed({
+          requestedBaseUrl: payload.baseUrl,
+          savedBaseUrl: savedProfile?.baseUrl,
+          candidateBaseUrl
+        })
         if (payload.ccUid && (!apiKey || isMaskedKey(apiKey)) && originOk) {
           const key = await resolveCcSwitchKey(deps.pythonExe, payload.ccUid)
           if (key) apiKey = key
