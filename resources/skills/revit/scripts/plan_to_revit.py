@@ -58,11 +58,12 @@ def _default_height_mm() -> float:
     return 3000.0
 
 
-def level_height(plan: dict) -> float:
+def level_height(plan: dict, default_units: str = 'mm') -> float:
+    units = plan.get('units') or default_units
     storey = plan.get('storey') or {}
     if storey.get('height'):
-        return mm(storey['height'], plan.get('units') or 'mm')
-    heights = [mm(w.get('height') or 0, plan.get('units') or 'mm') for w in plan.get('walls') or []]
+        return mm(storey['height'], units)
+    heights = [mm(w.get('height') or 0, units) for w in plan.get('walls') or []]
     heights = [h for h in heights if h > 0]
     return max(heights) if heights else _default_height_mm()
 
@@ -101,9 +102,10 @@ def polygon_centroid(points: list) -> dict:
     return {'x': round(cx / (3.0 * area2), 1), 'y': round(cy / (3.0 * area2), 1)}
 
 
-def build_level(plan: dict, level_index: int, name: str, elevation: float, level=None) -> dict:
-    units = plan.get('units') or 'mm'
-    height = level_height(plan)
+def build_level(plan: dict, level_index: int, name: str, elevation: float, level=None,
+                default_units: str = 'mm') -> dict:
+    units = plan.get('units') or default_units
+    height = level_height(plan, units)
     walls_out: list[dict] = []
     openings_out: list[dict] = []
     columns_out: list[dict] = []
@@ -202,15 +204,17 @@ def floor_rect(bounds: dict, units: str, outline: list | None = None) -> list[di
     if outline and len(outline) >= 3:
         scale = {'m': 1000.0, 'cm': 10.0}.get((units or 'mm').lower(), 1.0)
         return [{'x': round(p[0] * scale, 1), 'y': round(p[1] * scale, 1)} for p in outline]
+    x0 = mm(bounds.get('min_x') or 0, units)
+    y0 = mm(bounds.get('min_y') or 0, units)
     width = mm(bounds.get('width') or 0, units)
     depth = mm(bounds.get('depth') or 0, units)
     if width <= 0 or depth <= 0:
         return []
     return [
-        {'x': 0.0, 'y': 0.0},
-        {'x': width, 'y': 0.0},
-        {'x': width, 'y': depth},
-        {'x': 0.0, 'y': depth}
+        {'x': x0, 'y': y0},
+        {'x': x0 + width, 'y': y0},
+        {'x': x0 + width, 'y': y0 + depth},
+        {'x': x0, 'y': y0 + depth}
     ]
 
 
@@ -236,7 +240,7 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
                 continue
             elevation = float(floor.get('elevation') or 0)
             name = floor.get('name') or f'Level {floor.get("level", index + 1)}'
-            part = build_level(plan, len(levels), name, elevation, floor.get('level'))
+            part = build_level(plan, len(levels), name, elevation, floor.get('level'), units)
             levels.append(part['level'])
             walls.extend(part['walls'])
             openings.extend(part['openings'])
@@ -254,7 +258,7 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
     else:
         elevation = float(level_elevation or 0)
         name = level_name or 'Level 1'
-        part = build_level(data, 0, name, elevation, data.get('level'))
+        part = build_level(data, 0, name, elevation, data.get('level'), units)
         levels.append(part['level'])
         walls.extend(part['walls'])
         openings.extend(part['openings'])
@@ -315,7 +319,6 @@ def measure(out_path: Path, plan_path: Path | None = None) -> dict:
     """
     instructions = json.loads(Path(out_path).read_text(encoding='utf-8'))
     result = {'status': 'ok'}
-    level_index_by_name = {lv['name']: i for i, lv in enumerate(instructions.get('levels') or [])}
 
     def collect(level_index: int):
         walls = [{'id': w.get('id') or f'W{i}', 'length': round(math.dist((w['p0']['x'], w['p0']['y']), (w['p1']['x'], w['p1']['y'])), 1),

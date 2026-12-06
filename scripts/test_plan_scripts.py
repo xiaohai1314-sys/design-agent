@@ -2851,7 +2851,15 @@ def test_p3_host_normalization():
     check("弧墙展开成弦段", len([w for w in out["walls"] if w["id"].startswith("W3-")]), 6)
     check("洞口按弧长拆到弦段", len([o for o in out["openings"] if o["wall"].startswith("W3-")]) > 0, True)
     check("原墙未被改写", curved["walls"][0].get("curve") is not None, True)
-    check("楼板真实轮廓", out["floor_outline"], [[0, 0], [4000, 0], [4000, 3000], [0, 3000]])
+    check("楼板真实轮廓", out["floor_polygons"], [[[0.0, 0.0], [4000.0, 0.0], [4000.0, 3000.0], [0.0, 3000.0]]])
+
+    two_rooms = {**plan, "rooms": [
+        {**plan["rooms"][0], "id": "R1", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]},
+        {**plan["rooms"][0], "id": "R2", "polygon": [[4200, 0], [8200, 0], [8200, 3000], [4200, 3000]]},
+    ]}
+    normalized = pnh.normalize_level(two_rooms)
+    check("两间房之间的内墙不丢第二间楼板", len(normalized["floor_polygons"]), 2)
+    check("第二间楼板 x 范围保留", max(p[0] for p in normalized["floor_polygons"][1]), 8200.0)
 
     upper = {
         **plan,
@@ -2933,7 +2941,7 @@ def test_p3_measure_levels_and_unit_defaults():
     check("Rhino 8 点包围盒 X", prhino.bounding_dims_mm(dims)[0], 4.0)
     check("Rhino 8 点包围盒 Y", prhino.bounding_dims_mm(dims)[1], 3.0)
     check("Rhino 8 点包围盒 Z", prhino.bounding_dims_mm(dims)[2], 2.8)
-    check("Rhino 南北墙按自身轴向读长厚", prhino.wall_spans_mm(dims, 1.0, (0, 0), (0, 3))[1] > 1e9, False)
+    check("Rhino 南北墙按自身轴向读长厚", prhino.wall_spans_mm(dims, 1.0, (0, 0), (0, 3)), (3.0, 4.0))
 
 
 def test_p3_two_floor_measure_loop():

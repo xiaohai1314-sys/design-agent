@@ -26,7 +26,7 @@ from plan_geom import bbox_of, polygon_area, point_in_polygon  # noqa: E402
 
 
 def _union_outline(rooms: list) -> list:
-    """房间净空多边形的并集外轮廓：正交网格采样后取边界环，L/U 形不会被 AABB 填平。"""
+    """房间净空多边形的并集外轮廓列表：正交网格采样后取全部边界环，L/U 和多连通块都不丢。"""
     polys = [r['polygon'] for r in rooms if isinstance(r.get('polygon'), list)
              and len(r['polygon']) >= 3 and r.get('type') != 'void' and abs(polygon_area(r['polygon'])) > 1.0]
     if not polys:
@@ -53,29 +53,31 @@ def _union_outline(rooms: list) -> list:
             if i == len(centers) - 1 or not filled[j][i + 1]:
                 edges.append((xs[i + 1], ys[j], xs[i + 1], ys[j + 1]))
     # 相邻边首尾串成环：正交轮廓上每个顶点出度 2，沿边走到起点即可
-    if not edges:
-        return []
-    start = (edges[0][0], edges[0][1])
-    ring = [start]
-    current = start
+    rings = []
     remaining = edges[:]
     while remaining:
-        nxt = next(((x1, y1) if (x0, y0) == current else (x0, y0)
-                    for x0, y0, x1, y1 in remaining
-                    if (x0, y0) == current or (x1, y1) == current), None)
-        if nxt is None:
-            break
-        for idx, (x0, y0, x1, y1) in enumerate(remaining):
-            if (x0, y0) == current or (x1, y1) == current:
-                remaining.pop(idx)
+        start = (remaining[0][0], remaining[0][1])
+        ring = [start]
+        current = start
+        while True:
+            nxt = next(((x1, y1) if (x0, y0) == current else (x0, y0)
+                        for x0, y0, x1, y1 in remaining
+                        if (x0, y0) == current or (x1, y1) == current), None)
+            if nxt is None:
                 break
-        ring.append(nxt)
-        current = nxt
-        if current == start:
-            break
-    if len(ring) >= 4 and ring[-1] == start:
-        ring.pop()
-    return [[x, y] for x, y in ring] if len(ring) >= 3 else []
+            for idx, (x0, y0, x1, y1) in enumerate(remaining):
+                if (x0, y0) == current or (x1, y1) == current:
+                    remaining.pop(idx)
+                    break
+            ring.append(nxt)
+            current = nxt
+            if current == start:
+                break
+        if len(ring) >= 4 and ring[-1] == start:
+            ring.pop()
+        if len(ring) >= 3:
+            rings.append([[x, y] for x, y in ring])
+    return rings
 
 
 def normalize_level(plan: dict, include_floors: bool = True, include_stairs: bool = True) -> dict:
@@ -100,16 +102,17 @@ def normalize_level(plan: dict, include_floors: bool = True, include_stairs: boo
 
     if include_floors:
         roof = plan.get('roof') or {}
-        outline = [list(p) for p in roof.get('outline') or [] if len(p) >= 2]
-        if len(outline) < 3:
-            outline = _union_outline(rooms)
-        if not outline and plan.get('bounds'):
+        outlines = [list(p) for p in roof.get('outline') or [] if len(p) >= 2]
+        if len(outlines) < 3:
+            outlines = _union_outline(rooms)
+        if not outlines and plan.get('bounds'):
             b = plan['bounds']
             x0 = float(b.get('min_x') or 0)
             y0 = float(b.get('min_y') or 0)
             w, d = float(b.get('width') or 0), float(b.get('depth') or 0)
-            outline = [[x0, y0], [x0 + w, y0], [x0 + w, y0 + d], [x0, y0 + d]]
-        out['floor_outline'] = outline
+            outlines = [[[x0, y0], [x0 + w, y0], [x0 + w, y0 + d], [x0, y0 + d]]]
+        out['floor_outline'] = outlines
+        out['floor_polygons'] = outlines
     return out
 
 

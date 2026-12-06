@@ -4,6 +4,7 @@
 跑法：python -m unittest discover -s resources/skills/rhino/scripts -p test_plan_to_rhino.py
 """
 import json
+import math
 import os
 import sys
 import tempfile
@@ -52,6 +53,25 @@ class TestRhinoMeasure(unittest.TestCase):
         dims = box_points(-100, 0, 0, 100, 3000, 2800)
         self.assertEqual(ptr.wall_spans_mm(dims, 1.0, (0, 0), (0, 3000))[0], 3000.0)
         self.assertEqual(ptr.wall_spans_mm(dims, 1.0, (0, 0), (0, 3000))[1], 200.0)
+
+    def test_box_rotation_is_not_a_mirror(self):
+        corners = ptr._box(0, 0, 0, 4000, 200, 2800, 0.0, 1.0)
+        bottom = corners[:4]
+        area2 = sum(bottom[i][0] * bottom[(i + 1) % 4][1] -
+                    bottom[(i + 1) % 4][0] * bottom[i][1] for i in range(4))
+        self.assertGreater(area2, 0)
+        for angle in (0, math.pi / 2, math.pi / 4):
+            local = ptr._oriented_local_box(0, 0, 0, 4000, 200, 2800, angle)
+            bends = [(a[0] - b[0], a[1] - b[1]) for a, b in zip(local[:4], local[1:4])]
+            dot = bends[0][0] * bends[1][0] + bends[0][1] * bends[1][1]
+            self.assertAlmostEqual(dot, 0.0, places=6)
+
+    def test_45_degree_wall_uses_oriented_box_not_world_aabb(self):
+        local = ptr._oriented_local_box(0, 0, 0, 4000, 200, 2800, math.pi / 4)
+        world = [(x * math.cos(math.pi / 4) - y * math.sin(math.pi / 4),
+                  x * math.sin(math.pi / 4) + y * math.cos(math.pi / 4), z) for x, y, z in local]
+        pts = [Point(*p) for p in world]
+        self.assertEqual(ptr.wall_spans_mm(pts, 1.0, (0, 0), (4000, 4000), 4000.0, 200.0), (4000.0, 200.0))
 
     def test_measure_converts_meter_doc_to_mm_and_reads_height(self):
         old = ptr.rs

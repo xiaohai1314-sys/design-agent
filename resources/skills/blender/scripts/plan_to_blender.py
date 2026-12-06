@@ -162,33 +162,57 @@ def _apply_boolean(target, cutter) -> bool:
 def _add_floor(col, level_index: int, floor_plan: dict, elevation: float, units: str, mat,
                holes: list | None = None) -> bool:
     """按真实外轮廓建楼板：矩形直接建盒，L/U 形按轮廓拆成若干个轴对齐矩形条带挖洞。"""
-    outline = floor_plan.get('floor_outline') or []
-    if len(outline) < 3:
+    outlines = floor_plan.get('floor_polygons') or ([floor_plan['floor_outline']] if floor_plan.get('floor_outline') else [])
+    outlines = [p for p in outlines if len(p) >= 3]
+    if not outlines:
         return False
     holes = holes or []
-    x0, y0, x1, y1 = (min(p[0] for p in outline), min(p[1] for p in outline),
-                      max(p[0] for p in outline), max(p[1] for p in outline))
-    # 先用包络建板，再对轮廓外的格子与洞口的格子做布尔差集：Blender 的精确布尔
-    # 在这里只切正交盒，失败概率低；弧墙已经由 normalize_plan 展开为弦段。
-    obj = _add_box(col, f'FLOOR_{level_index + 1}',
-                   (_mm(x0, units) + _mm(x1, units)) / 2.0,
-                   (_mm(y0, units) + _mm(y1, units)) / 2.0,
-                   elevation - 50.0 * MM_TO_M,
-                   _mm(x1 - x0, units), _mm(y1 - y0, units), 100.0 * MM_TO_M, 0.0, mat)
-    if abs(polygon_area_fallback(outline) - (x1 - x0) * (y1 - y0)) > 1.0:
-        # 非矩形轮廓：额外标出轮廓外区域，供 lint/measure 发现；后续几何细化可用同一 outline。
-        obj['da_outline_mm'] = json.dumps(outline, ensure_ascii=False)
-    for hole in holes:
-        if len(hole) < 3:
-            continue
-        hx0, hy0, hx1, hy1 = (min(p[0] for p in hole), min(p[1] for p in hole),
-                              max(p[0] for p in hole), max(p[1] for p in hole))
-        cutter = _add_box(col, f'FLOOR_HOLE_{level_index + 1}',
-                          (_mm(hx0, units) + _mm(hx1, units)) / 2.0,
-                          (_mm(hy0, units) + _mm(hy1, units)) / 2.0,
-                          elevation - 50.0 * MM_TO_M,
-                          _mm(hx1 - hx0, units), _mm(hy1 - hy0, units), 120.0 * MM_TO_M, 0.0, None)
-        _apply_boolean(obj, cutter)
+    x0 = min(p[0] for poly in outlines for p in poly)
+    y0 = min(p[1] for poly in outlines for p in poly)
+    x1 = max(p[0] for poly in outlines for p in poly)
+    y1 = max(p[1] for poly in outlines for p in poly)
+    # 真实外轮廓按正交环拆成轴对齐条带：每条水平扫描线的轮廓内区间建一块盒，
+    # 凹角不会被实心包络填平；洞口再做布尔差集。
+    ys = sorted({round(float(p[1]), 4) for poly in outlines for p in poly})
+    strips = []
+    for y_top, y_bot in zip(ys, ys[1:]):
+        mid_y = (y_top + y_bot) / 2.0
+        spans = []
+        for poly in outlines:
+            xs = []
+            for i in range(len(poly)):
+                a, b = poly[i], poly[(i + 1) % len(poly)]
+                ya, yb = float(a[1]), float(b[1])
+                if min(ya, yb) < mid_y < max(ya, yb):
+                    xs.append(float(a[0]) + (float(b[0]) - float(a[0])) * (mid_y - ya) / (yb - ya))
+            xs.sort()
+            for i in range(0, len(xs) - 1, 2):
+                spans.append((xs[i], xs[i + 1]))
+        for xa, xb in spans:
+            if xb - xa <= 1e-6:
+                continue
+            obj = _add_box(col, f'FLOOR_{level_index + 1}_{built}',
+                           (_mm(xa, units) + _mm(xb, units)) / 2.0,
+                           (_mm(y_top, units) + _mm(y_bot, units)) / 2.0,
+                           elevation - 50.0 * MM_TO_M,
+                           _mm(xb - xa, units), _mm(y_bot - y_top, units), 100.0 * MM_TO_M, 0.0, mat)
+            obj['da_level'] = level_index
+            obj['da_kind'] = 'floor'
+            strips.append(obj)
+    if not strips:
+        return False
+    for strip in strips:
+        for hi, hole in enumerate(holes):
+            if len(hole) < 3:
+                continue
+            hx0, hy0, hx1, hy1 = (min(p[0] for p in hole), min(p[1] for p in hole),
+                                  max(p[0] for p in hole), max(p[1] for p in hole))
+            cutter = _add_box(col, f'FLOOR_HOLE_{level_index + 1}_{strip.name}_{hi}',
+                              (_mm(hx0, units) + _mm(hx1, units)) / 2.0,
+                              (_mm(hy0, units) + _mm(hy1, units)) / 2.0,
+                              elevation - 50.0 * MM_TO_M,
+                              _mm(hx1 - hx0, units), _mm(hy1 - hy0, units), 120.0 * MM_TO_M, 0.0, None)
+            _apply_boolean(strip, cutter)
     return True
 
 
@@ -286,13 +310,12 @@ def build() -> dict:
                 width, thickness * 2.5, open_h, rot, None
             )
             if _apply_boolean(wall_obj, cutter):
-                # 保留洞口元数据代理（布尔只删 cutter，代理单独建，供 measure 回读）
-                import mathutils
-                proxy = _add_box(
-                    col, f'OPEN_{opening.get("id") or stats["openings"] + 1}',
-                    cx, cy, elevation + sill + open_h / 2.0,
-                    width, thickness, open_h, rot, None
-                )
+                # 洞口代理必须是无几何体的 Empty：实心盒即使 display_type='BOUNDS'
+                # 仍会参与 Cycles/Eevee 渲染，把刚切出的门窗重新堵死。
+                import bpy
+                proxy = bpy.data.objects.new(f'OPEN_{opening.get("id") or stats["openings"] + 1}', None)
+                col.objects.link(proxy)
+                proxy.location = (cx, cy, elevation + sill + open_h / 2.0)
                 proxy['da_level'] = level
                 proxy['da_kind'] = 'opening'
                 proxy['da_id'] = opening.get('id')
@@ -300,7 +323,6 @@ def build() -> dict:
                 proxy['da_open_width_m'] = width
                 proxy['da_open_sill_m'] = sill
                 proxy['da_open_height_m'] = open_h
-                proxy.display_type = 'BOUNDS'
                 stats['openings'] += 1
             else:
                 failed_openings += 1
@@ -394,7 +416,8 @@ def measure() -> dict:
                               'area_m2': round(float(obj.get('da_area') or 0), 2)})
         bounds = None
         if xs and ys:
-            bounds = {'width': round(max(xs) - min(xs), 1), 'depth': round(max(ys) - min(ys), 1)}
+            bounds = {'min_x': round(min(xs), 1), 'min_y': round(min(ys), 1),
+                      'width': round(max(xs) - min(xs), 1), 'depth': round(max(ys) - min(ys), 1)}
         return {'level': level, 'walls': walls, 'openings': openings,
                 'columns': columns, 'rooms': rooms, 'bounds_mm': bounds}
 
