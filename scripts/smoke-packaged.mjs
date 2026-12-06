@@ -20,7 +20,9 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const root = resolve(new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
-const distDir = join(root, 'dist')
+const distDir = process.env.DESIGN_AGENT_DIST_DIR
+  ? resolve(process.env.DESIGN_AGENT_DIST_DIR)
+  : join(root, 'dist')
 const winUnpacked = join(distDir, 'win-unpacked')
 const skipBuild = process.argv.includes('--skip-build')
 
