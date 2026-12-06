@@ -40,7 +40,7 @@ describe('PptEditService', () => {
     expect(apply.canUndo).toBe(true)
     expect(readFileSync(deckPath).equals(original)).toBe(false)
 
-    const undo = svc.undo(deckPath)
+    const undo = await svc.undo(deckPath)
     expect(undo.ok).toBe(true)
     expect(readFileSync(deckPath).equals(original)).toBe(true)
   })
@@ -51,7 +51,7 @@ describe('PptEditService', () => {
     await first.apply(deckPath, BG_GREEN)
 
     const restarted = new PptEditService(draftsDir)
-    const undo = restarted.undo(deckPath)
+    const undo = await restarted.undo(deckPath)
     expect(undo.ok).toBe(true)
     expect(readFileSync(deckPath).equals(original)).toBe(true)
   })
@@ -61,8 +61,8 @@ describe('PptEditService', () => {
     const svc = new PptEditService(draftsDir)
     await svc.apply(deckPath, BG_GREEN)
 
-    expect(svc.undo(deckPath).ok).toBe(true)
-    const second = svc.undo(deckPath)
+    expect((await svc.undo(deckPath)).ok).toBe(true)
+    const second = await svc.undo(deckPath)
     expect(second.ok).toBe(false)
     expect(readFileSync(deckPath).equals(original)).toBe(true)
   })
@@ -154,7 +154,7 @@ describe('PptEditService', () => {
     const applied = await svc.apply(deckPath, BG_GREEN, { operationId: 'u-1' })
     expect(applied.revision).toBe(1)
 
-    const undone = svc.undo(deckPath)
+    const undone = await svc.undo(deckPath)
     expect(undone.ok).toBe(true)
     expect(undone.revision).toBe(2)
 

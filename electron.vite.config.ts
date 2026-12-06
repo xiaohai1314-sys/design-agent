@@ -4,12 +4,13 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import type { Plugin } from 'vite'
 
-// S4：打包后的界面加上内容安全策略。自用版本允许从 https CDN 加载脚本、样式、字体和图片（HTML 预览常用）；
-// connect-src 仍限定本地资源，即使出现注入也无法把数据通过 fetch/XHR 发往外部；
-// 开发模式不注入（Vite 热更新需要内联脚本）。HTML 预览 iframe（srcdoc）会继承该策略。
+// S4：打包后的界面加上内容安全策略。脚本只允许本地与内联（应用自身资源已全部打包）；
+// 样式/字体/图片仍允许 https，供资料库与 Markdown 中的远程资源使用；
+// connect-src 限定本地资源，即使出现注入也无法把数据通过 fetch/XHR 发往外部；
+// 开发模式不注入（Vite 热更新需要内联脚本）。HTML 预览 iframe 使用 agent-preview:// 并带自己的 CSP。
 const RENDERER_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https:",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:",
   "style-src 'self' 'unsafe-inline' https:",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data: https:",
@@ -68,12 +69,9 @@ export default defineConfig({
     build: {
       rollupOptions: {
         output: {
-          manualChunks: {
-            'vendor-three': ['three'],
-            'vendor-mermaid': ['mermaid'],
-            'vendor-pdf': ['pdfjs-dist'],
-            'vendor-office': ['exceljs', 'jszip', 'mammoth']
-          }
+          // 不强制 vendor 分块：重型库都走动态导入，由 Vite 自动拆成按需 chunk，
+          // 避免共享的 CJS 辅助模块被打进 vendor 块、进而把整个块拖进首屏 preload。
+          manualChunks: undefined
         }
       }
     },

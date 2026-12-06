@@ -1,64 +1,16 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
-import mermaid from 'mermaid'
 import { Check, Copy } from 'lucide-react'
 import { ErrorBoundary } from './ErrorBoundary'
 
-let mermaidInited = false
-function ensureMermaid(): void {
-  if (!mermaidInited) {
-    mermaid.initialize({
-      startOnLoad: false,
-      theme: 'neutral',
-      securityLevel: 'strict'
-    })
-    mermaidInited = true
-  }
-}
-
-const MermaidDiagram: React.FC<{ chart: string }> = ({ chart }) => {
-  const uid = useId().replace(/[:]/g, '_')
-  const [svg, setSvg] = useState<string>('')
-  const [err, setErr] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    ensureMermaid()
-    mermaid
-      .render(`mmd_${uid}_${Date.now()}`, chart)
-      .then((res) => {
-        if (!cancelled) {
-          setSvg(res.svg)
-          setErr(null)
-        }
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setErr(e instanceof Error ? e.message : String(e))
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [chart, uid])
-
-  if (err) {
-    return (
-      <pre className="p-3 rounded-xl bg-zinc-900 text-zinc-100 text-xs overflow-x-auto">
-        {chart}
-      </pre>
-    )
-  }
-
-  return (
-    <div
-      className="my-2 p-3 rounded-card border border-line bg-surface overflow-x-auto flex justify-center"
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
-  )
-}
+// mermaid 单独成 chunk，只有出现 mermaid 代码块时才加载
+const MermaidDiagram = React.lazy(() =>
+  import('./MermaidDiagram').then((m) => ({ default: m.MermaidDiagram }))
+)
 
 const CodeBlockWithCopy: React.FC<{ className?: string; children: React.ReactNode }> = ({
   className,
@@ -72,7 +24,13 @@ const CodeBlockWithCopy: React.FC<{ className?: string; children: React.ReactNod
   if (lang === 'mermaid') {
     return (
       <ErrorBoundary name="Mermaid 图表">
-        <MermaidDiagram chart={rawText} />
+        <React.Suspense
+          fallback={
+            <pre className="p-3 rounded-xl bg-zinc-900 text-zinc-100 text-xs overflow-x-auto">{rawText}</pre>
+          }
+        >
+          <MermaidDiagram chart={rawText} />
+        </React.Suspense>
       </ErrorBoundary>
     )
   }

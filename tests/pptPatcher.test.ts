@@ -3,6 +3,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parsePptxDeck } from '@shared/pptParser'
+import JSZip from 'jszip'
 import type { PptOperation } from '@shared/protocol'
 import { applyPptOperationsToFile } from '../src/main/pptPatcher'
 
@@ -111,5 +112,18 @@ describe('applyPptOperationsToFile', () => {
     const els = after.slides[0].elements
     expect(els.some((e) => e.elementId === other!.elementId)).toBe(false)
     expect(els[els.length - 1]?.elementId).toBe(changed!.elementId)
+  })
+
+  it('删除幻灯片会同步清理 [Content_Types].xml 的 Override', async () => {
+    const path = join(sandbox, 'delete-slide.pptx')
+    copyFileSync(FIXTURE, path)
+    const deck = await parsePptxDeck(readFileSync(path), true)
+    const slide = deck.slides[0]
+    const res = await applyPptOperationsToFile(path, [{ op: 'delete_slide', slideId: slide.slideId }])
+    expect(res.ok).toBe(true)
+    const zip = await JSZip.loadAsync(readFileSync(path))
+    const ct = await zip.file('[Content_Types].xml')!.async('string')
+    expect(ct).not.toMatch(/PartName="\/ppt\/slides\/slide1\.xml"/)
+    expect(ct).toMatch(/PartName="\/ppt\/slides\/slide2\.xml"/)
   })
 })

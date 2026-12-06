@@ -2,6 +2,7 @@ import { ipcMain } from 'electron'
 import type { ImageChannelTestLevel, ImageGenChannel, ModelProviderProfile } from '@shared/protocol'
 import type { ModelSettingsState } from '@shared/ipc'
 import { IPC_CHANNELS, type CcSwitchCandidate } from '@shared/ipc'
+import { sameOrigin } from '@shared/urlOrigin'
 import {
   fetchChannelModels,
   fillCcSwitchKeys,
@@ -50,16 +51,18 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
   const restoreTestProfile = async (
     profile: ModelSettingsState['profiles'][number]
   ): Promise<ModelProviderProfile> => {
-    let target = profile
-    if (profile.ccUid && (!profile.apiKey || isMaskedKey(profile.apiKey))) {
-      const key = await deps.ccSwitch.resolveKey(profile.ccUid)
-      if (key) target = { ...profile, apiKey: key }
-    }
     const savedSettings = store.getModelSettings()
     const savedSource =
       profile.id === 'vision'
         ? savedSettings.vision
         : savedSettings.profiles.find((p) => p.id === profile.id)
+    // 只有请求的 baseUrl 与已保存配置同源时才回填真实 Key，防止把 Key 发往任意地址
+    if (!savedSource || !sameOrigin(profile.baseUrl, savedSource.baseUrl)) return profile
+    let target = profile
+    if (profile.ccUid && (!profile.apiKey || isMaskedKey(profile.apiKey))) {
+      const key = await deps.ccSwitch.resolveKey(profile.ccUid)
+      if (key) target = { ...profile, apiKey: key }
+    }
     return restoreSecrets(target, savedSource)
   }
   ipcMain.handle(
@@ -75,9 +78,12 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
   ipcMain.handle(
     IPC_CHANNELS.ModelsTestImageChannel,
     (_e, channel: ImageGenChannel, level: ImageChannelTestLevel) => {
-      const saved = store.getModelSettings().imageGen as { channels?: ImageGenChannel[]; apiKey?: string } | undefined
-      const savedChannel = saved?.channels?.find((c) => c.id === channel.id) ?? { apiKey: saved?.apiKey ?? '' }
-      return testImageChannelConnection(restoreSecrets(channel, savedChannel), level)
+      const imageGen = store.getModelSettings().imageGen
+      const savedChannel = imageGen.channels?.find((c) => c.id === channel.id) ?? imageGen
+      const target = sameOrigin(channel.baseUrl, savedChannel.baseUrl)
+        ? restoreSecrets(channel, savedChannel)
+        : channel
+      return testImageChannelConnection(target, level)
     }
   )
   ipcMain.handle(
@@ -94,20 +100,30 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
         source?: 'llm' | 'image'
       }
     ) => {
+      const savedSettings = store.getModelSettings()
       let apiKey = payload.apiKey ?? ''
-      if (payload.ccUid && (!apiKey || isMaskedKey(apiKey))) {
-        const key = await resolveCcSwitchKey(deps.pythonExe, payload.ccUid)
-        if (key) apiKey = key
-      }
-      if (!apiKey || isMaskedKey(apiKey)) {
-        const savedSettings = store.getModelSettings()
-        if (payload.source === 'image') {
-          const img = savedSettings.imageGen as { channels?: ImageGenChannel[]; apiKey?: string } | undefined
-          const ch = payload.id ? img?.channels?.find((c) => c.id === payload.id) : undefined
-          apiKey = ch?.apiKey || img?.apiKey || apiKey
-        } else if (payload.id) {
-          const prof = savedSettings.profiles.find((p) => p.id === payload.id)
-          if (prof?.apiKey) apiKey = prof.apiKey
+      if (payload.source === 'image') {
+        const img = savedSettings.imageGen
+        const ch = payload.id ? img.channels?.find((c) => c.id === payload.id) : undefined
+        if ((!apiKey || isMaskedKey(apiKey)) && ch?.apiKey && sameOrigin(payload.baseUrl, ch.baseUrl)) {
+          apiKey = ch.apiKey
+        }
+        if ((!apiKey || isMaskedKey(apiKey)) && img.apiKey && sameOrigin(payload.baseUrl, img.baseUrl)) {
+          apiKey = img.apiKey
+        }
+      } else {
+        const savedProfile = payload.id
+          ? savedSettings.profiles.find((p) => p.id === payload.id)
+          : payload.ccUid
+            ? savedSettings.profiles.find((p) => p.ccUid === payload.ccUid)
+            : undefined
+        const originOk = Boolean(savedProfile && sameOrigin(payload.baseUrl, savedProfile.baseUrl))
+        if (payload.ccUid && (!apiKey || isMaskedKey(apiKey)) && originOk) {
+          const key = await resolveCcSwitchKey(deps.pythonExe, payload.ccUid)
+          if (key) apiKey = key
+        }
+        if ((!apiKey || isMaskedKey(apiKey)) && originOk && savedProfile?.apiKey) {
+          apiKey = savedProfile.apiKey
         }
       }
       return fetchChannelModels({

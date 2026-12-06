@@ -21,11 +21,8 @@ import { CharterModal } from './components/modals/CharterModal'
 import { RightWorkbench } from './components/RightWorkbench'
 import { ModelSettingsModal, type SettingsTabId } from './components/ModelSettingsModal'
 import { ImageEditModal } from './components/ImageEditModal'
-import { PlanReviewModal } from './components/PlanReviewModal'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { DiagnosticsModal } from './components/DiagnosticsModal'
-import { CalibrationWorkbench } from './components/CalibrationWorkbench'
-import { CanvasBoard } from './components/canvas/CanvasBoard'
 import { McpToastPortal } from './components/McpConnectorMenu'
 import {
   ToolboxPanel,
@@ -36,6 +33,11 @@ import { LocalLibraryView } from './components/LocalLibraryView'
 import { ProjectListView } from './components/ProjectListView'
 import { QUICK_CHIPS } from './quickChips'
 import { useQueuedSend } from './hooks/useQueuedSend'
+
+// 重型面板按需加载：首屏只保留聊天壳，画布/校准台/平面审核进入时再拉取对应 chunk
+const PlanReviewModal = React.lazy(() => import('./components/PlanReviewModal').then((m) => ({ default: m.PlanReviewModal })))
+const CalibrationWorkbench = React.lazy(() => import('./components/CalibrationWorkbench').then((m) => ({ default: m.CalibrationWorkbench })))
+const CanvasBoard = React.lazy(() => import('./components/canvas/CanvasBoard').then((m) => ({ default: m.CanvasBoard })))
 export const App: React.FC = () => {
   const {
     initialized,
@@ -555,7 +557,7 @@ export const App: React.FC = () => {
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
       {activeView === 'calibration' ? (
-        <ErrorBoundary name="校准台"><CalibrationWorkbench
+        <ErrorBoundary name="校准台"><React.Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs text-muted-ink">加载中…</div>}><CalibrationWorkbench
           rootDir={activeTask?.rootDir}
           onBackToChat={() => setActiveView('chat')}
           onSendToModeling={({ outputPath, summary }) => {
@@ -563,7 +565,7 @@ export const App: React.FC = () => {
             setActiveView('chat')
             setInputText(`${summary}\n\n已校准数据文件路径：${outputPath}`)
           }}
-        /></ErrorBoundary>
+        /></React.Suspense></ErrorBoundary>
       ) : (
       <>
       <WorkspaceSidebar
@@ -659,7 +661,7 @@ export const App: React.FC = () => {
         </div>
         {/* AI 画布 */}
         <div hidden={activeView !== 'canvas'} className="flex-1 min-h-0 flex flex-col">
-          <ErrorBoundary name="AI 画布"><CanvasBoard
+          <ErrorBoundary name="AI 画布"><React.Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs text-muted-ink">加载中…</div>}><CanvasBoard
             activeTaskId={activeTaskId} active={activeView === 'canvas'}
             activeTaskTitle={activeTask?.title}
             workspaceRoot={activeTask?.rootDir}
@@ -683,7 +685,7 @@ export const App: React.FC = () => {
               return res
             }}
             onSelectTask={(id) => void selectTask(id)}
-          /></ErrorBoundary>
+          /></React.Suspense></ErrorBoundary>
         </div>
         {activeView !== 'toolbox' && activeView !== 'library' && activeView !== 'projects' && activeView !== 'canvas' && (isHomeEmpty ? (
           <HomeView
@@ -832,7 +834,7 @@ export const App: React.FC = () => {
       )}
 
       {pendingPlanReview && activeTaskId && (
-        <ErrorBoundary name="平面审核"><PlanReviewModal
+        <ErrorBoundary name="平面审核"><React.Suspense fallback={<div className="p-6 text-center text-xs text-muted-ink">加载中…</div>}><PlanReviewModal
           key={pendingPlanReview.id}
           hint={pendingPlanReview.hint}
           planPath={pendingPlanReview.planPath}
@@ -845,7 +847,7 @@ export const App: React.FC = () => {
           onConfirm={(plan) => submitPlanReviewAnswer(activeTaskId, pendingPlanReview.id, { action: 'confirm', plan })}
           onReextract={(layers) => submitPlanReviewAnswer(activeTaskId, pendingPlanReview.id, { action: 'reextract', layers })}
           onCancel={() => submitPlanReviewAnswer(activeTaskId, pendingPlanReview.id, { action: 'cancel' })}
-        /></ErrorBoundary>
+        /></React.Suspense></ErrorBoundary>
       )}
 
       {pendingImageEdit && activeTaskId && (

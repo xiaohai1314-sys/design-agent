@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import JSZip from 'jszip'
 import type { PptOperation, PptProposal } from '@shared/protocol'
 
@@ -402,6 +402,16 @@ async function deleteSlide(zip: JSZip, slideNum: number): Promise<boolean> {
   zip.file('ppt/_rels/presentation.xml.rels', rels)
   zip.remove(`ppt/slides/slide${slideNum}.xml`)
   zip.remove(`ppt/slides/_rels/slide${slideNum}.xml.rels`)
+  // 同步移除 [Content_Types].xml 里该幻灯片的 Override，否则 PowerPoint 会报文件损坏
+  const ctFile = zip.file('[Content_Types].xml')
+  if (ctFile) {
+    const ct = await ctFile.async('string')
+    const nextCt = ct.replace(
+      new RegExp(`<Override\\b[^>]*PartName="/ppt/slides/slide${slideNum}\\.xml"[^>]*/>`, 'i'),
+      ''
+    )
+    if (nextCt !== ct) zip.file('[Content_Types].xml', nextCt)
+  }
   return true
 }
 
@@ -475,7 +485,20 @@ export async function applyPptOperationsToFile(
     }
 
     const outBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
-    writeFileSync(pptPath, outBuf)
+    // 原子写：先写同目录临时文件再 rename，避免中途崩溃把原 PPT 写坏
+    const tmp = `${pptPath}.tmp-${process.pid}-${Date.now()}`
+    try {
+      writeFileSync(tmp, outBuf)
+      renameSync(tmp, pptPath)
+    } finally {
+      if (existsSync(tmp)) {
+        try {
+          unlinkSync(tmp)
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+    }
     return { ok: true, appliedCount }
   } catch (err) {
     return {

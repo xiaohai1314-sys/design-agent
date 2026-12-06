@@ -23,16 +23,16 @@ import type { FileSnapshotEntry, SkillInfo, SkillSyncStateInfo, WorkspaceEntry }
 import type { AgentAttachment, Deliverable, ModelAnnotationRef, PptProposal, PptWorkbenchSelection } from '@shared/protocol'
 import { BeforeAfterDiffView } from './BeforeAfterDiffView'
 import { ErrorBoundary } from './ErrorBoundary'
-import { CadViewerPanel } from './CadViewerPanel'
-import { ModelViewerPanel } from './ModelViewerPanel'
-import { PptWorkbenchPanel } from './PptWorkbenchPanel'
 import { MarkdownRenderer } from './MarkdownRenderer'
-import {
-  DocxPreviewPanel,
-  PdfPreviewPanel,
-  SheetPreviewPanel
-} from './OfficePreviewPanels'
 import { EmptyState, SkeletonLines } from './ui/EmptyState'
+
+// 重型预览器按需加载：只有真正打开对应文件时才拉取 three/pdfjs/office 等 chunk
+const CadViewerPanel = React.lazy(() => import('./CadViewerPanel').then((m) => ({ default: m.CadViewerPanel })))
+const ModelViewerPanel = React.lazy(() => import('./ModelViewerPanel').then((m) => ({ default: m.ModelViewerPanel })))
+const PptWorkbenchPanel = React.lazy(() => import('./PptWorkbenchPanel').then((m) => ({ default: m.PptWorkbenchPanel })))
+const PdfPreviewPanel = React.lazy(() => import('./OfficePreviewPanels').then((m) => ({ default: m.PdfPreviewPanel })))
+const SheetPreviewPanel = React.lazy(() => import('./OfficePreviewPanels').then((m) => ({ default: m.SheetPreviewPanel })))
+const DocxPreviewPanel = React.lazy(() => import('./OfficePreviewPanels').then((m) => ({ default: m.DocxPreviewPanel })))
 
 const CAD_EXTS = new Set(['dwg', 'dxf'])
 const MODEL_3D_EXTS = new Set([
@@ -638,35 +638,35 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                   />
                 ) : isCadTarget ? (
                   <ErrorBoundary name="CAD 预览" key={previewTarget.path}>
-                    <CadViewerPanel
+                    <React.Suspense fallback={<SkeletonLines rows={5} />}><CadViewerPanel
                       filePath={previewTarget.path}
                       title={previewTarget.title}
                       onAttachAnnotations={onAttachAnnotations}
-                    />
+                    /></React.Suspense>
                   </ErrorBoundary>
                 ) : isModelTarget ? (
                   <ErrorBoundary name="3D 预览" key={previewTarget.path}>
-                    <ModelViewerPanel
+                    <React.Suspense fallback={<SkeletonLines rows={5} />}><ModelViewerPanel
                       filePath={previewTarget.path}
                       title={previewTarget.title}
                       onAttachAnnotations={onAttachAnnotations}
-                    />
+                    /></React.Suspense>
                   </ErrorBoundary>
                 ) : isPdfTarget ? (
                   <ErrorBoundary name="PDF 预览" key={previewTarget.path}>
-                    <PdfPreviewPanel filePath={previewTarget.path} />
+                    <React.Suspense fallback={<SkeletonLines rows={5} />}><PdfPreviewPanel filePath={previewTarget.path} /></React.Suspense>
                   </ErrorBoundary>
                 ) : isSheetTarget ? (
                   <ErrorBoundary name="表格预览" key={previewTarget.path}>
-                    <SheetPreviewPanel filePath={previewTarget.path} />
+                    <React.Suspense fallback={<SkeletonLines rows={5} />}><SheetPreviewPanel filePath={previewTarget.path} /></React.Suspense>
                   </ErrorBoundary>
                 ) : isDocxTarget ? (
                   <ErrorBoundary name="文档预览" key={previewTarget.path}>
-                    <DocxPreviewPanel filePath={previewTarget.path} />
+                    <React.Suspense fallback={<SkeletonLines rows={5} />}><DocxPreviewPanel filePath={previewTarget.path} /></React.Suspense>
                   </ErrorBoundary>
                 ) : isPptxTarget ? (
                   <ErrorBoundary name="PPT 工作台" key={previewTarget.path}>
-                    <PptWorkbenchPanel
+                    <React.Suspense fallback={<SkeletonLines rows={5} />}><PptWorkbenchPanel
                       filePath={previewTarget.path}
                       selection={pptSelection}
                       pendingProposal={
@@ -674,7 +674,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                       }
                       onChangeSelection={onChangePptSelection}
                       onResolveProposal={onResolvePptProposal}
-                    />
+                    /></React.Suspense>
                   </ErrorBoundary>
                 ) : (
                   <div className="flex-1 min-h-0 rounded-xl border border-line bg-surface-muted/50 overflow-auto p-3">

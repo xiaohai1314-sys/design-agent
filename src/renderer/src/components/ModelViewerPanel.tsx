@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { disposeSceneResources } from './modelViewerScene'
 import {
   Box,
   Grid3X3,
@@ -87,6 +88,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   annotateModeRef.current = annotateMode
   const measureModeRef = useRef(measureMode)
   measureModeRef.current = measureMode
+  const renderDirtyRef = useRef(true)
 
   useEffect(() => {
     let cancelled = false
@@ -194,7 +196,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
           camera.position.set(center.x + dist, center.y + dist * 0.75, center.z + dist)
           camera.updateProjectionMatrix()
           controls.target.copy(center)
-          controls.update()
+          controls.update(); renderDirtyRef.current = true
         }
         fitCamera()
         resetCamRef.current = fitCamera
@@ -211,7 +213,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
           const d = Math.max(os.x, os.y, os.z, 0.2) * 2.2
           camera.position.set(oc.x + d, oc.y + d * 0.75, oc.z + d)
           controls.target.copy(oc)
-          controls.update()
+          controls.update(); renderDirtyRef.current = true
         }
 
         let meshCount = 0
@@ -306,14 +308,18 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       camera.aspect = w / h
       camera.updateProjectionMatrix()
       renderer.setSize(w, h)
+      renderDirtyRef.current = true
     })
     ro.observe(container)
 
     let rafId = 0
     const animate = (): void => {
       rafId = requestAnimationFrame(animate)
-      controls.update()
-      renderer.render(scene, camera)
+      // update() 在阻尼/交互时返回 true；静态时跳过重绘，避免 60fps 空转
+      if (controls.update() || renderDirtyRef.current) {
+        renderDirtyRef.current = false
+        renderer.render(scene, camera)
+      }
     }
     animate()
 
@@ -322,6 +328,8 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       ro.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
+      // 释放几何/材质/纹理，避免切换模型时显存泄漏
+      disposeSceneResources(scene)
       controls.dispose()
       renderer.dispose()
     }
@@ -338,11 +346,13 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         }
       }
     }
+    renderDirtyRef.current = true
   }, [wireframe])
 
   // 同步地面网格开关
   useEffect(() => {
     if (gridRef.current) gridRef.current.visible = showGrid
+    renderDirtyRef.current = true
   }, [showGrid])
 
   // 同步三维实时剖切面
@@ -350,6 +360,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     const plane = clipPlaneRef.current
     if (!clipEnabled || !modelBoundsRef.current) {
       plane.set(new THREE.Vector3(0, -1, 0), 1e6)
+      renderDirtyRef.current = true
       return
     }
     const sign = clipFlip ? 1 : -1
@@ -364,6 +375,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     const s = Math.max(modelBoundsRef.current.size[idx], 0.5)
     const worldPos = c + clipOffset * (s * 0.55)
     plane.set(normal, -sign * worldPos)
+    renderDirtyRef.current = true
   }, [clipEnabled, clipAxis, clipFlip, clipOffset, glbBase64])
 
   // 同步三维两点测距线段
@@ -371,6 +383,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     const mg = measureGroupRef.current
     if (!mg) return
     mg.clear()
+    renderDirtyRef.current = true
     if (measurePts.length === 0) return
     const r = stats ? Math.max(...stats.size) * 0.012 : 0.08
     const sphereGeo = new THREE.SphereGeometry(Math.max(0.015, r), 12, 12)
@@ -393,6 +406,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     const group = markersGroupRef.current
     if (!group) return
     group.clear()
+    renderDirtyRef.current = true
     const radius = stats ? Math.max(...stats.size) * 0.015 : 0.1
     const geom = new THREE.SphereGeometry(Math.max(0.02, radius), 16, 16)
     const mat = new THREE.MeshBasicMaterial({ color: 0x3b82f6 })

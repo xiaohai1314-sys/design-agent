@@ -49,10 +49,20 @@ export class PptEditService {
   private readonly revisions = new Map<string, number>()
   /** 文件路径 → (operationId → 幂等记录)，FIFO 淘汰，上限 128 */
   private readonly idempotency = new Map<string, Map<string, IdempotencyRecord>>()
+  /** 文件路径 → 串行链：同一文件的 apply/undo 排队执行，避免读改写并发覆盖 */
+  private readonly chains = new Map<string, Promise<unknown>>()
 
   constructor(private readonly draftsDir: string) {}
 
   async apply(
+    pptPath: string,
+    operations: PptOperation[],
+    options?: { operationId?: string; expectedRevision?: number }
+  ): Promise<PptEditResult> {
+    return this.withLock(pptPath, () => this.applyUnlocked(pptPath, operations, options))
+  }
+
+  private async applyUnlocked(
     pptPath: string,
     operations: PptOperation[],
     options?: { operationId?: string; expectedRevision?: number }
@@ -127,7 +137,11 @@ export class PptEditService {
     return withRevision
   }
 
-  undo(pptPath: string): PptUndoResult {
+  async undo(pptPath: string): Promise<PptUndoResult> {
+    return this.withLock(pptPath, () => this.undoUnlocked(pptPath))
+  }
+
+  private undoUnlocked(pptPath: string): PptUndoResult {
     const stack = this.undoStacks.get(pptPath) ?? []
     if (stack.length > 0) {
       const previous = stack.pop()!
@@ -163,6 +177,20 @@ export class PptEditService {
         error: err instanceof Error ? err.message : String(err)
       }
     }
+  }
+
+  /** 同一文件的写操作串行化：后续操作挂在前一个操作之后，失败也不阻断队列 */
+  private withLock<T>(key: string, fn: () => Promise<T> | T): Promise<T> {
+    const prev = this.chains.get(key) ?? Promise.resolve()
+    const run = prev.then(fn, fn)
+    this.chains.set(
+      key,
+      run.then(
+        () => undefined,
+        () => undefined
+      )
+    )
+    return run
   }
 
   private revisionOf(pptPath: string): number {

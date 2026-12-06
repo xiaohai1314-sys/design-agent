@@ -49,7 +49,8 @@ const report = (ok, label, detail) => {
 console.log('结构约束检查（ADR #13）\n')
 console.log('—— 冻结线（点名文件）——')
 function fnLineCount(abs, fnName) {
-  const lines = readFileSync(abs, 'utf8').split('\n')
+  // 统一换行：Windows CRLF 下 '}\r' 不等于 '}'，会导致匹配失败却假绿
+  const lines = readFileSync(abs, 'utf8').replace(/\r\n/g, '\n').split('\n')
   const start = lines.findIndex((l) => new RegExp(`^(export )?(async )?function ${fnName}\\b`).test(l))
   if (start < 0) return -1
   // 函数体以首个行首为 '}' 的行结束（本项目 prettier 风格保证顶层闭合一律顶格）
@@ -69,7 +70,8 @@ for (const b of EXACT_BUDGETS) {
   const n = b.fn ? fnLineCount(abs, b.fn) : lineCount(abs)
   const label = b.fn ? `${b.path} 的 ${b.fn}()` : b.path
   if (n < 0) {
-    report(true, label, '（未找到定义，请同步更新预算表）')
+    // 点名函数找不到定义：预算表与实际代码已脱节，必须报错，不能静默放行
+    report(false, label, '（未找到定义，请同步更新预算表）')
     continue
   }
   const ok = n <= b.maxLines
@@ -174,7 +176,8 @@ for (const d of SCAN_DIRS) {
       else if (EXTS.has(entry.name.slice(entry.name.lastIndexOf('.')))) {
         const rel = relative(root, full).replace(/\\/g, '/')
         const src = readFileSync(full, 'utf8')
-        for (const m of src.matchAll(/^(?:export )?function (\w+)/gm)) {
+        // 允许行首块注释（如 `/** ... */function`）与 async，避免同线注释或异步函数漏检
+        for (const m of src.matchAll(/^(?:\/\*[\s\S]*?\*\/\s*)?(?:export )?(?:async )?function (\w+)/gm)) {
           if (!fnMap.has(m[1])) fnMap.set(m[1], [])
           fnMap.get(m[1]).push(rel)
         }
