@@ -535,7 +535,6 @@ export function normalizeDimensionResult(raw: unknown): DimensionCheckResult | n
   if (typeof id !== 'string' || !id.trim()) return null
   const expectedMm = pick('expected_mm', 'expectedMm')
   const measuredMm = pick('measured_mm', 'measuredMm')
-  const deviationMm = pick('deviation_mm', 'deviationMm')
   const toleranceMm = pick('tolerance_mm', 'toleranceMm')
   const num = (v: unknown): number | null =>
     typeof v === 'number' && Number.isFinite(v) ? v : null

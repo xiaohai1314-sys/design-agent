@@ -87,7 +87,7 @@ module DesignAgentDimensionAssert
   # 才是真实三轴缩放（2.0,2.0,2.0）；w 近零时按 1.0 处理避免除零。
   def self.transformation_scales(transformation)
     m = transformation.to_a
-    w = m[15].to_f
+    w = m[15].to_f.abs
     w = 1.0 if w.abs < 1e-12
     [
       Math.sqrt(m[0].to_f**2 + m[1].to_f**2 + m[2].to_f**2) / w,

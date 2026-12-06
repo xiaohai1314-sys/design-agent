@@ -35,11 +35,11 @@ class TestBlenderUnitScale(unittest.TestCase):
         self.assertEqual(_member_height(None, height, 'mm'), 3.0)
         self.assertEqual(_member_height(3200, height, 'mm'), 3.2)
 
-    def test_floor_center_zero_min_is_not_treated_as_missing(self):
-        # min_x=0 是合法的建筑原点；or width/2 会把它当 falsy，中心错半个建筑宽
-        bounds = {'min_x': 0, 'min_y': 0, 'width': 10000, 'depth': 8000}
-        self.assertEqual(_floor_center(bounds['min_x'], 10.0, 'mm'), 5.0)
-        self.assertEqual(_floor_center(bounds['min_y'], 8.0, 'mm'), 4.0)
+    def test_floor_center_negative_min_is_not_treated_as_missing(self):
+        # 旧写法 (min is not None and ...) or size/2：min_x=0 恰好能过，
+        # min_x=-5000 时算出 0.0，中心偏半个建筑宽。这里用负值才真正防回归。
+        self.assertEqual(_floor_center(-5000, 10.0, 'mm'), 0.0)
+        self.assertEqual(_floor_center(0, 10.0, 'mm'), 5.0)
         self.assertEqual(_floor_center(None, 10.0, 'mm'), 5.0)
 
     def test_storey_height_from_walls_and_units(self):
