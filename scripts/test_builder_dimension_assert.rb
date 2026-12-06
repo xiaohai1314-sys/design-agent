@@ -75,10 +75,6 @@ rescue RuntimeError => e
   check('取不到条目报错', e.message.include?('没有组件条目'), true)
 end
 
-puts "通过 #{$pass}，失败 #{$fail.length}"
-$fail.each { |f| puts "  ✗ #{f}" }
-exit($fail.empty? ? 0 : 1)
-
 # ---------------------------------------------------------------- 斜墙局部尺寸口径
 local_len_in = 200.0       # 定义局部长度 200 英寸 = 5080mm
 scale = 1.0
@@ -88,3 +84,15 @@ world_mm = DesignAgentDimensionAssert.local_dim_mm(local_len_in, scale, true, aa
 check('斜墙局部尺寸不被旋转投影放大', real_mm, 5080.0)
 check('世界 AABB 模式显式返回放大值', world_mm, 5588.0)
 check('缩放分量被计入', DesignAgentDimensionAssert.local_dim_mm(local_len_in, 1.5), 7620.0)
+
+# 变换矩阵 16 元素：x/y 轴缩放分别为 1.5 / 2.0，第三列正交单位向量
+scales = DesignAgentDimensionAssert.transformation_scales(
+  [1.5, 0, 0, 0,  0, 2.0, 0, 0,  0, 0, 1.0, 0,  0, 0, 0, 1.0]
+)
+check('变换矩阵 x 轴缩放', scales[0], 1.5)
+check('变换矩阵 y 轴缩放', scales[1], 2.0)
+check('变换矩阵 z 轴缩放', scales[2], 1.0)
+puts "通过 #{$pass}，失败 #{$fail.length}"
+$fail.each { |f| puts "  ✗ #{f}" }
+exit($fail.empty? ? 0 : 1)
+

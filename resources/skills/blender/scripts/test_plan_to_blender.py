@@ -6,7 +6,7 @@
 import unittest
 
 from dimension_assert import compare_dimensions
-from plan_to_blender import MM_TO_M, _mm, _storey_height
+from plan_to_blender import MM_TO_M, _floor_center, _member_height, _mm, _storey_height
 
 
 class TestBlenderUnitScale(unittest.TestCase):
@@ -28,6 +28,19 @@ class TestBlenderUnitScale(unittest.TestCase):
         )
         self.assertEqual(results[0]['status'], 'pass')
         self.assertEqual(results[0]['deviation_mm'], 0.0)
+
+    def test_wall_height_uses_inherited_meters_without_second_conversion(self):
+        # 墙未指定 height 时继承 _storey_height() 的米值，不能再乘 MM_TO_M
+        height = _storey_height({'storey': {'height': 3000}})
+        self.assertEqual(_member_height(None, height, 'mm'), 3.0)
+        self.assertEqual(_member_height(3200, height, 'mm'), 3.2)
+
+    def test_floor_center_zero_min_is_not_treated_as_missing(self):
+        # min_x=0 是合法的建筑原点；or width/2 会把它当 falsy，中心错半个建筑宽
+        bounds = {'min_x': 0, 'min_y': 0, 'width': 10000, 'depth': 8000}
+        self.assertEqual(_floor_center(bounds['min_x'], 10.0, 'mm'), 5.0)
+        self.assertEqual(_floor_center(bounds['min_y'], 8.0, 'mm'), 4.0)
+        self.assertEqual(_floor_center(None, 10.0, 'mm'), 5.0)
 
     def test_storey_height_from_walls_and_units(self):
         self.assertEqual(_storey_height({'walls': [{'height': 3000}]}), 3.0)

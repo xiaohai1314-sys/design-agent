@@ -43,6 +43,18 @@ def _mm(value, units: str) -> float:
     return v * MM_TO_M
 
 
+def _member_height(mm_value, inherited_meters: float, units: str) -> float:
+    """墙/柱高度：显式指定时换算一次，否则继承已换算为米的层高（不二次换算）。"""
+    return _mm(mm_value, units) if mm_value else inherited_meters
+
+
+def _floor_center(min_value, size_meters: float, units: str) -> float:
+    """楼板中心：min=0 是合法原点，不能用 or 当作缺失。"""
+    if min_value is None:
+        return size_meters / 2.0
+    return _mm(min_value, units) + size_meters / 2.0
+
+
 def _storey_height(plan: dict) -> float:
     units = (plan.get('units') or 'mm')
     height = (plan.get('storey') or {}).get('height')
@@ -165,7 +177,7 @@ def build() -> dict:
             if length <= 0:
                 continue
             thickness = _mm(wall.get('thickness') or 200, level_units)
-            wall_h = _mm(wall.get('height') or height, level_units)
+            wall_h = _member_height(wall.get('height'), height, level_units)
             rot = math.atan2(dy, dx)
             obj = _add_box(
                 col, f'W{i + 1}_{wall.get("id") or i + 1}',
@@ -209,7 +221,7 @@ def build() -> dict:
                 continue
             cx = _mm(column['center'][0], level_units)
             cy = _mm(column['center'][1], level_units)
-            column_h = _mm(column.get('height') or height, level_units)
+            column_h = _member_height(column.get('height'), height, level_units)
             _add_box(
                 col, f'COL_{column.get("id") or stats["columns"] + 1}',
                 cx, cy, elevation + column_h / 2.0,
@@ -225,8 +237,8 @@ def build() -> dict:
         if width > 0 and depth > 0:
             _add_box(
                 col, f'FLOOR_{level_index + 1}',
-                (bounds.get('min_x') is not None and _mm(bounds['min_x'], level_units) + width / 2.0) or width / 2.0,
-                (bounds.get('min_y') is not None and _mm(bounds['min_y'], level_units) + depth / 2.0) or depth / 2.0,
+                _floor_center(bounds.get('min_x'), width, level_units),
+                _floor_center(bounds.get('min_y'), depth, level_units),
                 elevation - 50.0 * MM_TO_M,
                 width, depth, 100.0 * MM_TO_M, 0.0, floor_mat
             )

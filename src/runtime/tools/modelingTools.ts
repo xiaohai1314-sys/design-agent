@@ -37,7 +37,7 @@ export type ModelingToolData =
 
 /**
  * 建模真实度工具组：
- * - compose_image_compare（第 1 项）：验收闭环的叠图 / 并排合成，本地 PNG 处理，
+ * - compose_image_compare（第 1 项）：验收闭环的叠图 / 并排合成，本地 PNG / JPG / JPEG 处理，
  *   无外部渠道依赖，常驻注册。
  * - estimate_depth（第 3 项）：深度估计，只走显式启用深度协议的渠道；
  *   没有任何渠道启用时不注册——反推管线据此明示跳过深度步，不假装有深度。
@@ -56,11 +56,11 @@ export function createModelingTools(params: {
   const compareTool = new DynamicStructuredTool({
     name: TOOL_NAMES.COMPOSE_IMAGE_COMPARE,
     description:
-      '图像比对合成工具（建模验收闭环用）：把同机位渲染图与参考图合成一张比对图。mode=overlay 时两图等尺寸 50% 混合（错位会显影成重影），mode=side-by-side 时等高并排。仅支持 PNG。合成后请用读图能力查看比对图并产出结构化差异清单，不要只凭单张渲染图下验收结论。',
+      '图像比对合成工具（建模验收闭环用）：把同机位渲染图与参考图合成一张比对图。mode=overlay 时两图等尺寸 50% 混合（错位会显影成重影），mode=side-by-side 时等高并排。支持 PNG / JPG / JPEG（输出 PNG，WebP 需先转换）。合成后请用读图能力查看比对图并产出结构化差异清单，不要只凭单张渲染图下验收结论。',
     schema: z.object({
       mode: z.enum(['overlay', 'side-by-side']).describe('overlay=叠图，side-by-side=并排'),
-      base_image_path: z.string().min(1).describe('基准图（参考图）本机路径，PNG'),
-      top_image_path: z.string().min(1).describe('待比对图（同机位渲染图）本机路径，PNG'),
+      base_image_path: z.string().min(1).describe('基准图（参考图）本机路径，PNG / JPG / JPEG'),
+      top_image_path: z.string().min(1).describe('待比对图（同机位渲染图）本机路径，PNG / JPG / JPEG'),
       out_name: z.string().optional().describe('输出文件名（不含扩展名），默认 compare_<时间戳>')
     }),
     func: async ({ mode, base_image_path, top_image_path, out_name }, runManager, config) => {

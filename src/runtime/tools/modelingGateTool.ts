@@ -90,8 +90,9 @@ export function createModelingGateTool(params: {
         }
         if (existsSync(dimensionsPath)) {
           const report = readJsonIfExists(dimensionsPath) as { results?: unknown }
+          // 存在报告但内容非法/空时也应清空旧结果，让闸门如实报缺测而非残留上一轮 pass
           const results = normalizeDimensionResults(report?.results)
-          if (results.length > 0) state = { ...state, dimensionResults: results }
+          state = { ...state, dimensionResults: results }
         }
       } else if (state.evidencePackPath && existsSync(state.evidencePackPath)) {
         // 未强制刷新时仍从登记路径重读，避免用旧状态蒙混过关
@@ -110,7 +111,7 @@ export function createModelingGateTool(params: {
       })
 
       mkdirSync(dirname(gatePath), { recursive: true })
-      if (init || refresh || existsSync(gatePath)) {
+      if (init || refresh || visual_round || correction_round || existsSync(gatePath)) {
         writeFileSync(gatePath, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
       }
       params.recordToolData(callId, { ...next, kind: 'modeling_gate' })

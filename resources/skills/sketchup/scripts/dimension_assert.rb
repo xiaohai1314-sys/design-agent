@@ -78,16 +78,38 @@ module DesignAgentDimensionAssert
     found
   end
 
-  # 递归查找指定名字的边线（自由建模里常用于净距/开间标注）。
+  # Geom::Transformation 没有 xscale/yscale/zscale 方法。
+  # to_a 是 16 元素矩阵：前三列基向量 (0,1,2)/(4,5,6)/(8,9,10) 的模长即三轴缩放。
+  def self.transformation_scales(transformation)
+    m = transformation.to_a
+    [
+      Math.sqrt(m[0].to_f**2 + m[1].to_f**2 + m[2].to_f**2),
+      Math.sqrt(m[4].to_f**2 + m[5].to_f**2 + m[6].to_f**2),
+      Math.sqrt(m[8].to_f**2 + m[9].to_f**2 + m[10].to_f**2)
+    ]
+  end
+
+  # Sketchup::Edge 没有 name 属性：约定把参考边放进同名 Group，取其中最长的一条；
+  # 也支持边线自身 get_attribute('DesignAgent','edge_name') 标记。
   def self.find_named_edge(entities, name, found = nil)
     found ||= []
     entities.each do |ent|
-      found << ent if ent.is_a?(Sketchup::Edge) && ent.name == name
-      if ent.is_a?(Sketchup::Group)
-        find_named_edge(ent.entities, name, found)
-      elsif ent.is_a?(Sketchup::ComponentInstance)
-        find_named_edge(ent.definition.entities, name, found)
+      if ent.is_a?(Sketchup::Edge)
+        marked = begin
+          ent.get_attribute('DesignAgent', 'edge_name')
+        rescue StandardError
+          nil
+        end
+        found << ent if marked == name
+        next
       end
+      next unless ent.is_a?(Sketchup::Group) || ent.is_a?(Sketchup::ComponentInstance)
+      children = ent.is_a?(Sketchup::Group) ? ent.entities : ent.definition.entities
+      if ent.name == name
+        edge = children.grep(Sketchup::Edge).max_by { |e| e.length.to_f }
+        found << edge if edge
+      end
+      find_named_edge(children, name, found)
     end
     found
   end
@@ -102,37 +124,43 @@ module DesignAgentDimensionAssert
       kind = src['kind']
       next unless %w[group_dim world_bounds group_top_z group_pos edge_length object_distance].include?(kind)
       begin
-        ent = find_named(model.entities, src['name'].to_s).first
-        next if ent.nil?
         axis = { 'x' => 0, 'y' => 1, 'z' => 2 }[src['axis'] || 'z'] || 2
         case kind
         when 'group_dim'
+          ent = find_named(model.entities, src['name'].to_s).first
+          next if ent.nil?
           # 世界 AABB 会把斜墙投影放大成 L|cosθ|+T|sinθ|，这里取定义局部包围盒，
-          # 再乘变换的 xscale/yscale/zscale（仅缩放，不含旋转），得到构件真实尺寸。
+          # 再乘变换矩阵基向量模长（仅缩放，不含旋转）。
           bb = ent.definition.bounds
-          t = ent.transformation
-          scales = [t.xscale.to_f.abs, t.yscale.to_f.abs, t.zscale.to_f.abs]
+          scales = transformation_scales(ent.transformation)
           dims = [bb.width.to_f, bb.depth.to_f, bb.height.to_f]
           measured[exp['id']] = local_dim_mm(dims[axis], scales[axis])
         when 'world_bounds'
+          ent = find_named(model.entities, src['name'].to_s).first
+          next if ent.nil?
           bb = ent.bounds
           dims = [bb.width, bb.depth, bb.height]
           measured[exp['id']] = local_dim_mm(0, 1, true, dims[axis])
         when 'group_top_z'
+          ent = find_named(model.entities, src['name'].to_s).first
+          next if ent.nil?
           measured[exp['id']] = ent.bounds.max.z.to_f * INCH_TO_MM
         when 'group_pos'
-          t = ent.transformation
-          origin = [t.origin.x, t.origin.y, t.origin.z]
-          measured[exp['id']] = origin[axis].to_f * INCH_TO_MM
+          ent = find_named(model.entities, src['name'].to_s).first
+          next if ent.nil?
+          origin = ent.transformation.origin
+          measured[exp['id']] = [origin.x, origin.y, origin.z][axis].to_f * INCH_TO_MM
         when 'edge_length'
-          edge = find_named_edge(model.entities, src['name'].to_s)
+          # find_named_edge 返回数组；取第一条才是 Edge，否则 .length 是数组元素个数
+          edge = find_named_edge(model.entities, src['name'].to_s).first
           next if edge.nil?
           measured[exp['id']] = edge.length.to_f * INCH_TO_MM
         when 'object_distance'
-          other = find_named(model.entities, src['to'].to_s).first
-          next if other.nil?
-          a = ent.transformation.origin
-          b = other.transformation.origin
+          a_ent = find_named(model.entities, src['name'].to_s).first
+          b_ent = find_named(model.entities, src['to'].to_s).first
+          next if a_ent.nil? || b_ent.nil?
+          a = a_ent.transformation.origin
+          b = b_ent.transformation.origin
           measured[exp['id']] = Math.sqrt((a.x - b.x)**2 + (a.y - b.y)**2 + (a.z - b.z)**2) * INCH_TO_MM
         end
       rescue StandardError
