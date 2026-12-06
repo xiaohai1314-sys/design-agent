@@ -6,6 +6,7 @@ import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import mermaid from 'mermaid'
 import { Check, Copy } from 'lucide-react'
+import { ErrorBoundary } from './ErrorBoundary'
 
 let mermaidInited = false
 function ensureMermaid(): void {
@@ -69,7 +70,11 @@ const CodeBlockWithCopy: React.FC<{ className?: string; children: React.ReactNod
   const lang = langMatch?.[1]?.toLowerCase() ?? ''
 
   if (lang === 'mermaid') {
-    return <MermaidDiagram chart={rawText} />
+    return (
+      <ErrorBoundary name="Mermaid 图表">
+        <MermaidDiagram chart={rawText} />
+      </ErrorBoundary>
+    )
   }
 
   const isInline = !className && !rawText.includes('\n')
@@ -107,16 +112,18 @@ const CodeBlockWithCopy: React.FC<{ className?: string; children: React.ReactNod
 
 export const MarkdownRenderer: React.FC<{ content: string }> = ({ content }) => {
   return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm, remarkMath]}
-      rehypePlugins={[rehypeKatex]}
-      components={{
-        code: ({ className, children }) => (
-          <CodeBlockWithCopy className={className}>{children}</CodeBlockWithCopy>
-        )
-      }}
-    >
-      {content}
-    </ReactMarkdown>
+    <ErrorBoundary name="Markdown 渲染">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeKatex]}
+        components={{
+          code: ({ className, children }) => (
+            <CodeBlockWithCopy className={className}>{children}</CodeBlockWithCopy>
+          )
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </ErrorBoundary>
   )
 }

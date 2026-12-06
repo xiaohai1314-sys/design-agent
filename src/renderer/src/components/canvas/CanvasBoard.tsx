@@ -1342,14 +1342,6 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   }
 
   const commitRename = (): void => {
-  useCanvasDrag({
-    applyGraph, applyView, clientToWorld, pushHistory,
-    setMarquee, setSnapGuides, setConnecting, setSelection,
-    setSelectedEdgeId, setMenu, deleteSelected, toggleLockSelected,
-    startRename,
-    setNotice,
-    refs: { dragRef, nodesRef, edgesRef, viewRef, selectionRef, selectedEdgeRef, rightPanRef, viewportRef }
-  })
     const id = renamingId
     if (!id) return
     const next = renameValue.trim() || '分组'
@@ -1378,6 +1370,15 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const canCompare =
     selectedNodes.filter((n) => n.type === 'image' && n.path && !n.compare && n.status !== 'generating')
       .length === 2
+
+  useCanvasDrag({
+    applyGraph, applyView, clientToWorld, pushHistory,
+    setMarquee, setSnapGuides, setConnecting, setSelection,
+    setSelectedEdgeId, setMenu, deleteSelected, toggleLockSelected,
+    startRename,
+    setNotice,
+    refs: { dragRef, nodesRef, edgesRef, viewRef, selectionRef, selectedEdgeRef, rightPanRef, viewportRef }
+  })
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-canvas">

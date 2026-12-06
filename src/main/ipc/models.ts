@@ -1,7 +1,6 @@
 import { ipcMain } from 'electron'
 import type { ImageChannelTestLevel, ImageGenChannel, ModelProviderProfile } from '@shared/protocol'
 import type { ModelSettingsState } from '@shared/ipc'
-import { samePath } from '@shared/workspacePaths'
 import { IPC_CHANNELS, type CcSwitchCandidate } from '@shared/ipc'
 import {
   fetchChannelModels,
@@ -15,6 +14,7 @@ import { testImageChannelConnection } from '../imageChannelTestService'
 import { downloadClipModel, getClipModelStatus, rebuildInspirationIndex } from '../inspirationModelService'
 import { isMaskedKey, maskSecrets, restoreSecrets } from '../security'
 import type { MainIpcDeps } from './types'
+import { assertRequestedFoldersApproved } from './settingsFolderGuard'
 
 /** 模型配置域：设置读写 / 测活 / 拉取模型列表 / CLIP 模型 / 灵感库向量索引重建 / CC Switch */
 export function registerModelsIpc(deps: MainIpcDeps): void {
@@ -26,18 +26,11 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
     const settings = restoreSecrets(await fillCcSwitchKeys(deps.pythonExe, incoming), current)
     const requestedFolders: Array<[string | undefined, string | undefined]> = [
       [settings.regulation?.folderPath, current.regulation?.folderPath],
+      [settings.documents?.folderPath, current.documents?.folderPath],
       [settings.inspiration?.folderPath, current.inspiration?.folderPath],
       [settings.inspiration?.clipModelDir, current.inspiration?.clipModelDir]
     ]
-    for (const [folder, configuredPath] of requestedFolders) {
-      if (!folder?.trim()) continue
-      if (
-        !configuredPath?.trim() ||
-        (!samePath(configuredPath, folder) && !guards().isApprovedModelFolder(folder))
-      ) {
-        throw new Error(`模型设置目录必须通过系统文件夹选择器选中：${folder}`)
-      }
-    }
+    assertRequestedFoldersApproved(requestedFolders, (folder) => guards().isApprovedModelFolder(folder))
     return maskSecrets(store.saveModelSettings(settings))
   })
   ipcMain.handle(IPC_CHANNELS.ModelsDiscoverCcSwitch, async () => {

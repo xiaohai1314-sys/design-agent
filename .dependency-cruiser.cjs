@@ -10,7 +10,7 @@ module.exports = {
       severity: 'error',
       comment: '禁止循环依赖。组件间共享类型走 shared 模块（planReviewShared / workspaceState 等），禁止从父组件导入。',
       from: {},
-      to: {}
+      to: { circular: true }
     },
     // 2. 分层：shared 是最底层，谁都不许反向依赖上层
     {

@@ -22,6 +22,7 @@ import clsx from 'clsx'
 import type { FileSnapshotEntry, SkillInfo, SkillSyncStateInfo, WorkspaceEntry } from '@shared/ipc'
 import type { AgentAttachment, Deliverable, ModelAnnotationRef, PptProposal, PptWorkbenchSelection } from '@shared/protocol'
 import { BeforeAfterDiffView } from './BeforeAfterDiffView'
+import { ErrorBoundary } from './ErrorBoundary'
 import { CadViewerPanel } from './CadViewerPanel'
 import { ModelViewerPanel } from './ModelViewerPanel'
 import { PptWorkbenchPanel } from './PptWorkbenchPanel'
@@ -636,33 +637,45 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                     onClose={() => setDiffMode(false)}
                   />
                 ) : isCadTarget ? (
-                  <CadViewerPanel
-                    filePath={previewTarget.path}
-                    title={previewTarget.title}
-                    onAttachAnnotations={onAttachAnnotations}
-                  />
+                  <ErrorBoundary name="CAD 预览" key={previewTarget.path}>
+                    <CadViewerPanel
+                      filePath={previewTarget.path}
+                      title={previewTarget.title}
+                      onAttachAnnotations={onAttachAnnotations}
+                    />
+                  </ErrorBoundary>
                 ) : isModelTarget ? (
-                  <ModelViewerPanel
-                    filePath={previewTarget.path}
-                    title={previewTarget.title}
-                    onAttachAnnotations={onAttachAnnotations}
-                  />
+                  <ErrorBoundary name="3D 预览" key={previewTarget.path}>
+                    <ModelViewerPanel
+                      filePath={previewTarget.path}
+                      title={previewTarget.title}
+                      onAttachAnnotations={onAttachAnnotations}
+                    />
+                  </ErrorBoundary>
                 ) : isPdfTarget ? (
-                  <PdfPreviewPanel filePath={previewTarget.path} />
+                  <ErrorBoundary name="PDF 预览" key={previewTarget.path}>
+                    <PdfPreviewPanel filePath={previewTarget.path} />
+                  </ErrorBoundary>
                 ) : isSheetTarget ? (
-                  <SheetPreviewPanel filePath={previewTarget.path} />
+                  <ErrorBoundary name="表格预览" key={previewTarget.path}>
+                    <SheetPreviewPanel filePath={previewTarget.path} />
+                  </ErrorBoundary>
                 ) : isDocxTarget ? (
-                  <DocxPreviewPanel filePath={previewTarget.path} />
+                  <ErrorBoundary name="文档预览" key={previewTarget.path}>
+                    <DocxPreviewPanel filePath={previewTarget.path} />
+                  </ErrorBoundary>
                 ) : isPptxTarget ? (
-                  <PptWorkbenchPanel
-                    filePath={previewTarget.path}
-                    selection={pptSelection}
-                    pendingProposal={
-                      pendingPptProposals[previewTarget.path.replace(/\\/g, '/').toLowerCase()] ?? null
-                    }
-                    onChangeSelection={onChangePptSelection}
-                    onResolveProposal={onResolvePptProposal}
-                  />
+                  <ErrorBoundary name="PPT 工作台" key={previewTarget.path}>
+                    <PptWorkbenchPanel
+                      filePath={previewTarget.path}
+                      selection={pptSelection}
+                      pendingProposal={
+                        pendingPptProposals[previewTarget.path.replace(/\\/g, '/').toLowerCase()] ?? null
+                      }
+                      onChangeSelection={onChangePptSelection}
+                      onResolveProposal={onResolvePptProposal}
+                    />
+                  </ErrorBoundary>
                 ) : (
                   <div className="flex-1 min-h-0 rounded-xl border border-line bg-surface-muted/50 overflow-auto p-3">
                     {previewState.loading ? (

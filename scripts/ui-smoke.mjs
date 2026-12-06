@@ -250,6 +250,86 @@ async function main() {
       record('画布新节点避让', false, '画布未打开')
     }
 
+    // 3c. 画布拖拽：pointerdown → pointermove → pointerup 后节点位置应改变（防 useCanvasDrag 未挂载复发）
+    if (canvasOpen) {
+      const dragStart = await evalJs(`(() => {
+        const nodes = [...document.querySelectorAll('[data-canvas-node]')].filter(e => e.offsetParent !== null)
+        if (nodes.length === 0) return JSON.stringify({ ok: false })
+        const el = nodes[0]
+        el.setAttribute('data-smoke-drag', '1')
+        const r = el.getBoundingClientRect()
+        const sx = r.left + r.width / 2, sy = r.top + r.height / 2
+        const mk = (type, x, y, buttons) => new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', button: 0, buttons })
+        el.dispatchEvent(mk('pointerdown', sx, sy, 1))
+        window.dispatchEvent(mk('pointermove', sx + 90, sy + 70, 1))
+        return JSON.stringify({ ok: true, x: r.left, y: r.top })
+      })()`)
+      await new Promise((r) => setTimeout(r, 350))
+      const dragEnd = await evalJs(`(() => {
+        const el = document.querySelector('[data-smoke-drag="1"]')
+        if (!el) return JSON.stringify({ ok: false })
+        const r = el.getBoundingClientRect()
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + r.width / 2 + 90, clientY: r.top + r.height / 2 + 70, pointerId: 1, pointerType: 'mouse', button: 0, buttons: 0 }))
+        el.removeAttribute('data-smoke-drag')
+        return JSON.stringify({ ok: true, x: r.left, y: r.top })
+      })()`)
+      const a = JSON.parse(dragStart || '{}')
+      const b = JSON.parse(dragEnd || '{}')
+      const moved = Boolean(a.ok && b.ok && (Math.abs(b.x - a.x) > 20 || Math.abs(b.y - a.y) > 20))
+      record('画布节点拖拽', moved, moved ? `位移 (${Math.round(b.x - a.x)}, ${Math.round(b.y - a.y)})` : '节点未随拖拽移动')
+    } else {
+      record('画布节点拖拽', false, '画布未打开')
+    }
+
+    // 3d. 画布分组重命名：选中两个节点 → 分组 → 双击分组改名（防重命名链路复发）
+    if (canvasOpen) {
+      const selected = await evalJs(`(() => {
+        const nodes = [...document.querySelectorAll('[data-canvas-node]')].filter(e => e.offsetParent !== null)
+        if (nodes.length < 2) return JSON.stringify({ ok: false })
+        const pick = (el, shift) => {
+          const r = el.getBoundingClientRect()
+          const x = r.left + r.width / 2, y = r.top + r.height / 2
+          const mk = (type, buttons) => new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 2, pointerType: 'mouse', button: 0, buttons, shiftKey: shift })
+          el.dispatchEvent(mk('pointerdown', 1))
+          window.dispatchEvent(mk('pointerup', 0))
+        }
+        pick(nodes[0], false)
+        pick(nodes[1], true)
+        return JSON.stringify({ ok: true })
+      })()`)
+      await new Promise((r) => setTimeout(r, 250))
+      const grouped = await clickExact('分组')
+      await new Promise((r) => setTimeout(r, 400))
+      const opened = await evalJs(`(() => {
+        const group = [...document.querySelectorAll('[data-canvas-node]')].find(e => e.offsetParent !== null && (e.textContent || '').includes('方案分组'))
+        if (!group) return JSON.stringify({ ok: false })
+        group.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+        return JSON.stringify({ ok: true })
+      })()`)
+      await new Promise((r) => setTimeout(r, 250))
+      const setValue = await evalJs(`(() => {
+        const input = [...document.querySelectorAll('input')].find(i => i.offsetParent !== null && i.value === '方案分组')
+        if (!input) return JSON.stringify({ ok: false })
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+        setter.call(input, '冒烟重命名分组')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        return JSON.stringify({ ok: true })
+      })()`)
+      await new Promise((r) => setTimeout(r, 200))
+      const committed = await evalJs(`(() => {
+        const input = [...document.querySelectorAll('input')].find(i => i.offsetParent !== null && i.value === '冒烟重命名分组')
+        if (!input) return JSON.stringify({ ok: false })
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+        return JSON.stringify({ ok: true })
+      })()`)
+      await new Promise((r) => setTimeout(r, 300))
+      const renamed = await evalJs(`(() => [...document.querySelectorAll('[data-canvas-node]')].some(e => e.offsetParent !== null && (e.textContent || '').includes('冒烟重命名分组')))()`)
+      const ok = Boolean(JSON.parse(selected || '{}').ok && grouped && JSON.parse(opened || '{}').ok && JSON.parse(setValue || '{}').ok && JSON.parse(committed || '{}').ok && renamed)
+      record('画布分组重命名', ok, ok ? '分组已改名' : '分组/重命名链路未通过')
+    } else {
+      record('画布分组重命名', false, '画布未打开')
+    }
+
     // 画布动作会切回 chat 视图；种子任务初始化时已选中，这里等对话内容出现
     await clickExact('返回')
     await new Promise((r) => setTimeout(r, 800))

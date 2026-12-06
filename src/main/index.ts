@@ -9,10 +9,10 @@ import {
   shell,
   Tray
 } from 'electron'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { IPC_CHANNELS, type AppGeneralSettings, type DiagnosticEntry, type PriceLibraryStats } from '@shared/ipc'
+import { IPC_CHANNELS, type AppGeneralSettings, type PriceLibraryStats } from '@shared/ipc'
 import type { RuntimeInbound, RuntimeOutbound } from '@shared/protocol'
 import { LocalAppStore } from './store'
 import { AgentRuntimeHost } from './runtimeHost'
@@ -200,26 +200,6 @@ function readPriceLibraryStats(): PriceLibraryStats {
   return readPriceLibraryStatsFromPath(priceLibraryPath())
 }
 
-/** 读取工作区里运行时落盘的结构化错误诊断（最多 20 条，新的在前） */function readRecentDiagnostics(rootDir: string): DiagnosticEntry[] {
-  const historyPath = join(rootDir, '.design-agent', 'diagnostics', 'errors.jsonl')
-  try {
-    if (!existsSync(historyPath) || statSync(historyPath).size > 2 * 1024 * 1024) return []
-    const entries: DiagnosticEntry[] = []
-    for (const line of readFileSync(historyPath, 'utf8').split('\n')) {
-      const text = line.trim()
-      if (!text) continue
-      try {
-        entries.push(JSON.parse(text) as DiagnosticEntry)
-      } catch {
-        // 跳过损坏行
-      }
-    }
-    return entries.slice(-20).reverse()
-  } catch {
-    return []
-  }
-}
-
 function assertAuthorizedReadPath(targetPath: string): string {
   if (!targetPath?.trim()) throw new Error('缺少文件路径')
   const candidate = resolve(targetPath)
@@ -330,8 +310,8 @@ const mainIpcDeps: MainIpcDeps = {
   get updateService() { return updateService },
   get skillSyncService() { return skillSyncService },
   get regulationCorpusService() { return regulationCorpusService },
-  get regulationClauseService() { return regulationClauseService },
-  get pptEditService() { return pptEditService },
+  get regulationClauseService() { return regulationClauseService }, set regulationClauseService(value) { regulationClauseService = value },
+  get pptEditService() { return pptEditService }, set pptEditService(value) { pptEditService = value },
   getMainWindow: () => mainWindow,
   workspaceRoots,
   guards,

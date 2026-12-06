@@ -22,6 +22,7 @@ import { RightWorkbench } from './components/RightWorkbench'
 import { ModelSettingsModal, type SettingsTabId } from './components/ModelSettingsModal'
 import { ImageEditModal } from './components/ImageEditModal'
 import { PlanReviewModal } from './components/PlanReviewModal'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { DiagnosticsModal } from './components/DiagnosticsModal'
 import { CalibrationWorkbench } from './components/CalibrationWorkbench'
 import { CanvasBoard } from './components/canvas/CanvasBoard'
@@ -35,7 +36,6 @@ import { LocalLibraryView } from './components/LocalLibraryView'
 import { ProjectListView } from './components/ProjectListView'
 import { QUICK_CHIPS } from './quickChips'
 import { useQueuedSend } from './hooks/useQueuedSend'
-
 export const App: React.FC = () => {
   const {
     initialized,
@@ -573,7 +573,7 @@ export const App: React.FC = () => {
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
       {activeView === 'calibration' ? (
-        <CalibrationWorkbench
+        <ErrorBoundary name="校准台"><CalibrationWorkbench
           rootDir={activeTask?.rootDir}
           onBackToChat={() => setActiveView('chat')}
           onSendToModeling={({ outputPath, summary }) => {
@@ -581,7 +581,7 @@ export const App: React.FC = () => {
             setActiveView('chat')
             setInputText(`${summary}\n\n已校准数据文件路径：${outputPath}`)
           }}
-        />
+        /></ErrorBoundary>
       ) : (
       <>
       <WorkspaceSidebar
@@ -677,7 +677,7 @@ export const App: React.FC = () => {
         </div>
         {/* AI 画布 */}
         <div hidden={activeView !== 'canvas'} className="flex-1 min-h-0 flex flex-col">
-          <CanvasBoard
+          <ErrorBoundary name="AI 画布"><CanvasBoard
             activeTaskId={activeTaskId}
             activeTaskTitle={activeTask?.title}
             workspaceRoot={activeTask?.rootDir}
@@ -701,7 +701,7 @@ export const App: React.FC = () => {
               return res
             }}
             onSelectTask={(id) => void selectTask(id)}
-          />
+          /></ErrorBoundary>
         </div>
         {activeView !== 'toolbox' && activeView !== 'library' && activeView !== 'projects' && activeView !== 'canvas' && (isHomeEmpty ? (
           <HomeView
@@ -851,7 +851,7 @@ export const App: React.FC = () => {
       )}
 
       {pendingPlanReview && activeTaskId && (
-        <PlanReviewModal
+        <ErrorBoundary name="平面审核"><PlanReviewModal
           key={pendingPlanReview.id}
           hint={pendingPlanReview.hint}
           planPath={pendingPlanReview.planPath}
@@ -864,7 +864,7 @@ export const App: React.FC = () => {
           onConfirm={(plan) => submitPlanReviewAnswer(activeTaskId, pendingPlanReview.id, { action: 'confirm', plan })}
           onReextract={(layers) => submitPlanReviewAnswer(activeTaskId, pendingPlanReview.id, { action: 'reextract', layers })}
           onCancel={() => submitPlanReviewAnswer(activeTaskId, pendingPlanReview.id, { action: 'cancel' })}
-        />
+        /></ErrorBoundary>
       )}
 
       {pendingImageEdit && activeTaskId && (
