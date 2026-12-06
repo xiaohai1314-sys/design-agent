@@ -13,6 +13,7 @@ import type { PptProposal, RuntimeInbound, RuntimeOutbound } from '../src/shared
 import { parsePptxDeck } from '../src/shared/pptParser'
 import { applyPptProposalToFile } from '../src/main/pptPatcher'
 import { CadPreviewService } from '../src/main/cadService'
+import { getComputePool } from '../src/main/computePool'
 import { McpConnectorManager } from '../src/main/mcpManager'
 import { ModelPreviewService } from '../src/main/modelService'
 import { parseCcSwitchRow, parseCodexTomlConfig, testModelProfileConnection, visionProbeAnswerOk } from '../src/main/ccSwitchService'
@@ -4215,7 +4216,9 @@ const run = process.argv.includes('--workspace-boundary-only')
     })()
   : main()
 
-run.catch((err) => {
-  console.error('❌ Verification failed:', err)
-  process.exit(1)
-})
+run
+  .then(() => getComputePool().dispose())
+  .catch((err) => {
+    console.error('❌ Verification failed:', err)
+    process.exit(1)
+  })

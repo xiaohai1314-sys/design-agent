@@ -48,7 +48,8 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
-          runtime: resolve(__dirname, 'src/runtime/index.ts')
+          runtime: resolve(__dirname, 'src/runtime/index.ts'),
+          computeWorker: resolve(__dirname, 'src/main/computeWorker.ts')
         }
       }
     }

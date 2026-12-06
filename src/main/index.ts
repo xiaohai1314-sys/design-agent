@@ -17,6 +17,7 @@ import type { RuntimeInbound, RuntimeOutbound } from '@shared/protocol'
 import { LocalAppStore } from './store'
 import { AgentRuntimeHost } from './runtimeHost'
 import { CadPreviewService } from './cadService'
+import { getComputePool } from './computePool'
 import { CalibrationService } from './calibrationService'
 import { ModelPreviewService } from './modelService'
 import { McpConnectorManager } from './mcpManager'
@@ -576,4 +577,5 @@ app.on('before-quit', (event) => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
+  getComputePool().dispose()
 })
