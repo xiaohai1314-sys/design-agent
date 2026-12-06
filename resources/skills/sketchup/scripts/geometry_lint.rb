@@ -7,8 +7,8 @@
 #   load '<技能目录>/scripts/geometry_lint.rb'
 #   DesignAgentGeometryLint.run(
 #     'level_top_mm' => { '1' => 0.0, '2' => 2800.0 },
-#     'out_json' => '<工作区>/renders/qa/geometry_lint.json'
-#   )   # 返回 JSON 字符串
+#     'out_json' => '<工作区>/geometry/geometry_lint.json'
+#   )   # 返回 JSON 字符串；out_json 建议写到 modelingGateTool 读取的 geometry/geometry_lint.json
 #
 # 判据（毫米口径，与 geometry_lint_core.py 一致）：
 # 1. 悬空：门/柱/家具/台阶 min_z 与所在层地坪差 >5mm 报 floating；
@@ -23,12 +23,6 @@ module DesignAgentGeometryLint
   SUPPORT_TOL_MM = 5.0
   ALIGN_TOL_MM = 20.0
   MIN_CLASH_VOLUME_MM3 = 1.0
-
-  KIND_MAP = {
-    'door' => 'door', 'window' => 'window', 'column' => 'column',
-    'furniture' => 'furniture', 'step' => 'step', 'stair' => 'stair',
-    'wall' => 'wall', 'floor' => 'floor'
-  }
 
   FORBIDDEN_PAIRS = [
     %w[stair wall], %w[stair floor], %w[stair column],
@@ -109,17 +103,19 @@ module DesignAgentGeometryLint
         end
         seen[vs] = fi
         if points
-          area2 = 0.0
-          face.each_with_index do |vi, i|
-            p0 = points[vi]
-            p1 = points[face[(i + 1) % face.length]]
-            p2 = points[face[(i + 2) % face.length]]
+          # 固定锚点叉积向量和：相邻三点对折返的多边形会漏检，锚点法不漏
+          p0 = points[face[0]]
+          sx = sy = sz = 0.0
+          (1...(face.length - 1)).each do |i|
+            p1 = points[face[i]]
+            p2 = points[face[i + 1]]
             ux, uy, uz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
-            vx, vy, vz = p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]
-            area2 += 0.5 * Math.sqrt((uy * vz - uz * vy)**2 +
-                                     (uz * vx - ux * vz)**2 + (ux * vy - uy * vx)**2)
+            vx, vy, vz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+            sx += uy * vz - uz * vy
+            sy += uz * vx - ux * vz
+            sz += ux * vy - uy * vx
           end
-          if area2 <= 1e-6
+          if 0.5 * Math.sqrt(sx * sx + sy * sy + sz * sz) <= 1e-6
             issues << { 'kind' => 'degenerate_face', 'severity' => 'medium',
                         'id' => mid, 'face' => fi }
           end
@@ -149,8 +145,23 @@ module DesignAgentGeometryLint
     issues
   end
 
-  def self.check_vertical_alignment(levels, tol_mm = ALIGN_TOL_MM)
+  # 窗底核对：实测 sill 与声明 sill 偏差 >tol_mm 报 medium（与 geometry_lint_core.py 同口径）
+  def self.check_window_sills(windows, tol_mm = SUPPORT_TOL_MM)
     issues = []
+    (windows || []).each do |w|
+      declared = w['declared_sill_mm']
+      measured = w['measured_sill_mm']
+      next if declared.nil? || measured.nil?
+      delta = (measured.to_f - declared.to_f).abs
+      next unless delta > tol_mm
+      issues << { 'kind' => 'window_sill', 'severity' => 'medium', 'id' => w['id'],
+                  'declared_sill_mm' => declared.to_f, 'measured_sill_mm' => measured.to_f,
+                  'delta_mm' => delta.round(1), 'tolerance_mm' => tol_mm }
+    end
+    issues
+  end
+
+  def self.check_vertical_alignment(levels, tol_mm = ALIGN_TOL_MM)    issues = []
     levels.each_cons(2) do |below, above|
       pair = "#{below['level']}->#{above['level']}"
       cb, ca = below['outline_centroid'], above['outline_centroid']
@@ -193,69 +204,108 @@ module DesignAgentGeometryLint
 
   # —— SketchUp 场景收集（真机路径） ——
 
-  # 组/组件的世界包围盒（毫米）
+  # 与 plan_builder 系列一致的属性字典名（plan_builder.rb: DICT = 'design_agent'）
+  ATTR_DICT = 'design_agent'
+
+  # kind 属性值 → lint 类别；台阶是 kind='site' + subkind='step'（plan_builder_site.rb）
+  KIND_BY_ATTR = {
+    'wall' => 'wall', 'floor' => 'floor', 'ceiling' => 'floor',
+    'column' => 'column', 'roof' => 'floor',
+    'door' => 'door', 'window' => 'window', 'passage' => 'door',
+    'furniture' => 'furniture', 'site' => nil, 'stair' => 'stair'
+  }.freeze
+
+  # Geom::BoundingBox 没有 #transform（官方 API）：对 8 个角点逐个变换再取世界 AABB。
+  # ComponentInstance 也没有 #local_bounds：用 definition.bounds。
   def self.box_mm(ent, world_tr)
-    bb = ent.local_bounds.transform(world_tr)
-    { 'min_x' => bb.min.x * INCH_TO_MM, 'min_y' => bb.min.y * INCH_TO_MM,
-      'min_z' => bb.min.z * INCH_TO_MM, 'max_x' => bb.max.x * INCH_TO_MM,
-      'max_y' => bb.max.y * INCH_TO_MM, 'max_z' => bb.max.z * INCH_TO_MM }
+    bb = ent.is_a?(Sketchup::ComponentInstance) ? ent.definition.bounds : ent.bounds
+    corners = (0..7).map { |i| bb.corner(i).transform(world_tr) }
+    xs = corners.map(&:x)
+    ys = corners.map(&:y)
+    zs = corners.map(&:z)
+    { 'min_x' => xs.min * INCH_TO_MM, 'min_y' => ys.min * INCH_TO_MM,
+      'min_z' => zs.min * INCH_TO_MM, 'max_x' => xs.max * INCH_TO_MM,
+      'max_y' => ys.max * INCH_TO_MM, 'max_z' => zs.max * INCH_TO_MM }
   end
 
-  # 收集打 da_kind 标签的构件（plan_builder 系列用 set_attribute('DesignAgent','kind',...)）
-  def self.collect(root_entities, world_tr = nil, out = [])
+  # 收集打 kind 标签的构件（plan_builder 系列 set_attribute('design_agent', 'kind', ...)）。
+  # 层号键是 'floor'（plan_builder_floor.rb:282）；台阶是 kind='site'+subkind='step'。
+  def self.collect(root_entities, world_tr = nil, out = [], windows = [])
     world_tr ||= Geom::Transformation.new
     root_entities.each do |ent|
       next unless ent.is_a?(Sketchup::Group) || ent.is_a?(Sketchup::ComponentInstance)
       child_tr = world_tr * ent.transformation
-      kind = ent.get_attribute('DesignAgent', 'kind')
-      level = ent.get_attribute('DesignAgent', 'level')
-      if kind
-        out << { 'id' => ent.name, 'kind' => KIND_MAP[kind] || kind,
-                 'level' => level&.to_s, 'box' => box_mm(ent, child_tr) }
+      kind = ent.get_attribute(ATTR_DICT, 'kind')
+      subkind = ent.get_attribute(ATTR_DICT, 'subkind')
+      floor = ent.get_attribute(ATTR_DICT, 'floor')
+      lint_kind = subkind == 'step' ? 'step' : (KIND_BY_ATTR[kind] if kind)
+      if lint_kind
+        box = box_mm(ent, child_tr)
+        out << { 'id' => ent.name, 'kind' => lint_kind, 'level' => floor&.to_s,
+                 'box' => box, 'min_z' => box['min_z'] }
+      end
+      # 窗底核对：窗构件的声明 sill 在 'sill' 属性（plan_builder_floor.rb:311），单位英寸
+      sill = ent.get_attribute(ATTR_DICT, 'sill')
+      if kind == 'window' && sill
+        world_z = ent.transformation.translation.z
+        windows << { 'id' => ent.get_attribute(ATTR_DICT, 'id') || ent.name,
+                     'declared_sill_mm' => sill.to_f * INCH_TO_MM,
+                     'measured_sill_mm' => world_z * INCH_TO_MM }
       end
       children = ent.is_a?(Sketchup::Group) ? ent.entities : ent.definition.entities
-      collect(children, child_tr, out)
+      collect(children, child_tr, out, windows)
     end
     out
   end
 
-  # 组实体 → 拓扑记录（毫米）
+  # 组实体 → 拓扑记录（毫米）：points 供退化面检测；仅 manifold? 组用 volume
+  # 判整体反转——非流形/单面组（玻璃、单面楼板）volume 官方返回 -1.0，会全部误报。
   def self.mesh_record(ent, world_tr)
     return nil unless ent.is_a?(Sketchup::Group) || ent.is_a?(Sketchup::ComponentInstance)
     entities = ent.is_a?(Sketchup::Group) ? ent.entities : ent.definition.entities
     faces = entities.grep(Sketchup::Face)
     return nil if faces.empty?
     vertex_index = {}
+    points = []
     faces_out = []
     faces.each do |f|
       loop_vertices = f.outer_loop.vertices
       idx = loop_vertices.map do |v|
         pos = v.position.transform(world_tr)
         key = [pos.x, pos.y, pos.z]
-        vertex_index[key] ||= vertex_index.length
+        unless vertex_index.key?(key)
+          vertex_index[key] = points.length
+          points << [pos.x * INCH_TO_MM, pos.y * INCH_TO_MM, pos.z * INCH_TO_MM]
+        end
         vertex_index[key]
       end
       faces_out << idx
     end
-    volume = begin
-      ent.volume.to_f * INCH_TO_MM**3
-    rescue StandardError
-      nil
+    signed_volume = nil
+    if ent.is_a?(Sketchup::Group) && ent.manifold? && ent.volume > 0
+      signed_volume = ent.volume.to_f * INCH_TO_MM**3
     end
-    { 'id' => ent.name, 'faces' => faces_out, 'signed_volume' => volume }
+    { 'id' => ent.name, 'points' => points, 'faces' => faces_out,
+      'signed_volume' => signed_volume }
   end
 
   def self.run(options = {})
     model = Sketchup.active_model
+    # 所有几何都在 DesignAgentPlan_Root 总组里；从 model.entities 递归能覆盖嵌套组，
+    # world_tr 累计祖先变换，嵌套二层组坐标才不会错 3000mm。
     objects = collect(model.entities)
+    windows = []
+    collect_windows(model.entities, windows)
     meshes = []
-    objects.each do |o|
-      ent = model.entities.to_a.map { |e| e }.find { |e| e.respond_to?(:name) && e.name == o['id'] }
-      record = ent && mesh_record(ent, Geom::Transformation.new)
-      meshes << record if record
-    end
-    floors = (options['level_top_mm'] || {}).map { |lvl, z| { 'level' => lvl, 'top_z' => z.to_f } }
-    report = lint(objects: objects, floors: floors, meshes: meshes)
+    collect_mesh_groups(model.entities, Geom::Transformation.new, meshes)
+    floors = (options['level_top_mm'] || {}).map { |lvl, z| { 'level' => lvl.to_s, 'top_z' => z.to_f } }
+    # 多层对齐：按 floor 键聚合柱位与外轮廓角点
+    levels = build_levels(objects)
+    report = lint(objects: objects, floors: floors, meshes: meshes, levels: levels)
+    report['issues'] += check_window_sills(windows)
+    report['issue_count'] = report['issues'].length
+    report['high_count'] = report['issues'].count { |i| i['severity'] == 'high' }
+    report['passed'] = report['high_count'].zero?
     if options['out_json']
       dir = File.dirname(options['out_json'])
       require 'fileutils'
@@ -263,5 +313,58 @@ module DesignAgentGeometryLint
       File.write(options['out_json'], JSON.pretty_unparse(report))
     end
     JSON.pretty_unparse(report)
+  end
+
+  # 递归收集打 kind 标签的窗构件做窗底核对
+  def self.collect_windows(entities, out)
+    entities.each do |ent|
+      next unless ent.is_a?(Sketchup::Group) || ent.is_a?(Sketchup::ComponentInstance)
+      sill = ent.get_attribute(ATTR_DICT, 'sill')
+      kind = ent.get_attribute(ATTR_DICT, 'kind')
+      if kind == 'window' && sill
+        out << { 'id' => ent.get_attribute(ATTR_DICT, 'id') || ent.name,
+                 'declared_sill_mm' => sill.to_f * INCH_TO_MM,
+                 'measured_sill_mm' => ent.transformation.translation.z * INCH_TO_MM }
+      end
+      children = ent.is_a?(Sketchup::Group) ? ent.entities : ent.definition.entities
+      collect_windows(children, out)
+    end
+    out
+  end
+
+  # 递归收集有面的组/组件实体做拓扑体检（带累计变换）
+  def self.collect_mesh_groups(entities, world_tr, out)
+    entities.each do |ent|
+      next unless ent.is_a?(Sketchup::Group) || ent.is_a?(Sketchup::ComponentInstance)
+      child_tr = world_tr * ent.transformation
+      record = mesh_record(ent, child_tr)
+      out << record if record
+      children = ent.is_a?(Sketchup::Group) ? ent.entities : ent.definition.entities
+      collect_mesh_groups(children, child_tr, out)
+    end
+    out
+  end
+
+  # 相邻层柱位/外轮廓重心：柱取包围盒中心，轮廓取墙类构件角点平均
+  def self.build_levels(objects)
+    columns = Hash.new { |h, k| h[k] = {} }
+    outline = Hash.new { |h, k| h[k] = [] }
+    objects.each do |o|
+      level = o['level']
+      next if level.nil?
+      box = o['box']
+      if o['kind'] == 'column'
+        da_id = o['id']
+        columns[level][da_id] = [(box['min_x'] + box['max_x']) / 2.0,
+                                 (box['min_y'] + box['max_y']) / 2.0]
+      elsif o['kind'] == 'wall'
+        outline[level] << [box['min_x'], box['min_y']] << [box['max_x'], box['max_y']]
+      end
+    end
+    (columns.keys | outline.keys).sort.map do |level|
+      pts = outline[level]
+      centroid = pts.empty? ? nil : [pts.sum { |p| p[0] } / pts.length, pts.sum { |p| p[1] } / pts.length]
+      { 'level' => level, 'outline_centroid' => centroid, 'columns' => columns[level] }
+    end
   end
 end

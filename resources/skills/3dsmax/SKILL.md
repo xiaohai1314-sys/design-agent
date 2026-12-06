@@ -15,6 +15,8 @@ description: 操作用户本机正在运行的 Autodesk 3ds Max（2023–2027）
 
 > **验收看画面，不看返回值。** `ok: true`、对象数量正确或截图已生成，都不代表位置、比例和接触关系正确。验收细则见 [visual-acceptance.md](references/visual-acceptance.md)（验收时再读）。
 
+> **几何体检**：建模数值核对通过后，用 Blender/SketchUp 的 `geometry_lint` 同判据核对穿插与悬空（楼梯穿墙、家具入墙、构件悬空 >5mm、上下层柱偏移 >20mm）；Max 端暂无脚本时，至少在验收清单里逐条人工核对这几类关系，发现冲突必须定点修复后再交付。
+
 ## 核心执行规则
 
 - **有专用工具就不用 `execute_maxscript`**；脚本仅用于无专用工具的关键帧、渲染/环境配置或一次性操作，且遵守 safe mode。

@@ -23,10 +23,17 @@ const DIFFS_PATH = 'acceptance/diffs.json'
 const DIMENSIONS_PATH = 'acceptance/dimensions.json'
 const GEOMETRY_LINT_PATH = 'geometry/geometry_lint.json'
 
-function readJsonIfExists(path: string): unknown {
+function readJsonIfExists(path: string): unknown | typeof FAILED_JSON {
   if (!existsSync(path)) return null
-  return JSON.parse(readFileSync(path, 'utf8')) as unknown
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as unknown
+  } catch {
+    return FAILED_JSON
+  }
 }
+
+/** JSON 损坏标记：与「文件不存在」（null）区分，让闸门按 blocker 处理而非静默跳过 */
+const FAILED_JSON = Symbol('failed-json')
 
 function loadState(rootDir: string, jobDir: string): ModelingGateState {
   const gatePath = join(jobDir, GATE_PATH)
@@ -87,11 +94,16 @@ export function createModelingGateTool(params: {
             dimensionSourcePath: undefined,
             evidencePackPath: undefined,
             visualSummary: undefined,
-            dimensionResults: []
+            dimensionResults: [],
+            geometryLintPath: undefined
           }
         }
         if (existsSync(sourcePath)) {
-          parseDimensionSource(readJsonIfExists(sourcePath))
+          const source = readJsonIfExists(sourcePath)
+          if (source === FAILED_JSON) {
+            throw new Error(`dimension_source.json 不是合法 JSON，请修复后再调闸门：${sourcePath}`)
+          }
+          parseDimensionSource(source)
           state = { ...state, dimensionSourcePath: sourcePath }
         }
         if (existsSync(evidencePath)) {
@@ -117,11 +129,17 @@ export function createModelingGateTool(params: {
         evidencePack = readJsonIfExists(state.evidencePackPath) as EvidencePack
       }
 
-      // geometry_lint 内容每次都从登记路径重读：文件被删/损坏必须如实报 blocker
-      let geometryLint = undefined
+      // geometry_lint 内容每次都从登记路径重读：文件被删/损坏都必须如实报 blocker
+      let geometryLint: ReturnType<typeof normalizeGeometryLintReport>
+      let lintContentFailed = false
       const lintReadPath = state.geometryLintPath ?? (existsSync(lintPath) ? lintPath : undefined)
       if (lintReadPath && existsSync(lintReadPath)) {
-        geometryLint = normalizeGeometryLintReport(readJsonIfExists(lintReadPath))
+        const raw = readJsonIfExists(lintReadPath)
+        if (raw === FAILED_JSON) {
+          lintContentFailed = true
+        } else {
+          geometryLint = normalizeGeometryLintReport(raw)
+        }
       }
 
       const next = evaluateModelingGate({
@@ -133,8 +151,9 @@ export function createModelingGateTool(params: {
         correctionRounds: state.correctionRounds,
         visualSummary: state.visualSummary,
         dimensionResults: state.dimensionResults,
-        geometryLint,
-        geometryLintPath: state.geometryLintPath ?? (geometryLint ? lintPath : undefined)
+        // 损坏 JSON 视作「登记了路径但内容非法」：不传内容即触发 blocker
+        geometryLint: lintContentFailed ? undefined : geometryLint,
+        geometryLintPath: state.geometryLintPath ?? (geometryLint || lintContentFailed ? lintPath : undefined)
       })
 
       mkdirSync(dirname(gatePath), { recursive: true })

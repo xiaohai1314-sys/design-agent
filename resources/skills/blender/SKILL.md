@@ -106,6 +106,14 @@ runpy.run_path(
   fail 与 missing 都算未通过，修完再测。期望只能来自任务/图纸/定标结果，
   不许按模型现状反填。有 `dimension_source.json` 时期望从它生成（下节 ①）；
   fail 先走自动修正闭环（下节 ③），不许手工挪物体凑数。
+- **几何体检**（尺寸通过后必跑）：`plan_to_blender.py` 建完白模后执行
+  `scripts/geometry_lint.py`（`runpy.run_path(..., init_globals={"OUT_JSON":
+  r"<工作区>/geometry/geometry_lint.json"})`），自动查悬空（构件 min_z 与所在层
+  地坪差 >5mm）、穿插（楼梯×墙/楼板、家具×墙、柱×窗等重叠体积）、
+  拓扑/法线（退化面、重合面、非流形边、局部翻转面片、整体反转）、
+  多层对齐（上下层柱偏移 >20mm）。报告写 `geometry/geometry_lint.json`；
+  有 high 级 issue 时 `check_modeling_gate` 会阻断交付，必须按冲突对
+  （如 `楼梯_01 与 W1 墙 实体重叠 0.12m³`）定点修复后重跑，不许视觉看着差不多就交付。
 
 ## 精度三规矩（数据源唯一 / 模数吸附 / 断言自动修正）
 

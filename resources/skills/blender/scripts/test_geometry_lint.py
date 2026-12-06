@@ -38,11 +38,15 @@ class Vec:
 
 
 class Matrix:
-    def __init__(self, translation):
+    def __init__(self, translation, det=1.0):
         self.translation = Vec(*translation) if not isinstance(translation, Vec) else translation
+        self._det = det
 
     def __matmul__(self, v):
         return Vec(v.x + self.translation.x, v.y + self.translation.y, v.z + self.translation.z)
+
+    def determinant(self):
+        return self._det
 
 
 class FakeObject:
@@ -58,6 +62,7 @@ class FakeObject:
             self.da['da_id'] = da_id
         self.location = Vec(*location)
         self.type = obj_type
+        self.data = None  # MESH 对象由 _install_bmesh_for 挂 FakeMesh
         # bound_box 局部 ±dims/2；matrix_world 平移后即世界 AABB
         hx, hy, hz = dims[0] / 2.0, dims[1] / 2.0, dims[2] / 2.0
         self.bound_box = [Vec(sx * hx, sy * hy, sz * hz)
@@ -79,16 +84,89 @@ def _stub_bpy(objects):
     return module
 
 
+class FakeVert:
+    def __init__(self, co, index):
+        self.co = co
+        self.index = index
+
+
+class FakeEdge:
+    def __init__(self, link_face_count):
+        self.link_faces = list(range(link_face_count))
+
+
+class FakeFace:
+    def __init__(self, verts):
+        self.verts = verts
+
+
+class FakeBmesh:
+    """带真实 verts/edges/faces 的假 bmesh：_mesh_record 的拓扑收集必须真跑，
+    不能再让 bmesh.new 抛异常全部静默吞掉（此前 Blender 拓扑/法线收集 0 覆盖）。"""
+
+    def __init__(self, verts, edges, faces, volume=1.0, closed=True):
+        self.verts = [FakeVert(Vec(*v), i) for i, v in enumerate(verts)]
+        self.edges = [FakeEdge(2 if closed else 1) for _ in edges]
+        self.faces = [FakeFace([self.verts[vi] for vi in f]) for f in faces]
+        self._volume = volume
+
+    def calc_volume(self, signed=False):
+        return self._volume
+
+    def from_mesh(self, mesh):
+        spec = getattr(mesh, '_bmesh', None)
+        if spec:
+            self.verts = spec.verts
+            self.edges = spec.edges
+            self.faces = spec.faces
+            self._volume = spec._volume
+
+    def free(self):
+        pass
+
+
+class FakeMesh:
+    def __init__(self, name, bmesh=None):
+        self.name = name
+        self.materials = []
+        self._bmesh = bmesh
+
+
+_PENDING_BMESH = [None]
+
+
+class FakeBMeshModule:
+    @staticmethod
+    def new():
+        bm = FakeBmesh([], [], [])
+        _PENDING_BMESH[0] = bm
+        return bm
+
+
+def _install_bmesh_for(objects):
+    """每个 MESH 对象挂一个闭合四面体 bmesh（volume=0.1m³）；镜像/开放网格按标记。"""
+    verts = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+    edges = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
+    faces = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]
+    for obj in objects:
+        if obj.type != 'MESH':
+            continue
+        if obj.data is None:
+            obj.data = FakeMesh(obj.name)
+        volume = -0.1 if obj.da.get('da_mirror') else 0.1
+        closed = not obj.da.get('da_open')
+        obj.data._bmesh = FakeBmesh(verts, edges, faces, volume=volume, closed=closed)
+
+
 class TestCollectAndRun(unittest.TestCase):
     def _install(self, objects):
         self._saved = {n: sys.modules.get(n) for n in ('bpy', 'mathutils', 'bmesh')}
+        _install_bmesh_for(objects)
         sys.modules['bpy'] = _stub_bpy(objects)
         mathutils = type('MU', (), {})()
         mathutils.Vector = Vec
         sys.modules['mathutils'] = mathutils
-        bmesh = type('BM', (), {})()
-        bmesh.new = lambda: None
-        sys.modules['bmesh'] = bmesh
+        sys.modules['bmesh'] = FakeBMeshModule
 
     def tearDown(self):
         for name, mod in self._saved.items():
@@ -156,6 +234,114 @@ class TestCollectAndRun(unittest.TestCase):
         report = gl.run()
         self.assertEqual([i for i in report['issues'] if i['kind'] == 'floating'], [])
         self.assertTrue(report['passed'])
+
+
+class TestMeshRecord(unittest.TestCase):
+    """_mesh_record 拓扑收集（此前 bmesh.new 恒抛异常，Blender 拓扑/法线 0 覆盖）。"""
+
+    def setUp(self):
+        self._saved = {n: sys.modules.get(n) for n in ('bpy', 'mathutils', 'bmesh')}
+        mu = type('MU', (), {})()
+        mu.Vector = Vec
+        sys.modules['mathutils'] = mu
+        sys.modules['bmesh'] = FakeBMeshModule
+
+    def tearDown(self):
+        for name, mod in self._saved.items():
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+
+    def test_closed_mesh_yields_topology_record(self):
+        verts = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+        edges = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
+        faces = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]
+        obj = FakeObject('M1', kind='wall', level=1, location=(0, 0, 0), dims=(1, 1, 1))
+        obj.data = FakeMesh('M1')
+        obj.data._bmesh = FakeBmesh(verts, edges, faces, volume=0.1, closed=True)
+        record = gl._mesh_record(obj)
+        self.assertIsNotNone(record)
+        self.assertEqual(len(record['faces']), 4)
+        self.assertEqual(len(record['points']), 4)
+        # 世界坐标：点 (1,0,0) 平移后 x=1000mm
+        self.assertAlmostEqual(record['points'][1][0], 1000.0, places=6)
+        self.assertAlmostEqual(record['signed_volume'], 0.1, places=9)
+
+    def test_open_mesh_skips_signed_volume(self):
+        """玻璃/单面顶棚等开放网格：不送 calc_volume，不再误报 inverted_shell。"""
+        verts = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        edges = [(0, 1), (1, 2), (2, 0)]
+        faces = [[0, 1, 2]]
+        obj = FakeObject('GLASS', location=(0, 0, 0), dims=(1, 1, 1))
+        obj.data = FakeMesh('GLASS')
+        obj.data._bmesh = FakeBmesh(verts, edges, faces, volume=-5.0, closed=False)
+        record = gl._mesh_record(obj)
+        self.assertIsNotNone(record)
+        self.assertIsNone(record['signed_volume'])
+
+    def test_mirrored_negative_scale_volume_sign_flips(self):
+        """镜像（负缩放）物体：局部系 calc_volume>0 但法线翻里，体积符号要乘 det。"""
+        verts = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+        edges = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
+        faces = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]
+        obj = FakeObject('MIRROR', location=(0, 0, 0), dims=(1, 1, 1))
+        obj.matrix_world = Matrix((0, 0, 0), det=-1.0)
+        obj.data = FakeMesh('MIRROR')
+        obj.data._bmesh = FakeBmesh(verts, edges, faces, volume=0.1, closed=True)
+        record = gl._mesh_record(obj)
+        # det<0：镜像翻里，符号必须翻成负，check_topology 才会报 inverted_shell
+        self.assertLess(record['signed_volume'], 0)
+        issues = __import__('geometry_lint_core', fromlist=['check_topology']).check_topology([record])
+        self.assertEqual([i['kind'] for i in issues], ['inverted_shell'])
+
+
+class TestFloorFallback(unittest.TestCase):
+    def setUp(self):
+        self._saved = {n: sys.modules.get(n) for n in ('bpy', 'mathutils', 'bmesh')}
+        mu = type('MU', (), {})()
+        mu.Vector = Vec
+        sys.modules['mathutils'] = mu
+        sys.modules['bmesh'] = FakeBMeshModule
+
+    def tearDown(self):
+        for name, mod in self._saved.items():
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+
+    def test_floor_top_used_when_level_top_z_missing(self):
+        """未给 LEVEL_TOP_Z：da_kind=floor 的 max_z 兜底当地坪，悬空检测不至于失效。"""
+        objects = [
+            FakeObject('FLOOR', kind='floor', level=1, location=(2, 2, -0.05), dims=(4, 3, 0.1)),
+            FakeObject('ST1', kind='step', level=1, location=(5, 5, 0.3), dims=(1, 0.3, 0.3)),
+        ]
+        _install_bmesh_for(objects)
+        sys.modules['bpy'] = _stub_bpy(objects)
+        gl.LEVEL_TOP_Z = {}
+        report = gl.run()
+        floating = [i for i in report['issues'] if i['kind'] == 'floating']
+        # 楼板顶 = -0.05+0.05 = 0（米）→ 0mm；台阶 min_z 150mm → 悬空 150mm
+        self.assertEqual(len(floating), 1)
+        self.assertGreater(floating[0]['delta_mm'], 100.0)
+
+    def test_numeric_level_ordering_not_lexicographic(self):
+        """层号 '1','2','10' 按数值排序：多层对齐配对 1->2->10，不是 1->10->2。"""
+        objects = [
+            FakeObject('COL_C', kind='column', level=1, da_id='C',
+                       location=(1, 1, 1.4), dims=(0.4, 0.4, 2.8)),
+            FakeObject('COL_C10', kind='column', level=10, da_id='C',
+                       location=(1.06, 1, 1.4), dims=(0.4, 0.4, 2.8)),
+            FakeObject('COL_C2', kind='column', level=2, da_id='C',
+                       location=(1, 1, 1.4), dims=(0.4, 0.4, 2.8)),
+        ]
+        _install_bmesh_for(objects)
+        sys.modules['bpy'] = _stub_bpy(objects)
+        gl.LEVEL_TOP_Z = {}
+        data = gl.collect()
+        level_order = [lv['level'] for lv in data['levels']]
+        self.assertEqual(level_order, ['1', '2', '10'])
 
 
 if __name__ == '__main__':

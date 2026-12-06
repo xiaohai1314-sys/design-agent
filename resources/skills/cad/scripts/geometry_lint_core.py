@@ -164,18 +164,20 @@ def check_topology(meshes: list) -> list:
                 issues.append({'kind': 'duplicate_face', 'severity': 'medium',
                                'id': mid, 'faces': [seen[vs], fi]})
             seen[vs] = fi
-            # 零面积：任意连续三点叉积恒零的退化面
+            # 零面积：固定锚点叉积向量和（相邻三点对折返的多边形会漏检，锚点法不漏）
             pts = mesh.get('points') or None
             if pts:
-                area2 = 0.0
+                p0 = pts[face[0]]
+                sx = sy = sz = 0.0
                 n = len(face)
-                for i in range(n):
-                    p0, p1, p2 = pts[face[i]], pts[face[(i + 1) % n]], pts[face[(i + 2) % n]]
+                for i in range(1, n - 1):
+                    p1, p2 = pts[face[i]], pts[face[i + 1]]
                     ux, uy, uz = (p1[j] - p0[j] for j in range(3))
-                    vx, vy, vz = (p2[j] - p1[j] for j in range(3))
-                    area2 += 0.5 * math.sqrt((uy * vz - uz * vy) ** 2 +
-                                             (uz * vx - ux * vz) ** 2 + (ux * vy - uy * vx) ** 2)
-                if area2 <= AREA_EPS_MM2:
+                    vx, vy, vz = (p2[j] - p0[j] for j in range(3))
+                    sx += uy * vz - uz * vy
+                    sy += uz * vx - ux * vz
+                    sz += ux * vy - uy * vx
+                if 0.5 * math.sqrt(sx * sx + sy * sy + sz * sz) <= AREA_EPS_MM2:
                     issues.append({'kind': 'degenerate_face', 'severity': 'medium',
                                    'id': mid, 'face': fi})
         edge_faces = {}

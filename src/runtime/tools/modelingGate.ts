@@ -43,18 +43,26 @@ export interface GeometryLintSummary {
   issueCount?: number
   high_count?: number
   highCount?: number
+  /** medium 级 issue 摘要，进闸门 warnings */
+  mediumIssues?: string[]
 }
 
 export function normalizeGeometryLintReport(raw: unknown): GeometryLintSummary | undefined {
-  if (!raw || typeof raw !== 'object') return undefined
-  const report = raw as GeometryLintSummary & { issues?: Array<{ severity?: string }> }
-  // 不信任宿主自报的 passed：只要有 high 级 issue 就判未过
-  const issues = Array.isArray(report.issues) ? report.issues : []
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const report = raw as GeometryLintSummary & { issues?: unknown }
+  // issues 必须是数组才算合法报告：{} / {"issues":null} 的损坏报告兜底成空数组
+  // 会 high=0 假通过；不合法一律 undefined 让闸门按「缺内容」阻断。
+  if (!Array.isArray(report.issues)) return undefined
+  const issues = report.issues as Array<{ kind?: string; severity?: string; id?: string; pair?: string }>
   const high = issues.filter((i) => i && i.severity === 'high').length
+  const medium = issues.filter((i) => i && i.severity !== 'high')
   return {
     passed: high === 0,
     issue_count: typeof report.issue_count === 'number' ? report.issue_count : report.issueCount,
-    high_count: high
+    high_count: high,
+    mediumIssues: medium.map((i) =>
+      `${i?.kind ?? 'issue'}${i?.id ? ` ${i.id}` : i?.pair ? ` ${i.pair}` : ''}`
+    )
   }
 }
 
@@ -135,6 +143,9 @@ export function evaluateModelingGate(input: {
       blockers.push(
         `几何体检未通过：high 级问题 ${geometryLint.high_count ?? '?'} 项（穿插/悬空/法线翻转/整体反转），须定点修复后重跑`
       )
+    } else if (geometryLint.mediumIssues?.length) {
+      // medium 级（多层对齐告警等）不阻断，进提醒
+      warnings.push(`几何体检提醒：${geometryLint.mediumIssues.slice(0, 5).join('；')}`)
     }
   }
 

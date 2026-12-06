@@ -101,3 +101,113 @@ describe('modelingGateTool 轮次持久化', () => {
     expect(text).toMatch(/尺寸断言(未通过|结果)/)
   })
 })
+
+describe('geometry_lint 工具层集成', () => {
+  let root: string
+  let jobDir: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'gate-lint-'))
+    jobDir = join(root, 'job')
+  })
+
+  afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+  const LINT_DIR = 'geometry'
+  const lintPath = () => join(jobDir, 'geometry/geometry_lint.json')
+  const gatePath = () => join(jobDir, 'modeling/gate.json')
+  const gateState = () => JSON.parse(readFileSync(gatePath(), 'utf8'))
+
+  /** 闸门全部其余条件就绪的最小任务包 */
+  function seedReadyJob() {
+    mkdirSync(join(jobDir, 'modeling'), { recursive: true })
+    mkdirSync(join(jobDir, 'acceptance'), { recursive: true })
+    writeFileSync(join(jobDir, 'dimension_source.json'), JSON.stringify({
+      schema: 'design-agent/dimension-source@1',
+      knownDimensions: [{ label: '层高', mm: 3000 }]
+    }))
+    writeFileSync(join(jobDir, 'evidence_pack.json'), JSON.stringify({
+      schema: 'design-agent/evidence-pack@1',
+      sourceImage: 'ref/source.png',
+      calibration: { knownDimensions: [{ label: '门高', mm: 2100 }] },
+      depthSkippedReason: '未配置深度渠道',
+      supplementaryViews: [],
+      createdAt: '2026-01-01T00:00:00.000Z'
+    }))
+    writeFileSync(join(jobDir, 'acceptance/diffs.json'), JSON.stringify([
+      { id: 'D1', part: '南立面', kind: 'misaligned', severity: 'high', note: '已修正', status: 'fixed' }
+    ]))
+    writeFileSync(join(jobDir, 'acceptance/dimensions.json'), JSON.stringify({
+      results: [{ id: 'h', label: '层高', expected_mm: 3000, measured_mm: 3000, deviation_mm: 0, tolerance_mm: 10, status: 'pass' }]
+    }))
+  }
+
+  it('干净 geometry_lint.json 时不阻断，路径登记进 gate.json', async () => {
+    seedReadyJob()
+    mkdirSync(join(jobDir, LINT_DIR), { recursive: true })
+    writeFileSync(lintPath(), JSON.stringify({ schema: 'design-agent/geometry-lint@1', passed: true, issues: [], issue_count: 0 }))
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
+    expect(gateState().geometryLintPath).toBe(lintPath())
+    expect(text).not.toContain('几何体检未通过')
+  })
+
+  it('high 级 issue 阻断交付（不信任宿主自报 passed）', async () => {
+    seedReadyJob()
+    mkdirSync(join(jobDir, LINT_DIR), { recursive: true })
+    writeFileSync(lintPath(), JSON.stringify({
+      schema: 'design-agent/geometry-lint@1', passed: true,
+      issues: [{ kind: 'clash', severity: 'high', pair: 'stair/wall', overlap_mm3: 120000000 }],
+      issue_count: 1
+    }))
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
+    expect(text).toContain('几何体检未通过')
+    expect(gateState().readyToDeliver).toBe(false)
+  })
+
+  it('refresh 清掉登记的 geometryLintPath：文件删除后如实报 blocker', async () => {
+    seedReadyJob()
+    mkdirSync(join(jobDir, LINT_DIR), { recursive: true })
+    writeFileSync(lintPath(), JSON.stringify({ passed: true, issues: [] }))
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never)
+    expect(gateState().geometryLintPath).toBe(lintPath())
+    rmSync(lintPath())
+    await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never)
+    // refresh 清理后文件又不存在：不应残留旧登记路径蒙混
+    expect(gateState().geometryLintPath).toBeUndefined()
+  })
+
+  it('损坏 JSON 不崩工具，转成 blocker', async () => {
+    seedReadyJob()
+    mkdirSync(join(jobDir, LINT_DIR), { recursive: true })
+    writeFileSync(lintPath(), '{ this is not json !!!')
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
+    expect(text).toContain('geometry_lint 已登记但未在本轮校验内容')
+    expect(gateState().readyToDeliver).toBe(false)
+  })
+
+  it('medium 级 issue 进 warnings 不阻断', async () => {
+    seedReadyJob()
+    mkdirSync(join(jobDir, LINT_DIR), { recursive: true })
+    writeFileSync(lintPath(), JSON.stringify({
+      issues: [{ kind: 'column_offset', severity: 'medium', column: 'C1', offset_mm: 30 }],
+      issue_count: 1
+    }))
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
+    expect(text).not.toContain('几何体检未通过')
+    expect(text).toContain('几何体检提醒')
+  })
+
+  it('损坏报告 {} 不假通过，按缺内容阻断', async () => {
+    seedReadyJob()
+    mkdirSync(join(jobDir, LINT_DIR), { recursive: true })
+    writeFileSync(lintPath(), JSON.stringify({}))
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
+    expect(text).toContain('geometry_lint 已登记但未在本轮校验内容')
+  })
+})
