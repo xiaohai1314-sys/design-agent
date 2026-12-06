@@ -161,7 +161,8 @@ module DesignAgentGeometryLint
     issues
   end
 
-  def self.check_vertical_alignment(levels, tol_mm = ALIGN_TOL_MM)    issues = []
+  def self.check_vertical_alignment(levels, tol_mm = ALIGN_TOL_MM)
+    issues = []
     levels.each_cons(2) do |below, above|
       pair = "#{below['level']}->#{above['level']}"
       cb, ca = below['outline_centroid'], above['outline_centroid']
@@ -306,7 +307,8 @@ module DesignAgentGeometryLint
     model = Sketchup.active_model
     # 所有几何都在 DesignAgentPlan_Root 总组里；从 model.entities 递归能覆盖嵌套组，
     # world_tr 累计祖先变换，嵌套二层组坐标才不会错 3000mm。
-    level_top_mm = (options['level_top_mm'] || {}).transform_values(&:to_f)
+    # transform_keys(&:to_s)：兼容整数层号键 { 1 => 0.0 }
+    level_top_mm = (options['level_top_mm'] || {}).transform_keys(&:to_s).transform_values(&:to_f)
     windows = []
     objects = collect(model.entities, nil, [], windows, level_top_mm)
     meshes = []

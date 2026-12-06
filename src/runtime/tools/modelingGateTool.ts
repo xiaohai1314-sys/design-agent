@@ -109,9 +109,10 @@ export function createModelingGateTool(params: {
         }
         if (existsSync(evidencePath)) {
           const pack = readJsonIfExists(evidencePath)
-          // 损坏 JSON 不崩工具：清空登记路径让闸门按「缺依据包」如实报 blocker
+          // 损坏 JSON 不崩工具，也不能清路径绕过校验：保留登记路径但不传内容，
+          // 让 evaluateModelingGate 报「依据包已登记但未在本轮校验内容」blocker
           if (pack === FAILED_JSON) {
-            state = { ...state, evidencePackPath: undefined }
+            state = { ...state, evidencePackPath: evidencePath }
           } else {
             evidencePack = pack as EvidencePack
             state = { ...state, evidencePackPath: evidencePath }
@@ -135,10 +136,11 @@ export function createModelingGateTool(params: {
           state = { ...state, geometryLintPath: lintPath }
         }
       } else if (state.evidencePackPath && existsSync(state.evidencePackPath)) {
-        // 未强制刷新时仍从登记路径重读，避免用旧状态蒙混过关；损坏则清空按缺内容报 blocker
+        // 未强制刷新时仍从登记路径重读，避免用旧状态蒙混过关；
+        // 损坏 JSON 同样保留路径不传内容，按「已登记但未在本轮校验」报 blocker
         const pack = readJsonIfExists(state.evidencePackPath)
         if (pack === FAILED_JSON) {
-          state = { ...state, evidencePackPath: undefined }
+          state = { ...state, evidencePackPath: state.evidencePackPath }
         } else {
           evidencePack = pack as EvidencePack
         }

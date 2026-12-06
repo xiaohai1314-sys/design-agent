@@ -217,10 +217,35 @@ describe('geometry_lint 工具层集成', () => {
     writeFileSync(join(jobDir, 'acceptance/diffs.json'), '[not an array')
     const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
     const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
-    // 损坏 JSON 清掉登记路径，闸门按缺数据如实阻断，不 TypeError 崩工具
     expect(text).toContain('建模闸门：未通过')
     expect(gateState().readyToDeliver).toBe(false)
-    expect(gateState().evidencePackPath).toBeUndefined()
+  })
+
+  it('仅 evidence_pack.json 损坏：保留登记路径报 blocker，不得静默放行', async () => {
+    // 曾把损坏 JSON 清空路径 → 依据包「登记了才阻断」分支全跳过 → readyToDeliver 变 true
+    seedReadyJob()
+    writeFileSync(join(jobDir, 'evidence_pack.json'), '{ broken json !!!')
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
+    expect(text).toContain('依据包已登记但未在本轮校验内容')
+    expect(gateState().readyToDeliver).toBe(false)
+    expect(gateState().evidencePackPath).toBe(join(jobDir, 'evidence_pack.json'))
+  })
+
+  it('旧 gate.json 登记的 evidence_pack 路径损坏时同样阻断（非 refresh 路径）', async () => {
+    seedReadyJob()
+    writeFileSync(join(jobDir, 'modeling/gate.json'), JSON.stringify({
+      schema: 'design-agent/modeling-gate@1',
+      visualRounds: 1, correctionRounds: 0, blockers: [], warnings: [], readyToDeliver: true,
+      evidencePackPath: join(jobDir, 'evidence_pack.json'),
+      visualSummary: { total: 1, openHigh: 0, openMedium: 0, fixed: 1, converged: true },
+      dimensionResults: [{ id: 'h', label: '层高', expectedMm: 3000, measuredMm: 3000, deviationMm: 0, toleranceMm: 10, status: 'pass' }]
+    }))
+    writeFileSync(join(jobDir, 'evidence_pack.json'), '{ broken !!!')
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const text = String(await tool.func({ job_dir: jobDir }, {} as never, {} as never))
+    expect(text).toContain('依据包已登记但未在本轮校验内容')
+    expect(gateState().readyToDeliver).toBe(false)
   })
 
   it('diffs.json 是合法 JSON 但非数组时不 TypeError，按缺视觉清单阻断', async () => {
