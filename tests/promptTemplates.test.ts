@@ -6,6 +6,7 @@ import {
   normalizeModelName,
   promoteImageChannel,
   templateCategories,
+  templateSummary,
   templateTopCategory,
   type PromptTemplate
 } from '../src/renderer/src/promptTemplates'
@@ -20,6 +21,18 @@ const PROMPT_TEMPLATES = normalizePromptTemplates(rawTemplates)
  * 绑定模型与生图渠道的同名匹配与提主渠道。
  */
 describe('内置模版数据', () => {
+  it('摘要折叠空白并截断，能看出分类与提示词开头', () => {
+    const t: PromptTemplate = {
+      id: 'x',
+      name: '示例',
+      model: 'Seedream 5.5',
+      category: '风格迁移/室内',
+      catalogs: [['风格迁移']],
+      prompt: '现代客厅，暖色灯光，木地板\n大窗，低饱和'
+    }
+    expect(templateSummary(t, 20)).toBe('风格迁移/室内 · 现代客厅，暖色灯光，…')
+  })
+
   it('官方模版已内置且每条都有提示词正文', () => {
     expect(PROMPT_TEMPLATES.length).toBeGreaterThan(1000)
     for (const t of PROMPT_TEMPLATES) {

@@ -202,12 +202,27 @@ async function main() {
       })()`)
       if (opened) {
         const m = await waitFor(
-          `(() => { const m = document.body.innerText.match(/共 (\\d+) 条 · 点选填入提示词/); return m ? Number(m[1]) : 0 })()`,
+          `(() => { const m = document.body.innerText.match(/共 (\\d+) 条/); return m ? Number(m[1]) : 0 })()`,
           20000,
           '模版库加载'
         ).catch(() => 0)
         templateCount = Number(m) || 0
         templateOk = templateCount > 1000
+        if (templateOk) {
+          // 新流程：点条目只预览，点「填入」才把提示词写进节点
+          const preview = await evalJs(`(() => {
+            const item = [...document.querySelectorAll('button')].find(b => b.offsetParent !== null && /建议:/.test(b.textContent || ''))
+            if (!item) return false
+            item.click()
+            return true
+          })()`)
+          await new Promise((r) => setTimeout(r, 300))
+          const fillBtn = await evalJs(`Boolean([...document.querySelectorAll('button')].find(b => b.offsetParent !== null && (b.textContent || '').trim() === '填入'))`)
+          const hasPreview = await evalJs(`Boolean(document.body.innerText.includes('完整提示词') && document.body.innerText.includes('填入'))`)
+          templateOk = Boolean(preview && fillBtn && hasPreview)
+          await evalJs(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.offsetParent !== null && (b.textContent || '').trim() === '填入'); if (b) b.click(); return Boolean(b) })()`)
+          await new Promise((r) => setTimeout(r, 300))
+        }
         await evalJs(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.title === '关闭' && b.offsetParent !== null); if (b) b.click(); return Boolean(b) })()`)
         await new Promise((r) => setTimeout(r, 400))
       }

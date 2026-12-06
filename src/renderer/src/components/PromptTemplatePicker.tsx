@@ -7,13 +7,14 @@ import {
   matchImageChannel,
   promoteImageChannel,
   templateCategories,
+  templateSummary,
   type PromptTemplate
 } from '../promptTemplates'
 import { imageChannelsOf } from '@shared/imageChannels'
 import { useWorkspaceStore } from '../store/useWorkspaceStore'
 
 /**
- * 模版绑定模型 → 生图渠道切换（两个宿主共用）：
+ * 模版建议模型 → 生图渠道切换（两个宿主共用）：
  * 已配置渠道里有同名模型时提为主渠道并保存；没有时只回报提示文案，不改配置。
  * 返回给宿主展示的提示语。
  */
@@ -22,15 +23,15 @@ export function useTemplateChannelBinding(): (t: PromptTemplate) => Promise<stri
   const saveModelSettings = useWorkspaceStore((s) => s.saveModelSettings)
   return async (t: PromptTemplate): Promise<string> => {
     if (!t.model?.trim()) return `已填入模版「${t.name}」的提示词`
-    if (!modelSettings) return `模版绑定模型「${t.model}」，当前无模型配置，未切换渠道`
+    if (!modelSettings) return `模版建议模型「${t.model}」，当前无模型配置，未切换渠道`
     const imageGen = modelSettings.imageGen
     if (!imageGen?.enabled) {
-      return `模版绑定模型「${t.model}」，生图未启用，未切换渠道`
+      return `模版建议模型「${t.model}」，生图未启用，未切换渠道`
     }
     const channels = imageChannelsOf(imageGen)
     const matched = matchImageChannel(channels, t.model)
     if (!matched) {
-      return `模版绑定模型「${t.model}」，已配置生图渠道中无同名模型，未切换渠道`
+      return `模版建议模型「${t.model}」，已配置生图渠道中无同名模型，未切换渠道`
     }
     if (channels[0]?.id === matched.id) {
       return `已填入提示词，当前主渠道「${matched.name}」即绑定模型 ${matched.model}`
@@ -121,8 +122,8 @@ export function AnchoredPopover(props: {
 const LIST_LIMIT = 200
 
 /**
- * 「提示词模版」按钮 + 纯文本模版弹层：分类筛选 + 搜索 + 名称列表（带绑定模型小字）。
- * 点选只回调模版本身（填词/切渠道由宿主处理），不涉及任何图片。
+ * 「提示词模版」按钮 + 可预览模板库：分类筛选 + 搜索 + 摘要列表。
+ * 点条目只在弹层内预览全文，不会直接改输入框；确认后点「填入」才回调宿主。
  */
 export const TemplatePickerButton: React.FC<{
   onPick: (t: PromptTemplate) => void
@@ -132,6 +133,7 @@ export const TemplatePickerButton: React.FC<{
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
   const [category, setCategory] = useState<string>('')
   const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState<PromptTemplate | null>(null)
   // 模版库 1.4MB JSON 懒加载：首次打开弹层时才拉取（loadPromptTemplates 内部缓存）
   const [templates, setTemplates] = useState<PromptTemplate[] | null>(null)
 
@@ -149,6 +151,7 @@ export const TemplatePickerButton: React.FC<{
         type="button"
         onClick={() => {
           if (btnRef.current) setAnchor(btnRef.current.getBoundingClientRect())
+          setSelected(null)
           if (!templates) void loadPromptTemplates().then(setTemplates)
         }}
         className="inline-flex items-center gap-1 px-2 py-1 rounded-chip border border-line bg-surface text-xs text-muted-ink hover:text-ink hover:border-brand-border transition-colors cursor-pointer"
@@ -157,11 +160,11 @@ export const TemplatePickerButton: React.FC<{
         {label}
       </button>
       {anchor && (
-        <AnchoredPopover anchor={anchor} width={520} estHeight={430} onClose={() => setAnchor(null)}>
+        <AnchoredPopover anchor={anchor} width={720} estHeight={540} onClose={() => setAnchor(null)}>
           <div className="flex items-center gap-2 px-3 py-2 border-b border-line">
             <span className="text-xs font-medium text-ink shrink-0">提示词模版</span>
             <span className="text-[11px] text-subtle-ink shrink-0">
-              {templates ? `共 ${templates.length} 条 · 点选填入提示词` : '加载中…'}
+              {templates ? `共 ${templates.length} 条 · 先看摘要，确认后填入` : '加载中…'}
             </span>
             <div className="flex-1" />
             <button
@@ -211,37 +214,78 @@ export const TemplatePickerButton: React.FC<{
               ))}
             </div>
           </div>
-          <div className="overflow-y-auto" style={{ maxHeight: 300 }}>
-            {templates === null && (
-              <div className="px-3 py-6 text-center text-xs text-subtle-ink">模版加载中…</div>
-            )}
-            {templates !== null && shown.length === 0 && (
-              <div className="px-3 py-6 text-center text-xs text-subtle-ink">没有匹配的模版</div>
-            )}
-            {shown.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  onPick(t)
-                  setAnchor(null)
-                }}
-                className="w-full text-left px-3 py-1.5 hover:bg-surface-hover transition-colors cursor-pointer border-b border-line/50"
-              >
-                <span className="flex items-baseline gap-2">
-                  <span className="text-xs text-ink truncate">{t.name || '（未命名）'}</span>
-                  {t.model && (
-                    <span className="text-[11px] text-brand-deep shrink-0">{t.model}</span>
-                  )}
-                </span>
-                <span className="block text-[11px] text-subtle-ink truncate">{t.category}</span>
-              </button>
-            ))}
-            {results.length > LIST_LIMIT && (
-              <div className="px-3 py-2 text-center text-[11px] text-subtle-ink">
-                共 {results.length} 条，仅显示前 {LIST_LIMIT} 条，输入关键词可缩小范围
-              </div>
-            )}
+          <div className="flex min-h-0 flex-1">
+            <div className="w-[58%] shrink-0 overflow-y-auto border-r border-line" style={{ maxHeight: 360 }}>
+              {templates === null && (
+                <div className="px-3 py-6 text-center text-xs text-subtle-ink">模版加载中…</div>
+              )}
+              {templates !== null && shown.length === 0 && (
+                <div className="px-3 py-6 text-center text-xs text-subtle-ink">没有匹配的模版</div>
+              )}
+              {shown.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setSelected(t)}
+                  className={`w-full text-left px-3 py-2 transition-colors cursor-pointer border-b border-line/50 ${
+                    selected?.id === t.id ? 'bg-brand-soft' : 'hover:bg-surface-hover'
+                  }`}
+                >
+                  <span className="flex items-baseline gap-2">
+                    <span className="text-xs text-ink truncate">{t.name || '（未命名）'}</span>
+                    {t.model && (
+                      <span className="text-[11px] text-subtle-ink shrink-0">建议: {t.model}</span>
+                    )}
+                  </span>
+                  <span className="block text-[11px] text-subtle-ink truncate">
+                    {templateSummary(t)}
+                  </span>
+                </button>
+              ))}
+              {results.length > LIST_LIMIT && (
+                <div className="px-3 py-2 text-center text-[11px] text-subtle-ink">
+                  共 {results.length} 条，仅显示前 {LIST_LIMIT} 条，输入关键词可缩小范围
+                </div>
+              )}
+            </div>
+            <div className="flex-1 min-w-0 px-3 py-2 flex flex-col" style={{ maxHeight: 360 }}>
+              {!selected ? (
+                <div className="text-xs text-subtle-ink leading-relaxed">
+                  从左侧选一条模版查看完整提示词；确认合适后再点「填入」。
+                </div>
+              ) : (
+                <>
+                  <div className="text-xs font-medium text-ink">{selected.name || '（未命名）'}</div>
+                  <div className="text-[11px] text-subtle-ink mb-2">
+                    {selected.category}
+                    {selected.model ? ` · 建议模型: ${selected.model}（不锁定渠道）` : ''}
+                  </div>
+                  <div className="text-[11px] text-muted-ink mb-1">完整提示词</div>
+                  <pre className="flex-1 min-h-0 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-surface-muted p-2 text-xs text-secondary-ink">
+                    {selected.prompt}
+                  </pre>
+                  <div className="pt-2 flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelected(null)}
+                      className="px-2.5 py-1 rounded-chip border border-line text-xs text-muted-ink hover:text-ink cursor-pointer"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPick(selected)
+                        setAnchor(null)
+                      }}
+                      className="px-2.5 py-1 rounded-chip bg-brand text-white text-xs font-medium hover:bg-brand-hover cursor-pointer"
+                    >
+                      填入
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </AnchoredPopover>
       )}

@@ -37,6 +37,14 @@ export async function loadPromptTemplates(): Promise<PromptTemplate[]> {
   return cachedTemplates
 }
 
+/** 列表里展示的短摘要：折叠空白，避免把整段提示词塞进窄窄一行 */
+export function templateSummary(t: PromptTemplate, maxLength = 56): string {
+  const raw = `${t.category || '未分类'} · ${t.prompt || ''}`
+  const text = raw.replace(/\s+/g, ' ').trim()
+  if (text.length <= maxLength) return text
+  return `${text.slice(0, maxLength)}…`
+}
+
 /** 模版的一级分类（catalogs 首路径首段），按出现顺序去重 */
 export function templateTopCategory(t: PromptTemplate): string {
   const first = t.catalogs?.[0]?.[0]?.trim()
