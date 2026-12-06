@@ -101,18 +101,28 @@ export function createModelingGateTool(params: {
         if (existsSync(sourcePath)) {
           const source = readJsonIfExists(sourcePath)
           if (source === FAILED_JSON) {
-            throw new Error(`dimension_source.json 不是合法 JSON，请修复后再调闸门：${sourcePath}`)
+            state = { ...state, dimensionSourcePath: undefined }
+          } else {
+            parseDimensionSource(source)
+            state = { ...state, dimensionSourcePath: sourcePath }
           }
-          parseDimensionSource(source)
-          state = { ...state, dimensionSourcePath: sourcePath }
         }
         if (existsSync(evidencePath)) {
-          evidencePack = readJsonIfExists(evidencePath) as EvidencePack
-          state = { ...state, evidencePackPath: evidencePath }
+          const pack = readJsonIfExists(evidencePath)
+          // 损坏 JSON 不崩工具：清空登记路径让闸门按「缺依据包」如实报 blocker
+          if (pack === FAILED_JSON) {
+            state = { ...state, evidencePackPath: undefined }
+          } else {
+            evidencePack = pack as EvidencePack
+            state = { ...state, evidencePackPath: evidencePath }
+          }
         }
         if (existsSync(diffsPath)) {
-          const diffs = readJsonIfExists(diffsPath) as AcceptanceDiff[]
-          state = { ...state, visualSummary: summarizeAcceptance(diffs) }
+          const rawDiffs = readJsonIfExists(diffsPath)
+          // 损坏 JSON / 非数组同样不能喂 summarizeAcceptance（会 TypeError）：
+          // 清空旧状态让闸门按「缺视觉验收差异清单」如实报 blocker
+          const diffs = rawDiffs === FAILED_JSON ? null : (rawDiffs as AcceptanceDiff[])
+          state = { ...state, visualSummary: Array.isArray(diffs) ? summarizeAcceptance(diffs) : undefined }
         }
         if (existsSync(dimensionsPath)) {
           const report = readJsonIfExists(dimensionsPath) as { results?: unknown }
@@ -125,8 +135,13 @@ export function createModelingGateTool(params: {
           state = { ...state, geometryLintPath: lintPath }
         }
       } else if (state.evidencePackPath && existsSync(state.evidencePackPath)) {
-        // 未强制刷新时仍从登记路径重读，避免用旧状态蒙混过关
-        evidencePack = readJsonIfExists(state.evidencePackPath) as EvidencePack
+        // 未强制刷新时仍从登记路径重读，避免用旧状态蒙混过关；损坏则清空按缺内容报 blocker
+        const pack = readJsonIfExists(state.evidencePackPath)
+        if (pack === FAILED_JSON) {
+          state = { ...state, evidencePackPath: undefined }
+        } else {
+          evidencePack = pack as EvidencePack
+        }
       }
 
       // geometry_lint 内容每次都从登记路径重读：文件被删/损坏都必须如实报 blocker

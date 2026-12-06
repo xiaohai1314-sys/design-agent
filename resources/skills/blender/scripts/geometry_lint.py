@@ -32,7 +32,7 @@ from pathlib import Path
 _CAD_SCRIPTS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'cad', 'scripts'))
 if _CAD_SCRIPTS not in sys.path:
     sys.path.insert(0, _CAD_SCRIPTS)
-from geometry_lint_core import lint, check_window_sills  # noqa: E402
+from geometry_lint_core import lint  # noqa: E402
 
 OUT_JSON = globals().get('OUT_JSON') or os.environ.get('GEOMETRY_LINT_OUT', '')
 # {层号: 地坪顶面标高（场景米）}；未给的层按 0（地面）
@@ -123,8 +123,12 @@ def collect() -> dict:
         record = _mesh_record(obj)
         if record:
             meshes.append(record)
-        # 窗底核对：建模代理记录了声明 sill（da_open_sill_m，米），楼板顶即地坪
-        if str(obj.get('da_kind') or '') == 'opening' and str(obj.get('da_open_sill_m') or '') != '':
+        # 窗底核对：建模代理记录了声明 sill（da_open_sill_m，米），楼板顶即地坪。
+        # 仅核对显式给了 sill 的窗（sill>0）：门落地 sill=0 时「min_z−地坪=0」
+        # 恒成立没有信息量，逐层比对反而会把二层落地门误报成 delta=层高。
+        declared_sill_mm = (float(obj.get('da_open_sill_m') or 0) / MM_TO_M
+                            if str(obj.get('da_kind') or '') == 'opening' else None)
+        if declared_sill_mm is not None and declared_sill_mm > 0.0:
             floor_top = LEVEL_TOP_Z.get(level)
             floor_top_mm = (float(floor_top) / MM_TO_M) if floor_top is not None else None
             if floor_top_mm is None:
@@ -133,13 +137,20 @@ def collect() -> dict:
                                   and str(o.get('da_level') or '') == level), None)
                 floor_top_mm = floor_box['max_z'] if floor_box else None
             if floor_top_mm is not None:
+                # 洞口代理是无几何体 Empty（type='EMPTY'，bound_box 恒为原点）：
+                # 实测窗台底 = 代理中心 z − 半高，即 sill 在场景里的真实落点；
+                # 有实体盒（type='MESH' 等）时直接取世界 min_z。
+                if obj.type == 'EMPTY':
+                    center_z = float(obj.location.z or 0) / MM_TO_M
+                    open_h = float(obj.get('da_open_height_m') or 0) / MM_TO_M
+                    measured_sill_mm = center_z - open_h / 2.0 - floor_top_mm
+                elif box is not None:
+                    measured_sill_mm = box['min_z'] - floor_top_mm
+                else:
+                    continue
                 windows.append({'id': str(obj.get('da_id') or obj.name),
-                                'declared_sill_mm': float(obj['da_open_sill_m']) / MM_TO_M,
-                                'measured_sill_mm': float(obj['da_open_sill_m']) / MM_TO_M
-                                if floor_top_mm is None else floor_top_mm + 0.0})
-                # measured 用模型实测：opening 代理的 min_z − 楼板顶
-                if box is not None:
-                    windows[-1]['measured_sill_mm'] = box['min_z'] - floor_top_mm
+                                'declared_sill_mm': declared_sill_mm,
+                                'measured_sill_mm': measured_sill_mm})
         if kind is None or box is None:
             continue
         entry = {'id': obj.name, 'kind': kind, 'level': level, 'box': box,

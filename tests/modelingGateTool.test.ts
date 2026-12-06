@@ -210,4 +210,25 @@ describe('geometry_lint 工具层集成', () => {
     const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
     expect(text).toContain('geometry_lint 已登记但未在本轮校验内容')
   })
+
+  it('损坏 evidence_pack.json / diffs.json 不崩工具，如实报 blocker', async () => {
+    seedReadyJob()
+    writeFileSync(join(jobDir, 'evidence_pack.json'), '{ broken json !!!')
+    writeFileSync(join(jobDir, 'acceptance/diffs.json'), '[not an array')
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
+    // 损坏 JSON 清掉登记路径，闸门按缺数据如实阻断，不 TypeError 崩工具
+    expect(text).toContain('建模闸门：未通过')
+    expect(gateState().readyToDeliver).toBe(false)
+    expect(gateState().evidencePackPath).toBeUndefined()
+  })
+
+  it('diffs.json 是合法 JSON 但非数组时不 TypeError，按缺视觉清单阻断', async () => {
+    seedReadyJob()
+    writeFileSync(join(jobDir, 'acceptance/diffs.json'), JSON.stringify({ oops: true }))
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
+    expect(text).toContain('缺视觉验收差异清单')
+    expect(gateState().readyToDeliver).toBe(false)
+  })
 })

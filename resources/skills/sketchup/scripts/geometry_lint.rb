@@ -216,9 +216,11 @@ module DesignAgentGeometryLint
   }.freeze
 
   # Geom::BoundingBox 没有 #transform（官方 API）：对 8 个角点逐个变换再取世界 AABB。
-  # ComponentInstance 也没有 #local_bounds：用 definition.bounds。
+  # Group 和 ComponentInstance 统一取 definition.bounds（局部系）——Group#bounds
+  # 已含自身 transformation，再乘 child_tr 会把位移翻倍、缩放平方（与 dimension_assert
+  # 的 group_dim 路径同口径）。
   def self.box_mm(ent, world_tr)
-    bb = ent.is_a?(Sketchup::ComponentInstance) ? ent.definition.bounds : ent.bounds
+    bb = ent.definition.bounds
     corners = (0..7).map { |i| bb.corner(i).transform(world_tr) }
     xs = corners.map(&:x)
     ys = corners.map(&:y)
@@ -230,7 +232,8 @@ module DesignAgentGeometryLint
 
   # 收集打 kind 标签的构件（plan_builder 系列 set_attribute('design_agent', 'kind', ...)）。
   # 层号键是 'floor'（plan_builder_floor.rb:282）；台阶是 kind='site'+subkind='step'。
-  def self.collect(root_entities, world_tr = nil, out = [], windows = [])
+  # level_top_mm：{层号: 地坪顶毫米}，供窗底核对（'sill' 属性是毫米，plan.json 口径）。
+  def self.collect(root_entities, world_tr = nil, out = [], windows = [], level_top_mm = {})
     world_tr ||= Geom::Transformation.new
     root_entities.each do |ent|
       next unless ent.is_a?(Sketchup::Group) || ent.is_a?(Sketchup::ComponentInstance)
@@ -239,21 +242,29 @@ module DesignAgentGeometryLint
       subkind = ent.get_attribute(ATTR_DICT, 'subkind')
       floor = ent.get_attribute(ATTR_DICT, 'floor')
       lint_kind = subkind == 'step' ? 'step' : (KIND_BY_ATTR[kind] if kind)
-      if lint_kind
+      box = nil
+      if lint_kind || kind == 'window'
         box = box_mm(ent, child_tr)
+      end
+      if lint_kind
         out << { 'id' => ent.name, 'kind' => lint_kind, 'level' => floor&.to_s,
+                 'da_id' => ent.get_attribute(ATTR_DICT, 'id'),
                  'box' => box, 'min_z' => box['min_z'] }
       end
-      # 窗底核对：窗构件的声明 sill 在 'sill' 属性（plan_builder_floor.rb:311），单位英寸
+      # 窗底核对：'sill' 属性是毫米（plan_builder_floor.rb:292 sill = o['sill'].to_f，
+      # plan.json 口径）；实测窗台底 = 窗组世界包围盒 min_z − 所在层地坪。
+      # 窗组无平移（og = root.entities.add_group），不能用 transformation.translation.z。
       sill = ent.get_attribute(ATTR_DICT, 'sill')
-      if kind == 'window' && sill
-        world_z = ent.transformation.translation.z
-        windows << { 'id' => ent.get_attribute(ATTR_DICT, 'id') || ent.name,
-                     'declared_sill_mm' => sill.to_f * INCH_TO_MM,
-                     'measured_sill_mm' => world_z * INCH_TO_MM }
+      if kind == 'window' && sill && floor && box
+        floor_top = level_top_mm[floor.to_s]
+        if floor_top
+          windows << { 'id' => ent.get_attribute(ATTR_DICT, 'id') || ent.name,
+                       'declared_sill_mm' => sill.to_f,
+                       'measured_sill_mm' => box['min_z'] - floor_top.to_f }
+        end
       end
       children = ent.is_a?(Sketchup::Group) ? ent.entities : ent.definition.entities
-      collect(children, child_tr, out, windows)
+      collect(children, child_tr, out, windows, level_top_mm)
     end
     out
   end
@@ -282,7 +293,9 @@ module DesignAgentGeometryLint
       faces_out << idx
     end
     signed_volume = nil
-    if ent.is_a?(Sketchup::Group) && ent.manifold? && ent.volume > 0
+    # 非流形/单面组（玻璃、单面楼板）官方 volume 返回 -1.0：不判（nil 跳过体积检查），
+    # 但 manifold? 时无论 volume 正负都送检——反壳 volume<=0 才能检出 inverted_shell。
+    if ent.is_a?(Sketchup::Group) && ent.manifold?
       signed_volume = ent.volume.to_f * INCH_TO_MM**3
     end
     { 'id' => ent.name, 'points' => points, 'faces' => faces_out,
@@ -293,12 +306,12 @@ module DesignAgentGeometryLint
     model = Sketchup.active_model
     # 所有几何都在 DesignAgentPlan_Root 总组里；从 model.entities 递归能覆盖嵌套组，
     # world_tr 累计祖先变换，嵌套二层组坐标才不会错 3000mm。
-    objects = collect(model.entities)
+    level_top_mm = (options['level_top_mm'] || {}).transform_values(&:to_f)
     windows = []
-    collect_windows(model.entities, windows)
+    objects = collect(model.entities, nil, [], windows, level_top_mm)
     meshes = []
     collect_mesh_groups(model.entities, Geom::Transformation.new, meshes)
-    floors = (options['level_top_mm'] || {}).map { |lvl, z| { 'level' => lvl.to_s, 'top_z' => z.to_f } }
+    floors = level_top_mm.map { |lvl, z| { 'level' => lvl, 'top_z' => z } }
     # 多层对齐：按 floor 键聚合柱位与外轮廓角点
     levels = build_levels(objects)
     report = lint(objects: objects, floors: floors, meshes: meshes, levels: levels)
@@ -315,23 +328,6 @@ module DesignAgentGeometryLint
     JSON.pretty_unparse(report)
   end
 
-  # 递归收集打 kind 标签的窗构件做窗底核对
-  def self.collect_windows(entities, out)
-    entities.each do |ent|
-      next unless ent.is_a?(Sketchup::Group) || ent.is_a?(Sketchup::ComponentInstance)
-      sill = ent.get_attribute(ATTR_DICT, 'sill')
-      kind = ent.get_attribute(ATTR_DICT, 'kind')
-      if kind == 'window' && sill
-        out << { 'id' => ent.get_attribute(ATTR_DICT, 'id') || ent.name,
-                 'declared_sill_mm' => sill.to_f * INCH_TO_MM,
-                 'measured_sill_mm' => ent.transformation.translation.z * INCH_TO_MM }
-      end
-      children = ent.is_a?(Sketchup::Group) ? ent.entities : ent.definition.entities
-      collect_windows(children, out)
-    end
-    out
-  end
-
   # 递归收集有面的组/组件实体做拓扑体检（带累计变换）
   def self.collect_mesh_groups(entities, world_tr, out)
     entities.each do |ent|
@@ -345,7 +341,8 @@ module DesignAgentGeometryLint
     out
   end
 
-  # 相邻层柱位/外轮廓重心：柱取包围盒中心，轮廓取墙类构件角点平均
+  # 相邻层柱位/外轮廓重心：柱取包围盒中心（id 优先取 'id' 属性——组名带层后缀
+  # 跨层配不上），轮廓取墙类构件角点平均；层号按数值排序（字典序 1,10,2 配错层）
   def self.build_levels(objects)
     columns = Hash.new { |h, k| h[k] = {} }
     outline = Hash.new { |h, k| h[k] = [] }
@@ -354,14 +351,22 @@ module DesignAgentGeometryLint
       next if level.nil?
       box = o['box']
       if o['kind'] == 'column'
-        da_id = o['id']
+        da_id = o['da_id'] || o['id']
         columns[level][da_id] = [(box['min_x'] + box['max_x']) / 2.0,
                                  (box['min_y'] + box['max_y']) / 2.0]
       elsif o['kind'] == 'wall'
         outline[level] << [box['min_x'], box['min_y']] << [box['max_x'], box['max_y']]
       end
     end
-    (columns.keys | outline.keys).sort.map do |level|
+    sorted_levels = (columns.keys | outline.keys).sort_by { |lv|
+      v = lv.to_s
+      begin
+        [0, Float(v)]
+      rescue ArgumentError
+        [1, v]
+      end
+    }
+    sorted_levels.map do |level|
       pts = outline[level]
       centroid = pts.empty? ? nil : [pts.sum { |p| p[0] } / pts.length, pts.sum { |p| p[1] } / pts.length]
       { 'level' => level, 'outline_centroid' => centroid, 'columns' => columns[level] }

@@ -344,5 +344,73 @@ class TestFloorFallback(unittest.TestCase):
         self.assertEqual(level_order, ['1', '2', '10'])
 
 
+class TestWindowSills(unittest.TestCase):
+    """窗底核对：Empty 代理按中心 z − 半高实测；门（sill=0）不核对，不误报。"""
+
+    def setUp(self):
+        self._saved = {n: sys.modules.get(n) for n in ('bpy', 'mathutils', 'bmesh')}
+        mu = type('MU', (), {})()
+        mu.Vector = Vec
+        sys.modules['mathutils'] = mu
+        sys.modules['bmesh'] = FakeBMeshModule
+
+    def tearDown(self):
+        for name, mod in self._saved.items():
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+
+    def _opening(self, name, level, sill_m, height_m, center_z_m):
+        obj = FakeObject(name, kind='opening', level=level, da_id=name,
+                         location=(1, 1, center_z_m), dims=(1, 1, 1), obj_type='EMPTY')
+        obj.da['da_open_sill_m'] = sill_m
+        obj.da['da_open_height_m'] = height_m
+        return obj
+
+    def _floor(self, level, top_m):
+        obj = FakeObject(f'FLOOR_{level}', kind='floor', level=level,
+                         location=(2, 2, top_m - 0.05), dims=(4, 3, 0.1))
+        return obj
+
+    def test_empty_proxy_window_sill_measured_from_center(self):
+        """1F 窗 sill=0.9m、代理中心 z=1.65m、楼板顶 0：实测 900mm 不误报。"""
+        objects = [self._floor(1, 0.0), self._opening('N1', 1, 0.9, 1.5, 1.65)]
+        _install_bmesh_for(objects)
+        sys.modules['bpy'] = _stub_bpy(objects)
+        gl.LEVEL_TOP_Z = {'1': 0.0}
+        report = gl.run()
+        self.assertEqual([i for i in report['issues'] if i['kind'] == 'window_sill'], [])
+
+    def test_wrong_sill_height_reported(self):
+        """代理中心装在 2.15m（窗台实测 1400mm）vs 声明 900：报 medium。"""
+        objects = [self._floor(1, 0.0), self._opening('N2', 1, 0.9, 1.5, 2.15)]
+        _install_bmesh_for(objects)
+        sys.modules['bpy'] = _stub_bpy(objects)
+        gl.LEVEL_TOP_Z = {'1': 0.0}
+        report = gl.run()
+        sills = [i for i in report['issues'] if i['kind'] == 'window_sill']
+        self.assertEqual(len(sills), 1)
+        self.assertAlmostEqual(sills[0]['delta_mm'], 500.0, places=4)
+
+    def test_ground_floor_door_sill_zero_not_flagged(self):
+        """门落地 sill=0：不进窗底核对（恒真没有信息量），一层不误报。"""
+        objects = [self._floor(1, 0.0), self._opening('D1', 1, 0.0, 2.1, 1.05)]
+        _install_bmesh_for(objects)
+        sys.modules['bpy'] = _stub_bpy(objects)
+        gl.LEVEL_TOP_Z = {'1': 0.0}
+        report = gl.run()
+        self.assertEqual([i for i in report['issues'] if i['kind'] == 'window_sill'], [])
+
+    def test_second_floor_door_sill_zero_not_flagged_at_level_height(self):
+        """二层落地门（曾误报 delta=2800mm）：sill=0 不核对。"""
+        objects = [self._floor(2, 2.8), self._opening('D2', 2, 0.0, 2.1, 2.8 + 1.05)]
+        _install_bmesh_for(objects)
+        sys.modules['bpy'] = _stub_bpy(objects)
+        gl.LEVEL_TOP_Z = {'2': 2.8}
+        report = gl.run()
+        self.assertEqual([i for i in report['issues'] if i['kind'] == 'window_sill'], [])
+
+
 if __name__ == '__main__':
     unittest.main()
