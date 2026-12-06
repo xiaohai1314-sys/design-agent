@@ -91,6 +91,11 @@ def _import_draft(path: str) -> bpy.types.Object:
     bpy.ops.object.select_all(action='DESELECT')
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
+    # Y-up GLB（Tripo/Meshy/Hunyuan3D）导入后网格外层常包一个绕 X 转 90° 的父级
+    # Empty：obj.location 是父级局部坐标，改 location.z 会沿世界 Y 水平平移。
+    # 先解绑父级并保留世界变换，后续落地/缩放才能直接操作世界系。
+    if obj.parent is not None:
+        bpy.ops.object.parent_clear(type='CLEAR_KEEP_TRANSFORM')
     return obj
 
 def _world_verts(obj: bpy.types.Object) -> list[mathutils.Vector]:
@@ -119,9 +124,10 @@ def _align_and_ground(obj: bpy.types.Object) -> dict:
     obj.matrix_world = rot.to_4x4() @ obj.matrix_world
     bpy.context.view_layer.update()
 
-    # min_z 归零落地
+    # min_z 归零落地：必须走 matrix_world.translation（世界系）。
+    # obj.location 是父级局部坐标——父级带旋转时改它不沿世界 Z 落地。
     min_z = min(v.z for v in _world_verts(obj))
-    obj.location.z -= min_z
+    obj.matrix_world.translation.z -= min_z
     bpy.context.view_layer.update()
     return {'minZBefore': min_z, 'yawRad': float(yaw)}
 
@@ -154,10 +160,17 @@ def _render_silhouette_and_iou(obj: bpy.types.Object, mask_path: str, cam_obj) -
         'film_transparent': scene.render.film_transparent,
         'filepath': scene.render.filepath,
         'format': scene.render.image_settings.file_format,
+        # RGB 场景下导出的 PNG 无透明通道，alpha 恒 255 → 剪影全白 IoU 失真；
+        # 渲染前强制 RGBA，after 恢复
+        'color_mode': scene.render.image_settings.color_mode,
+        'color_depth': scene.render.image_settings.color_depth,
         'camera': scene.camera,
         'resolution_x': scene.render.resolution_x,
         'resolution_y': scene.render.resolution_y,
         'resolution_percentage': scene.render.resolution_percentage,
+        # Workbench 视口着色也纳入备份（light/color_type 原样还原）
+        'shading_light': scene.display.shading.light,
+        'shading_color_type': scene.display.shading.color_type,
     }
     hidden: list[tuple[bpy.types.Object, bool]] = []
     tmp_png = os.path.join(os.path.dirname(mask_path), '_draft_silhouette_tmp.png')
@@ -168,6 +181,7 @@ def _render_silhouette_and_iou(obj: bpy.types.Object, mask_path: str, cam_obj) -
         scene.display.shading.color_type = 'UNIFORM'
         scene.render.film_transparent = True
         scene.render.image_settings.file_format = 'PNG'
+        scene.render.image_settings.color_mode = 'RGBA'
         scene.render.filepath = tmp_png
         for o in bpy.data.objects:
             if o.type == 'MESH' and o is not obj:
@@ -204,10 +218,14 @@ def _render_silhouette_and_iou(obj: bpy.types.Object, mask_path: str, cam_obj) -
         scene.render.film_transparent = backup['film_transparent']
         scene.render.filepath = backup['filepath']
         scene.render.image_settings.file_format = backup['format']
+        scene.render.image_settings.color_mode = backup['color_mode']
+        scene.render.image_settings.color_depth = backup['color_depth']
         scene.camera = backup['camera']
         scene.render.resolution_x = backup['resolution_x']
         scene.render.resolution_y = backup['resolution_y']
         scene.render.resolution_percentage = backup['resolution_percentage']
+        scene.display.shading.light = backup['shading_light']
+        scene.display.shading.color_type = backup['shading_color_type']
         for o, was_hidden in hidden:
             o.hide_render = was_hidden
         if os.path.isfile(tmp_png):
@@ -241,7 +259,8 @@ def main() -> None:
     if factor is not None:
         _apply_scale(obj, factor)
         if abs(_measure(obj)['minZ']) > 1e-6:
-            obj.location.z -= _measure(obj)['minZ']
+            # 世界系落地：同 _align_and_ground，不能改父级局部坐标的 location.z
+            obj.matrix_world.translation.z -= _measure(obj)['minZ']
             bpy.context.view_layer.update()
             _log('缩放后重新落地 min_z=0')
 
