@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { AIMessageChunk } from '@langchain/core/messages'
-import type { BaseMessage } from '@langchain/core/messages'
-import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
+import { AIMessageChunk } from './modelAdapter'
+import type { BaseMessage } from './modelAdapter'
+import type { BaseChatModel } from './modelAdapter'
 import { asAiMessage } from './modelAdapter'
 
 /**

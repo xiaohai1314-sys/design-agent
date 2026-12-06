@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { HumanMessage, type BaseMessage } from '@langchain/core/messages'
-import { DynamicStructuredTool } from '@langchain/core/tools'
+import { HumanMessage, type BaseMessage } from '../modelAdapter'
+import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import type { ModelProviderProfile } from '@shared/protocol'
 import { createChatModel } from '../modelFactory'

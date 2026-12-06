@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { DynamicStructuredTool } from '@langchain/core/tools'
+import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { resolveToolCallId } from './callId'
+import { resolveTarget } from './workspaceTools'
 import type {
   AskImageEditToolData,
   GenerateImageToolData,
@@ -27,9 +28,13 @@ function normalizeWinPath(raw: string): string {
   return /^\/[a-zA-Z]:[\\/]/.test(t) ? t.slice(1) : t
 }
 
-function resolveLocalFile(rootDir: string, input: string): string {
-  const cleaned = normalizeWinPath(input)
-  return isAbsolute(cleaned) ? resolve(cleaned) : resolve(rootDir, cleaned)
+function resolveLocalFile(
+  rootDir: string,
+  input: string,
+  allowedReadPaths: string[] = [],
+  readOnlyRoots: string[] = []
+): string {
+  return resolveTarget(rootDir, normalizeWinPath(input), allowedReadPaths, readOnlyRoots)
 }
 
 const IMAGE_CAPABLE_MODEL_RE =
@@ -124,6 +129,10 @@ export function createImageTools(params: {
   /** 当前轮次的任务上下文（目录 featureCode / toolTitle），用于生图渠道按任务路由 */
   sceneParam?: SceneParam
   signal: AbortSignal
+  /** 本轮用户上传附件（只读白名单） */
+  allowedReadPaths?: string[]
+  /** 技能/预设等只读资源目录 */
+  readOnlyRoots?: string[]
   requireApproval: ApprovalGate
   waitForImageEdit: (toolCallId: string, imagePath: string, hint: string) => Promise<ImageEditAnswer>
   recordToolData: (toolCallId: string, data: AskImageEditToolData | GenerateImageToolData) => void
@@ -140,7 +149,7 @@ export function createImageTools(params: {
       hint: z.string().min(1).describe('展示在编辑器顶部的简短引导提示，如“请用画笔圈出需要更换材质的沙发区域”')
     }),
     func: async ({ image_path, hint }, runManager, config) => {
-      const resolved = resolveLocalFile(params.rootDir, image_path)
+      const resolved = resolveLocalFile(params.rootDir, image_path, params.allowedReadPaths, params.readOnlyRoots)
       if (!existsSync(resolved)) {
         throw new Error(`无法打开标注底图，文件不存在：${resolved}`)
       }
@@ -313,13 +322,13 @@ export function createImageTools(params: {
         runManager,
         config
       ) => {
-        const refPath = resolveLocalFile(params.rootDir, reference_image_path)
+        const refPath = resolveLocalFile(params.rootDir, reference_image_path, params.allowedReadPaths, params.readOnlyRoots)
         if (!existsSync(refPath)) {
           throw new Error(`参考底图不存在：${refPath}`)
         }
         let maskBuf: Buffer | undefined
         if (mask_image_path) {
-          const maskPath = resolveLocalFile(params.rootDir, mask_image_path)
+          const maskPath = resolveLocalFile(params.rootDir, mask_image_path, params.allowedReadPaths, params.readOnlyRoots)
           if (!existsSync(maskPath)) {
             throw new Error(`mask 图不存在：${maskPath}`)
           }
@@ -405,7 +414,7 @@ export function createImageTools(params: {
           size: z.string().optional().describe('输出尺寸，如 2K 或 1024x1024')
         }),
         func: async ({ reference_images, prompt, image_name, size }, runManager, config) => {
-          const refPaths = reference_images.map((p) => resolveLocalFile(params.rootDir, p))
+          const refPaths = reference_images.map((p) => resolveLocalFile(params.rootDir, p, params.allowedReadPaths, params.readOnlyRoots))
           const missing = refPaths.filter((p) => !existsSync(p))
           if (missing.length > 0) {
             throw new Error(`参考图不存在：${missing.join('、')}`)

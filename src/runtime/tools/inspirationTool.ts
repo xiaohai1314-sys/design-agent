@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
-import { DynamicStructuredTool } from '@langchain/core/tools'
+import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { resolveToolCallId } from './callId'
 import type {

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import { DynamicStructuredTool } from '@langchain/core/tools'
+import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import type { ImageGenConfig } from '@shared/protocol'
 import type { GenerateVideoToolData } from '@shared/videoTypes'
@@ -9,11 +9,14 @@ import { resolveToolCallId } from './callId'
 import { mimeForExt } from './imageChannelExec'
 import { TOOL_NAMES } from './toolNames'
 import { resolveVideoProtocol, runVideoGeneration } from './videoChannelExec'
-import type { ApprovalGate } from './workspaceTools'
+import { resolveTarget, type ApprovalGate } from './workspaceTools'
 
-function resolveVideoLocalFile(rootDir: string, input: string): string {
-  const cleaned = input.trim()
-  return isAbsolute(cleaned) ? resolve(cleaned) : resolve(rootDir, cleaned)
+function resolveVideoLocalFile(
+  rootDir: string,
+  input: string,
+  allowedReadPaths: string[] = []
+): string {
+  return resolveTarget(rootDir, input.trim(), allowedReadPaths)
 }
 
 /**
@@ -27,6 +30,8 @@ export function createVideoTools(params: {
   rootDir: string
   imageGenConfig?: ImageGenConfig
   signal: AbortSignal
+  /** 本轮用户上传附件（只读白名单） */
+  allowedReadPaths?: string[]
   requireApproval: ApprovalGate
   recordToolData: (toolCallId: string, data: GenerateVideoToolData) => void
 }): DynamicStructuredTool[] {
@@ -55,7 +60,7 @@ export function createVideoTools(params: {
       let firstFramePath: string | undefined
       let firstFrameDataUrl: string | undefined
       if (first_frame_image_path) {
-        firstFramePath = resolveVideoLocalFile(params.rootDir, first_frame_image_path)
+        firstFramePath = resolveVideoLocalFile(params.rootDir, first_frame_image_path, params.allowedReadPaths)
         if (!existsSync(firstFramePath)) {
           throw new Error(`首帧图不存在：${firstFramePath}`)
         }

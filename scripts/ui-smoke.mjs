@@ -11,7 +11,7 @@
  * 用法：npm run test:ui
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -426,6 +426,23 @@ async function main() {
     })()`)
     const didJump = scrollTop >= 0
     record('历史定位条', Boolean(railBars && jumped && didJump), railBars ? `${typeof railBars === 'number' ? railBars : 3} 根刻度，点击跳转${didJump ? '成功' : '未改变滚动位置'}` : '未渲染出 3 根提问刻度')
+
+    // 6. 3D 场景树按需渲染契约：打包后的 ModelViewerPanel chunk 里，场景树
+    //    「全部显示 / 勾选显隐 / 聚焦单项」都必须在改 obj.visible 后把 renderDirty 置位，
+    //    否则用户勾选复选框画面纹丝不动。这里断言构建产物而不是源码，防止产物过期。
+    const modelChunkName = readdirSync(join(ROOT, 'out/renderer/assets'))
+      .find((name) => /^ModelViewerPanel-.*\.js$/.test(name))
+    const threeChunkSource = modelChunkName
+      ? readFileSync(join(ROOT, 'out/renderer/assets', modelChunkName), 'utf8')
+      : ''
+    const dirtyWrites = threeChunkSource
+      ? (threeChunkSource.match(/renderDirtyRef\.current\s*=\s*!?0|renderDirtyRef\.current\s*=\s*!0|renderDirtyRef\.current\s*=\s*true/g) || []).length
+      : 0
+    record(
+      '3D 场景树显隐刷新',
+      dirtyWrites >= 8,
+      threeChunkSource ? `构建产物中 ${dirtyWrites} 处置脏` : '未找到 ModelViewerPanel chunk'
+    )
   } finally {
     try {
       ws?.close()

@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages'
-import { DynamicStructuredTool } from '@langchain/core/tools'
+import { AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage } from './modelAdapter'
+import { DynamicStructuredTool } from './modelAdapter'
 import { z } from 'zod'
 import type {
   AgentDecision,

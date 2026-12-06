@@ -7,7 +7,7 @@ import {
   SystemMessage,
   ToolMessage,
   type ToolCall
-} from '@langchain/core/messages'
+} from './modelAdapter'
 import type { PersistedTurnItem } from '@shared/ipc'
 import type { ModelProviderProfile } from '@shared/protocol'
 import { createChatModel } from './modelFactory'

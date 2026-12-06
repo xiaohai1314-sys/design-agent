@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs'
 import { extname } from 'node:path'
-import { HumanMessage, SystemMessage } from '@langchain/core/messages'
+import { HumanMessage, SystemMessage } from '../modelAdapter'
 import type { ModelProviderProfile } from '@shared/protocol'
 import { createChatModel } from '../modelFactory'
 

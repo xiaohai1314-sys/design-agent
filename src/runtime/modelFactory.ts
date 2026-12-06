@@ -1,6 +1,6 @@
-import { ChatOpenAI } from '@langchain/openai'
-import { ChatAnthropic } from '@langchain/anthropic'
-import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
+import { ChatOpenAI } from './modelAdapter'
+import { ChatAnthropic } from './modelAdapter'
+import type { BaseChatModel } from './modelAdapter'
 import type { ModelProviderProfile } from '@shared/protocol'
 import { createReplayModel, wrapModelWithTracing } from './replay'
 

@@ -141,3 +141,20 @@ export function toolInvokeConfig(toolCallId: string, signal?: AbortSignal): Reco
  * - tools/workspaceTools.ts:279 图块 degrade 输出
  * - index.ts:88 process.parentPort（worker_threads 环境探测）
  */
+
+
+// 单一接触层：runtime 其余模块与 main 的 CC Switch 测活都从这里取 LangChain 类型/构造器。
+// 规则 langchain-only-via-adapter 由 .dependency-cruiser.cjs 机器校验。
+export {
+  AIMessage,
+  AIMessageChunk,
+  BaseMessage,
+  HumanMessage,
+  SystemMessage,
+  ToolMessage,
+  type ToolCall
+} from '@langchain/core/messages'
+export type { BaseChatModel } from '@langchain/core/language_models/chat_models'
+export { DynamicStructuredTool } from '@langchain/core/tools'
+export { ChatOpenAI } from '@langchain/openai'
+export { ChatAnthropic } from '@langchain/anthropic'

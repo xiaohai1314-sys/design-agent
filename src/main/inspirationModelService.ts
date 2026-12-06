@@ -20,7 +20,7 @@ import type {
   InspirationRebuildProgress,
   InspirationRebuildResult
 } from '@shared/protocol'
-import { CLIP_DEFAULT_BASE, CLIP_MODEL_FILES, CLIP_MODEL_ID, CLIP_MODEL_TOTAL_BYTES } from '@shared/clipModel'
+import { CLIP_MODEL_FILES, CLIP_MODEL_ID, CLIP_MODEL_TOTAL_BYTES, clipDownloadUrl } from '@shared/clipModel'
 import { encodeVector, isClipModelReady } from '../runtime/tools/clipVectors'
 import { clipEmbedImage, clipEmbedText } from './clipCompute'
 
@@ -117,8 +117,10 @@ export async function downloadClipModel(
           }
           rmSync(dest, { force: true })
         }
-        const base = (process.env.DESIGN_AGENT_CLIP_MODEL_BASE?.trim() || CLIP_DEFAULT_BASE).replace(/\/+$/, '')
-        const url = spec.url.replace(CLIP_DEFAULT_BASE, base)
+        const url = clipDownloadUrl(
+          spec.url,
+          process.env.DESIGN_AGENT_CLIP_MODEL_BASE?.trim() || undefined
+        )
         // 30 秒只约束「建连 + 拿到响应头」；大文件下载不再被总时长掐断（读取阶段另有 60 秒空闲超时）
         const controller = new AbortController()
         const connectTimer = setTimeout(() => controller.abort(), 30000)

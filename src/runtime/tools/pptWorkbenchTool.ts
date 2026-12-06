@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, isAbsolute, join, resolve } from 'node:path'
-import { DynamicStructuredTool } from '@langchain/core/tools'
+import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { resolveToolCallId } from './callId'
 import { parsePptxDeck, type PptDeckModel } from '@shared/pptParser'

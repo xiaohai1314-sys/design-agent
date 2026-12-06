@@ -68,3 +68,9 @@ export const CLIP_MODEL_FILES: ClipModelFileSpec[] = [
 ]
 
 export const CLIP_MODEL_TOTAL_BYTES = CLIP_MODEL_FILES.reduce((s, f) => s + f.expectedBytes, 0)
+
+/** 把默认下载地址换成用户配置的镜像；镜像地址可带或不带尾斜杠 */
+export function clipDownloadUrl(specUrl: string, base?: string): string {
+  const target = (base?.trim() || CLIP_DEFAULT_BASE).replace(/\/+$/, '')
+  return specUrl.replace(CLIP_DEFAULT_BASE, target)
+}

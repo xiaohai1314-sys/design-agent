@@ -21,6 +21,7 @@ import {
 import clsx from 'clsx'
 import type { FileSnapshotEntry, SkillInfo, SkillSyncStateInfo, WorkspaceEntry } from '@shared/ipc'
 import type { AgentAttachment, Deliverable, ModelAnnotationRef, PptProposal, PptWorkbenchSelection } from '@shared/protocol'
+import { previewUrlFor } from '@shared/previewOrigin'
 import { BeforeAfterDiffView } from './BeforeAfterDiffView'
 import { ErrorBoundary } from './ErrorBoundary'
 import { MarkdownRenderer } from './MarkdownRenderer'
@@ -62,8 +63,8 @@ function extOf(p: string): string {
 }
 
 /** 本地文件 → agent-preview:// URL（主进程协议流式读盘，大 HTML 不经 IPC 整读内存） */
-function previewFileUrl(p: string): string {
-  return `agent-preview://file/${encodeURI(p.replace(/\\/g, '/')).replace(/#/g, '%23').replace(/\?/g, '%3F')}`
+function previewFileUrl(p: string, root?: string): string {
+  return previewUrlFor(p, root)
 }
 
 function parseCsvRows(text: string, sep: string): string[][] {
@@ -691,7 +692,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                         key={`${previewTarget.path}:${reloadTextTick}`}
                         title={previewTarget.title}
                         sandbox="allow-scripts"
-                        src={previewFileUrl(previewTarget.path)}
+                        src={previewFileUrl(previewTarget.path, currentDir || rootDir)}
                         className="w-full h-full min-h-[380px] rounded-lg border border-line bg-surface"
                       />
                     ) : previewState.kind === 'image' && previewState.content ? (

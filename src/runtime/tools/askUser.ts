@@ -1,4 +1,4 @@
-import { DynamicStructuredTool } from '@langchain/core/tools'
+import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { resolveToolCallId } from './callId'
 import type { AskAnswer, AskQuestion, AskUserToolData } from '@shared/protocol'

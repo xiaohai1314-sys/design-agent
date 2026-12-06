@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { appendFile } from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
-import { DynamicStructuredTool } from '@langchain/core/tools'
+import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { capturePreEditSnapshot } from '@shared/fileSnapshots'
 import { isPathWithinRoot, resolvePathWithinRoot, samePath } from '@shared/workspacePaths'

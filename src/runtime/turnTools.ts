@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { DynamicStructuredTool } from '@langchain/core/tools'
-import { HumanMessage, type BaseMessage } from '@langchain/core/messages'
+import { DynamicStructuredTool } from './modelAdapter'
+import { HumanMessage, type BaseMessage } from './modelAdapter'
 import type {
   ImageGenConfig,
   ModelProviderProfile,
@@ -111,6 +111,8 @@ export function createTurnTools(params: TurnToolsParams): {
 
   const imageTools = createImageTools({
     rootDir,
+    allowedReadPaths,
+    readOnlyRoots,
     modelProfile,
     imageGenConfig: params.imageGenConfig,
     sceneParam: params.turnSceneParam,
@@ -123,6 +125,7 @@ export function createTurnTools(params: TurnToolsParams): {
   // 视频工具（功能三）：仅当有渠道显式启用视频协议时才注册（createVideoTools 内部判定）
   const videoTools = createVideoTools({
     rootDir,
+    allowedReadPaths,
     imageGenConfig: params.imageGenConfig,
     signal,
     requireApproval: params.requireApproval,

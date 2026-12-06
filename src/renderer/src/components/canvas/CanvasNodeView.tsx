@@ -30,6 +30,7 @@ import { CompareSliderCard, NOTE_TONE_STYLES, Thumb } from './CanvasParts'
 import { CanvasActionNodeCard } from './CanvasActionNodes'
 import { PanoramaViewer, loadPanoramaDataUrl } from '../PanoramaViewer'
 import { looksLikePanorama } from '../../panorama'
+import { previewUrlFor } from '@shared/previewOrigin'
 
 /**
  * 本地文件 → agent-preview:// URL（第 5 项）：与工作台预览同一自定义协议，
@@ -38,7 +39,7 @@ import { looksLikePanorama } from '../../panorama'
  * 兜底仍保留节点右键/按钮的「打开预览」。
  */
 function mediaPreviewUrl(path: string): string {
-  return `agent-preview://file/${encodeURI(path.replace(/\\/g, '/')).replace(/#/g, '%23').replace(/\?/g, '%3F')}`
+  return previewUrlFor(path)
 }
 
 export interface CanvasNodeViewProps {

@@ -3,13 +3,16 @@ import { createReadStream, statSync } from 'node:fs'
 import { extname } from 'node:path'
 import { Readable } from 'node:stream'
 import { parseByteRange } from './byteRange'
+import { parsePreviewPath, previewHostForRoot } from '@shared/previewOrigin'
+import { isPathWithinRoot } from '@shared/workspacePaths'
 
 /**
  * 预览协议：把授权目录内的本地文件以 URL 形式交给渲染层 iframe / 媒体元素。
  * 三维交互网页等单文件 HTML 动辄 5~40MB，走 readPreview 的 IPC 整文件读入内存
  * 会卡死渲染层；这里改为浏览器原生按 URL 流式加载。
  *
- * URL 形如 agent-preview://file/C:/path/to/page.html（正斜杠、URI 编码）。
+ * URL 形如 agent-preview://<目录哈希>/<encoded-path>（见 @shared/previewOrigin）。
+ * 每个目录一个独立 origin：相对资源仍可解析，跨工作区则因 origin 隔离无法读取。
  * standard 特权让相对资源（./assets/x.png）能正常解析，secure 让它对 iframe 可用。
  *
  * 媒体支持（画布视频节点，第 5 项）：自定义协议源在 vite dev（http 源）与打包版
@@ -75,8 +78,17 @@ export function installPreviewProtocol(assertAuthorizedReadPath: (p: string) => 
   protocol.handle(PREVIEW_SCHEME, async (request) => {
     try {
       const url = new URL(request.url)
-      const encoded = url.pathname.replace(/^\/+/, '')
-      const filePath = decodeURIComponent(encoded)
+      const parsed = parsePreviewPath(url.pathname)
+      if (!parsed) return new Response('preview origin mismatch', { status: 403 })
+      // host 必须与 URL 里声明的 root 匹配，且文件必须落在该 root 内；
+      // 两个条件合起来保证拿着 A 目录的 origin 无法读 B 目录的文件
+      if (
+        url.host !== previewHostForRoot(parsed.root) ||
+        !isPathWithinRoot(parsed.root, parsed.file)
+      ) {
+        return new Response('preview origin mismatch', { status: 403 })
+      }
+      const filePath = parsed.file
       const authorized = assertAuthorizedReadPath(filePath)
       const { size } = statSync(authorized)
       const mime = PREVIEW_MIMES[extname(authorized).toLowerCase()] ?? 'application/octet-stream'

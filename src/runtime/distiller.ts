@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { BaseMessage, HumanMessage, SystemMessage } from '@langchain/core/messages'
+import { BaseMessage, HumanMessage, SystemMessage } from './modelAdapter'
 import type { PersistedTurnItem } from '@shared/ipc'
 import type { ModelProviderProfile } from '@shared/protocol'
 import { createChatModel } from './modelFactory'

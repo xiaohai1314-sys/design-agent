@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { DynamicStructuredTool } from '@langchain/core/tools'
+import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { resolvePathWithinRoot } from '@shared/workspacePaths'
 import { capturePreEditSnapshot } from '@shared/fileSnapshots'

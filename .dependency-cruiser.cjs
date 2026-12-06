@@ -26,7 +26,7 @@ module.exports = {
       severity: 'error',
       comment: 'runtime 里只有 modelAdapter.ts 允许直接 import @langchain/*；其余模块经 modelAdapter 的导出使用。',
       from: { path: '^src/runtime', pathNot: ['^src/runtime/modelAdapter'] },
-      to: { path: '^@langchain' }
+      to: { path: 'node_modules/@langchain' }
     },
     // 4. store 切片不碰组件层（防 store 反向依赖 UI）
     {

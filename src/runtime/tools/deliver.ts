@@ -1,6 +1,6 @@
 import { existsSync, statSync } from 'node:fs'
 import { basename, isAbsolute, resolve } from 'node:path'
-import { DynamicStructuredTool } from '@langchain/core/tools'
+import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { fileCategoryOf } from '@shared/fileCategory'
 import type { Deliverable } from '@shared/protocol'

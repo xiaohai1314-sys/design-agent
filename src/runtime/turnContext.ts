@@ -1,4 +1,4 @@
-import { HumanMessage, type BaseMessage } from '@langchain/core/messages'
+import { HumanMessage, type BaseMessage } from './modelAdapter'
 import type {
   ConversationRef,
   InputFile,

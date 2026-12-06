@@ -5,7 +5,7 @@ import { PermissionRejectedError } from './turnInteraction'
 import type { DiagnosticRecorder } from './diagnostics'
 import { generateNextSuggestions } from './distiller'
 import type { ModelProviderProfile } from '@shared/protocol'
-import type { BaseMessage } from '@langchain/core/messages'
+import type { BaseMessage } from './modelAdapter'
 
 export interface TurnOutcomeContext {
   requestId: string
