@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 import { z } from 'zod'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { resolvePathWithinRoot } from '@shared/workspacePaths'
@@ -25,6 +25,7 @@ import {
 import { resolveToolCallId } from './callId'
 import { resolveTarget } from './workspaceTools'
 import { TOOL_NAMES } from './toolNames'
+import type { DimensionCorrectionToolData, PerspectiveCalibrationToolData } from '@shared/modelingTypes'
 
 /**
  * P1 闭环：把已实现但只测不用的两个纯函数封成正式工具。
@@ -35,7 +36,7 @@ export function createModelingPrecisionTools(params: {
   rootDir: string
   /** 用户上传附件（桌面/下载目录）只读白名单：参考图可从这里读 */
   allowedReadPaths?: string[]
-  recordToolData: (toolCallId: string, data: unknown) => void
+  recordToolData: (toolCallId: string, data: PerspectiveCalibrationToolData | DimensionCorrectionToolData) => void
 }): DynamicStructuredTool[] {
   // 工作区写入/报告路径走严格根内校验，不静默改写越界路径
   const resolveInside = (rel: string): string => resolvePathWithinRoot(params.rootDir, rel)
@@ -45,7 +46,7 @@ export function createModelingPrecisionTools(params: {
     description:
       '单图透视定标：从参考图上量出的两条平行线（求灭点）、已知真实长度的线段、正面宽高与背面高度，确定性反算比例与盒体估计，并把结果（含 assumptions）写回 evidence_pack.json。前提：已知长度线段必须位于正立面平面上（如立面分缝、正立面窗宽）；量门洞等退缩面会低估比例。只做估算，关键尺寸仍须用户给定并用尺寸断言复核。',
     schema: z.object({
-      reference_image: z.string().min(1).describe('参考图在工作区内的路径'),
+      reference_image: z.string().min(1).describe('参考图本机路径（工作区内或用户上传附件）'),
       evidence_pack: z.string().min(1).describe('evidence_pack.json 的工作区内路径'),
       line_a1: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 1 起点（像素）'),
       line_a2: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 1 终点'),

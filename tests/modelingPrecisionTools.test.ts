@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -7,13 +7,18 @@ import { TOOL_NAMES } from '../src/runtime/tools/toolNames'
 
 describe('P1 精度闭环工具', () => {
   let root: string
+  let outside: string
   const recorded: unknown[] = []
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'precision-tools-'))
+    outside = mkdtempSync(join(tmpdir(), 'precision-attach-'))
     recorded.length = 0
   })
-  afterEach(() => rmSync(root, { recursive: true, force: true }))
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  })
 
   const tools = () => createModelingPrecisionTools({
     rootDir: root,
@@ -133,5 +138,44 @@ describe('P1 精度闭环工具', () => {
     }, {} as never, {} as never))
     expect(text).toContain('0 项可自动修正')
     expect(text).toContain('1 项不可修正')
+  })
+
+  it('allowedReadPaths 白名单里的工作区外参考图可读', async () => {
+    const ref = join(outside, 'attach.png')
+    writeFileSync(ref, 'png')
+    const withAttach = createModelingPrecisionTools({
+      rootDir: root,
+      allowedReadPaths: [ref],
+      recordToolData: (_id, data) => recorded.push(data)
+    })
+    const tool = withAttach.find((t) => t.name === TOOL_NAMES.CALIBRATE_PERSPECTIVE)!
+    const text = String(await tool.func({
+      reference_image: ref,
+      evidence_pack: 'evidence_pack.json',
+      line_a1: pt(0, 0), line_a2: pt(100, 10),
+      line_b1: pt(0, 20), line_b2: pt(100, 25),
+      known_mm: 3000, known_p1: pt(0, 0), known_p2: pt(100, 0),
+      front_width_px: 100, front_height_px: 80,
+      back_height_px: 60, receding_dx_px: 20,
+      create_if_missing: true
+    }, {} as never, {} as never))
+    expect(text).toContain('盒体估计')
+  })
+
+  it('evidence_pack 越界（绝对路径指到工作区外）被严格拒绝', async () => {
+    const ref = join(root, 'ref.png')
+    writeFileSync(ref, 'png')
+    const tool = tools().find((t) => t.name === TOOL_NAMES.CALIBRATE_PERSPECTIVE)!
+    await expect(tool.func({
+      reference_image: 'ref.png',
+      evidence_pack: join(outside, 'pack.json'),
+      line_a1: pt(0, 0), line_a2: pt(100, 10),
+      line_b1: pt(0, 20), line_b2: pt(100, 25),
+      known_mm: 3000, known_p1: pt(0, 0), known_p2: pt(100, 0),
+      front_width_px: 100, front_height_px: 80,
+      back_height_px: 60, receding_dx_px: 20,
+      create_if_missing: true
+    }, {} as never, {} as never)).rejects.toThrow()
+    expect(existsSync(join(outside, 'pack.json'))).toBe(false)
   })
 })
