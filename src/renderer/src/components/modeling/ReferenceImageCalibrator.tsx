@@ -51,6 +51,14 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
   >(null)
   // 空格按住平移（ref 避免 keydown/keyup 触发重渲染）
   const spaceHeldRef = useRef(false)
+  // 切走窗口（Alt-Tab）时的 keyup 收不到，blur 时复位防平移状态卡住
+  useEffect(() => {
+    const clear = (): void => {
+      spaceHeldRef.current = false
+    }
+    window.addEventListener('blur', clear)
+    return () => window.removeEventListener('blur', clear)
+  }, [])
   // lines 的镜像 ref：pointerup 回调读最新值而不把整个 lines 挂进依赖
   const linesRef = useRef(lines)
   linesRef.current = lines

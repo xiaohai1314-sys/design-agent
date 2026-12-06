@@ -6,11 +6,12 @@ import {
 import type { ImagePoint } from '../src/runtime/tools/perspectiveCalib'
 
 /**
- * 合成相机：主点在中心、已知 f 与世界姿态，把世界轴方向的灭点与已知线段
- * 反投影回图像，闭式解应还原参数。
+ * 合成相机：标准右手相机系（+X 右、+Y 上、−Z 前，与 Blender 一致）。
  *
- * 相机系（x 右、y 上、z 前）。world→cam：R 行 = 相机轴在世界系下的方向
- * —— row1=right、row2=up、row3=forward。方向 ±v 的灭点相同。
+ * 世界 e1=正面横向、e2=进深、e3=竖直；相机偏航 25°（两点透视）、视高 1600mm。
+ * R 行 = right / up / forward（world→cam，z 前视）；求解器内部用右手系
+ * 的 −Z 行，两者同一姿态仅第三行符号差。生成灭点与已知线段端点后，
+ * 求解器输出的 pose 必须把世界端点精确重投影回原像素（含左右不翻转）。
  */
 function projectVanishing(f: number, W: number, H: number, d: [number, number, number]): ImagePoint {
   let [dx, dy, dz] = d
@@ -102,16 +103,34 @@ describe('twoPointCalib 两点透视闭式定标', () => {
     expect(out.pose.f35Mm).toBeCloseTo((36 * F) / W, 1)
     expect(out.pose.scaleMmPerPx).toBeCloseTo(8000 / F, 3)
     const [px, py, pz] = out.pose.positionMm
-    // 相机沿 -forward 退 8000（水平）且视高 1600 → 直线距离 √(8000²+1600²)
     expect(Math.hypot(px, py, pz)).toBeCloseTo(Math.hypot(8000, 1600), -1)
-    // 求解器世界系：e0=正面横向、e1=进深、e2=竖直
-    // → forward 进深分量应指向场景深处（>0.9），竖直分量近 0（水平相机）
-    expect(out.pose.forward[1]).toBeGreaterThan(0.9)
-    expect(Math.abs(out.pose.forward[2])).toBeLessThan(0.2)
-    // up 沿竖直轴（e2）：|up[2]| ≈ 1
-    expect(Math.abs(out.pose.up[2])).toBeGreaterThan(0.99)
+    // solver 世界系：e0=横向、e1=竖直、e2=进深；forward 为相机局部 −Z 的
+    // 世界方向（指向场景深处）。d2n 指向后方，−d2n 指向前方 → e2 分量 < −0.9。
+    expect(out.pose.forward[2]).toBeLessThan(-0.9)
+    expect(Math.abs(out.pose.forward[1])).toBeLessThan(0.2)
+    // up 沿竖直轴（e1）：|up[1]| ≈ 1
+    expect(Math.abs(out.pose.up[1])).toBeGreaterThan(0.99)
     // 机位的竖直分量 = 视高 1600
-    expect(Math.abs(pz)).toBeCloseTo(1600, -1)
+    expect(Math.abs(py)).toBeCloseTo(1600, -1)
+    // 端到端重投影：把已知线段的世界端点用输出 pose 投回图像，
+    // 必须精确回到 knownP1/knownP2 原始像素（手性分裂会让左右互换，
+    // 仅验焦距/距离/det 抓不到）。R_out 行 = (right, up, −forward)。
+    const project = (q: [number, number, number]): ImagePoint => {
+      const w: [number, number, number] = [
+        q[0] - out.pose.positionMm[0],
+        q[1] - out.pose.positionMm[1],
+        q[2] - out.pose.positionMm[2]
+      ]
+      const xc = out.pose.right[0] * w[0] + out.pose.right[1] * w[1] + out.pose.right[2] * w[2]
+      const yc = out.pose.up[0] * w[0] + out.pose.up[1] * w[1] + out.pose.up[2] * w[2]
+      const zc = -out.pose.forward[0] * w[0] - out.pose.forward[1] * w[1] - out.pose.forward[2] * w[2]
+      return { x: (F * xc) / zc + W / 2, y: H / 2 - (F * yc) / zc }
+    }
+    const p1 = project([-1500, 0, 0])
+    const p2 = project([1500, 0, 0])
+    expect(Math.hypot(p1.x - baseInput.knownP1.x, p1.y - baseInput.knownP1.y)).toBeLessThan(0.5)
+    expect(Math.hypot(p2.x - baseInput.knownP2.x, p2.y - baseInput.knownP2.y)).toBeLessThan(0.5)
+
     expect(out.blenderScript).toContain('验收相机')
     expect(out.sketchupScript).toContain('focal_length')
     // Blender 脚本的旋转矩阵必须 det=+1（右手系）：用 (right, up, -forward)

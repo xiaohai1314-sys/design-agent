@@ -29,7 +29,6 @@
 """
 from __future__ import annotations
 
-import importlib.util  # noqa: F401  （占位保留：未来按需动态加载）
 import os
 import sys
 
