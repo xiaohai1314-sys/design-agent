@@ -33,6 +33,8 @@ import plan_roof as pr  # noqa: E402
 import plan_to_layout as ptl  # noqa: E402
 import plan_dxf as pdx  # noqa: E402
 import plan_to_revit as previt  # noqa: E402
+import plan_normalize_for_host as pnh  # noqa: E402
+import plan_verify as pv  # noqa: E402
 import pipeline_status as pstat  # noqa: E402
 
 PASS, FAIL = [], []
@@ -2817,6 +2819,59 @@ def test_plan_to_revit():
     check("building 楼板按层", multi["summary"]["floors"], 2)
 
 
+def test_p3_host_normalization():
+    section("P3-1 三宿主共用前置展开层")
+    plan = bedroom_plan()
+    curved = {
+        **plan,
+        "walls": [
+            {"id": "W3", "curve": {"center": [0, 0], "radius": 3000,
+                                   "start_angle": 0, "end_angle": 30, "direction": 1},
+             "thickness": 200, "height": 2800},
+            *plan["walls"][1:],
+        ],
+        "openings": [{"id": "D1", "wall": "W3", "offset": 200, "width": 900,
+                      "height": 2100, "sill": 0, "type": "door"}],
+    }
+    out = pnh.normalize_level(curved)
+    check("弧墙展开成弦段", len([w for w in out["walls"] if w["id"].startswith("W3-")]), 6)
+    check("洞口按弧长拆到弦段", len([o for o in out["openings"] if o["wall"].startswith("W3-")]) > 0, True)
+    check("原墙未被改写", curved["walls"][0].get("curve") is not None, True)
+    check("楼板真实轮廓", out["floor_outline"], [[0, 0], [4000, 0], [4000, 3000], [0, 3000]])
+
+    upper = {
+        **plan,
+        "rooms": [{**plan["rooms"][0], "stair_cuts": [{"stair": "S1",
+                    "polygon": [[1000, 1000], [2000, 1000], [2000, 2000], [1000, 2000]]}]}],
+    }
+    below = {**plan,
+             "stairs": [{"id": "S1", "hole": [[1000, 1000], [2000, 1000], [2000, 2000], [1000, 2000]]}],
+             "rooms": [{**plan["rooms"][0], "type": "stair"}]}
+    holes = pnh.floor_holes(pnh.normalize_level(upper), pnh.normalize_level(below))
+    check("上层楼板挖楼梯洞", len(holes), 1)
+    check("下层没对应楼梯时不挖", pnh.floor_holes(pnh.normalize_level(upper), pnh.normalize_level(plan)), [])
+
+
+def test_p3_revit_measure_loop():
+    section("P3-1 Revit measure → plan_verify ±5mm 闭环")
+    plan = bedroom_plan()
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "plan.json"
+        path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        out_path = Path(tmp) / "revit-plan.json"
+        instructions = previt.build(path, None, None, True)
+        out_path.write_text(json.dumps(instructions, ensure_ascii=False), encoding="utf-8")
+        measured = previt.measure(out_path, path)
+        measure_path = Path(tmp) / "measure.json"
+        measure_path.write_text(json.dumps(measured, ensure_ascii=False), encoding="utf-8")
+        passed, issues = pv.compare(plan, measured)
+    check("measure 回读无差异", issues, [])
+    check("measure 通过项数", passed > 0, True)
+    check("measure 墙长", measured["walls"][0]["length"], 4000)
+    check("measure 洞口 id 保留", [o["id"] for o in measured["openings"]], ["D1", "N1"])
+    check("measure 房间面积", measured["rooms"][0]["area_m2"], 12.0)
+
+
 def test_pipeline_status():
     section("report-pack 阶段检查")
     with tempfile.TemporaryDirectory() as tmp:
@@ -2939,6 +2994,8 @@ def main():
     test_curved_walls()
     test_curved_wall_downstream()
     test_plan_to_revit()
+    test_p3_host_normalization()
+    test_p3_revit_measure_loop()
     test_pipeline_status()
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")

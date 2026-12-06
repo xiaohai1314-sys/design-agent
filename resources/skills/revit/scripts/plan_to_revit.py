@@ -21,8 +21,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
 import sys
 from pathlib import Path
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_CAD_SCRIPTS = os.path.normpath((_SCRIPT_DIR / '..' / '..' / 'cad' / 'scripts').resolve())
+if _CAD_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CAD_SCRIPTS)
+from plan_normalize_for_host import normalize_plan, outline_bbox_mm  # noqa: E402
 
 SCHEMA_OUT = 'design-agent/revit-plan@1'
 
@@ -97,6 +105,7 @@ def build_level(plan: dict, level_index: int, name: str, elevation: float) -> di
         p0 = {'x': mm(wall['start'][0], units), 'y': mm(wall['start'][1], units)}
         p1 = {'x': mm(wall['end'][0], units), 'y': mm(wall['end'][1], units)}
         walls_out.append({
+            'id': wall.get('id'),
             'level': level_index,
             'elevation': elevation,
             'category': 'OST_Walls',
@@ -122,6 +131,8 @@ def build_level(plan: dict, level_index: int, name: str, elevation: float) -> di
         )
         sill = 0.0 if kind == 'door' else mm(opening.get('sill') or 0, units)
         openings_out.append({
+            'id': opening.get('id'),
+            'wallId': opening.get('wall'),
             'level': level_index,
             'elevation': elevation,
             'kind': kind,
@@ -138,6 +149,7 @@ def build_level(plan: dict, level_index: int, name: str, elevation: float) -> di
         if not column.get('center'):
             continue
         columns_out.append({
+            'id': column.get('id'),
             'level': level_index,
             'elevation': elevation,
             'center': {
@@ -158,6 +170,7 @@ def build_level(plan: dict, level_index: int, name: str, elevation: float) -> di
             'elevation': elevation,
             'name': room.get('name') or '',
             'number': room.get('id') or '',
+            'area_m2': float(room.get('area_m2') or 0),
             'location': polygon_centroid(polygon)
         })
 
@@ -167,11 +180,16 @@ def build_level(plan: dict, level_index: int, name: str, elevation: float) -> di
         'openings': openings_out,
         'columns': columns_out,
         'rooms': rooms_out,
-        'bounds': plan.get('bounds') or {}
+        'bounds': plan.get('bounds') or {},
+        'floor_outline': plan.get('floor_outline') or []
     }
 
 
-def floor_rect(bounds: dict, units: str) -> list[dict]:
+def floor_rect(bounds: dict, units: str, outline: list | None = None) -> list[dict]:
+    # 优先用前置展开层给出的真实外轮廓；没有才退回 bounds 外包矩形。
+    if outline and len(outline) >= 3:
+        scale = {'m': 1000.0, 'cm': 10.0}.get((units or 'mm').lower(), 1.0)
+        return [{'x': round(p[0] * scale, 1), 'y': round(p[1] * scale, 1)} for p in outline]
     width = mm(bounds.get('width') or 0, units)
     depth = mm(bounds.get('depth') or 0, units)
     if width <= 0 or depth <= 0:
@@ -185,7 +203,7 @@ def floor_rect(bounds: dict, units: str) -> list[dict]:
 
 
 def build(input_path: Path, level_name: str | None, level_elevation: float | None, with_floor: bool) -> dict:
-    data = json.loads(input_path.read_text(encoding='utf-8'))
+    data = normalize_plan(json.loads(input_path.read_text(encoding='utf-8')))
     schema = data.get('schema') or ''
     units = data.get('units') or 'mm'
 
@@ -211,7 +229,7 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
             openings.extend(part['openings'])
             columns.extend(part['columns'])
             rooms.extend(part['rooms'])
-            boundary = floor_rect(part['bounds'], plan.get('units') or units)
+            boundary = floor_rect(part['bounds'], plan.get('units') or units, plan.get('floor_outline'))
             if with_floor and boundary:
                 floors.append({'level': len(levels) - 1, 'elevation': elevation, 'boundaryPoints': boundary})
     else:
@@ -223,12 +241,12 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
         openings.extend(part['openings'])
         columns.extend(part['columns'])
         rooms.extend(part['rooms'])
-        boundary = floor_rect(part['bounds'], units)
+        boundary = floor_rect(part['bounds'], units, part.get('floor_outline'))
         if with_floor and boundary:
             floors.append({'level': 0, 'elevation': elevation, 'boundaryPoints': boundary})
 
     if floors:
-        assumptions.append('楼板边界取平面外包矩形；L 形、异形或带凹口的平面需要在 Revit 里手动改轮廓。')
+        assumptions.append('楼板边界取前置展开层给出的房间外轮廓包络；带凹口或弧形轮廓需在 Revit 里细化。')
     assumptions.append('门窗按清单给出的中心点、宽高放置，具体族类型（typeId）由智能体从 get_available_family_types 里按宽高挑选。')
     assumptions.append('墙按中心线建，厚度取 plan.json；与 Revit 墙类型的实际厚度不一致时，以类型厚度为准并回写说明。')
     if data.get('warnings'):
@@ -245,6 +263,7 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
         'columns': columns,
         'floors': floors,
         'rooms': rooms,
+        'sourceBounds': (data.get('bounds') or {}),
         'summary': {
             'levels': len(levels),
             'walls': len(walls),
@@ -255,6 +274,37 @@ def build(input_path: Path, level_name: str | None, level_elevation: float | Non
         },
         'assumptions': assumptions
     }
+
+
+def measure(out_path: Path, plan_path: Path | None = None) -> dict:
+    """从 revit-plan 指令清单回读成 plan_verify.py 能吃的 measure.json（不连 Revit）。
+
+    真正建完 Revit 模型后也可按同一字段从 Revit API 回读；这里先把指令清单本身
+    当作理论实测值，打通 measure → plan_verify.py 的 ±5mm 闭环。
+    """
+    instructions = json.loads(Path(out_path).read_text(encoding='utf-8'))
+    result = {'status': 'ok'}
+    level_index_by_name = {lv['name']: i for i, lv in enumerate(instructions.get('levels') or [])}
+
+    def collect(level_index: int):
+        walls = [{'id': w.get('id') or f'W{i}', 'length': round(math.dist((w['p0']['x'], w['p0']['y']), (w['p1']['x'], w['p1']['y'])), 1),
+                  'thickness': w['thickness'], 'height': w['height']}
+                 for i, w in enumerate(w for w in instructions['walls'] if w['level'] == level_index)]
+        openings = [{'id': o.get('id') or f'O{i}', 'wall': o.get('wallId'), 'width': o['width'],
+                     'sill': o['sill'], 'height': o['height']}
+                    for i, o in enumerate(o for o in instructions['openings'] if o['level'] == level_index)]
+        columns = [{'id': c.get('id') or f'C{i}', 'width': c['width'], 'depth': c['depth'], 'height': c['height']}
+                   for i, c in enumerate(c for c in instructions['columns'] if c['level'] == level_index)]
+        rooms = [{'id': r.get('number') or f'R{i}', 'name': r.get('name') or '', 'area_m2': r.get('area_m2') or 0}
+                 for i, r in enumerate(r for r in instructions['rooms'] if r['level'] == level_index)]
+        return {'level': level_index, 'walls': walls, 'openings': openings, 'columns': columns, 'rooms': rooms,
+                'bounds_mm': instructions.get('sourceBounds') or None}
+
+    if len(instructions.get('levels') or []) > 1:
+        result['floors'] = [collect(i) for i in range(len(instructions['levels']))]
+    else:
+        result.update(collect(0))
+    return result
 
 
 def main() -> int:

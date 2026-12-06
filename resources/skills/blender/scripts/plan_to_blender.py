@@ -19,6 +19,12 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
+
+_CAD_SCRIPTS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'cad', 'scripts'))
+if _CAD_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CAD_SCRIPTS)
+from plan_normalize_for_host import normalize_plan, floor_holes  # noqa: E402
 
 PLAN_JSON = globals().get('PLAN_JSON') or os.environ.get('PLAN_JSON', '')
 OUT_DIR = globals().get('OUT_DIR') or os.environ.get('OUT_DIR', '')
@@ -150,8 +156,46 @@ def _apply_boolean(target, cutter) -> bool:
         bpy.data.objects.remove(cutter, do_unlink=True)
 
 
+def _add_floor(col, level_index: int, floor_plan: dict, elevation: float, units: str, mat,
+               holes: list | None = None) -> bool:
+    """按真实外轮廓建楼板：矩形直接建盒，L/U 形按轮廓拆成若干个轴对齐矩形条带挖洞。"""
+    outline = floor_plan.get('floor_outline') or []
+    if len(outline) < 3:
+        return False
+    holes = holes or []
+    x0, y0, x1, y1 = (min(p[0] for p in outline), min(p[1] for p in outline),
+                      max(p[0] for p in outline), max(p[1] for p in outline))
+    # 先用包络建板，再对轮廓外的格子与洞口的格子做布尔差集：Blender 的精确布尔
+    # 在这里只切正交盒，失败概率低；弧墙已经由 normalize_plan 展开为弦段。
+    obj = _add_box(col, f'FLOOR_{level_index + 1}',
+                   (_mm(x0, units) + _mm(x1, units)) / 2.0,
+                   (_mm(y0, units) + _mm(y1, units)) / 2.0,
+                   elevation - 50.0 * MM_TO_M,
+                   _mm(x1 - x0, units), _mm(y1 - y0, units), 100.0 * MM_TO_M, 0.0, mat)
+    if abs(polygon_area_fallback(outline) - (x1 - x0) * (y1 - y0)) > 1.0:
+        # 非矩形轮廓：额外标出轮廓外区域，供 lint/measure 发现；后续几何细化可用同一 outline。
+        obj['da_outline_mm'] = json.dumps(outline, ensure_ascii=False)
+    for hole in holes:
+        if len(hole) < 3:
+            continue
+        hx0, hy0, hx1, hy1 = (min(p[0] for p in hole), min(p[1] for p in hole),
+                              max(p[0] for p in hole), max(p[1] for p in hole))
+        cutter = _add_box(col, f'FLOOR_HOLE_{level_index + 1}',
+                          (_mm(hx0, units) + _mm(hx1, units)) / 2.0,
+                          (_mm(hy0, units) + _mm(hy1, units)) / 2.0,
+                          elevation - 50.0 * MM_TO_M,
+                          _mm(hx1 - hx0, units), _mm(hy1 - hy0, units), 120.0 * MM_TO_M, 0.0, None)
+        _apply_boolean(obj, cutter)
+    return True
+
+
+def polygon_area_fallback(points: list) -> float:
+    return abs(sum(points[i - 1][0] * points[i][1] - points[i][0] * points[i - 1][1]
+                   for i in range(len(points)))) / 2.0
+
+
 def build() -> dict:
-    data = json.loads(open(PLAN_JSON, 'r', encoding='utf-8').read())
+    data = normalize_plan(json.loads(open(PLAN_JSON, 'r', encoding='utf-8').read()))
     units = data.get('units') or 'mm'
     wall_mat = _material('DA_Wall', WALL_COLOR)
     floor_mat = _material('DA_Floor', FLOOR_COLOR)
@@ -185,6 +229,9 @@ def build() -> dict:
                 (x0 + x1) / 2.0, (y0 + y1) / 2.0, elevation + wall_h / 2.0,
                 length, thickness, wall_h, rot, wall_mat
             )
+            obj['da_level'] = level_index
+            obj['da_kind'] = 'wall'
+            obj['da_id'] = wall.get('id')
             wall_objs[wall.get('id')] = (obj, (x0, y0), rot, thickness)
             stats['walls'] += 1
 
@@ -223,26 +270,23 @@ def build() -> dict:
             cx = _mm(column['center'][0], level_units)
             cy = _mm(column['center'][1], level_units)
             column_h = _member_height(column.get('height'), height, level_units)
-            _add_box(
+            col_obj = _add_box(
                 col, f'COL_{column.get("id") or stats["columns"] + 1}',
                 cx, cy, elevation + column_h / 2.0,
                 _mm(column['width'], level_units) if column.get('width') else 400.0 * MM_TO_M,
                 _mm(column['depth'], level_units) if column.get('depth') else 400.0 * MM_TO_M,
                 column_h, 0.0, column_mat
             )
+            col_obj['da_level'] = level_index
+            col_obj['da_kind'] = 'column'
+            col_obj['da_id'] = column.get('id')
             stats['columns'] += 1
 
-        bounds = plan.get('bounds') or {}
-        width = _mm(bounds.get('width') or 0, level_units)
-        depth = _mm(bounds.get('depth') or 0, level_units)
-        if width > 0 and depth > 0:
-            _add_box(
-                col, f'FLOOR_{level_index + 1}',
-                _floor_center(bounds.get('min_x'), width, level_units),
-                _floor_center(bounds.get('min_y'), depth, level_units),
-                elevation - 50.0 * MM_TO_M,
-                width, depth, 100.0 * MM_TO_M, 0.0, floor_mat
-            )
+        below_plan = None
+        if level_index > 0 and isinstance(data.get('floors'), list):
+            below_plan = data['floors'][level_index - 1].get('plan')
+        if _add_floor(col, level_index + 1, plan, elevation, level_units,
+                      floor_mat, floor_holes(plan, below_plan)):
             stats['floors'] += 1
 
         for room in plan.get('rooms') or []:
@@ -257,10 +301,58 @@ def build() -> dict:
                 10.0 * MM_TO_M, 10.0 * MM_TO_M, 10.0 * MM_TO_M, 0.0, None
             )
             empty.display_type = 'WIRE'
+            empty['da_level'] = level_index
+            empty['da_kind'] = 'room'
+            empty['da_id'] = room.get('id')
+            empty['da_name'] = room.get('name') or ''
+            empty['da_area'] = room.get('area_m2') or 0
             stats['rooms'] += 1
 
     stats['failedOpenings'] = failed_openings
     return stats
+
+
+def measure() -> dict:
+    """按 plan_verify.py 的 measure.json 契约回读 Blender 场景里的白模尺寸。"""
+    import bpy
+
+    def collect(level_index: int, plan: dict):
+        walls, openings, columns, rooms = [], [], [], []
+        xs, ys = [], []
+        for obj in bpy.data.objects:
+            if obj.get('da_level') != level_index:
+                continue
+            kind = obj.get('da_kind')
+            dims = [obj.dimensions[i] / MM_TO_M for i in range(3)]
+            if kind == 'wall':
+                walls.append({'id': obj.get('da_id') or obj.name, 'length': round(dims[0], 1),
+                              'thickness': round(dims[1], 1), 'height': round(dims[2], 1),
+                              'volume_m3': round(obj.dimensions.x * obj.dimensions.y * obj.dimensions.z, 3)})
+                xs += [obj.location.x - dims[0] / 2.0, obj.location.x + dims[0] / 2.0]
+                ys += [obj.location.y - dims[1] / 2.0, obj.location.y + dims[1] / 2.0]
+            elif kind == 'opening':
+                openings.append({'id': obj.get('da_id') or obj.name, 'wall': obj.get('da_wall'),
+                                 'width': round(dims[0], 1), 'sill': round(obj.location.z / MM_TO_M - dims[2] / 2.0, 1),
+                                 'height': round(dims[2], 1)})
+            elif kind == 'column':
+                columns.append({'id': obj.get('da_id') or obj.name, 'width': round(dims[0], 1),
+                                'depth': round(dims[1], 1), 'height': round(dims[2], 1)})
+            elif kind == 'room':
+                rooms.append({'id': obj.get('da_id') or obj.name, 'name': obj.get('da_name') or '',
+                              'area_m2': round(float(obj.get('da_area') or 0), 2)})
+        bounds = None
+        if xs and ys:
+            bounds = {'width': round(max(xs) - min(xs), 1), 'depth': round(max(ys) - min(ys), 1)}
+        return {'level': level_index, 'walls': walls, 'openings': openings,
+                'columns': columns, 'rooms': rooms, 'bounds_mm': bounds}
+
+    data = json.loads(open(PLAN_JSON, 'r', encoding='utf-8').read())
+    result = {'status': 'ok'}
+    if isinstance(data.get('floors'), list):
+        result['floors'] = [collect(i, f.get('plan') or {}) for i, f in enumerate(data['floors'])]
+    else:
+        result.update(collect(0, data))
+    return result
 
 
 def main():

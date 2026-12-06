@@ -15,6 +15,12 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
+
+_CAD_SCRIPTS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'cad', 'scripts'))
+if _CAD_SCRIPTS not in sys.path:
+    sys.path.insert(0, _CAD_SCRIPTS)
+from plan_normalize_for_host import normalize_plan, floor_holes  # noqa: E402
 
 import rhinoscriptsyntax as rs
 
@@ -86,7 +92,7 @@ def _add_box(name, layer, corners):
 
 
 def build() -> dict:
-    data = json.loads(open(PLAN_JSON, 'r', encoding='utf-8').read())
+    data = normalize_plan(json.loads(open(PLAN_JSON, 'r', encoding='utf-8').read()))
     units = data.get('units') or 'mm'
     scale = _doc_scale()
     stats = {'levels': 0, 'walls': 0, 'openings': 0, 'columns': 0, 'floors': 0, 'rooms': 0,
@@ -117,6 +123,8 @@ def build() -> dict:
                            length, thickness, wall_h, rot, scale)
             obj = _add_box(f'W{i + 1}_{wall.get("id") or i + 1}', layer, corners)
             if obj:
+                for key, value in (('da_level', level_index), ('da_kind', 'wall'), ('da_id', wall.get('id'))):
+                    rs.SetUserText(obj, key, str(value))
                 wall_objs[wall.get('id')] = (obj, (x0, y0), rot, thickness)
                 stats['walls'] += 1
 
@@ -166,17 +174,39 @@ def build() -> dict:
                      column_h, 0.0, scale)
             )
             if obj:
+                for key, value in (('da_level', level_index), ('da_kind', 'column'), ('da_id', column.get('id'))):
+                    rs.SetUserText(obj, key, str(value))
                 stats['columns'] += 1
 
-        bounds = plan.get('bounds') or {}
-        width = _mm(bounds.get('width') or 0, level_units)
-        depth = _mm(bounds.get('depth') or 0, level_units)
-        if width > 0 and depth > 0:
+        outline = plan.get('floor_outline') or []
+        below_plan = None
+        if level_index > 0 and isinstance(data.get('floors'), list):
+            below_plan = data['floors'][level_index - 1].get('plan')
+        holes = floor_holes(plan, below_plan)
+        if len(outline) >= 3:
+            x0, y0 = min(p[0] for p in outline), min(p[1] for p in outline)
+            x1, y1 = max(p[0] for p in outline), max(p[1] for p in outline)
             obj = _add_box(
                 f'FLOOR_{level_index + 1}', layer,
-                _box(width / 2.0, depth / 2.0, elevation - 50.0, width, depth, 100.0, 0.0, scale)
+                _box((x0 + x1) / 2.0, (y0 + y1) / 2.0, elevation - 50.0,
+                     x1 - x0, y1 - y0, 100.0, 0.0, scale)
             )
             if obj:
+                for hi, hole in enumerate(holes):
+                    if len(hole) < 3:
+                        continue
+                    hx0, hy0 = min(p[0] for p in hole), min(p[1] for p in hole)
+                    hx1, hy1 = max(p[0] for p in hole), max(p[1] for p in hole)
+                    cutter = _add_box(
+                        f'FLOOR_HOLE_{level_index + 1}_{hi}', layer,
+                        _box((hx0 + hx1) / 2.0, (hy0 + hy1) / 2.0, elevation - 50.0,
+                             hx1 - hx0, hy1 - hy0, 120.0, 0.0, scale)
+                    )
+                    if cutter and obj:
+                        try:
+                            rs.BooleanDifference([obj], [cutter], delete_input=True)
+                        except Exception:
+                            rs.DeleteObject(cutter)
                 stats['floors'] += 1
 
         for room in plan.get('rooms') or []:
@@ -188,12 +218,58 @@ def build() -> dict:
             point = (sum(xs) / len(xs) * scale, sum(ys) / len(ys) * scale,
                      (elevation + 10.0) * scale)
             try:
-                rs.AddTextDot(room.get('name') or room.get('id') or '房间', point)
+                dot = rs.AddTextDot(room.get('name') or room.get('id') or '房间', point)
+                if dot:
+                    for key, value in (('da_level', level_index), ('da_kind', 'room'), ('da_id', room.get('id')),
+                                       ('da_name', room.get('name') or ''), ('da_area', room.get('area_m2') or 0)):
+                        rs.SetUserText(dot, key, str(value))
                 stats['rooms'] += 1
             except Exception:
                 pass
 
     return stats
+
+
+def measure() -> dict:
+    """按 plan_verify.py 的契约回读 Rhino 白模（对象UserText 记录 da_kind/da_id/da_level）。"""
+    result = {'status': 'ok'}
+    objects = rs.AllObjects() or []
+
+    def collect(level_index: int):
+        walls, openings, columns, rooms = [], [], [], []
+        xs, ys = [], []
+        for obj in objects:
+            if str(rs.GetUserText(obj, 'da_level', '')) != str(level_index):
+                continue
+            kind = rs.GetUserText(obj, 'da_kind', '')
+            dims = rs.BoundingBox(obj)
+            if not dims or len(dims) < 2:
+                continue
+            width = abs(dims[1].X - dims[0].X)
+            depth = abs(dims[1].Y - dims[0].Y)
+            height = abs(dims[0].Z - dims[3].Z) if len(dims) > 3 else 0.0
+            ident = rs.GetUserText(obj, 'da_id', '') or obj
+            if kind == 'wall':
+                walls.append({'id': ident, 'length': round(width, 1), 'thickness': round(depth, 1), 'height': round(height, 1)})
+                xs += [dims[0].X, dims[1].X]
+                ys += [dims[0].Y, dims[1].Y]
+            elif kind == 'column':
+                columns.append({'id': ident, 'width': round(width, 1), 'depth': round(depth, 1), 'height': round(height, 1)})
+            elif kind == 'room':
+                rooms.append({'id': ident, 'name': rs.GetUserText(obj, 'da_name', ''),
+                              'area_m2': round(float(rs.GetUserText(obj, 'da_area', '0') or 0), 2)})
+        bounds = None
+        if xs and ys:
+            bounds = {'width': round(max(xs) - min(xs), 1), 'depth': round(max(ys) - min(ys), 1)}
+        return {'level': level_index, 'walls': walls, 'openings': openings,
+                'columns': columns, 'rooms': rooms, 'bounds_mm': bounds}
+
+    data = json.loads(open(PLAN_JSON, 'r', encoding='utf-8').read())
+    if isinstance(data.get('floors'), list):
+        result['floors'] = [collect(i) for i in range(len(data['floors']))]
+    else:
+        result.update(collect(0))
+    return result
 
 
 def main():
