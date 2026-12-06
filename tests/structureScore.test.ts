@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { PNG } from 'pngjs'
 import {
   decodePngToGray,
+  distanceTransform,
   edgeIoU,
+  meanEdgeDistance,
   resizeGray,
   scoreStructure,
   sobelEdgeMask
@@ -82,6 +84,26 @@ describe('structureScore', () => {
     const score = scoreStructure(ref, blank)
     expect(Number.isFinite(score.meanEdgeDistancePx)).toBe(true)
     expect(score.meanEdgeDistancePx).toBeLessThan(1000)
+  })
+
+  it('Chamfer 不截断真实距离：128×128 对角线端点 ≈169px', () => {
+    const w = 128
+    const h = 128
+    const mask = new Uint8Array(w * h)
+    mask[0] = 1
+    const dist = distanceTransform(mask, w, h)
+    const corner = dist[h * w - 1] / 3
+    expect(corner).toBeGreaterThan(150)
+    expect(corner).toBeCloseTo(169.33, 0)
+  })
+
+  it('全空白输出走有界惩罚分支而非被截断的 INF', () => {
+    const w = 128
+    const h = 128
+    const from = new Uint8Array(w * h)
+    from[0] = 1
+    const penalty = (3 * Math.max(w, h) + 4 * Math.min(w, h)) / 3
+    expect(meanEdgeDistance(from, new Uint8Array(w * h), w, h)).toBeCloseTo(penalty, 5)
   })
 
   it('输出尺寸不同也能比较（先缩放到参考图尺寸）', () => {

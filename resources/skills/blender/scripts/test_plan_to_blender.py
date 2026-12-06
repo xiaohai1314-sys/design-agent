@@ -10,7 +10,10 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from dimension_assert import compare_dimensions
-from plan_to_blender import MM_TO_M, _floor_center, _member_height, _mm, _storey_height
+from plan_to_blender import (
+    MM_TO_M, _default_column_size_m, _default_wall_thickness_m,
+    _floor_center, _member_height, _mm, _storey_height,
+)
 
 
 class TestBlenderUnitScale(unittest.TestCase):
@@ -47,10 +50,10 @@ class TestBlenderUnitScale(unittest.TestCase):
         self.assertEqual(_floor_center(None, 10.0, 'mm'), 5.0)
 
     def test_default_wall_and_column_dims_are_millimeter_constants(self):
-        # units=m/cm 时缺省墙厚/柱截面是毫米常量，不能再被 _mm 当米/厘米放大
-        self.assertEqual(_mm(200, 'm'), 200.0)
-        self.assertEqual(200.0 * MM_TO_M, 0.2)
-        self.assertEqual(400.0 * MM_TO_M, 0.4)
+        # 直接调生产函数：units=m/cm 时缺省墙厚/柱截面是毫米常量，不能当米/厘米再放大
+        for units in ('mm', 'm', 'cm'):
+            self.assertAlmostEqual(_default_wall_thickness_m(units), 200.0 * MM_TO_M)
+            self.assertAlmostEqual(_default_column_size_m(units), 400.0 * MM_TO_M)
 
     def test_storey_height_from_walls_and_units(self):
         self.assertEqual(_storey_height({'walls': [{'height': 3000}]}), 3.0)

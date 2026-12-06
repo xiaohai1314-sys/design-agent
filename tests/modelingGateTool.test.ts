@@ -59,14 +59,14 @@ describe('modelingGateTool 轮次持久化', () => {
     expect(text).toContain('缺视觉验收差异清单')
   })
 
-  it('依据包登记路径存在但 refresh 后文件被删 → blocker 而非 warning 放行', async () => {
+  it('依据包已登记但本轮无法校验 → blocker 而非 warning 放行', async () => {
     mkdirSync(join(jobDir, 'modeling'), { recursive: true })
     writeFileSync(gatePath(), JSON.stringify({
       schema: 'design-agent/modeling-gate@1',
       visualRounds: 0, correctionRounds: 0, blockers: [], warnings: [], readyToDeliver: true,
       evidencePackPath: join(jobDir, 'evidence_pack.json'),
     }))
-    // 文件存在但内容缺 sourceImage：refresh 会载入内容，这里验证的是「登记但无法校验」场景
+    // 登记了依据包路径但不调用 refresh 载入：本轮无法校验，必须 blocker
     const recorded: Array<{ blockers: string[] }> = []
     const tool = createModelingGateTool({
       rootDir: root,

@@ -132,6 +132,12 @@ module DesignAgentDimensionAssert
     found
   end
 
+  # Geom::BoundingBox: width=X / height=Y / depth=Z（与直觉相反）。
+  # 独立成纯函数，桩件可用 FakeBounds 打穿「层高误取 height=250mm」的轴序回归。
+  def self.bounding_box_dims(bb)
+    [bb.width.to_f, bb.height.to_f, bb.depth.to_f]
+  end
+
   # 按 source 规格实测（SketchUp 内部单位为英寸，统一换算成毫米）。
   def self.measure(expectations)
     measured = {}
@@ -150,9 +156,7 @@ module DesignAgentDimensionAssert
           ent, world_tr = hit
           bb = ent.definition.bounds
           scales = transformation_scales(world_tr)
-          # Geom::BoundingBox 的 width=X、height=Y、depth=Z（与直觉相反）：
-          # 层高是 Z 就必须取 bb.depth，不能直接写 bb.height。
-          dims = [bb.width.to_f, bb.height.to_f, bb.depth.to_f]
+          dims = bounding_box_dims(bb)
           measured[exp['id']] = local_dim_mm(dims[axis], scales[axis])
         when 'world_bounds'
           hit = find_named(model.entities, src['name'].to_s).first

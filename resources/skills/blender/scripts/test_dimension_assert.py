@@ -3,8 +3,13 @@
 
 跑法：python3 -m unittest test_dimension_assert（在本目录下）
 或：  python3 test_dimension_assert.py
+从仓库根目录直接跑模块路径时也需要找到同目录的 dimension_assert。
 """
+import os
+import sys
 import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from dimension_assert import assert_passed, compare_dimensions
 

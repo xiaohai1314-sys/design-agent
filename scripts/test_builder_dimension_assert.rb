@@ -38,6 +38,19 @@ check('missing 不算通过', DesignAgentDimensionAssert.passed?(r3), false)
 # 空断言结果不能算通过（否则缺测时误判闸门通过）
 check('空结果不算通过', DesignAgentDimensionAssert.passed?([]), false)
 
+# BoundingBox(width=X, height=Y, depth=Z) 的轴序回归：桩件必须真实取到 Z 轴
+class FakeBounds
+  def width; 100.0; end   # X
+  def height; 250.0; end  # Y
+  def depth; 3000.0; end  # Z
+end
+
+# group_dim 的轴序必须映射为 X=width / Y=height / Z=depth（层高取 depth=3000mm）
+dims = DesignAgentDimensionAssert.bounding_box_dims(FakeBounds.new)
+check('BoundingBox 轴序 X', dims[0], 100.0)
+check('BoundingBox 轴序 Y', dims[1], 250.0)
+check('BoundingBox 轴序 Z', dims[2], 3000.0)
+
 # ---------------------------------------------------------------- 尺寸数据文件
 load File.expand_path('../resources/skills/sketchup/scripts/dimension_source.rb', __dir__)
 

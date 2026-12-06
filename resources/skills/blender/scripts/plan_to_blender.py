@@ -194,6 +194,16 @@ def polygon_area_fallback(points: list) -> float:
                    for i in range(len(points)))) / 2.0
 
 
+def _default_wall_thickness_m(units: str) -> float:
+    """plan.json 省略墙厚时的毫米常量（200mm），与输入单位无关。"""
+    return 200.0 * MM_TO_M
+
+
+def _default_column_size_m(units: str) -> float:
+    """plan.json 省略柱截面时的毫米常量（400mm），与输入单位无关。"""
+    return 400.0 * MM_TO_M
+
+
 def build() -> dict:
     data = normalize_plan(json.loads(open(PLAN_JSON, 'r', encoding='utf-8').read()))
     units = data.get('units') or 'mm'
@@ -221,7 +231,7 @@ def build() -> dict:
             if length <= 0:
                 continue
             # 缺省 200/400 是 plan.json 的毫米常量；units=m/cm 时不能再走 _mm 放大 1000 倍
-            thickness = _mm(wall['thickness'], level_units) if wall.get('thickness') else 200.0 * MM_TO_M
+            thickness = _mm(wall['thickness'], level_units) if wall.get('thickness') else _default_wall_thickness_m(level_units)
             wall_h = _member_height(wall.get('height'), height, level_units)
             rot = math.atan2(dy, dx)
             obj = _add_box(
@@ -273,8 +283,8 @@ def build() -> dict:
             col_obj = _add_box(
                 col, f'COL_{column.get("id") or stats["columns"] + 1}',
                 cx, cy, elevation + column_h / 2.0,
-                _mm(column['width'], level_units) if column.get('width') else 400.0 * MM_TO_M,
-                _mm(column['depth'], level_units) if column.get('depth') else 400.0 * MM_TO_M,
+                _mm(column['width'], level_units) if column.get('width') else _default_column_size_m(level_units),
+                _mm(column['depth'], level_units) if column.get('depth') else _default_column_size_m(level_units),
                 column_h, 0.0, column_mat
             )
             col_obj['da_level'] = level_index

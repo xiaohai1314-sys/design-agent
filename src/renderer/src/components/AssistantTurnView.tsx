@@ -306,10 +306,10 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
               : modelingData.kind === 'estimate_depth'
                 ? `深度图 · ${modelingData.channelName || '未知渠道'}`
                 : modelingData.kind === 'perspective_calibration'
-                    ? `透视定标 · ${modelingData.mode || '一点透视'}`
-                    : modelingData.kind === 'dimension_correction'
-                      ? `尺寸修正 · 第 ${modelingData.correctionCount} 轮`
-                      : '网格毛坯 · 参考层不可交付'}
+                  ? `透视定标 · ${modelingData.mode || '一点透视'}`
+                  : modelingData.kind === 'dimension_correction'
+                    ? `尺寸修正 · ${modelingData.correctionCount} 项`
+                    : '网格毛坯 · 参考层不可交付'}
           </span>
         ) : imgEditData ? (
           <span className="text-subtle-ink truncate flex-1">
@@ -506,12 +506,15 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
               )}
               {modelingData.kind === 'perspective_calibration' && (
                 <div className="text-xs text-subtle-ink">
-                  焦距 {modelingData.f35Mm?.toFixed(1) ?? '—'}mm · 比例 {modelingData.scaleMmPerPx?.toFixed(3) ?? '—'} mm/px · {modelingData.evidencePath}
+                  {modelingData.mode
+                    ? `焦距 ${modelingData.f35Mm?.toFixed(1) ?? '—'}mm · 比例 ${modelingData.scaleMmPerPx?.toFixed(3) ?? '—'} mm/px`
+                    : `正面比例 ${modelingData.scaleFrontMmPerPx?.toFixed(4) ?? '—'} mm/px · 估算高 ${modelingData.estHeightMm ?? '—'}mm · 估算进深 ${modelingData.estDepthMm ?? '—'}mm`}
+                  {' · '}{modelingData.evidencePath}
                 </div>
               )}
               {modelingData.kind === 'dimension_correction' && (
                 <div className="text-xs text-subtle-ink">
-                  修正 {modelingData.correctionCount} 项 · 不可自动修正 {modelingData.uncorrectableCount} 项 · {modelingData.reason}
+                  修正 {modelingData.correctionCount} 项 · 不可自动修正 {modelingData.uncorrectableCount} 项 · 下一步 {modelingData.nextStep} · {modelingData.reason}
                 </div>
               )}
               <div className="font-mono text-[11px] text-subtle-ink break-all">

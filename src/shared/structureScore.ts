@@ -153,7 +153,9 @@ export function edgeIoU(a: Uint8Array, b: Uint8Array): number {
 
 /** Chamfer 距离变换（3/4 近似），返回每个像素到最近边缘的像素距离 */
 export function distanceTransform(mask: Uint8Array, w: number, h: number): Float32Array {
-  const INF = Math.hypot(w, h) * 2
+  // 不能用有限上界：3/4 Chamfer 在 128×128 内部最远可达 ≈169px（> hypot(w,h)=181 的 2/3），
+  // 有限 INF 会把真实距离截断，且让 maxDistance 分支永远走不到。Float32Array 原生支持 Infinity。
+  const INF = Number.POSITIVE_INFINITY
   const d = new Float32Array(w * h)
   for (let i = 0; i < d.length; i++) d[i] = mask[i] ? 0 : INF
 
@@ -191,9 +193,10 @@ export function meanEdgeDistance(
   h: number
 ): number {
   const dist = distanceTransform(to, w, h)
-  // 输出图没有任何边缘时距离变换残留 INF；用图的对角线/3 作为有界惩罚值，
+  // 输出图没有任何边缘时距离变换残留 Infinity；用覆盖 Chamfer 上界的有限值惩罚，
   // 既不会把平均值爆成上千万像素，也明确表示「所有参考边缘都找不到」。
-  const maxDistance = Math.hypot(w, h) / 3
+  // maxDistance 必须 >= Chamfer 真实上界（3*max(w,h)+4*min(w,h)）/3，否则会低估空白图惩罚。
+  const maxDistance = (3 * Math.max(w, h) + 4 * Math.min(w, h)) / 3
   let sum = 0
   let count = 0
   for (let i = 0; i < from.length; i++) {

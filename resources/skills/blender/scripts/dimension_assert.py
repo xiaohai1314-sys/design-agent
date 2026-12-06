@@ -19,7 +19,7 @@
     )
 
 source.kind 支持：
-- object_dim：某物体包围盒在 axis(x/y/z) 上的尺寸（世界坐标，毫米）
+- object_dim：某物体包围盒在 axis(x/y/z) 上的尺寸（世界坐标，毫米；X/Y 水平、Z 竖直，与 SketchUp/Revit 一致）
 - object_pos：某物体原点在 axis 上的坐标（毫米，测洞口位置类）
 - object_top_z：某物体包围盒顶面 Z（毫米，测窗顶/梁底标高类）
 - distance：两点（毫米数组 a/b）之间的距离
