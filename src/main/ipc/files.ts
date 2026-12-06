@@ -1,7 +1,8 @@
 import { app, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, shell } from 'electron'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { IPC_CHANNELS, type WorkspaceEntry } from '@shared/ipc'
 import type { PptOperation, PptProposal } from '@shared/protocol'
@@ -41,6 +42,13 @@ function readThumbCache(
   } catch {
     return null
   }
+}
+
+/** 流式计算文件摘要：图片缓存键要用它，不能同步整份读入把主线程卡住 */
+async function sha1OfFile(filePath: string): Promise<string> {
+  const hash = createHash('sha1')
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk as Buffer)
+  return hash.digest('hex')
 }
 
 let thumbCacheWrites = 0
@@ -138,7 +146,7 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
     return store.removeLibraryFolder(folderPath)
   })
 
-  ipcMain.handle(IPC_CHANNELS.FilesReadThumb, (_e, filePath: string) => {
+  ipcMain.handle(IPC_CHANNELS.FilesReadThumb, async (_e, filePath: string) => {
     try {
       filePath = assertAuthorizedReadPath(filePath)
       if (!filePath || !existsSync(filePath)) return { ok: false, error: '文件不存在' }
@@ -149,10 +157,10 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
         return { ok: true, dataUrl: `data:image/svg+xml;base64,${b64}` }
       }
       // 磁盘缓存命中：跳过 nativeImage 解码原图（大板重开时最耗时的部分）。
-      // 小文件（≤64MB）读一次内容摘要进键，避免同大小同 mtime 的覆盖写命中旧图；
+      // 小文件（≤64MB）流式算一次内容摘要进键，避免同大小同 mtime 的覆盖写命中旧图；
       // 大文件仍用原值 mtime + size（不额外全量读一遍）。
       const imageDigest = st.size <= 64 * 1024 * 1024
-        ? createHash('sha1').update(readFileSync(filePath)).digest('hex')
+        ? await sha1OfFile(filePath)
         : undefined
       const cacheKey = thumbCacheKeyFor(filePath, {
         mtimeMs: st.mtimeMs,
@@ -194,7 +202,7 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
       if (fallbackMimes[ext] && st.size <= 20 * 1024 * 1024) {
         return {
           ok: true,
-          dataUrl: `data:${fallbackMimes[ext]};base64,${readFileSync(filePath).toString('base64')}`
+          dataUrl: `data:${fallbackMimes[ext]};base64,${(await readFile(filePath)).toString('base64')}`
         }
       }
       return { ok: false, error: '不支持缩略图解码' }
