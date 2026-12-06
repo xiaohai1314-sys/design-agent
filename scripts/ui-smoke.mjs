@@ -339,17 +339,17 @@ async function main() {
         mobile: false
       })
       await new Promise((r) => setTimeout(r, 650))
-      const fitState = await evalJs(`(() => {
+      // 视口切换后布局与 fit 动画需要几帧稳定，轮询到条件成立或超时，避免偶发误判
+      const fit = await waitFor(`(() => {
         const vp = document.querySelector('[data-canvas-viewport]')
-        if (!vp) return JSON.stringify({ ok: false, reason: 'no-viewport' })
+        if (!vp) return ''
         const vr = vp.getBoundingClientRect()
         const boxes = [...document.querySelectorAll('[data-canvas-node]')].filter(e => e.offsetParent !== null).map(e => e.getBoundingClientRect())
         const inside = boxes.length > 0 && boxes.every(b => b.left >= vr.left - 2 && b.top >= vr.top - 2 && b.right <= vr.right + 2 && b.bottom <= vr.bottom + 2)
-        return JSON.stringify({ ok: inside, count: boxes.length, w: Math.round(vr.width), h: Math.round(vr.height) })
-      })()`)
+        return inside ? JSON.stringify({ ok: true, count: boxes.length, w: Math.round(vr.width), h: Math.round(vr.height) }) : ''
+      })()`, 4000, '小窗口节点自适应').then((v) => JSON.parse(v)).catch(() => ({ ok: false }))
       await send('Emulation.clearDeviceMetricsOverride')
       await new Promise((r) => setTimeout(r, 500))
-      const fit = JSON.parse(fitState || '{}')
       record('小窗口节点自适应', Boolean(fit.ok), fit.ok ? `${fit.count} 个节点全部在 ${fit.w}x${fit.h} 视口内` : '缩窗后仍有节点越界')
     } else {
       record('小窗口节点自适应', false, '画布未打开')
@@ -448,6 +448,57 @@ async function main() {
         ? `构建产物中 ${dirtyWrites} 处置脏，资源释放${hasDispose ? '已打入' : '缺失'}`
         : '未找到 ModelViewerPanel chunk'
     )
+    // 3f. 小窗口渲染器弹层：确认按钮必须可见且落在视口内（此前 flex 子项不收缩会被裁）
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: 900,
+      height: 560,
+      deviceScaleFactor: 1,
+      mobile: false
+    })
+    await new Promise((r) => setTimeout(r, 400))
+    // 渲染器工具条只在生图模式出现：先新建任务回到首页，再切到生图模式
+    await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '新建任务' && b.offsetParent !== null)
+      if (b) b.click(); return true
+    })()`)
+    await new Promise(r => setTimeout(r, 500))
+    await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '生图' && b.offsetParent !== null)
+      if (b) b.click(); return true
+    })()`)
+    await new Promise(r => setTimeout(r, 500))
+    const popoverOpened = await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '渲染器' && b.offsetParent !== null)
+      if (!b) return false
+      b.click(); return true
+    })()`)
+    await new Promise((r) => setTimeout(r, 400))
+    const popoverState = JSON.parse(
+      (await evalJs(`(() => {
+        const confirm = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '确认' && b.offsetParent !== null)
+        if (!confirm) return JSON.stringify({ ok: false, reason: 'no-confirm' })
+        const r = confirm.getBoundingClientRect()
+        const shell = [...document.querySelectorAll('div')].find(d => d.className.includes('z-[89]'))?.firstElementChild
+        const sr = shell?.getBoundingClientRect()
+        const visible = r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth
+        const insideShell = !sr || (r.top >= sr.top - 1 && r.bottom <= sr.bottom + 1)
+        return JSON.stringify({ ok: visible && insideShell, top: Math.round(r.top), bottom: Math.round(r.bottom), shellBottom: Math.round(sr?.bottom ?? -1) })
+      })()`)) || '{}'
+    )
+    await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '取消' && b.offsetParent !== null)
+      if (b) b.click(); return true
+    })()`)
+    await send('Emulation.clearDeviceMetricsOverride')
+    await new Promise((r) => setTimeout(r, 400))
+    record(
+      '小窗口渲染器弹层',
+      Boolean(popoverOpened && popoverState.ok),
+      popoverState.ok
+        ? `确认按钮在视口与弹层内（bottom=${popoverState.bottom} ≤ shell=${popoverState.shellBottom}）`
+        : JSON.stringify(popoverState)
+    )
+
   } finally {
     try {
       ws?.close()

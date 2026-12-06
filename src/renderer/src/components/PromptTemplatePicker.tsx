@@ -108,7 +108,7 @@ export function AnchoredPopover(props: {
       onWheel={(e) => e.stopPropagation()}
     >
       <div
-        className="rounded-card border border-line bg-surface shadow-xl overflow-hidden flex flex-col"
+        className="rounded-card border border-line bg-surface shadow-xl overflow-hidden flex flex-col min-h-0"
         style={anchoredPopoverStyle(props.anchor, props.width, props.estHeight)}
         onPointerDown={(e) => e.stopPropagation()}
       >

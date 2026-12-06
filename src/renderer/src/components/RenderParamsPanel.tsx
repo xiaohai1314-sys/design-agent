@@ -128,8 +128,9 @@ const RenderParamsPanelBody: React.FC<{
   }
 
   return (
-    <div className="flex flex-col" style={{ maxHeight: '76vh' }}>
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-line">
+    // 外层是 flex 列：不加 min-h-0 时中间滚动区无法收缩，外层 overflow-hidden 会把底部操作区切掉
+    <div className="flex flex-col min-h-0" style={{ maxHeight: '76vh' }}>
+      <div className="flex items-center gap-2 px-3 py-2 border-b border-line shrink-0">
         <span className="text-xs font-medium text-ink">渲染器参数</span>
         <span className="text-[11px] text-subtle-ink">点选后拼入提示词，与手写内容分开管理</span>
         <div className="flex-1" />
@@ -143,7 +144,7 @@ const RenderParamsPanelBody: React.FC<{
         </button>
       </div>
 
-      <div className="px-3 pt-2 flex gap-1 flex-wrap">
+      <div className="px-3 pt-2 flex gap-1 flex-wrap shrink-0">
         {RENDER_CATEGORIES.map((c) => (
           <button
             key={c.id}
@@ -164,7 +165,7 @@ const RenderParamsPanelBody: React.FC<{
       </div>
 
       {selectedCount > 0 && (
-        <div className="px-3 pt-2 flex flex-wrap gap-1">
+        <div className="px-3 pt-2 flex flex-wrap gap-1 shrink-0">
           {def.params
             .filter((p) => draft.values[p.key]?.trim())
             .map((p) => (
@@ -186,7 +187,7 @@ const RenderParamsPanelBody: React.FC<{
         </div>
       )}
 
-      <div className="overflow-y-auto px-3 py-2 flex flex-col gap-1">
+      <div className="overflow-y-auto min-h-0 flex-1 px-3 py-2 flex flex-col gap-1">
         {def.params.map((param) => {
           const value = draft.values[param.key] ?? ''
           const expanded = expandedKey === param.key
@@ -278,7 +279,7 @@ const RenderParamsPanelBody: React.FC<{
         />
       )}
 
-      <div className="px-3 py-2 border-t border-line flex flex-col gap-2">
+      <div className="px-3 py-2 border-t border-line flex flex-col gap-2 shrink-0">
         <div className="flex items-center gap-1.5 flex-wrap">
           <Star className="w-3.5 h-3.5 text-subtle-ink shrink-0" />
           {favorites.length === 0 && (
