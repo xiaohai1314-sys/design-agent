@@ -22,6 +22,19 @@ export interface EvidenceCalibration {
   levelCamera?: boolean
   /** 盒体估计（含 assumptions，原文保留） */
   box?: BoxEstimate
+  /**
+   * 两点透视闭式定标（P2-1）：焦距/机位/比例与前提。机位单位毫米，
+   * 世界系 e0=正面横向、e1=进深、e2=竖直，原点在已知线段中点。
+   */
+  twoPoint?: {
+    mode: 'closed-form' | 'fallback-focal'
+    f35Mm: number
+    positionMm: [number, number, number]
+    forward: [number, number, number]
+    up: [number, number, number]
+    scaleMmPerPx: number
+    assumptions: string[]
+  }
 }
 
 export interface SupplementaryView {

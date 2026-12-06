@@ -178,4 +178,68 @@ describe('P1 精度闭环工具', () => {
     }, {} as never, {} as never)).rejects.toThrow()
     expect(existsSync(join(outside, 'pack.json'))).toBe(false)
   })
+
+  it('两点透视入参走闭式定标路径：返回相机脚本并写回 twoPoint 字段', async () => {
+    const ref = join(root, 'ref2.png')
+    writeFileSync(ref, 'png')
+    const tool = tools().find((t) => t.name === TOOL_NAMES.CALIBRATE_PERSPECTIVE)!
+    // 合成两点场景（内联投影：f=1000px、W=2000、H=1500、偏航 25°、视高 1600）
+    const yaw = (25 * Math.PI) / 180
+    const f = 1000
+    const w = 2000
+    const h = 1500
+    const R: number[][] = [
+      [Math.cos(yaw), 0, -Math.sin(yaw)],
+      [0, 1, 0],
+      [Math.sin(yaw), 0, Math.cos(yaw)]
+    ]
+    const FW = [R[2][0], R[2][1], R[2][2]]
+    const CAM = [-FW[0] * 8000, 1600, -FW[2] * 8000]
+    const proj = (q: number[]): { x: number; y: number } => {
+      const ww = [q[0] - CAM[0], q[1] - CAM[1], q[2] - CAM[2]]
+      const xc = R[0][0] * ww[0] + R[0][1] * ww[1] + R[0][2] * ww[2]
+      const yc = R[1][0] * ww[0] + R[1][1] * ww[1] + R[1][2] * ww[2]
+      const zc = R[2][0] * ww[0] + R[2][1] * ww[1] + R[2][2] * ww[2]
+      return { x: (f * xc) / zc + w / 2, y: h / 2 - (f * yc) / zc }
+    }
+    const line = (p: number[], v: number[]) => {
+      const s = 6000 / Math.hypot(v[0], v[1], v[2])
+      return { a: proj([p[0] - v[0] * s, p[1] - v[1] * s, p[2] - v[2] * s]), b: proj([p[0] + v[0] * s, p[1] + v[1] * s, p[2] + v[2] * s]) }
+    }
+    const text = String(await tool.func({
+      reference_image: 'ref2.png',
+      evidence_pack: 'evidence_pack2.json',
+      image_width: w,
+      image_height: h,
+      line_a1: line([0, 0, 0], [1, 0, 0]).a, line_a2: line([0, 0, 0], [1, 0, 0]).b,
+      line_b1: line([0, 0, 3000], [1, 0, 0]).a, line_b2: line([0, 0, 3000], [1, 0, 0]).b,
+      line_y1a: line([0, 0, 0], [0, 0, 1]).a, line_y1b: line([0, 0, 0], [0, 0, 1]).b,
+      line_y2a: line([3000, 0, 0], [0, 0, 1]).a, line_y2b: line([3000, 0, 0], [0, 0, 1]).b,
+      vertical_segments: [
+        { a: proj([0, 0, 0]), b: proj([0, 3000, 0]) },
+        { a: proj([1500, 0, 0]), b: proj([1500, 3000, 0]) }
+      ],
+      known_mm: 3000, known_p1: proj([-1500, 0, 0]), known_p2: proj([1500, 0, 0]),
+      create_if_missing: true
+    }, {} as never, {} as never))
+    expect(text).toContain('两点透视定标已写入')
+    expect(text).toContain('Blender Python')
+    expect(text).toContain('focal_length')
+    const pack = JSON.parse(readFileSync(join(root, 'evidence_pack2.json'), 'utf8'))
+    expect(pack.calibration.twoPoint.mode).toBe('closed-form')
+    expect(pack.calibration.twoPoint.f35Mm).toBeCloseTo((36 * f) / w, 1)
+    expect(recorded[recorded.length - 1]).toMatchObject({ kind: 'perspective_calibration', mode: 'closed-form' })
+  })
+
+  it('入参不全时明确报错（既非两点也非一点）', async () => {
+    const ref = join(root, 'ref3.png')
+    writeFileSync(ref, 'png')
+    const tool = tools().find((t) => t.name === TOOL_NAMES.CALIBRATE_PERSPECTIVE)!
+    await expect(tool.func({
+      reference_image: 'ref3.png',
+      evidence_pack: 'pack3.json',
+      known_mm: 3000, known_p1: pt(0, 0), known_p2: pt(100, 0),
+      create_if_missing: true
+    }, {} as never, {} as never)).rejects.toThrow('入参不全')
+  })
 })

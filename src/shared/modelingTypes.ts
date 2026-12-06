@@ -25,11 +25,16 @@ export type ModelingToolData =
 export interface PerspectiveCalibrationToolData {
   kind: 'perspective_calibration'
   evidencePath: string
-  scaleFrontMmPerPx: number
-  scaleBackMmPerPx: number
-  estHeightMm: number
-  estDepthMm: number
-  assumptions: string[]
+  /** 一点透视盒体估计路径的字段 */
+  scaleFrontMmPerPx?: number
+  scaleBackMmPerPx?: number
+  estHeightMm?: number
+  estDepthMm?: number
+  /** 两点透视闭式定标路径的字段 */
+  mode?: 'closed-form' | 'fallback-focal'
+  f35Mm?: number
+  scaleMmPerPx?: number
+  assumptions?: string[]
 }
 
 /** plan_dimension_correction 工具的产出记录 */

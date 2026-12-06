@@ -24,6 +24,7 @@ import {
 } from './modelingAcceptance'
 import { resolveToolCallId } from './callId'
 import { resolveTarget } from './workspaceTools'
+import { calibrateTwoPoint } from './twoPointCalib'
 import { TOOL_NAMES } from './toolNames'
 import type { DimensionCorrectionToolData, PerspectiveCalibrationToolData } from '@shared/modelingTypes'
 
@@ -44,21 +45,34 @@ export function createModelingPrecisionTools(params: {
   const calibrate = new DynamicStructuredTool({
     name: TOOL_NAMES.CALIBRATE_PERSPECTIVE,
     description:
-      '单图透视定标：从参考图上量出的两条平行线（求灭点）、已知真实长度的线段、正面宽高与背面高度，确定性反算比例与盒体估计，并把结果（含 assumptions）写回 evidence_pack.json。前提：已知长度线段必须位于正立面平面上（如立面分缝、正立面窗宽）；量门洞等退缩面会低估比例。只做估算，关键尺寸仍须用户给定并用尺寸断言复核。',
+      '单图透视定标（两点透视优先）：标 X/Y 方向各两条平行线求灭点 + 一条已知真实长度线段，闭式解相机焦距/姿态/机位，产出可直接执行的 Blender/SketchUp 验收相机脚本（机位锁死后叠图偏差即纯模型误差），并写回 evidence_pack.json（含 assumptions）。前提不满足（竖线汇聚/焦距出界/根号≤0）时自动退化为回退焦距并在 assumptions 标注。另支持一点透视盒体估算法（给正面宽高/背面高/退缩位移）——两种模式按入参自动选择。只做估算，关键尺寸仍须用户给定并用尺寸断言复核。',
     schema: z.object({
       reference_image: z.string().min(1).describe('参考图本机路径（工作区内或用户上传附件）'),
       evidence_pack: z.string().min(1).describe('evidence_pack.json 的工作区内路径'),
-      line_a1: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 1 起点（像素）'),
-      line_a2: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 1 终点'),
-      line_b1: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 2 起点'),
-      line_b2: z.object({ x: z.number(), y: z.number() }).describe('X 方向平行线 2 终点'),
+      image_width: z.number().positive().optional().describe('两点透视：图像宽（像素）'),
+      image_height: z.number().positive().optional().describe('两点透视：图像高（像素）'),
+      // 两点透视输入：X/Y 各两条平行线 + 竖直线段（可选，三点透视检测）
+      line_y1a: z.object({ x: z.number(), y: z.number() }).optional().describe('两点透视：Y 方向（进深）平行线 1 起点'),
+      line_y1b: z.object({ x: z.number(), y: z.number() }).optional().describe('两点透视：Y 方向平行线 1 终点'),
+      line_y2a: z.object({ x: z.number(), y: z.number() }).optional().describe('两点透视：Y 方向平行线 2 起点'),
+      line_y2b: z.object({ x: z.number(), y: z.number() }).optional().describe('两点透视：Y 方向平行线 2 终点'),
+      vertical_segments: z.array(z.object({
+        a: z.object({ x: z.number(), y: z.number() }),
+        b: z.object({ x: z.number(), y: z.number() })
+      })).optional().describe('两点透视：竖直方向线段（门窗边/墙角，≥2 条做俯仰拍检测）'),
+      fallback_f35: z.number().positive().optional().describe('两点透视退化时的回退焦距（35mm 等效 mm），缺省 35'),
+      // 一点透视盒体估计输入
+      line_a1: z.object({ x: z.number(), y: z.number() }).optional().describe('一点透视：X 方向平行线 1 起点（像素）'),
+      line_a2: z.object({ x: z.number(), y: z.number() }).optional().describe('一点透视：X 方向平行线 1 终点'),
+      line_b1: z.object({ x: z.number(), y: z.number() }).optional().describe('一点透视：X 方向平行线 2 起点'),
+      line_b2: z.object({ x: z.number(), y: z.number() }).optional().describe('一点透视：X 方向平行线 2 终点'),
+      front_width_px: z.number().positive().optional().describe('一点透视：主体正面宽（像素）'),
+      front_height_px: z.number().positive().optional().describe('一点透视：主体正面高（像素）'),
+      back_height_px: z.number().positive().optional().describe('一点透视：主体背面高（像素）'),
+      receding_dx_px: z.number().min(0).optional().describe('一点透视：退缩方向的水平位移（像素）'),
       known_mm: z.number().positive().describe('已知真实长度（毫米），该线段须位于正立面平面上'),
       known_p1: z.object({ x: z.number(), y: z.number() }).describe('已知长度线段起点（像素）'),
       known_p2: z.object({ x: z.number(), y: z.number() }).describe('已知长度线段终点（像素）'),
-      front_width_px: z.number().positive().describe('主体正面宽（像素）'),
-      front_height_px: z.number().positive().describe('主体正面高（像素）'),
-      back_height_px: z.number().positive().describe('主体背面高（像素）'),
-      receding_dx_px: z.number().min(0).describe('退缩方向的水平位移（像素）'),
       create_if_missing: z.boolean().optional().describe('依据包不存在时是否创建')
     }),
     func: async (args, runManager, config) => {
@@ -72,26 +86,6 @@ export function createModelingPrecisionTools(params: {
         throw new Error(`依据包不存在：${evidencePath}（确认后可用 create_if_missing 创建）`)
       }
 
-      const l1: ImageLine = { a: args.line_a1, b: args.line_a2 }
-      const l2: ImageLine = { a: args.line_b1, b: args.line_b2 }
-      const vp1 = vanishingPoint(l1, l2)
-      if (!vp1) throw new Error('两条 X 方向线近乎平行，无法求灭点；请重新标线')
-      // 已知线段在该平面上的比例（mm/px）。注意它量的是哪块平面：
-      // 盒体估计统一用「已知线段比例 × 正面像素宽」折算正面等效真实宽，
-      // 保证 scaleFrontMmPerPx === localScale（若已知线段不在正立面平面，
-      // 结果会偏 —— 该前提已写进 box.assumptions 一并落盘）。
-      const pixelLen = pixelDistance(args.known_p1, args.known_p2)
-      const localScale = scaleFromKnownLength(args.known_mm, pixelLen)
-      if (!localScale) throw new Error('已知线段的像素长度为 0，无法定标')
-      const box = estimateBoxFromFrontFace({
-        frontWidthPx: args.front_width_px,
-        frontHeightPx: args.front_height_px,
-        backHeightPx: args.back_height_px,
-        recedingDxPx: args.receding_dx_px,
-        knownWidthMm: localScale * args.front_width_px
-      })
-      if (!box) throw new Error('盒体估计参数非法（宽/高/已知长度必须为正，退缩位移非负）')
-
       const existing: EvidencePack | null = existsSync(evidencePath)
         ? (JSON.parse(readFileSync(evidencePath, 'utf8')) as EvidencePack)
         : null
@@ -101,31 +95,129 @@ export function createModelingPrecisionTools(params: {
         supplementaryViews: [],
         createdAt: new Date().toISOString()
       }
-      const calibration = {
-        knownDimensions: [
-          ...(pack.calibration?.knownDimensions ?? []).filter((d) => d.label !== '透视定标已知长度'),
-          { label: '透视定标已知长度', mm: args.known_mm }
-        ],
-        vanishingPoints: [vp1 as ImagePoint],
-        box,
-        // 单灭点无法判定地平线倾角，是否水平拍摄沿用依据包既有标注（或缺省），
-        // 不做伪造判定；两点透视接入后可用 isLevelCamera(vp1, vp2, w, h) 计算。
-        levelCamera: pack.calibration?.levelCamera
+
+      // 模式选择：给了 Y 方向平行线 + 图像宽高 → 两点透视闭式定标；否则一点透视盒体估计
+      const twoPoint =
+        args.image_width !== undefined &&
+        args.image_height !== undefined &&
+        args.line_y1a !== undefined &&
+        args.line_y1b !== undefined &&
+        args.line_y2a !== undefined &&
+        args.line_y2b !== undefined
+
+      const lines: string[] = []
+      let calibration: EvidencePack['calibration']
+
+      if (twoPoint) {
+        const out = calibrateTwoPoint({
+          imageWidth: args.image_width!,
+          imageHeight: args.image_height!,
+          lineA: { a: args.line_a1!, b: args.line_a2! },
+          lineB: { a: args.line_b1!, b: args.line_b2! },
+          lineC: { a: args.line_y1a!, b: args.line_y1b! },
+          lineD: { a: args.line_y2a!, b: args.line_y2b! },
+          verticalSegments: args.vertical_segments?.map((s) => ({ a: s.a, b: s.b })),
+          knownMm: args.known_mm,
+          knownP1: args.known_p1,
+          knownP2: args.known_p2,
+          fallbackF35: args.fallback_f35
+        })
+        calibration = {
+          knownDimensions: [
+            ...(pack.calibration?.knownDimensions ?? []).filter((d) => d.label !== '透视定标已知长度'),
+            { label: '透视定标已知长度', mm: args.known_mm }
+          ],
+          vanishingPoints: [
+            { x: (args.line_a1!.x + args.line_a2!.x) / 2, y: (args.line_a1!.y + args.line_a2!.y) / 2 },
+            { x: (args.line_y1a!.x + args.line_y1b!.x) / 2, y: (args.line_y1a!.y + args.line_y1b!.y) / 2 }
+          ],
+          levelCamera: pack.calibration?.levelCamera,
+          twoPoint: {
+            mode: out.mode,
+            f35Mm: out.pose.f35Mm,
+            positionMm: out.pose.positionMm,
+            forward: out.pose.forward,
+            up: out.pose.up,
+            scaleMmPerPx: out.pose.scaleMmPerPx,
+            assumptions: out.assumptions
+          }
+        }
+        lines.push(
+          `两点透视定标已写入：${evidencePath.replace(/\\/g, '/')}（${out.mode === 'closed-form' ? '闭式解' : '回退焦距'}）`,
+          `焦距 f35=${out.pose.f35Mm.toFixed(1)}mm；正立面比例 ${out.pose.scaleMmPerPx.toFixed(3)} mm/px`,
+          `机位（世界系 mm，e0=横向/e1=进深/e2=竖直，原点在已知线段中点）：(${out.pose.positionMm.map((v) => v.toFixed(0)).join(', ')})`,
+          `验收相机脚本（宿主重建后先执行它锁机位，再渲染叠图）：`,
+          `--- Blender Python ---`,
+          out.blenderScript,
+          `--- SketchUp Ruby ---`,
+          out.sketchupScript,
+          ...out.assumptions.map((a) => `- 前提：${a}`)
+        )
+        params.recordToolData(callId, {
+          kind: 'perspective_calibration',
+          evidencePath,
+          mode: out.mode,
+          f35Mm: out.pose.f35Mm,
+          scaleMmPerPx: out.pose.scaleMmPerPx
+        })
+      } else {
+        // 一点透视盒体估计（原路径）
+        if (
+          args.line_a1 === undefined || args.line_a2 === undefined ||
+          args.line_b1 === undefined || args.line_b2 === undefined ||
+          args.front_width_px === undefined || args.front_height_px === undefined ||
+          args.back_height_px === undefined || args.receding_dx_px === undefined
+        ) {
+          throw new Error('入参不全：两点透视需 image_width/height + Y 方向两条平行线；一点透视需 line_a*/line_b* + front/back/receding')
+        }
+        const l1: ImageLine = { a: args.line_a1, b: args.line_a2 }
+        const l2: ImageLine = { a: args.line_b1, b: args.line_b2 }
+        const vp1 = vanishingPoint(l1, l2)
+        if (!vp1) throw new Error('两条 X 方向线近乎平行，无法求灭点；请重新标线')
+        // 已知线段在该平面上的比例（mm/px）。注意它量的是哪块平面：
+        // 盒体估计统一用「已知线段比例 × 正面像素宽」折算正面等效真实宽，
+        // 保证 scaleFrontMmPerPx === localScale（若已知线段不在正立面平面，
+        // 结果会偏 —— 该前提已写进 box.assumptions 一并落盘）。
+        const pixelLen = pixelDistance(args.known_p1, args.known_p2)
+        const localScale = scaleFromKnownLength(args.known_mm, pixelLen)
+        if (!localScale) throw new Error('已知线段的像素长度为 0，无法定标')
+        const box = estimateBoxFromFrontFace({
+          frontWidthPx: args.front_width_px,
+          frontHeightPx: args.front_height_px,
+          backHeightPx: args.back_height_px,
+          recedingDxPx: args.receding_dx_px,
+          knownWidthMm: localScale * args.front_width_px
+        })
+        if (!box) throw new Error('盒体估计参数非法（宽/高/已知长度必须为正，退缩位移非负）')
+
+        calibration = {
+          knownDimensions: [
+            ...(pack.calibration?.knownDimensions ?? []).filter((d) => d.label !== '透视定标已知长度'),
+            { label: '透视定标已知长度', mm: args.known_mm }
+          ],
+          vanishingPoints: [vp1 as ImagePoint],
+          box,
+          // 单灭点无法判定地平线倾角，是否水平拍摄沿用依据包既有标注（或缺省），
+          // 不做伪造判定；两点透视接入后可用 isLevelCamera(vp1, vp2, w, h) 计算。
+          levelCamera: pack.calibration?.levelCamera
+        }
+        lines.push(
+          `透视定标已写入：${evidencePath.replace(/\\/g, '/')}`,
+          `局部比例：${localScale.toFixed(4)} mm/px；灭点 (${vp1.x.toFixed(1)}, ${vp1.y.toFixed(1)})`,
+          `盒体估计：高 ${box.estHeightMm}mm、进深 ${box.estDepthMm}mm`,
+          ...box.assumptions.map((a) => `- 前提：${a}`)
+        )
+        params.recordToolData(callId, {
+          kind: 'perspective_calibration',
+          evidencePath,
+          ...box
+        })
       }
+
       const updated: EvidencePack = { ...pack, calibration }
       mkdirSync(dirname(evidencePath), { recursive: true })
       writeFileSync(evidencePath, `${JSON.stringify(updated, null, 2)}\n`, 'utf8')
-      params.recordToolData(callId, {
-        kind: 'perspective_calibration',
-        evidencePath,
-        ...box
-      })
-      return [
-        `透视定标已写入：${evidencePath.replace(/\\/g, '/')}`,
-        `局部比例：${localScale.toFixed(4)} mm/px；灭点 (${vp1.x.toFixed(1)}, ${vp1.y.toFixed(1)})`,
-        `盒体估计：高 ${box.estHeightMm}mm、进深 ${box.estDepthMm}mm`,
-        ...box.assumptions.map((a) => `- 前提：${a}`)
-      ].join('\n')
+      return lines.join('\n')
     }
   })
 
