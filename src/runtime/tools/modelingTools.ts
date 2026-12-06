@@ -72,7 +72,9 @@ export function createModelingTools(params: {
         ['待比对图', topPath]
       ] as const) {
         if (!existsSync(p)) throw new Error(`${label}不存在：${p}`)
-        if (!p.toLowerCase().endsWith('.png')) throw new Error(`${label}不是 PNG：${p}`)
+        if (!/\.(png|jpe?g)$/i.test(p)) {
+          throw new Error(`${label}格式不支持：${p}（仅 PNG / JPG / JPEG，WebP 请先转 PNG）`)
+        }
       }
       const safeName = (out_name || `compare_${Date.now()}`).replace(/[<>:\"/\\|?*]/g, '_')
       const outPath = join(params.rootDir, 'renders', 'qa', `${safeName}.png`)

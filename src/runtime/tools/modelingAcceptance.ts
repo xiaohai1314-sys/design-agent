@@ -520,3 +520,41 @@ export function buildCorrectionReport(plan: CorrectionPlan): string {
   if (lines.length === 0) lines.push('（无修正项）')
   return lines.join('\n')
 }
+
+/**
+ * 归一化宿主 dimension_assert 报告里的单条结果。
+ * Python / Ruby 脚本输出 snake_case，本模块的 DimensionCheckResult 是 camelCase；
+ * 闸门过去直接强转导致 measuredMm 全为 undefined、误判为 missing。
+ * 同时接受两种命名，缺字段按 missing 处理而不是伪造通过。
+ */
+export function normalizeDimensionResult(raw: unknown): DimensionCheckResult | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const pick = (snake: string, camel: string): unknown => r[camel] ?? r[snake]
+  const id = pick('id', 'id')
+  if (typeof id !== 'string' || !id.trim()) return null
+  const expectedMm = pick('expected_mm', 'expectedMm')
+  const measuredMm = pick('measured_mm', 'measuredMm')
+  const deviationMm = pick('deviation_mm', 'deviationMm')
+  const toleranceMm = pick('tolerance_mm', 'toleranceMm')
+  const status = pick('status', 'status')
+  const num = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? v : null
+  return {
+    id,
+    label: typeof r.label === 'string' ? r.label : id,
+    expectedMm: num(expectedMm) ?? 0,
+    measuredMm: num(measuredMm),
+    deviationMm: num(deviationMm),
+    toleranceMm: num(toleranceMm) ?? DEFAULT_DIMENSION_TOLERANCE_MM,
+    status: status === 'pass' || status === 'fail' || status === 'missing' ? status : 'missing'
+  }
+}
+
+/** 把整份宿主报告 results 数组归一化，过滤掉格式非法的条目 */
+export function normalizeDimensionResults(raw: unknown): DimensionCheckResult[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map(normalizeDimensionResult)
+    .filter((r): r is DimensionCheckResult => r !== null)
+}

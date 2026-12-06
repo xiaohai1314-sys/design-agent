@@ -81,7 +81,9 @@ def _measure_scene(expectations: list) -> dict:
         src = exp.get('source') or {}
         kind = src.get('kind')
         try:
-            if kind in ('object_dim', 'object_pos', 'object_top_z'):
+            if kind in ('object_dim', 'object_pos', 'object_top_z', 'object_distance'):
+                # object_dim 返回局部轴向尺寸：前提是未把旋转烘焙进网格（不要用 apply rotation）。
+                # 一旦烘焙，局部轴与世界轴重合，斜墙会退化成 AABB —— 此时请用 edge_length。
                 obj = bpy.data.objects.get(src.get('object', ''))
                 if obj is None:
                     continue
@@ -90,17 +92,33 @@ def _measure_scene(expectations: list) -> dict:
                     measured[exp['id']] = float(obj.dimensions[axis]) * 1000.0
                 elif kind == 'object_pos':
                     measured[exp['id']] = float(obj.matrix_world.translation[axis]) * 1000.0
-                else:  # object_top_z：世界包围盒顶面
+                elif kind == 'object_top_z':  # 世界包围盒顶面
                     corners_z = [
                         (obj.matrix_world @ __import__('mathutils').Vector(corner)).z
                         for corner in obj.bound_box
                     ]
                     measured[exp['id']] = max(corners_z) * 1000.0
-            elif kind == 'distance':
+                else:  # object_distance：两个具名物体原点的真实欧氏距离
+                    other = bpy.data.objects.get(src.get('to', ''))
+                    if other is None:
+                        continue
+                    a = obj.matrix_world.translation
+                    b = other.matrix_world.translation
+                    measured[exp['id']] = float((b - a).length) * 1000.0
+            elif kind in ('distance', 'edge_length'):
                 import mathutils
-                a = mathutils.Vector(src['a'])
-                b = mathutils.Vector(src['b'])
-                measured[exp['id']] = float((b - a).length)  # a/b 本身就是毫米口径
+                if kind == 'distance':
+                    a = mathutils.Vector(src['a'])
+                    b = mathutils.Vector(src['b'])
+                    measured[exp['id']] = float((b - a).length)  # a/b 本身就是毫米口径
+                else:  # edge_length：按物体名 + 边索引取真实边长（场景米 → 毫米）
+                    obj = bpy.data.objects.get(src.get('object', ''))
+                    if obj is None or obj.type != 'MESH':
+                        continue
+                    idx = int(src.get('edge_index', 0))
+                    edge = obj.data.edges[idx]
+                    p0, p1 = (obj.matrix_world @ obj.data.vertices[i].co for i in edge.vertices)
+                    measured[exp['id']] = float((p1 - p0).length) * 1000.0
         except Exception:
             continue  # 测不到就留 missing，断言会如实报缺测，不伪造数值
     return measured

@@ -27,34 +27,41 @@ FLOOR_COLOR = (0.55, 0.55, 0.55, 1.0)
 COLUMN_COLOR = (0.7, 0.7, 0.7, 1.0)
 
 
+# Blender 场景 1 单位 = 1 米，与 parametric_components.py / dimension_assert.py 同口径。
+# 输入 plan.json 的坐标与尺寸是毫米（或 units 声明的其它单位），进场景前统一换算。
+MM_TO_M = 0.001
+
+
 def _mm(value, units: str) -> float:
+    """把输入值换算成 Blender 场景单位（米）。"""
     v = float(value or 0)
     u = (units or 'mm').lower()
     if u in ('m', 'meter', 'metre'):
-        return v * 1000.0
+        return v
     if u in ('cm',):
-        return v * 10.0
-    return v
+        return v * 0.01
+    return v * MM_TO_M
 
 
 def _storey_height(plan: dict) -> float:
+    units = (plan.get('units') or 'mm')
     height = (plan.get('storey') or {}).get('height')
     if height:
-        return float(height)
-    walls = [float(w.get('height') or 0) for w in plan.get('walls') or []]
+        return _mm(height, units)
+    walls = [_mm(w.get('height') or 0, units) for w in plan.get('walls') or []]
     walls = [h for h in walls if h > 0]
-    return max(walls) if walls else 3000.0
+    return max(walls) if walls else 3000.0 * MM_TO_M
 
 
 def _iter_levels(data: dict):
-    """(name, elevation_mm, plan) —— 兼容 plan.json 与 building.json。"""
+    """(name, elevation_m, plan) —— 兼容 plan.json 与 building.json。"""
     if isinstance(data.get('floors'), list):
         for index, floor in enumerate(data['floors']):
             plan = floor.get('plan')
             if isinstance(plan, dict):
                 yield (
                     floor.get('name') or f"Level {floor.get('level', index + 1)}",
-                    float(floor.get('elevation') or 0),
+                    _mm(floor.get('elevation') or 0, (floor.get('plan') or {}).get('units') or data.get('units') or 'mm'),
                     plan
                 )
         return
@@ -89,15 +96,25 @@ def _add_box(collection, name: str, cx: float, cy: float, cz: float, sx: float, 
              rot_z: float, mat) -> object:
     import bpy
 
-    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(cx, cy, cz))
-    obj = bpy.context.active_object
-    obj.name = name
-    obj.scale = (max(sx, 0.001), max(sy, 0.001), max(sz, 0.001))
+    # 直接按目标尺寸建网格：不留下非均匀 scale，布尔前无需 transform_apply，
+    # 也避免 obj.dimensions 在世界轴下退化成 AABB 造成 dimension_assert 误判。
+    import bmesh
+
+    sx, sy, sz = max(sx, 0.001), max(sy, 0.001), max(sz, 0.001)
+    mesh = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts:
+        v.co.x *= sx
+        v.co.y *= sy
+        v.co.z *= sz
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = (cx, cy, cz)
     obj.rotation_euler[2] = rot_z
     if mat:
         obj.data.materials.append(mat)
-    for coll in list(obj.users_collection):
-        coll.objects.unlink(obj)
     collection.objects.link(obj)
     return obj
 
@@ -208,8 +225,10 @@ def build() -> dict:
         if width > 0 and depth > 0:
             _add_box(
                 col, f'FLOOR_{level_index + 1}',
-                width / 2.0, depth / 2.0, elevation - 50.0,
-                width, depth, 100.0, 0.0, floor_mat
+                (bounds.get('min_x') is not None and _mm(bounds['min_x'], level_units) + width / 2.0) or width / 2.0,
+                (bounds.get('min_y') is not None and _mm(bounds['min_y'], level_units) + depth / 2.0) or depth / 2.0,
+                elevation - 50.0 * MM_TO_M,
+                width, depth, 100.0 * MM_TO_M, 0.0, floor_mat
             )
             stats['floors'] += 1
 
@@ -221,8 +240,8 @@ def build() -> dict:
             ys = [_mm(p[1], level_units) for p in polygon]
             empty = _add_box(
                 col, f'ROOM_{room.get("id") or stats["rooms"] + 1}_{room.get("name") or ""}',
-                sum(xs) / len(xs), sum(ys) / len(ys), elevation + 10.0,
-                10.0, 10.0, 10.0, 0.0, None
+                sum(xs) / len(xs), sum(ys) / len(ys), elevation + 10.0 * MM_TO_M,
+                10.0 * MM_TO_M, 10.0 * MM_TO_M, 10.0 * MM_TO_M, 0.0, None
             )
             empty.display_type = 'WIRE'
             stats['rooms'] += 1

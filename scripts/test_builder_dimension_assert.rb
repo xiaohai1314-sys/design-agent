@@ -78,3 +78,13 @@ end
 puts "通过 #{$pass}，失败 #{$fail.length}"
 $fail.each { |f| puts "  ✗ #{f}" }
 exit($fail.empty? ? 0 : 1)
+
+# ---------------------------------------------------------------- 斜墙局部尺寸口径
+local_len_in = 200.0       # 定义局部长度 200 英寸 = 5080mm
+scale = 1.0
+aabb_in = 220.0            # 旋转 25° 后世界 AABB 被放大
+real_mm = DesignAgentDimensionAssert.local_dim_mm(local_len_in, scale)
+world_mm = DesignAgentDimensionAssert.local_dim_mm(local_len_in, scale, true, aabb_in)
+check('斜墙局部尺寸不被旋转投影放大', real_mm, 5080.0)
+check('世界 AABB 模式显式返回放大值', world_mm, 5588.0)
+check('缩放分量被计入', DesignAgentDimensionAssert.local_dim_mm(local_len_in, 1.5), 7620.0)

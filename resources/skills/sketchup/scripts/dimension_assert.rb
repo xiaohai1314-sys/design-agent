@@ -15,9 +15,12 @@
 #   DesignAgentDimensionAssert.check_source('<工作区>/<项目>/dimension_source.json')
 #
 # source.kind 支持：
-# - group_dim：按名找到的组/组件包围盒在 axis(x/y/z) 上的尺寸（毫米）
+# - group_dim：默认按定义局部包围盒 × 变换三轴缩放测量（斜墙也能测真实长宽）
+# - world_bounds：世界坐标轴对齐包围盒（用于测总体外包，斜墙会放大）
 # - group_top_z：包围盒顶面 Z（毫米）
 # - group_pos：组原点（变换平移）在 axis 上的坐标（毫米，测洞口位置类）
+# - edge_length：按名找到的边线真实长度（毫米）
+# - object_distance：两个具名物体原点之间的欧氏距离（毫米）
 #
 # plan.json 数据流已有 plan_verify.py 做数值核对，本脚本补的是自由建模 /
 # trace_manifest 流程（无 plan 数据）时的尺寸断言。比对语义与运行时
@@ -51,6 +54,15 @@ module DesignAgentDimensionAssert
     end
   end
 
+  # 纯函数：局部包围盒尺寸 × 变换缩放分量 → 毫米。
+  # 斜墙必须走这条路径；世界 AABB（bb.width）会把旋转投影混进尺寸。
+  def self.local_dim_mm(local_inches, scale, use_world_aabb = false, world_inches = nil)
+    if use_world_aabb && !world_inches.nil?
+      return world_inches.to_f * INCH_TO_MM
+    end
+    local_inches.to_f * scale.to_f.abs * INCH_TO_MM
+  end
+
   def self.passed?(results)
     results.all? { |r| r['status'] == 'pass' }
   end
@@ -66,6 +78,20 @@ module DesignAgentDimensionAssert
     found
   end
 
+  # 递归查找指定名字的边线（自由建模里常用于净距/开间标注）。
+  def self.find_named_edge(entities, name, found = nil)
+    found ||= []
+    entities.each do |ent|
+      found << ent if ent.is_a?(Sketchup::Edge) && ent.name == name
+      if ent.is_a?(Sketchup::Group)
+        find_named_edge(ent.entities, name, found)
+      elsif ent.is_a?(Sketchup::ComponentInstance)
+        find_named_edge(ent.definition.entities, name, found)
+      end
+    end
+    found
+  end
+
   # 按 source 规格实测（SketchUp 内部单位为英寸，统一换算成毫米）。
   def self.measure(expectations)
     measured = {}
@@ -74,22 +100,40 @@ module DesignAgentDimensionAssert
     expectations.each do |exp|
       src = exp['source'] || {}
       kind = src['kind']
-      next unless %w[group_dim group_top_z group_pos].include?(kind)
+      next unless %w[group_dim world_bounds group_top_z group_pos edge_length object_distance].include?(kind)
       begin
         ent = find_named(model.entities, src['name'].to_s).first
         next if ent.nil?
         axis = { 'x' => 0, 'y' => 1, 'z' => 2 }[src['axis'] || 'z'] || 2
         case kind
         when 'group_dim'
+          # 世界 AABB 会把斜墙投影放大成 L|cosθ|+T|sinθ|，这里取定义局部包围盒，
+          # 再乘变换的 xscale/yscale/zscale（仅缩放，不含旋转），得到构件真实尺寸。
+          bb = ent.definition.bounds
+          t = ent.transformation
+          scales = [t.xscale.to_f.abs, t.yscale.to_f.abs, t.zscale.to_f.abs]
+          dims = [bb.width.to_f, bb.depth.to_f, bb.height.to_f]
+          measured[exp['id']] = local_dim_mm(dims[axis], scales[axis])
+        when 'world_bounds'
           bb = ent.bounds
           dims = [bb.width, bb.depth, bb.height]
-          measured[exp['id']] = dims[axis].to_f * INCH_TO_MM
+          measured[exp['id']] = local_dim_mm(0, 1, true, dims[axis])
         when 'group_top_z'
           measured[exp['id']] = ent.bounds.max.z.to_f * INCH_TO_MM
         when 'group_pos'
           t = ent.transformation
           origin = [t.origin.x, t.origin.y, t.origin.z]
           measured[exp['id']] = origin[axis].to_f * INCH_TO_MM
+        when 'edge_length'
+          edge = find_named_edge(model.entities, src['name'].to_s)
+          next if edge.nil?
+          measured[exp['id']] = edge.length.to_f * INCH_TO_MM
+        when 'object_distance'
+          other = find_named(model.entities, src['to'].to_s).first
+          next if other.nil?
+          a = ent.transformation.origin
+          b = other.transformation.origin
+          measured[exp['id']] = Math.sqrt((a.x - b.x)**2 + (a.y - b.y)**2 + (a.z - b.z)**2) * INCH_TO_MM
         end
       rescue StandardError
         next # 测不到就留 missing，断言如实报缺测，不伪造数值

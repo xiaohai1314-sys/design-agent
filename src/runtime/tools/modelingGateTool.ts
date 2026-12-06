@@ -11,7 +11,7 @@ import {
   type ModelingGateState
 } from './modelingGate'
 import { parseDimensionSource } from './dimensionSource'
-import { summarizeAcceptance, type AcceptanceDiff } from './modelingAcceptance'
+import { normalizeDimensionResults, summarizeAcceptance, type AcceptanceDiff } from './modelingAcceptance'
 import { resolveToolCallId } from './callId'
 import { TOOL_NAMES } from './toolNames'
 
@@ -52,9 +52,14 @@ export function createModelingGateTool(params: {
     schema: z.object({
       job_dir: z.string().min(1).describe('建模任务包目录（工作区内相对路径或绝对路径）'),
       init: z.boolean().optional().describe('不存在时是否创建空 gate.json'),
-      refresh: z.boolean().optional().describe('是否从任务包文件重新计算闸门状态')
+      refresh: z.boolean().optional().describe('是否从任务包文件重新计算闸门状态'),
+      visual_round: z.boolean().optional().describe('记一次视觉比对轮次（compose_image_compare 后调用）'),
+      correction_round: z
+        .boolean()
+        .optional()
+        .describe('记一次尺寸修正轮次（回写修正参数后调用）')
     }),
-    func: async ({ job_dir, init, refresh }, runManager, config) => {
+    func: async ({ job_dir, init, refresh, visual_round, correction_round }, runManager, config) => {
       const callId = resolveToolCallId(runManager, config)
       const jobDir = resolveInside(params.rootDir, params.rootDir, job_dir)
       const gatePath = join(jobDir, GATE_PATH)
@@ -65,8 +70,12 @@ export function createModelingGateTool(params: {
       const diffsPath = join(jobDir, DIFFS_PATH)
       const dimensionsPath = join(jobDir, DIMENSIONS_PATH)
 
+      if (visual_round) state = { ...state, visualRounds: state.visualRounds + 1 }
+      if (correction_round) state = { ...state, correctionRounds: state.correctionRounds + 1 }
+
+      // 依据包只要登记过就强制重读内容，杜绝仅靠 warnings 放行的漏洞
       let evidencePack: EvidencePack | undefined
-      if (refresh || !state.evidencePackPath) {
+      if (refresh || !state.evidencePackPath || visual_round || correction_round) {
         if (existsSync(sourcePath)) {
           parseDimensionSource(readJsonIfExists(sourcePath))
           state = { ...state, dimensionSourcePath: sourcePath }
@@ -80,11 +89,13 @@ export function createModelingGateTool(params: {
           state = { ...state, visualSummary: summarizeAcceptance(diffs) }
         }
         if (existsSync(dimensionsPath)) {
-          const report = readJsonIfExists(dimensionsPath) as { results?: ModelingGateState['dimensionResults'] }
-          if (Array.isArray(report?.results)) {
-            state = { ...state, dimensionResults: report.results }
-          }
+          const report = readJsonIfExists(dimensionsPath) as { results?: unknown }
+          const results = normalizeDimensionResults(report?.results)
+          if (results.length > 0) state = { ...state, dimensionResults: results }
         }
+      } else if (state.evidencePackPath && existsSync(state.evidencePackPath)) {
+        // 未强制刷新时仍从登记路径重读，避免用旧状态蒙混过关
+        evidencePack = readJsonIfExists(state.evidencePackPath) as EvidencePack
       }
 
       const next = evaluateModelingGate({

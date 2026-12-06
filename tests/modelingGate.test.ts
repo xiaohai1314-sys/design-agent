@@ -3,7 +3,7 @@ import {
   emptyModelingGateState,
   evaluateModelingGate
 } from '../src/runtime/tools/modelingGate'
-import { summarizeAcceptance, type AcceptanceDiff } from '../src/runtime/tools/modelingAcceptance'
+import { normalizeDimensionResults, summarizeAcceptance, type AcceptanceDiff } from '../src/runtime/tools/modelingAcceptance'
 import type { EvidencePack } from '../src/runtime/tools/evidencePack'
 
 const goodEvidence: EvidencePack = {
@@ -65,5 +65,81 @@ describe('modelingGate 交付闸门', () => {
     })
     expect(state.readyToDeliver).toBe(false)
     expect(state.blockers.join('\n')).toContain('缺测 1 项')
+  })
+})
+
+describe('宿主 snake_case 尺寸结果归一化', () => {
+  const snake = (expectedMm: number, measuredMm: number, status: string): Record<string, unknown> => ({
+    id: 'storey_h',
+    label: '层高',
+    expected_mm: expectedMm,
+    measured_mm: measuredMm,
+    deviation_mm: measuredMm - expectedMm,
+    tolerance_mm: 10,
+    status
+  })
+
+  it('snake_case 结果能正确解析数值与状态', () => {
+    const results = normalizeDimensionResults([
+      snake(3000, 3002, 'pass'),
+      snake(3000, 3200, 'fail')
+    ])
+    expect(results).toHaveLength(2)
+    expect(results[0].expectedMm).toBe(3000)
+    expect(results[0].measuredMm).toBe(3002)
+    expect(results[0].deviationMm).toBe(2)
+    expect(results[0].toleranceMm).toBe(10)
+    expect(results[0].status).toBe('pass')
+    expect(results[1].status).toBe('fail')
+  })
+
+  it('camelCase 结果原样接受，非法条目被丢弃', () => {
+    const results = normalizeDimensionResults([
+      { id: 'h', label: '层高', expectedMm: 3000, measuredMm: 3000, deviationMm: 0, toleranceMm: 5, status: 'pass' },
+      { id: '', expected_mm: 1 },
+      null
+    ])
+    expect(results).toHaveLength(1)
+    expect(results[0].measuredMm).toBe(3000)
+  })
+
+  it('归一化后的结果能驱动闸门通过', () => {
+    const results = normalizeDimensionResults([snake(3000, 3000, 'pass')])
+    const state = evaluateModelingGate({
+      state: emptyModelingGateState(),
+      dimensionSourcePath: 'job/dimension_source.json',
+      evidencePack: goodEvidence,
+      visualRounds: 1,
+      visualSummary: summarizeAcceptance(diffs()),
+      dimensionResults: results
+    })
+    expect(state.readyToDeliver).toBe(true)
+  })
+
+  it('连续 3 轮视觉未收敛时准确阻断', () => {
+    const state = evaluateModelingGate({
+      state: emptyModelingGateState(),
+      dimensionSourcePath: 'job/dimension_source.json',
+      evidencePack: goodEvidence,
+      visualRounds: 3,
+      visualSummary: summarizeAcceptance(diffs('open')),
+      dimensionResults: normalizeDimensionResults([snake(3000, 3000, 'pass')])
+    })
+    expect(state.readyToDeliver).toBe(false)
+    expect(state.blockers.join('\n')).toContain('视觉比对已满 3 轮仍未收敛')
+  })
+
+  it('修正轮次超过 2 次时阻断', () => {
+    const state = evaluateModelingGate({
+      state: emptyModelingGateState(),
+      dimensionSourcePath: 'job/dimension_source.json',
+      evidencePack: goodEvidence,
+      visualRounds: 1,
+      visualSummary: summarizeAcceptance(diffs()),
+      dimensionResults: normalizeDimensionResults([snake(3000, 3000, 'pass')]),
+      correctionRounds: 3
+    })
+    expect(state.readyToDeliver).toBe(false)
+    expect(state.blockers.join('\n')).toContain('尺寸自动修正轮次 3 超过上限 2')
   })
 })
