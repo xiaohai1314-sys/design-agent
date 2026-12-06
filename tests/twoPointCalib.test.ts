@@ -114,6 +114,19 @@ describe('twoPointCalib 两点透视闭式定标', () => {
     expect(Math.abs(pz)).toBeCloseTo(1600, -1)
     expect(out.blenderScript).toContain('验收相机')
     expect(out.sketchupScript).toContain('focal_length')
+    // Blender 脚本的旋转矩阵必须 det=+1（右手系）：用 (right, up, -forward)
+    // 三行解析脚本里的矩阵验证；det=-1 会变成镜像相机，渲染画面左右翻转
+    const matrixLines = out.blenderScript
+      .split('\n')
+      .filter((l) => l.trim().startsWith('('))
+      .map((l) => l.replace(/[()\s]/g, '').replace(/,$/, '').split(',').map(Number).filter((n) => !Number.isNaN(n)))
+    expect(matrixLines).toHaveLength(3)
+    for (const row of matrixLines) expect(row).toHaveLength(3)
+    const det =
+      matrixLines[0][0] * (matrixLines[1][1] * matrixLines[2][2] - matrixLines[1][2] * matrixLines[2][1]) -
+      matrixLines[0][1] * (matrixLines[1][0] * matrixLines[2][2] - matrixLines[1][2] * matrixLines[2][0]) +
+      matrixLines[0][2] * (matrixLines[1][0] * matrixLines[2][1] - matrixLines[1][1] * matrixLines[2][0])
+    expect(det).toBeCloseTo(1, 6)
     // SketchUp API 数值按英寸解释：positionMm 各分量必须 /25.4 写入，
     // 且换算前后数值差 25.4 倍（8 英寸 ≈ 203.2mm，直传毫米会放大 25.4 倍）
     const [pxMm] = out.pose.positionMm

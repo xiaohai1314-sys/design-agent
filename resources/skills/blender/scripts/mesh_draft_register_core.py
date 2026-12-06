@@ -29,6 +29,34 @@ def pca_axes(coords: np.ndarray) -> np.ndarray:
     return eigvecs[:, order]
 
 
+def pca_yaw_rad(xy: np.ndarray) -> float:
+    """XY 点云水平主轴与世界 X 轴的夹角（yaw，弧度）。
+
+    返回值直接用于构造「把主轴转到世界 X」的绕 Z 旋转矩阵
+    rotation_matrix_z(-pca_yaw_rad(...))：主轴方向 (cos yaw, sin yaw)，
+    要把它转到 (1, 0) 需旋转 -yaw（顺时针）。偏角 +30° 的点云用该矩阵
+    旋转后主轴夹角 ≤ 1°（见 test_register_mesh_draft.py 实测）。
+    """
+    pts = np.asarray(xy, dtype=float)
+    if pts.ndim != 2 or pts.shape[1] != 2 or len(pts) < 3:
+        raise ValueError('XY 点云过少或形状非法')
+    centered = pts - pts.mean(axis=0)
+    cov = np.cov(centered.T)
+    eigvals, eigvecs = np.linalg.eigh(cov)
+    main = eigvecs[:, int(np.argmax(eigvals))]
+    return float(np.arctan2(main[1], main[0]))
+
+
+def rotation_matrix_z(yaw: float) -> np.ndarray:
+    """绕 Z 旋转 yaw 角的 3x3 矩阵（右手系：正角 = 从 +X 转向 +Y）"""
+    c, s = float(np.cos(yaw)), float(np.sin(yaw))
+    return np.array([
+        [c, -s, 0.0],
+        [s, c, 0.0],
+        [0.0, 0.0, 1.0],
+    ])
+
+
 def scale_lock_factor(known_mm: float, current_m: float) -> float | None:
     """已知目标尺寸（毫米）与当前尺寸（米）→ 等比缩放因子；入参非法返回 None"""
     if known_mm <= 0 or current_m <= 1e-6:

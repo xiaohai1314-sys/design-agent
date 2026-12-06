@@ -29,7 +29,7 @@
 """
 from __future__ import annotations
 
-import importlib.util
+import importlib.util  # noqa: F401  （占位保留：未来按需动态加载）
 import os
 import sys
 
@@ -44,7 +44,8 @@ if _SCRIPT_DIR not in sys.path:
 
 from mesh_draft_register_core import (
     MIN_SILHOUETTE_IOU,
-    pca_axes,
+    pca_yaw_rad,
+    rotation_matrix_z,
     scale_lock_factor,
     silhouette_distorted,
     silhouette_iou,
@@ -106,20 +107,15 @@ def _align_and_ground(obj: bpy.types.Object) -> dict:
     if len(verts) < 8:
         raise RuntimeError('毛坯顶点过少，无法做姿态归正')
 
-    # 2D PCA：只对 XY 投影求主轴（协方差 2x2），绕 Z 旋转对齐——竖直轴不动
+    # 2D PCA：水平主轴与世界 X 的夹角 yaw；把它转到世界 X 需旋转 -yaw
+    # （偏角 +30° 的点云乘 -yaw 矩阵后夹角 ≤1°；正角矩阵会把偏角翻倍）
     xy = np.array([[v.x, v.y] for v in verts])
-    xy_mean = xy.mean(axis=0)
-    centered = xy - xy_mean
-    cov = np.cov(centered.T)
-    eigvals, eigvecs = np.linalg.eigh(cov)
-    ax2d = eigvecs[:, np.argsort(eigvals)[::-1]]  # 列 0 = 水平展开最大的主轴
-    # 旋转矩阵把主轴转到世界 X（det 恒 +1，无镜像）
-    yaw = np.arctan2(ax2d[1, 0], ax2d[0, 0])
-    cos_y, sin_y = float(np.cos(yaw)), float(np.sin(yaw))
+    yaw = pca_yaw_rad(xy)
+    rot_np = rotation_matrix_z(-yaw)
     rot = mathutils.Matrix((
-        (cos_y, -sin_y, 0.0),
-        (sin_y, cos_y, 0.0),
-        (0.0, 0.0, 1.0),
+        (float(rot_np[0, 0]), float(rot_np[0, 1]), float(rot_np[0, 2])),
+        (float(rot_np[1, 0]), float(rot_np[1, 1]), float(rot_np[1, 2])),
+        (float(rot_np[2, 0]), float(rot_np[2, 1]), float(rot_np[2, 2])),
     ))
     obj.matrix_world = rot.to_4x4() @ obj.matrix_world
     bpy.context.view_layer.update()
@@ -160,6 +156,9 @@ def _render_silhouette_and_iou(obj: bpy.types.Object, mask_path: str, cam_obj) -
         'filepath': scene.render.filepath,
         'format': scene.render.image_settings.file_format,
         'camera': scene.camera,
+        'resolution_x': scene.render.resolution_x,
+        'resolution_y': scene.render.resolution_y,
+        'resolution_percentage': scene.render.resolution_percentage,
     }
     hidden: list[tuple[bpy.types.Object, bool]] = []
     tmp_png = os.path.join(os.path.dirname(mask_path), '_draft_silhouette_tmp.png')
@@ -175,6 +174,22 @@ def _render_silhouette_and_iou(obj: bpy.types.Object, mask_path: str, cam_obj) -
             if o.type == 'MESH' and o is not obj:
                 hidden.append((o, o.hide_render))
                 o.hide_render = True
+        # 先读掩膜尺寸，把渲染分辨率对齐到掩膜（默认分辨率不一致 IoU 恒 -1）
+        mask_img = bpy.data.images.load(mask_path)
+        try:
+            mw, mh = mask_img.size
+            mp = np.array(mask_img.pixels[:], dtype=np.float32).reshape(mh, mw, 4)
+            # 常规不透明黑白前景掩膜（JPG/无透明 PNG）alpha 恒 255，拿 alpha
+            # 会判成整张全前景；有透明用 alpha，无透明回退 RGB 亮度
+            if mp[:, :, 3].min() < 0.99:
+                mask_mask = (mp[:, :, 3] * 255).astype(np.uint8)
+            else:
+                mask_mask = (mp[:, :, :3].mean(axis=2) * 255).astype(np.uint8)
+        finally:
+            bpy.data.images.remove(mask_img)
+        scene.render.resolution_x = mw
+        scene.render.resolution_y = mh
+        scene.render.resolution_percentage = 100
         bpy.ops.render.render(write_still=True)
         # Blender 自带 Python 通常没有 Pillow：用 bpy.data.images.load 读像素
         img = bpy.data.images.load(tmp_png)
@@ -184,20 +199,16 @@ def _render_silhouette_and_iou(obj: bpy.types.Object, mask_path: str, cam_obj) -
             sil_alpha = (px[:, :, 3] * 255).astype(np.uint8)
         finally:
             bpy.data.images.remove(img)
-        mask_img = bpy.data.images.load(mask_path)
-        try:
-            mw, mh = mask_img.size
-            mp = np.array(mask_img.pixels[:], dtype=np.float32).reshape(mh, mw, 4)
-            mask_alpha = (mp[:, :, 3] * 255).astype(np.uint8)
-        finally:
-            bpy.data.images.remove(mask_img)
-        return silhouette_iou(sil_alpha, mask_alpha)
+        return silhouette_iou(sil_alpha, mask_mask)
     finally:
         scene.render.engine = backup['engine']
         scene.render.film_transparent = backup['film_transparent']
         scene.render.filepath = backup['filepath']
         scene.render.image_settings.file_format = backup['format']
         scene.camera = backup['camera']
+        scene.render.resolution_x = backup['resolution_x']
+        scene.render.resolution_y = backup['resolution_y']
+        scene.render.resolution_percentage = backup['resolution_percentage']
         for o, was_hidden in hidden:
             o.hide_render = was_hidden
         if os.path.isfile(tmp_png):
@@ -259,17 +270,31 @@ def main() -> None:
             iou = _render_silhouette_and_iou(obj, REFERENCE_MASK, cam_obj)
             if iou >= 0:
                 _log(f'轮廓 IoU：{iou:.3f}（门槛 {MIN_SILHOUETTE_IOU}）')
+                # 失真判定：先把完整结果（outPath/after 等）写入 REGISTER_RESULT，
+                # 再 raise 非零退出——raise 之后的赋值不会执行
+                result = {
+                    'outPath': out_path,
+                    'before': before,
+                    'aligned': aligned,
+                    'after': after,
+                    'scaleFactor': factor,
+                    'silhouetteIoU': iou,
+                    'iouGate': MIN_SILHOUETTE_IOU,
+                    'distorted': silhouette_distorted(iou),
+                }
+                globals()['REGISTER_RESULT'] = result
                 if silhouette_distorted(iou):
+                    globals()['REGISTER_ERROR'] = f'轮廓 IoU {iou:.3f} 低于门槛 {MIN_SILHOUETTE_IOU}'
                     raise RuntimeError(
                         f'轮廓 IoU {iou:.3f} 低于门槛 {MIN_SILHOUETTE_IOU}：毛坯形体失真，'
-                        '禁止照歪毛坯描模——改走定标/常规建模（REGISTER_RESULT 已登记）'
+                        '禁止照歪毛坯描模——改走定标/常规建模（REGISTER_RESULT 已登记完整数据）'
                     )
             else:
                 _log('警告：剪影与掩膜尺寸不一致或全空，IoU 未计算')
     else:
         _log('未提供 REFERENCE_MASK，跳过轮廓硬校验（形体失真风险由后续叠图环节兜底）')
 
-    # 结果写入 globals 供调用方读取（失真时上面 raise 前已写入）
+    # 结果写入 globals 供调用方读取
     globals()['REGISTER_RESULT'] = {
         'outPath': out_path,
         'before': before,
@@ -284,8 +309,8 @@ def main() -> None:
 try:
     main()
 except RuntimeError as exc:
-    # 失真等业务失败：先落 REGISTER_RESULT 再以异常退出（runpy 调用方捕获）
-    globals().setdefault('REGISTER_RESULT', {'distorted': 'error' in str(exc) or '失真' in str(exc)})
-    globals()['REGISTER_ERROR'] = str(exc)
+    # 非失真路径的业务失败兜底：登记错误再以异常退出（runpy 调用方捕获）
+    globals().setdefault('REGISTER_RESULT', {'distorted': False})
+    globals().setdefault('REGISTER_ERROR', str(exc))
     _log(f'⛔ 失败：{exc}')
     raise

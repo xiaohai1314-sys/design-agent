@@ -113,6 +113,12 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent) => {
+      // 空格按住或中键 → 平移优先（光标落在线上也拖画布，不命中线）
+      if (e.button === 1 || spaceHeldRef.current) {
+        setDrag({ kind: 'pan', sx: e.clientX, sy: e.clientY })
+        ;(e.target as Element).setPointerCapture?.(e.pointerId)
+        return
+      }
       const imgPt = toImage(e)
       // 优先命中已有线的端点/线身（屏幕距离阈值 8px）
       let hit: { role: CalibRole; kind: 'endpoint' | 'line-body'; end?: 'a' | 'b' } | null = null
@@ -161,12 +167,7 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
         ;(e.target as Element).setPointerCapture?.(e.pointerId)
         return
       }
-      // 空白处按下：中键或按住空格 → 平移；否则在 activeRole 上开始画新线
-      if (e.button === 1 || spaceHeldRef.current) {
-        setDrag({ kind: 'pan', sx: e.clientX, sy: e.clientY })
-        ;(e.target as Element).setPointerCapture?.(e.pointerId)
-        return
-      }
+      // 其余空白处：在 activeRole 上开始画新线
       setLines((prev) => ({ ...prev, [activeRole]: { a: imgPt, b: imgPt } }))
       setDrag({ kind: 'endpoint', role: activeRole, end: 'b' })
       ;(e.target as Element).setPointerCapture?.(e.pointerId)
@@ -223,6 +224,9 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === 'Escape') onCancel()
+      // 输入框/文本域里按键（如毫米数退格）冒泡到这里会误删标线
+      const target = e.target as HTMLElement
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return
       if (e.key === 'Delete' || e.key === 'Backspace') {
         setLines((prev) => {
           const next = { ...prev }
@@ -264,7 +268,7 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
       <div className="flex items-center justify-between px-4 py-2 text-sm text-zinc-200">
         <div>
           参考图 4 线定标：依次拖出 {CALIB_LINE_ORDER.map((r) => CALIB_LINE_LABELS[r]).join('、')}，
-          输入已知长度（毫米）后确认。滚轮缩放，拖空白平移，Delete 删除选中线，Esc 取消。
+          输入已知长度（毫米）后确认。滚轮缩放，按住空格或中键平移，Delete 删除选中线，Esc 取消。
         </div>
         <div className="flex items-center gap-2">
           <input

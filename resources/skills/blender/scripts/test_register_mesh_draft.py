@@ -15,10 +15,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mesh_draft_register_core import (  # noqa: E402
     MIN_SILHOUETTE_IOU,
     pca_axes,
+    pca_yaw_rad,
+    rotation_matrix_z,
     scale_lock_factor,
     silhouette_distorted,
     silhouette_iou,
 )
+
+
+def _axis_angle_diff(a: float, b: float) -> float:
+    """主轴方向 ± 等价（直线无方向性）：夹角按模 π/2 归一"""
+    d = abs(a - b) % np.pi
+    return min(d, np.pi - d)
 
 
 class TestPcaAxes(unittest.TestCase):
@@ -52,6 +60,50 @@ class TestPcaAxes(unittest.TestCase):
     def test_too_few_points_rejected(self):
         with self.assertRaises(ValueError):
             pca_axes(np.zeros((4, 3)))
+
+
+class TestPcaYawRotation(unittest.TestCase):
+    def test_45deg_box_aligned(self):
+        # 45° 斜盒体点云：测得 yaw≈45°，用 -yaw 旋转矩阵后主轴夹角 < 1°
+        rng = np.random.default_rng(23)
+        t = rng.uniform(-60, 60, 1000)
+        pts = np.column_stack([
+            t / np.sqrt(2) + rng.normal(0, 0.3, 1000),
+            t / np.sqrt(2) + rng.normal(0, 0.3, 1000),
+            rng.uniform(0, 5, 1000),
+        ])
+        yaw = pca_yaw_rad(pts[:, :2])
+        self.assertGreater(abs(yaw), 0.7)  # ≈ π/4
+        rot = rotation_matrix_z(-yaw)
+        rotated = pts @ rot.T
+        # 主轴 ± 等价：旋转后与 0 轴的夹角按模 π 归一（π 即同一根轴）
+        yaw_after = abs(pca_yaw_rad(rotated[:, :2])) % np.pi
+        yaw_after = min(yaw_after, np.pi - yaw_after)
+        self.assertLess(yaw_after, np.deg2rad(1.0))
+
+    def test_30deg_box_halved_not_doubled(self):
+        # 偏角 +30°：-yaw 旋转后 ≈ 0（若符号写反会变成 60° 越转越歪）
+        rng = np.random.default_rng(31)
+        yaw0 = np.deg2rad(30)
+        t = rng.uniform(-50, 50, 800)
+        pts = np.column_stack([
+            t * np.cos(yaw0) + rng.normal(0, 0.3, 800),
+            t * np.sin(yaw0) + rng.normal(0, 0.3, 800),
+        ])
+        yaw = pca_yaw_rad(pts)
+        # 主轴方向 ± 任意：与 +30° 的夹角（模 π）应 <45° 才算测对
+        self.assertLess(_axis_angle_diff(yaw, yaw0), np.deg2rad(45))
+        rot2 = rotation_matrix_z(-yaw)[:2, :2]
+        rotated = pts @ rot2.T
+        self.assertLess(_axis_angle_diff(pca_yaw_rad(rotated), 0.0), np.deg2rad(1.0))
+
+    def test_rotation_matrix_det_positive(self):
+        # det=+1（纯旋转，无镜像）
+        self.assertAlmostEqual(float(np.linalg.det(rotation_matrix_z(0.7))), 1.0, places=9)
+
+    def test_invalid_input(self):
+        with self.assertRaises(ValueError):
+            pca_yaw_rad(np.zeros((2, 2)))
 
 
 class TestScaleLock(unittest.TestCase):

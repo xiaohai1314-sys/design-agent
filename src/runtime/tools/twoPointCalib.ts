@@ -222,10 +222,24 @@ export function calibrateTwoPoint(input: TwoPointInput): TwoPointCalibration {
     p1World[1] - s1 * r1[1],
     p1World[2] - s1 * r1[2]
   ]
-  // 相机轴向（世界系）= Rᵀ 的列：forward = (d1.z, d2.z, d3.z)，right/up 同理
+  // 相机轴向（世界系）= Rᵀ 的列：forward = (d1.z, d2.z, d3.z)，up 同理。
   const forward: [number, number, number] = [d1.z, d2.z, d3.z]
-  const right: [number, number, number] = [d1.x, d2.x, d3.x]
   const up: [number, number, number] = [d1.y, d2.y, d3.y]
+  // right 不能直接用 Rᵀ 列：求解器相机系 (x右,y上,z前) 里强制 det([d1;d2;d3])=+1
+  // 使 right×up = +forward（左手视觉系），直接输出会得到朝左的 right，
+  // buildBlenderScript 构出的矩阵 det=-1 → 渲染画面左右镜像。
+  // right 不能直接用 Rᵀ 列：求解器相机系 (x右,y上,z前) 里强制 det([d1;d2;d3])=+1
+  // 使 right×up = +forward（左手视觉系），直接输出会得到朝左的 right，
+  // buildBlenderScript 构出的矩阵 det=-1 → 渲染画面左右镜像。
+  // 右手系相机（right×up = -forward）：right = forward × up
+  // （罗盘验证：面朝北 f=(0,1,0)、天 u=(0,0,1) → f×u=(1,0,0)=东=右 ✓）：
+  const right: [number, number, number] = [
+    forward[1] * up[2] - forward[2] * up[1],
+    forward[2] * up[0] - forward[0] * up[2],
+    forward[0] * up[1] - forward[1] * up[0]
+  ]
+  const rl = Math.hypot(right[0], right[1], right[2])
+  right[0] /= rl; right[1] /= rl; right[2] /= rl
   // 正立面（进深=0）沿视线的深度：position 与原点连线在 forward 上的投影
   const depthToFront = Math.abs(
     (0 - positionMm[0]) * forward[0] +
@@ -309,8 +323,8 @@ function buildSketchupScript(pose: CameraPose): string {
     `  Geom::Vector3d.new(${fmt(ux, 4)}, ${fmt(uy, 4)}, ${fmt(uz, 4)})`,
     `)`,
     `cam.focal_length = ${fmt(pose.f35Mm, 2)}`,
-    `page.camera = cam`,
     `view = model.active_view`,
-    `view.camera = cam`
+    `view.camera = cam`,
+    `page.update(1)  # PAGE_USE_CAMERA：把当前视口相机保存到「验收相机」场景页`
   ].join('\n')
 }
