@@ -173,12 +173,14 @@ def _render_silhouette_and_iou(obj: bpy.types.Object, mask_path: str, cam_obj) -
         'shading_color_type': scene.display.shading.color_type,
     }
     hidden: list[tuple[bpy.types.Object, bool]] = []
-    tmp_png = os.path.join(os.path.dirname(mask_path), '_draft_silhouette_tmp.png')
+    tmp_png = os.path.join(os.path.dirname(os.path.abspath(mask_path)), '_draft_silhouette_tmp.png')
     try:
         scene.camera = cam_obj
         scene.render.engine = 'BLENDER_WORKBENCH'
         scene.display.shading.light = 'FLAT'
-        scene.display.shading.color_type = 'UNIFORM'
+        # View3DShading.color_type 合法枚举只有 MATERIAL/SINGLE/OBJECT/RANDOM/VERTEX/TEXTURE，
+        # 写 'UNIFORM' 真机必抛 TypeError（enum not found）；剪影用 SINGLE（单色）
+        scene.display.shading.color_type = 'SINGLE'
         scene.render.film_transparent = True
         scene.render.image_settings.file_format = 'PNG'
         scene.render.image_settings.color_mode = 'RGBA'
@@ -324,11 +326,14 @@ def main() -> None:
         'distorted': silhouette_distorted(iou),
     }
 
-try:
-    main()
-except RuntimeError as exc:
-    # 非失真路径的业务失败兜底：登记错误再以异常退出（runpy 调用方捕获）
-    globals().setdefault('REGISTER_RESULT', {'distorted': False})
-    globals().setdefault('REGISTER_ERROR', str(exc))
-    _log(f'⛔ 失败：{exc}')
-    raise
+# 命令行直跑、runpy 注入 DRAFT_PATH 或设了 REGISTER_NOW 时执行 main()；
+# 被单测 import 时不触发（runpy.run_path 下 __name__ 是 '<run_path>'，所以不能只看 __name__）。
+if __name__ == '__main__' or globals().get('DRAFT_PATH') or os.environ.get('DRAFT_PATH') or globals().get('REGISTER_NOW'):
+    try:
+        main()
+    except RuntimeError as exc:
+        # 非失真路径的业务失败兜底：登记错误再以异常退出（runpy 调用方捕获）
+        globals().setdefault('REGISTER_RESULT', {'distorted': False})
+        globals().setdefault('REGISTER_ERROR', str(exc))
+        _log(f'⛔ 失败：{exc}')
+        raise
