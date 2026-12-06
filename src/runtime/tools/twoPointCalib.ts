@@ -185,9 +185,10 @@ export function calibrateTwoPoint(input: TwoPointInput): TwoPointCalibration {
   if (d1.x * chord.x + d1.y * chord.y + d1.z * chord.z < 0) {
     d1.x = -d1.x; d1.y = -d1.y; d1.z = -d1.z
   }
-  // 竖直世界轴 = cross(d1,d2)，按 z>0 翻正（方向 ± 本就等价）
+  // 竖直世界轴 = cross(d1,d2)，按 y>0 翻正（相机 +Y 为上，d3.y = up.z）：
+  // 正常水平/轻微仰拍下 d3.z=−sinθ_pitch 可为负，不能用 d3.z<0 判倒立。
   const d3 = normalize(cross(d1, d2))
-  if (d3.z < 0) {
+  if (d3.y < 0) {
     d2.x = -d2.x; d2.y = -d2.y; d2.z = -d2.z
     d3.x = -d3.x; d3.y = -d3.y; d3.z = -d3.z
   }
@@ -216,8 +217,9 @@ export function calibrateTwoPoint(input: TwoPointInput): TwoPointCalibration {
   // 进深分量：s2·r2[1] = s1·r1[1]；横向分量：s2·r2[0] − s1·r1[0] = L
   const s1 = L / ((r1[1] * r2[0]) / r2[1] - r1[0])
   const s2 = (s1 * r1[1]) / r2[1]
-  if (!(s1 > 0) || !(s2 > 0)) {
-    throw new Error('已知线段解出负深度：标线与已知长度不匹配（检查 mm 数与端点是否对应）')
+  // 已知线段端点重合（分母 +0）会解出 Infinity 并绕过 s>0 检查，必须显式挡住
+  if (!Number.isFinite(s1) || !Number.isFinite(s2) || !(s1 > 0) || !(s2 > 0)) {
+    throw new Error('已知线段解出负深度或无穷远：标线与已知长度不匹配（检查 mm 数与端点是否对应）')
   }
   const p1World: [number, number, number] = [-L / 2, 0, 0]
   const positionMm: [number, number, number] = [
@@ -225,7 +227,7 @@ export function calibrateTwoPoint(input: TwoPointInput): TwoPointCalibration {
     p1World[1] - s1 * r1[1],
     p1World[2] - s1 * r1[2]
   ]
-  // 输出相机轴 = Rᵀ 的三列；第三列取 −d3 得相机视线（−Z 前视，Z-up 世界）。
+  // 输出相机轴 = Rᵀ 的三列；相机 −Z 是视线（世界系 forward = −第三列）。
   const right: [number, number, number] = [d1.x, d2n.x, d3.x]
   const up: [number, number, number] = [d1.y, d2n.y, d3.y]
   const forward: [number, number, number] = [-d1.z, -d2n.z, -d3.z]

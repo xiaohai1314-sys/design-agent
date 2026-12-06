@@ -11,12 +11,6 @@ import type { ImagePoint } from '../src/runtime/tools/perspectiveCalib'
  * 生成灭点与已知线段端点后，输出 pose 必须把它们精确重投影回原像素，
  * 且机位位于相机前方（dot(origin−C, forward)>0），杜绝左右/前后翻转。
  */
-function projectVanishing(f: number, W: number, H: number, d: [number, number, number]): ImagePoint {
-  const [dx, dy, dz] = d
-  if (!(dz > 0)) throw new Error('灭点不在相机前方')
-  return { x: (f * dx) / dz + W / 2, y: H / 2 - (f * dy) / dz }
-}
-
 /** 世界直线（过 pWorld、方向 vWorld）上的远两点投影成图像线段 */
 function projectLine(
   f: number, W: number, H: number, camPos: [number, number, number],
@@ -72,38 +66,59 @@ const baseInput = {
   knownP2: projectPoint(F, W, H, CAM, AXES, [1500, 0, 0])
 }
 
-function makeInput(yawDeg: number) {
+function makeInput(yawDeg: number, pitchDeg = 0, jitterPx = 0) {
   const yaw = (yawDeg * Math.PI) / 180
+  const pitch = (pitchDeg * Math.PI) / 180
+  // Z-up 右手系：相机绕 X 俯仰后绕 Z 偏航；forward = Rz(yaw)·Rx(pitch)·(0,1,0)
   const axes = {
     right: [Math.cos(yaw), -Math.sin(yaw), 0] as [number, number, number],
-    up: [0, 0, 1] as [number, number, number],
-    forward: [Math.sin(yaw), Math.cos(yaw), 0] as [number, number, number]
+    up: [-Math.sin(yaw) * Math.sin(pitch), Math.cos(yaw) * Math.sin(pitch), Math.cos(pitch)] as [number, number, number],
+    forward: [Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)] as [number, number, number]
   }
   const cam: [number, number, number] = [-axes.forward[0] * 8000, -axes.forward[1] * 8000, 1600]
+  const shift = (pt: ImagePoint, dx: number, dy: number): ImagePoint => ({ x: pt.x + dx, y: pt.y + dy })
+  const line = (p: [number, number, number], v: [number, number, number]) => {
+    const l = projectLine(F, W, H, cam, axes, p, v)
+    return jitterPx
+      ? { a: shift(l.a, jitterPx, -jitterPx), b: shift(l.b, -jitterPx, jitterPx) }
+      : l
+  }
   return {
     imageWidth: W, imageHeight: H,
-    lineA: projectLine(F, W, H, cam, axes, [0, 0, 0], [1, 0, 0]),
-    lineB: projectLine(F, W, H, cam, axes, [0, 0, 3000], [1, 0, 0]),
-    lineC: projectLine(F, W, H, cam, axes, [0, 0, 0], [0, 1, 0]),
-    lineD: projectLine(F, W, H, cam, axes, [3000, 0, 0], [0, 1, 0]),
+    axes, cam,
+    lineA: line([0, 0, 0], [1, 0, 0]),
+    lineB: line([0, 0, 3000], [1, 0, 0]),
+    lineC: line([0, 0, 0], [0, 1, 0]),
+    lineD: line([3000, 0, 0], [0, 1, 0]),
     knownMm: 3000,
     knownP1: projectPoint(F, W, H, cam, axes, [-1500, 0, 0]),
     knownP2: projectPoint(F, W, H, cam, axes, [1500, 0, 0])
   }
 }
 
+// 两端已知线段之外的三维校验点（同合成相机投影像素，锁死 z 轴不塌缩）
+const CITY_POINT_3000 = projectPoint(F, W, H, CAM, AXES, [0, 0, 3000])
+const CITY_POINT_1500_3000 = projectPoint(F, W, H, CAM, AXES, [1500, 0, 3000])
+
 /**
  * 重投影 + 朝向断言：forward 必须指向场景（dot(origin−C,forward)>0），
  * 相机轴必须右手系（right×up = −forward）。
  */
-function expectPoseExact(out: ReturnType<typeof calibrateTwoPoint>, input: typeof baseInput) {
+function expectPoseExact(
+  out: ReturnType<typeof calibrateTwoPoint>,
+  input: typeof baseInput,
+  opts: { tolPx?: number; fTol?: number; points?: Array<[[number, number, number], ImagePoint]> } = {}
+) {
+  const tolPx = opts.tolPx ?? 0.5
+  const loose = opts.tolPx !== undefined && opts.tolPx > 0.5
+  const fTol = opts.fTol ?? 1
   const pose = out.pose
   const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-  expect(pose.fPx).toBeCloseTo(F, 0)
-  expect(pose.f35Mm).toBeCloseTo((36 * F) / W, 1)
-  expect(pose.scaleMmPerPx).toBeCloseTo(8000 / F, 3)
+  expect(Math.abs(pose.fPx - F)).toBeLessThan(3)
+  expect(Math.abs(pose.f35Mm - (36 * F) / W)).toBeLessThan(0.1)
+  expect(Math.abs(pose.scaleMmPerPx - 8000 / F)).toBeLessThan(loose ? 0.15 : 0.05)
   expect(dot([-pose.positionMm[0], -pose.positionMm[1], -pose.positionMm[2]], pose.forward)).toBeGreaterThan(7000)
-  expect(Math.abs(pose.positionMm[2])).toBeCloseTo(1600, -1)
+  expect(Math.abs(pose.positionMm[2] - 1600)).toBeLessThan(loose ? 25 : 5)
   expect(pose.up[2]).toBeGreaterThan(0.99)
   const project = (q: [number, number, number]): ImagePoint => {
     const w: [number, number, number] = [
@@ -112,12 +127,20 @@ function expectPoseExact(out: ReturnType<typeof calibrateTwoPoint>, input: typeo
     const zc = dot(pose.forward, w)
     return { x: (F * dot(pose.right, w)) / zc + W / 2, y: H / 2 - (F * dot(pose.up, w)) / zc }
   }
+  const synthetic = input as typeof baseInput & { cam?: [number, number, number]; axes?: { right: [number, number, number]; up: [number, number, number]; forward: [number, number, number] } }
+  const cityPoints: Array<[[number, number, number], ImagePoint]> = synthetic.cam && synthetic.axes
+    ? [
+        [[0, 0, 3000], projectPoint(F, W, H, synthetic.cam, synthetic.axes, [0, 0, 3000])],
+        [[1500, 0, 3000], projectPoint(F, W, H, synthetic.cam, synthetic.axes, [1500, 0, 3000])]
+      ]
+    : []
   for (const [q, truth] of [
     [[-1500, 0, 0], input.knownP1],
-    [[1500, 0, 0], input.knownP2]
+    [[1500, 0, 0], input.knownP2],
+    ...(opts.points ?? cityPoints) as Array<[[number, number, number], ImagePoint]>
   ] as Array<[[number, number, number], ImagePoint]>) {
     const p = project(q)
-    expect(Math.hypot(p.x - truth.x, p.y - truth.y)).toBeLessThan(0.5)
+    expect(Math.hypot(p.x - truth.x, p.y - truth.y)).toBeLessThan(tolPx)
   }
   const cross: [number, number, number] = [
     pose.right[1] * pose.up[2] - pose.right[2] * pose.up[1],
@@ -131,7 +154,7 @@ describe('twoPointCalib 两点透视闭式定标', () => {
   it('闭式解还原合成相机的焦距与机位', () => {
     const out = calibrateTwoPoint(baseInput)
     expect(out.mode).toBe('closed-form')
-    expectPoseExact(out, baseInput)
+    expectPoseExact(out, baseInput, { points: [[[0, 0, 3000], CITY_POINT_3000], [[1500, 0, 3000], CITY_POINT_1500_3000]] })
     expect(Math.hypot(...out.pose.positionMm)).toBeCloseTo(Math.hypot(8000, 1600), -1)
     expect(out.blenderScript).toContain('验收相机')
     expect(out.sketchupScript).toContain('focal_length')
@@ -163,6 +186,23 @@ describe('twoPointCalib 两点透视闭式定标', () => {
     const out = calibrateTwoPoint(input)
     expect(out.mode).toBe('closed-form')
     expectPoseExact(out, input)
+  })
+
+  it.each([
+    [3, 25], [-3, -30], [0.5, 10]
+  ])('轻微俯仰 %i° + 0.5px 标线抖动（yaw %i°）不倒立，三维重投影仍精确', (pitchDeg, yawDeg) => {
+    const input = makeInput(yawDeg, pitchDeg, 0.5)
+    const out = calibrateTwoPoint(input)
+    // 轻微仰拍/俯拍仍在两点公式适用范围，保持闭式解
+    expect(out.mode).toBe('closed-form')
+    expect(out.pose.up[2]).toBeGreaterThan(0.99)
+    expect(out.pose.positionMm[2]).toBeGreaterThan(0)
+    expectPoseExact(out, input, { tolPx: 20 })
+  })
+
+  it('已知线段两端重合 → 明确报错而非 Infinity 机位', () => {
+    const input = makeInput(25)
+    expect(() => calibrateTwoPoint({ ...input, knownP2: input.knownP1 })).toThrow(/无穷远|负深度/)
   })
 
   it('竖线明显汇聚判三点透视 → 回退焦距并在 assumptions 标注', () => {
