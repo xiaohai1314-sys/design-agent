@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
+import { scoreStructureFiles } from '@shared/structureScore'
 import { z } from 'zod'
 import {
   channelDepthEnabled,
@@ -82,14 +83,28 @@ export function createModelingTools(params: {
         mode === 'overlay'
           ? composeOverlayPng({ basePath, topPath, outPath })
           : composeSideBySidePng({ leftPath: basePath, rightPath: topPath, outPath })
+      // 结构分：参考图 vs 同机位渲染图的边缘 IoU / 平均边缘距离。
+      // 解码失败（格式异常）不阻断叠图，只是不提供量化信号。
+      let structure: ReturnType<typeof scoreStructureFiles> | null = null
+      try {
+        structure = scoreStructureFiles(basePath, topPath)
+      } catch {
+        structure = null
+      }
       params.recordToolData(callId, {
         kind: 'image_compare',
         mode,
         basePath,
         topPath,
-        outPath: result.outPath
+        outPath: result.outPath,
+        ...(structure
+          ? { edgeIoU: structure.iou, meanEdgeDistancePx: structure.meanEdgeDistancePx }
+          : {})
       })
-      return `比对图已生成：${result.outPath.replace(/\\/g, '/')}（${result.width}x${result.height}，模式 ${mode}）。请查看该图，按 visual-acceptance 闭环协议逐项列出差异清单（部位/类型/严重度/估计偏差），修正后同机位重渲再比对，直到收敛或满 3 轮。`
+      const scoreText = structure
+        ? `结构量化：edgeIoU ${structure.iou.toFixed(3)}，meanEdgeDistancePx ${structure.meanEdgeDistancePx.toFixed(1)}px${structure.ok ? '（达到阈值）' : '（未达阈值）'}。`
+        : '结构量化：图片解码失败，本轮只给视觉比对。'
+      return `比对图已生成：${result.outPath.replace(/\\/g, '/')}（${result.width}x${result.height}，模式 ${mode}）。${scoreText}请查看该图，按 visual-acceptance 闭环协议逐项列出差异清单（部位/类型/严重度/估计偏差），修正后同机位重渲再比对，直到收敛或满 3 轮；若连续两轮 meanEdgeDistancePx 不降反升，先检查相机焦距/机位而非盲目拉扯模型尺寸。`
     }
   })
 

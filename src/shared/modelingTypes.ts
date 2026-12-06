@@ -18,6 +18,28 @@ export type ModelingToolData =
   | EstimateDepthToolData
   | GenerateMeshDraftToolData
   | ModelingGateToolData
+  | PerspectiveCalibrationToolData
+  | DimensionCorrectionToolData
+
+/** calibrate_perspective 工具的产出记录：透视定标结果写回依据包 */
+export interface PerspectiveCalibrationToolData {
+  kind: 'perspective_calibration'
+  evidencePath: string
+  scaleFrontMmPerPx: number
+  scaleBackMmPerPx: number
+  estHeightMm: number
+  estDepthMm: number
+  assumptions: string[]
+}
+
+/** plan_dimension_correction 工具的产出记录 */
+export interface DimensionCorrectionToolData {
+  kind: 'dimension_correction'
+  correctionCount: number
+  uncorrectableCount: number
+  nextStep: string
+  reason: string
+}
 
 /** compose_image_compare 工具的产出记录（建模真实度第 1 项：验收闭环叠图/并排） */
 export interface ImageCompareToolData {

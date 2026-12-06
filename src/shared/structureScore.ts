@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { PNG } from 'pngjs'
+import jpeg from 'jpeg-js'
 
 /**
  * 结构漂移量化：把参考图（白模线稿 / 深度图）和生成图都转成边缘掩膜，
@@ -25,6 +26,18 @@ export interface StructureScore {
   height: number
 }
 
+/** 按文件头解码 PNG / JPG 为灰度图（建模验收的参考图与渲染图两种都常见） */
+export function decodeImageToGray(buf: Buffer): GrayImage {
+  if (buf[0] === 0xff && buf[1] === 0xd8) {
+    const raw = jpeg.decode(buf, { useTArray: true, formatAsRGBA: true })
+    return rgbaToGray(raw.data, raw.width, raw.height)
+  }
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return decodePngToGray(buf)
+  }
+  throw new Error('结构评分仅支持 PNG / JPG 图片')
+}
+
 export function decodePngToGray(buf: Buffer): GrayImage {
   const png = PNG.sync.read(buf)
   const { width, height, data } = png
@@ -33,6 +46,16 @@ export function decodePngToGray(buf: Buffer): GrayImage {
     gray[i] = (data[j] * 299 + data[j + 1] * 587 + data[j + 2] * 114) / 1000
   }
   return { width, height, data: gray }
+}
+
+/** RGBA → 灰度（Rec.601），JPG 解码走这里 */
+function rgbaToGray(data: Uint8Array, width: number, height: number): GrayImage {
+  const out = new Uint8Array(width * height)
+  for (let i = 0; i < width * height; i++) {
+    const o = i * 4
+    out[i] = Math.round(data[o] * 0.299 + data[o + 1] * 0.587 + data[o + 2] * 0.114)
+  }
+  return { width, height, data: out }
 }
 
 export function resizeGray(img: GrayImage, width: number, height: number): GrayImage {
@@ -214,7 +237,7 @@ export function scoreStructureFiles(
   outputPath: string,
   opts: ScoreOptions = {}
 ): StructureScore {
-  const reference = decodePngToGray(readFileSync(referencePath))
-  const output = decodePngToGray(readFileSync(outputPath))
+  const reference = decodeImageToGray(readFileSync(referencePath))
+  const output = decodeImageToGray(readFileSync(outputPath))
   return scoreStructure(reference, output, opts)
 }

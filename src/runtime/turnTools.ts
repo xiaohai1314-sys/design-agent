@@ -22,6 +22,7 @@ import { createImageTools, profileSeesImages, subagentModelProfile } from './too
 import { createVideoTools } from './tools/videoTools'
 import { createModelingTools } from './tools/modelingTools'
 import { createModelingGateTool } from './tools/modelingGateTool'
+import { createModelingPrecisionTools } from './tools/modelingPrecisionTools'
 import { createImageDescriber } from './tools/imageDescribe'
 import { createLocalRegulationTools } from './tools/regulationTool'
 import { createDocumentTools } from './tools/documentTool'
@@ -140,6 +141,12 @@ export function createTurnTools(params: TurnToolsParams): {
     allowedReadPaths,
     requireApproval: params.requireApproval,
     recordToolData: params.recordToolData as never
+  })
+
+  // P1 精度闭环：透视定标与尺寸修正计划（纯函数已就位，这里接成正式工具）
+  const precisionTools = createModelingPrecisionTools({
+    rootDir,
+    recordToolData: params.recordToolData
   })
 
   const regulationTools = createLocalRegulationTools({
@@ -339,6 +346,7 @@ export function createTurnTools(params: TurnToolsParams): {
     ...imageTools,
     ...videoTools,
     ...modelingTools,
+    ...precisionTools,
     createModelingGateTool({
       rootDir,
       recordToolData: params.recordToolData as never

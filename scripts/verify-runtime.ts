@@ -81,6 +81,7 @@ import { createImageTools } from '../src/runtime/tools/imageTools'
 import { createVideoTools } from '../src/runtime/tools/videoTools'
 import { createModelingTools } from '../src/runtime/tools/modelingTools'
 import { createModelingGateTool } from '../src/runtime/tools/modelingGateTool'
+import { createModelingPrecisionTools } from '../src/runtime/tools/modelingPrecisionTools'
 import {
   checkSingleMcpServer,
   closeAllPooledMcpServers,
@@ -3662,6 +3663,7 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
       recordToolData: () => {}
     }),
     createModelingGateTool({ rootDir: tempRoot, recordToolData: () => {} }),
+    ...createModelingPrecisionTools({ rootDir: tempRoot, recordToolData: () => {} }),
     ...(webTool ? [webTool] : [])
   ]
   const realNames = new Set(allSubTools.map((t) => t.name))

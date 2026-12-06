@@ -51,6 +51,8 @@ export const TOOL_NAMES = {
   ESTIMATE_DEPTH: 'estimate_depth',
   GENERATE_MESH_DRAFT: 'generate_mesh_draft',
   CHECK_MODELING_GATE: 'check_modeling_gate',
+  CALIBRATE_PERSPECTIVE: 'calibrate_perspective',
+  PLAN_DIMENSION_CORRECTION: 'plan_dimension_correction',
   EDIT_IMAGE_WITH_REF: 'edit_image_with_ref',
   RENDER_WITH_STRUCTURE: 'render_with_structure',
   ASK_IMAGE_EDIT: 'ask_image_edit',
