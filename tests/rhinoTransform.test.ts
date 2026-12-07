@@ -75,4 +75,14 @@ describe('rhinoTransform（.3dm 几何变换）', () => {
     expect(Math.abs(out[1])).toBeLessThan(1e-6)
     expect(Math.abs(out[2] + 0.8944)).toBeLessThan(1e-3)
   })
+
+  test('奇异矩阵（含平移）法线兜底只取 3x3，不被平移分量错位', () => {
+    // 第一列全 0 → det=0 奇异；平移 (10,20,30) 必须被忽略
+    const S = [0, 0, 0, 10, 0, 1, 0, 20, 0, 0, 1, 30, 0, 0, 0, 1]
+    const out = applyXformAndYUp(new Float32Array([0, 1, 0]), S, true)
+    // 3x3 兜底 = [[0,0,0],[0,1,0],[0,0,1]] → (0,1,0) → Y-up (0,0,-1)
+    expect(Math.abs(out[0])).toBeLessThan(1e-6)
+    expect(Math.abs(out[1])).toBeLessThan(1e-6)
+    expect(Math.abs(out[2] + 1)).toBeLessThan(1e-6)
+  })
 })

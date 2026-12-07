@@ -315,28 +315,37 @@ export async function convertModelToGlb(
       const doc = rhino.File3dm.fromByteArray(new Uint8Array(readFileSync(filePath)))
       if (!doc) throw new Error('无法解析 .3dm 文件')
 
-      const layers = doc.layers()
-      const materials = doc.materials()
-      const objects = doc.objects()
-      const defs = doc.instanceDefinitions()
       // 所有临时 Embind 句柄（objects.get / geometry / attributes / layers.get /
       // materials.get / 临时 getMesh / 定义句柄）都必须在 finally 里逐个 delete：
-      // 残留任一句柄都会把整份 ONX_Model 钉死在 WASM 堆里
+      // 残留任一句柄都会把整份 ONX_Model 钉死在 WASM 堆里。
+      // try 从获取表之前就开始：预处理阶段抛异常同样要释放 doc
       const garbage: any[] = []
       const track = <T>(h: T): T => {
         if (h) garbage.push(h)
         return h
       }
+      let layers: any = null
+      let materials: any = null
+      let objects: any = null
+      let defs: any = null
+      try {
+      layers = doc.layers()
+      materials = doc.materials()
+      objects = doc.objects()
+      defs = doc.instanceDefinitions()
       const outMats: RawMatInput[] = []
       const matCache = new Map<string, number>()
 
       const layerAt = (idx: number): any => {
-        if (idx < 0 || idx >= layers.count) return null
-        return track(layers.findIndex ? layers.findIndex(idx) : layers.get(idx))
+        if (idx < 0) return null
+        // 删过索引后 count 不等于最大索引（稀疏表）：有 findIndex 就不看 count
+        if (typeof layers.findIndex === 'function') return track(layers.findIndex(idx))
+        return idx < layers.count ? track(layers.get(idx)) : null
       }
       const materialAt = (idx: number): any => {
-        if (idx < 0 || idx >= materials.count) return null
-        return track(materials.findIndex ? materials.findIndex(idx) : materials.get(idx))
+        if (idx < 0) return null
+        if (typeof materials.findIndex === 'function') return track(materials.findIndex(idx))
+        return idx < materials.count ? track(materials.get(idx)) : null
       }
 
       const resolveMat = (attrs: any): number => {
@@ -348,7 +357,7 @@ export async function convertModelToGlb(
         // 删过材质的文档索引稀疏：findIndex 取不到时回退图层颜色，不能直接 .get
         const m = fromObj ? materialAt(attrs.materialIndex) : null
         if (m) {
-          const pbr = m.physicallyBased()
+          const pbr = track(m.physicallyBased())
           mItem = pbr.supported
             ? {
                 name: m.name,
@@ -373,7 +382,7 @@ export async function convertModelToGlb(
               ? materialAt(lyr.renderMaterialIndex)
               : null
           if (lyrMat) {
-            const pbr = lyrMat.physicallyBased()
+            const pbr = track(lyrMat.physicallyBased())
             mItem = pbr.supported
               ? {
                   name: lyrMat.name,
@@ -427,9 +436,10 @@ export async function convertModelToGlb(
         const meshes: any[] = []
         if (geom.objectType === rhino.ObjectType.Mesh) meshes.push(geom)
         else if (geom.objectType === rhino.ObjectType.Brep && geom.faces) {
-          const faces = geom.faces()
+          const faces = track(geom.faces())
           for (let f = 0; f < faces.count; f++) {
-            const fm = faces.get(f).getMesh(rhino.MeshType.Any)
+            const face = track(faces.get(f))
+            const fm = face?.getMesh(rhino.MeshType.Any)
             if (fm) {
               meshes.push(fm)
               garbage.push(fm)
@@ -564,7 +574,6 @@ export async function convertModelToGlb(
         visited.delete(defId)
       }
 
-      try {
         for (let idx = 0; idx < objects.count; idx++) {
           const obj = track(objects.get(idx))
           if (!obj) continue

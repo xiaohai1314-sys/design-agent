@@ -68,7 +68,16 @@ export function applyXformAndYUp(
   isNormal: boolean
 ): Float32Array {
   const out = new Float32Array(src.length)
-  const normalMat = xform && isNormal ? (inverseTranspose3(xform) ?? xform) : null
+  // 奇异矩阵退回 M 的 3x3 部分：必须显式提取前 9 元素，直接把 16 元素 4x4
+  // 塞进 normalMat 会让第二/三行读到平移分量、整组法线错位
+  const normalMat =
+    xform && isNormal
+      ? (inverseTranspose3(xform) ?? [
+          xform[0], xform[1], xform[2],
+          xform[4], xform[5], xform[6],
+          xform[8], xform[9], xform[10]
+        ])
+      : null
   for (let i = 0; i < src.length; i += 3) {
     let x = src[i]
     let y = src[i + 1]
