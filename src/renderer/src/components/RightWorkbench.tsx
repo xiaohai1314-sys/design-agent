@@ -139,6 +139,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   const [editingTextMode, setEditingTextMode] = useState(false)
   const [editedTextDraft, setEditedTextDraft] = useState('')
   const [textSavedFlag, setTextSavedFlag] = useState(false)
+  const [textSaveError, setTextSaveError] = useState<string | null>(null)
   const [reloadTextTick, setReloadTextTick] = useState(0)
   const [diffMode, setDiffMode] = useState(false)
   const [snapshots, setSnapshots] = useState<FileSnapshotEntry[]>([])
@@ -155,6 +156,9 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   const [calibratorOpen, setCalibratorOpen] = useState(false)
   useEffect(() => {
     setCalibratorOpen(false)
+    // 换文件时退出编辑态并清掉上一次的保存错误，避免把旧文件的错误提示带过来
+    setEditingTextMode(false)
+    setTextSaveError(null)
   }, [previewTarget?.path])
 
   useEffect(() => {
@@ -211,6 +215,16 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   }, [activeTab, projectId])
 
   const targetExt = previewTarget ? extOf(previewTarget.path) : ''
+  const normalizedPreviewPath = previewTarget?.path.replace(/\\/g, '/') ?? ''
+  // 技能目录（随包 resources/skills 与用户叠加层）是只读的：SKILL.md 只能查看，不能在线保存
+  const isReadOnlySkillFile =
+    Boolean(previewTarget) &&
+    skills.some((s) => {
+      const skillPath = s.path.replace(/\\/g, '/')
+      const skillDir = skillPath.replace(/\/SKILL\.md$/i, '')
+      return normalizedPreviewPath === skillPath || normalizedPreviewPath.startsWith(`${skillDir}/`)
+    })
+  const brokenSkillCount = skills.filter((s) => s.contractBroken).length
   const isCadTarget = CAD_EXTS.has(targetExt)
   const isModelTarget = MODEL_3D_EXTS.has(targetExt)
   const isPdfTarget = targetExt === 'pdf'
@@ -612,7 +626,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                         <span>透视定标</span>
                       </button>
                     )}
-                    {previewState.kind === 'text' && (
+                    {previewState.kind === 'text' && !isReadOnlySkillFile && (
                       <button
                         type="button"
                         onClick={() => setEditingTextMode(!editingTextMode)}
@@ -627,6 +641,15 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                         {editingTextMode ? <Eye className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
                         <span>{editingTextMode ? '预览' : '编辑'}</span>
                       </button>
+                    )}
+                    {previewState.kind === 'text' && isReadOnlySkillFile && (
+                      <span
+                        title="技能目录为只读；如需修改，请复制到工作区或用户技能叠加层"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-line bg-surface-muted text-xs text-subtle-ink"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>只读技能</span>
+                      </span>
                     )}
                     {(previewState.kind === 'text' || previewState.kind === 'html') && (
                       <button
@@ -752,16 +775,23 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                             <button
                               type="button"
                               onClick={async () => {
-                                const res = await window.designAgent.files.saveText(
-                                  previewTarget.path,
-                                  editedTextDraft,
-                                  rootDir
-                                )
-                                if (res.ok) {
-                                  setTextSavedFlag(true)
-                                  setPreviewState((s) => ({ ...s, content: editedTextDraft }))
-                                  setReloadTextTick((t) => t + 1)
-                                  setTimeout(() => setTextSavedFlag(false), 1500)
+                                try {
+                                  const res = await window.designAgent.files.saveText(
+                                    previewTarget.path,
+                                    editedTextDraft,
+                                    rootDir
+                                  )
+                                  if (res.ok) {
+                                    setTextSaveError(null)
+                                    setTextSavedFlag(true)
+                                    setPreviewState((s) => ({ ...s, content: editedTextDraft }))
+                                    setReloadTextTick((t) => t + 1)
+                                    setTimeout(() => setTextSavedFlag(false), 1500)
+                                  } else {
+                                    setTextSaveError(res.error ?? '保存失败')
+                                  }
+                                } catch (err) {
+                                  setTextSaveError(err instanceof Error ? err.message : String(err))
                                 }
                               }}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-medium hover:bg-emerald-700 cursor-pointer"
@@ -770,6 +800,9 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                               <span>{textSavedFlag ? '已保存' : '保存'}</span>
                             </button>
                           </div>
+                          {textSaveError && (
+                            <div className="text-xs text-rose-600">保存失败：{textSaveError}</div>
+                          )}
                           <textarea
                             value={editedTextDraft}
                             onChange={(e) => setEditedTextDraft(e.target.value)}
@@ -838,7 +871,12 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
             <div className="rounded-xl bg-brand-soft border border-brand-border p-3 space-y-1.5">
               <div className="flex items-start justify-between gap-2">
                 <p className="text-xs text-brand-deep leading-relaxed">
-                  以下本地专业技能已原装挂载至智能体。智能体会在命中对应设计场景时自动按需读取对应的{' '}
+                  {skills.length === 0
+                    ? '尚未在技能目录发现可用的本地技能。'
+                    : brokenSkillCount > 0
+                      ? `已发现 ${skills.length} 个本地技能，其中 ${brokenSkillCount} 个契约不完整、本轮不会被加载（见下方标红卡片）。`
+                      : `以下 ${skills.length} 个本地专业技能已原装挂载至智能体。`}
+                  智能体会在命中对应设计场景时自动按需读取对应的{' '}
                   <code className="font-mono">SKILL.md</code> 与执行脚本。
                 </p>
                 <div className="flex items-center gap-1 shrink-0">
@@ -881,25 +919,54 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
             {skills.map((sk) => (
               <div
                 key={sk.path}
-                className="rounded-xl border border-line bg-surface p-3 space-y-1.5 hover:border-brand-border transition-colors"
+                className={clsx(
+                  'rounded-xl border bg-surface p-3 space-y-1.5 transition-colors',
+                  sk.contractBroken
+                    ? 'border-amber-300 bg-amber-50/40'
+                    : 'border-line hover:border-brand-border'
+                )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-brand" />
-                    <span className="text-xs font-semibold text-ink">{sk.name}</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Sparkles
+                      className={clsx(
+                        'w-3.5 h-3.5 shrink-0',
+                        sk.contractBroken ? 'text-amber-600' : 'text-brand'
+                      )}
+                    />
+                    <span className="text-xs font-semibold text-ink truncate">{sk.name}</span>
+                    {sk.contractBroken && (
+                      <span className="shrink-0 text-[11px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                        契约不完整
+                      </span>
+                    )}
                   </div>
                   <button
                     type="button"
                     onClick={() => onSelectPreview(sk.path, `${sk.name}/SKILL.md`)}
-                    className="inline-flex items-center gap-1 text-xs text-brand hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-xs text-brand hover:underline cursor-pointer shrink-0"
                   >
                     <BookOpen className="w-3 h-3" />
                     <span>查看规则</span>
                   </button>
                 </div>
                 <p className="text-xs text-muted-ink leading-relaxed">{sk.description}</p>
+                {sk.contractBroken && (
+                  <div className="text-[11px] text-amber-800 leading-relaxed">
+                    缺少工具：{sk.contractBroken.missingTools.join('、') || '（未声明）'}
+                    ；该技能本轮不会被加载，请补装对应连接器/工具或联系技能作者更新。
+                  </div>
+                )}
               </div>
             ))}
+            {skills.length === 0 && (
+              <EmptyState
+                compact
+                icon={<Sparkles className="w-4 h-4" />}
+                title="尚未发现本地技能"
+                description="确认技能目录存在后点右上角刷新；模型用 save_skill 自建的技能无需重启即可显示。"
+              />
+            )}
           </div>
         )}
 

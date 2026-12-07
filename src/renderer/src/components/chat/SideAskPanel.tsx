@@ -32,6 +32,9 @@ export const SideAskPanel: React.FC<{
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   // 请求序号：切任务时自增，旧任务在途的旁问回答返回后直接丢弃，不写进新任务面板
   const reqSeqRef = useRef(0)
+  // 任务纪元：只在切换任务时递增，专供 append 使用——新提问不该让「追加到主任务」的
+  // finally 跳过清空，否则按钮会永久停在禁用态
+  const taskEpochRef = useRef(0)
 
   useEffect(() => {
     if (open) inputRef.current?.focus()
@@ -40,6 +43,7 @@ export const SideAskPanel: React.FC<{
   // 旁问历史只属于发起它的任务：切换任务时清空并作废在途请求，避免上一任务的问答串到新任务里
   useEffect(() => {
     reqSeqRef.current += 1
+    taskEpochRef.current += 1
     setEntries([])
     setInput('')
     setStatusLine(null)
@@ -129,18 +133,18 @@ export const SideAskPanel: React.FC<{
   }
 
   const append = async (entry: SideAskEntry): Promise<void> => {
-    const seq = reqSeqRef.current
+    const epoch = taskEpochRef.current
     setAppendBusyId(entry.id)
     try {
       const note = await onAppendRequest(entry.text)
-      if (seq !== reqSeqRef.current) return
+      if (epoch !== taskEpochRef.current) return
       setEntries((prev) => prev.map((e) => (e.id === entry.id ? { ...e, appended: true } : e)))
       setStatusLine(note)
     } catch (err) {
-      if (seq !== reqSeqRef.current) return
+      if (epoch !== taskEpochRef.current) return
       setStatusLine(`追加失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
-      if (seq === reqSeqRef.current) setAppendBusyId(null)
+      if (epoch === taskEpochRef.current) setAppendBusyId(null)
     }
   }
 

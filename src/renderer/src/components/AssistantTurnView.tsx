@@ -168,13 +168,17 @@ const ToolCallItem: React.FC<{
   const asyncStatus: AsyncSubagentToolData['status'] | null = (() => {
     if (!asyncJob) return null
     const events = tc.subagentEvents ?? []
+    let latest: AsyncSubagentToolData['status'] = asyncJob.status
     for (let i = events.length - 1; i >= 0; i--) {
       const e = events[i]
-      if (e.type === 'status' && e.status) return e.status
+      if (e.type === 'status' && e.status) {
+        latest = e.status
+        break
+      }
     }
-    // 没有任何终态事件：回合还在跑就按运行中；回合已结束说明任务未正常收尾（崩溃/中断），
-    // 不能永久显示「运行中」和可点的取消按钮
-    return turnStreaming ? asyncJob.status : 'cancelled'
+    // 启动瞬间就会有一条 status=running；回合已结束仍停在 running，说明任务未正常收尾
+    // （崩溃/强制关闭），按已取消处理，避免历史卡片同时挂绿勾和「运行中」
+    return latest === 'running' && !turnStreaming ? 'cancelled' : latest
   })()
   const asyncStatusLabel =
     asyncStatus === 'running'
@@ -311,6 +315,8 @@ const ToolCallItem: React.FC<{
         tabIndex={0}
         onClick={() => setExpanded(!expanded)}
         onKeyDown={(e) => {
+          // 只处理头部自身获得焦点时的键盘；内部「取消」按钮的按键冒泡上来时不能再切换展开态
+          if (e.target !== e.currentTarget) return
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
             setExpanded(!expanded)
