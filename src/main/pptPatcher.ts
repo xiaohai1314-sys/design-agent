@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import JSZip from 'jszip'
-import type { PptOperation, PptProposal } from '@shared/protocol'
+import type { PptOperation } from '@shared/protocol'
+import { patchRPrChildren } from './pptRpr'
 
 const DEFAULT_W = 12192000
 const DEFAULT_H = 6858000
@@ -178,79 +179,49 @@ function patchShapeInSlideXml(
       }
     }
   } else if (op.op === 'update_style') {
-    block = block.replace(
-      /<a:rPr\b([^>]*)>([\s\S]*?)<\/a:rPr>|<a:rPr\b([^>]*)\/>/g,
-      (_m, a1, inner, a2) => {
-        let attrs = (a1 ?? a2 ?? '') as string
-        let body = (inner ?? '') as string
-        if (op.fontSizePt) {
-          const szVal = Math.round(op.fontSizePt * 100)
-          attrs = /\bsz="\d+"/.test(attrs)
-            ? attrs.replace(/\bsz="\d+"/, `sz="${szVal}"`)
-            : `${attrs} sz="${szVal}"`
-        }
-        if (op.bold !== undefined) {
-          const bVal = op.bold ? '1' : '0'
-          attrs = /\bb="[01]"/.test(attrs)
-            ? attrs.replace(/\bb="[01]"/, `b="${bVal}"`)
-            : `${attrs} b="${bVal}"`
-        }
-        const hex = safeHex(op.colorHex)
-        if (hex) {
-          const fillTag = `<a:solidFill><a:srgbClr val="${hex}"/></a:solidFill>`
-          body = /<a:solidFill>[\s\S]*?<\/a:solidFill>/.test(body)
-            ? body.replace(/<a:solidFill>[\s\S]*?<\/a:solidFill>/, fillTag)
-            : `${fillTag}${body}`
-        }
-        if (op.fontFace) {
-          // CT_TextCharacterProperties 顺序：latin/ea 必须在 solidFill 之后、
-          // 在 hlink 等之前。实现：先移除已有 latin/ea/cs，再按顺序把字体标签
-          // 追加到所有「填充/效果类」元素之后（即切掉尾部的 hlink 类元素）。
-          const face = escapeXml(op.fontFace)
-          body = body.replace(/<a:(latin|ea|cs|sym)\b[^>]*\/>/g, '')
-          const faceTags = `<a:latin typeface="${face}"/><a:ea typeface="${face}"/>`
-          // 插到 solidFill / 效果 / uLn / uFill 之后；都没有就插到 body 开头
-          // 之前（body 此时应只剩 hlinkClick 等排在 latin 后的元素，也要放其前）
-          const insertBeforeRe = /<(a:hlink\w*|a:rtl|a:extLst)\b/
-          const insertMatch = insertBeforeRe.exec(body)
-          if (insertMatch) {
-            body = `${body.slice(0, insertMatch.index)}${faceTags}${body.slice(insertMatch.index)}`
-          } else {
-            body = `${body}${faceTags}`
-          }
-        }
-        // 兜底：若 body 中 latin 出现在 solidFill 之前（历史脏数据/旧版本写入），整段重排
-        const latinIdx = body.indexOf('<a:latin')
-        const fillIdx = body.indexOf('<a:solidFill')
-        if (latinIdx >= 0 && fillIdx >= 0 && latinIdx < fillIdx) {
-          const latinMatch = /<a:latin\b[^>]*\/>/.exec(body)
-          if (latinMatch) {
-            body = body.replace(latinMatch[0], '')
-            const fillAfterLatin = body.indexOf('<a:solidFill')
-            const afterFill = /<\/a:solidFill>/.exec(body.slice(fillAfterLatin))
-            if (fillAfterLatin >= 0 && afterFill) {
-              const at = fillAfterLatin + afterFill.index + afterFill[0].length
-              body = `${body.slice(0, at)}${latinMatch[0]}${body.slice(at)}`
-            } else {
-              body = `${body}${latinMatch[0]}`
-            }
-          }
-        }
-        return body ? `<a:rPr${attrs}>${body}</a:rPr>` : `<a:rPr${attrs}/>`
-      }
-    )
-    if (!/<a:rPr\b/.test(block)) {
-      // 占位符的 run 常常没有 rPr，补一个再写样式
-      const rPr = buildRunPr(op)
-      block = block.replace(/<a:r\b[^>]*>([\s\S]*?)<\/a:r>/g, (_m, inner) => `<a:r>${rPr}${inner}</a:r>`)
-    }
-    if (op.align) block = patchAlignInBlock(block, op.align)
+    block = applyUpdateStyleToBlock(block, op)
   } else if (op.op === 'update_geometry') {
     block = patchXfrm(block, op, slideW, slideH)
   }
 
   const xml = slideXml.slice(0, found.start) + block + slideXml.slice(found.end)
   return { xml, patched: true }
+}
+
+/** update_style 的整块改写（导出以便单测自闭合 rPr 回归） */
+export function applyUpdateStyleToBlock(block: string, op: PptOperation): string {
+  // 自闭合分支必须放在前面：`<a:rPr .../>` 的 `[^>]*` 会把结尾 `/` 吞进 `>`，
+  // 成对分支再吃穿到后面某个非自闭合 rPr 的 `</a:rPr>`，拼出损坏 XML
+  let next = block.replace(
+    /<a:rPr\b([^>]*)\/>|<a:rPr\b([^>]*)>([\s\S]*?)<\/a:rPr>/g,
+    (_m, selfAttrs, openAttrs, inner) => {
+      let attrs = ((openAttrs ?? selfAttrs ?? '') as string).trimEnd()
+      let body = (inner ?? '') as string
+      if (op.fontSizePt) {
+        const szVal = Math.round(op.fontSizePt * 100)
+        attrs = /\bsz="\d+"/.test(attrs)
+          ? attrs.replace(/\bsz="\d+"/, `sz="${szVal}"`)
+          : `${attrs} sz="${szVal}"`
+      }
+      if (op.bold !== undefined) {
+        const bVal = op.bold ? '1' : '0'
+        attrs = /\bb="[01]"/.test(attrs)
+          ? attrs.replace(/\bb="[01]"/, `b="${bVal}"`)
+          : `${attrs} b="${bVal}"`
+      }
+      const hex = safeHex(op.colorHex)
+      if (hex) body = patchRPrChildren(body, { fillHex: hex })
+      if (op.fontFace) body = patchRPrChildren(body, { fontFace: op.fontFace })
+      return body.trim() ? `<a:rPr${attrs}>${body}</a:rPr>` : `<a:rPr${attrs}/>`
+    }
+  )
+  if (!/<a:rPr\b/.test(next)) {
+    // 占位符的 run 常常没有 rPr，补一个再写样式
+    const rPr = buildRunPr(op)
+    next = next.replace(/<a:r\b[^>]*>([\s\S]*?)<\/a:r>/g, (_m, inner) => `<a:r>${rPr}${inner}</a:r>`)
+  }
+  if (op.align) next = patchAlignInBlock(next, op.align)
+  return next
 }
 
 function deleteElementFromSlideXml(slideXml: string, shapeId: string): { xml: string; patched: boolean } {
@@ -434,26 +405,37 @@ async function addNoteToSlide(
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
   }
 
-  // 找已有 notesSlide
-  const existing = /Type="[^"]*\/notesSlide"\s+Target="([^"]+)"/.exec(relXml)
-  if (existing) {
-    const notesPath = existing[1].replace(/^(\.\.\/)+/, 'ppt/').replace(/^\/+/, '')
+  // 找已有 notesSlide：按关系元素匹配，不依赖 Type/Target 的属性顺序
+  const notesRel = (relXml.match(/<Relationship\b[^>]*\/>/g) ?? []).find((el) =>
+    /Type="[^"]*\/notesSlide"/.test(el)
+  )
+  const existingTarget = notesRel ? /Target="([^"]+)"/.exec(notesRel)?.[1] : undefined
+  if (existingTarget) {
+    const notesPath = existingTarget.replace(/^(\.\.\/)+/, 'ppt/').replace(/^\/+/, '')
     const notesFile = zip.file(notesPath)
     if (notesFile) {
       const notesXml = await notesFile.async('string')
       // 只替换「幻灯片图像占位符」之后的正文占位符里的第一个 <a:t>，其余清空
       const bodyPhRe = /(<p:sp>(?:(?!<p:sp>).)*?type="body"[\s\S]*?<\/p:sp>)/
       if (bodyPhRe.test(notesXml)) {
+        let wrote = false
         const nextNotes = notesXml.replace(bodyPhRe, (sp) => {
           let first = true
-          return sp.replace(/<a:t>[\s\S]*?<\/a:t>/g, (t) => {
+          const out = sp.replace(/<a:t>[\s\S]*?<\/a:t>/g, () => {
             if (first) {
               first = false
+              wrote = true
               return `<a:t>${escapeXml(note)}</a:t>`
             }
             return '<a:t></a:t>'
           })
+          if (wrote) return out
+          // 占位符里没有任何 <a:t>：往第一个 <a:p> 里补一个 run，不能静默空操作
+          const injected = out.replace(/<a:p\b([^>]*)>/, `<a:p$1><a:r><a:t>${escapeXml(note)}</a:t></a:r>`)
+          wrote = injected !== out
+          return injected
         })
+        if (!wrote) return { xml: _slideXml, patched: false }
         zip.file(notesPath, nextNotes)
         return { xml: _slideXml, patched: true }
       }
@@ -470,10 +452,15 @@ async function addNoteToSlide(
   const masterXml = await zip.file(notesMaster)!.async('string')
   const bodyPh = /<p:sp>(?:(?!<p:sp>).)*?type="body"[\s\S]*?<\/p:sp>/.exec(masterXml)?.[0]
   const notePh = bodyPh
-    ? bodyPh.replace(/<a:t>[\s\S]*?<\/a:t>/g, (m0) =>
-        // 全部清空，随后第一个位置写入备注文本
-        '<a:t></a:t>'
-      ).replace('<a:t></a:t>', `<a:t>${escapeXml(note)}</a:t>`)
+    ? (() => {
+        const cleared = bodyPh.replace(/<a:t>[\s\S]*?<\/a:t>/g, '<a:t></a:t>')
+        if (cleared.includes('<a:t></a:t>')) {
+          // 全部清空后只在第一个位置写入备注文本
+          return cleared.replace('<a:t></a:t>', `<a:t>${escapeXml(note)}</a:t>`)
+        }
+        // master 占位符没有文本 run：往第一个 <a:p> 里补一个
+        return cleared.replace(/<a:p\b([^>]*)>/, `<a:p$1><a:r><a:t>${escapeXml(note)}</a:t></a:r>`)
+      })()
     : ''
   const nextShapeNum = maxNumericSuffix(
     Object.keys(zip.files).filter((n) => /^ppt\/notesSlides\//.test(n)),
@@ -490,6 +477,21 @@ async function addNoteToSlide(
     notePh +
     '</p:spTree></p:cSld></p:notes>'
   zip.file(notesPath, notesXml)
+
+  // ECMA-376 要求 notesSlide 有 rels（指向 notesMaster 与 slide），
+  // 缺 rels 的 notesSlide 打开时 PowerPoint 会弹修复框
+  const notesRelsPath = `ppt/notesSlides/_rels/notesSlide${nextShapeNum}.xml.rels`
+  const masterBase = notesMaster.split('/').pop() ?? 'notesMaster1.xml'
+  zip.file(
+    notesRelsPath,
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" ' +
+      `Target="../notesMasters/${masterBase}"/>` +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" ' +
+      `Target="../slides/${baseName}"/>` +
+      '</Relationships>'
+  )
 
   // 挂 slide rels
   const relIds = [...relXml.matchAll(/Id="rId(\d+)"/g)].map((m) => Number(m[1]))
@@ -515,30 +517,65 @@ async function addNoteToSlide(
   return { xml: _slideXml, patched: true }
 }
 
-/** 按真实 XML 路径删页：从 rels 反查 rId，再从 presentation.xml 移除 sldId */async function deleteSlide(zip: JSZip, slideXmlPath: string): Promise<boolean> {
+/** 按真实 XML 路径删页：从 rels 反查 rId，再从 presentation.xml 移除 sldId */
+async function deleteSlide(zip: JSZip, slideXmlPath: string): Promise<boolean> {
   const presFile = zip.file('ppt/presentation.xml')
   const relsFile = zip.file('ppt/_rels/presentation.xml.rels')
   if (!presFile || !relsFile) return false
   let rels = await relsFile.async('string')
   let pres = await presFile.async('string')
 
-  const targetInRels = slideXmlPath.replace(/^ppt\//, '')
-  const relRe = new RegExp(
-    `<Relationship\\b[^>]*Target="${targetInRels.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*/>`,
-    'i'
-  )
-  const relMatch = relRe.exec(rels)
-  if (!relMatch) return false
-  const idMatch = /Id="([^"]+)"/.exec(relMatch[0])
+  const baseName = slideXmlPath.split('/').pop() ?? ''
+  if (!baseName) return false
+  // 不同工具写出的 Target 形式不同（slides/x.xml、/ppt/slides/x.xml）：
+  // 按「Type 以 /slide 结尾 + Target 文件名相同」匹配，不依赖前缀与属性顺序
+  const relElements = rels.match(/<Relationship\b[^>]*\/>/g) ?? []
+  const relElement = relElements.find((el) => {
+    const type = /Type="([^"]+)"/.exec(el)?.[1] ?? ''
+    const target = /Target="([^"]+)"/.exec(el)?.[1] ?? ''
+    return type.endsWith('/slide') && target.split('/').pop() === baseName
+  })
+  if (!relElement) return false
+  const idMatch = /Id="([^"]+)"/.exec(relElement)
   if (!idMatch) return false
-  rels = rels.replace(relMatch[0], '')
+  rels = rels.replace(relElement, '')
   pres = pres.replace(new RegExp(`<p:sldId\\b[^>]*r:id="${idMatch[1]}"[^>]*/>`), '')
+
+  // 清理被删页关联的备注页，避免 notesSlide 与 [Content_Types] 留下悬空引用
+  const slideRelsPath = `ppt/slides/_rels/${baseName}.rels`
+  const slideRelsFile = zip.file(slideRelsPath)
+  if (slideRelsFile) {
+    const slideRels = await slideRelsFile.async('string')
+    const notesTarget = (slideRels.match(/<Relationship\b[^>]*\/>/g) ?? [])
+      .map((el) => ({
+        type: /Type="([^"]+)"/.exec(el)?.[1] ?? '',
+        target: /Target="([^"]+)"/.exec(el)?.[1] ?? ''
+      }))
+      .find((r) => r.type.endsWith('/notesSlide'))?.target
+    if (notesTarget) {
+      const notesPath = notesTarget.replace(/^(\.\.\/)+/, 'ppt/').replace(/^\/+/, '')
+      zip.remove(notesPath)
+      const notesBase = notesPath.split('/').pop() ?? ''
+      if (notesBase) zip.remove(`ppt/notesSlides/_rels/${notesBase}.rels`)
+      const ctFile = zip.file('[Content_Types].xml')
+      if (ctFile) {
+        const ct = await ctFile.async('string')
+        const nextCt = ct.replace(
+          new RegExp(
+            `<Override\\b[^>]*PartName="/${notesPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*/>`,
+            'i'
+          ),
+          ''
+        )
+        if (nextCt !== ct) zip.file('[Content_Types].xml', nextCt)
+      }
+    }
+  }
 
   zip.file('ppt/presentation.xml', pres)
   zip.file('ppt/_rels/presentation.xml.rels', rels)
   zip.remove(slideXmlPath)
-  const relsName = `${slideXmlPath.split('/').pop() ?? ''}.rels`
-  zip.remove(`ppt/slides/_rels/${relsName}`)
+  zip.remove(slideRelsPath)
   // 同步移除 [Content_Types].xml 里该幻灯片的 Override，否则 PowerPoint 会报文件损坏
   const ctFile = zip.file('[Content_Types].xml')
   if (ctFile) {
@@ -659,7 +696,8 @@ export async function applyPptOperationsToFile(
       } else if (op.op === 'set_background') {
         ;({ xml: nextXml, patched } = setBackgroundInSlideXml(xml, op.colorHex ?? ''))
       } else if (op.op === 'add_note') {
-        ;({ xml: nextXml, patched } = await addNoteToSlide(zip, slideXmlPath, xml, op.text ?? ''))
+        // ppt_workbench 的 schema 里备注文本在 note 字段；兼容 text 兜底
+        ;({ xml: nextXml, patched } = await addNoteToSlide(zip, slideXmlPath, xml, op.note ?? op.text ?? ''))
       } else {
         const shapeId = shapeIdFromElementId(op.elementId)
         if (!shapeId) continue
@@ -695,11 +733,4 @@ export async function applyPptOperationsToFile(
       error: err instanceof Error ? err.message : String(err)
     }
   }
-}
-
-/** 将用户确认接受的 PPT 修改提案原子写回原始 .pptx 文件 */
-export async function applyPptProposalToFile(
-  proposal: PptProposal
-): Promise<{ ok: boolean; appliedCount: number; error?: string }> {
-  return applyPptOperationsToFile(proposal.pptPath, proposal.operations)
 }

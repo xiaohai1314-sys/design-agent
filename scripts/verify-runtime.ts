@@ -11,7 +11,7 @@ import { DynamicStructuredTool } from '@langchain/core/tools'
 import { z } from 'zod'
 import type { ImageGenConfig, PptProposal, RuntimeInbound, RuntimeOutbound } from '../src/shared/protocol'
 import { parsePptxDeck } from '../src/shared/pptParser'
-import { applyPptProposalToFile } from '../src/main/pptPatcher'
+import { applyPptOperationsToFile } from '../src/main/pptPatcher'
 import { CadPreviewService } from '../src/main/cadService'
 import { getComputePool } from '../src/main/computePool'
 import { McpConnectorManager } from '../src/main/mcpManager'
@@ -2543,11 +2543,12 @@ async function scenarioRestartCompaction(ctx: VerifyContext, transcriptPath: str
   if (!sawHostReadinessPrompt) throw new Error('host-readiness interactive card was not emitted!')
   if (!sawWebSearchTool) throw new Error('web_search tool was not bound!')
   if (!sawAsyncTaskTools) throw new Error('Async subagent tools were not bound!')
-  if (!receivedProposal) throw new Error('ppt_proposal event was not emitted!')
-
-  const applyRes = await applyPptProposalToFile(receivedProposal)
+  // 赋值发生在异步事件回调里，TS 控制流分析看不到，这里显式取回类型
+  const proposal = receivedProposal as PptProposal | null
+  if (!proposal) throw new Error('ppt_proposal event was not emitted!')
+  const applyRes = await applyPptOperationsToFile(proposal.pptPath, proposal.operations)
   if (!applyRes.ok || applyRes.appliedCount !== 1) {
-    throw new Error(`applyPptProposalToFile failed: ${JSON.stringify(applyRes)}`)
+    throw new Error(`applyPptOperationsToFile failed: ${JSON.stringify(applyRes)}`)
   }
   const patchedDeck = await parsePptxDeck(new Uint8Array(readFileSync(samplePptPath)), false)
   if (patchedDeck.slides[0].elements[0]?.text !== '新标题：扬州清雅茶室') {

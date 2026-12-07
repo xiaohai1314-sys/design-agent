@@ -7,7 +7,6 @@ import { randomUUID } from 'node:crypto'
 import { IPC_CHANNELS, type WorkspaceEntry } from '@shared/ipc'
 import type { PptOperation, PptProposal } from '@shared/protocol'
 import JSZip from 'jszip'
-import { applyPptProposalToFile } from '../pptPatcher'
 import { PptEditService } from '../pptEditService'
 import { isPathWithinRoot, resolvePathWithinRoot, samePath } from '@shared/workspacePaths'
 import { isBlockedOpenExtension } from '../security'
@@ -335,9 +334,12 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
     }
   })
 
-  ipcMain.handle(IPC_CHANNELS.PptWorkbenchApplyProposal, (_e, proposal: PptProposal) => {
+  ipcMain.handle(IPC_CHANNELS.PptWorkbenchApplyProposal, async (_e, proposal: PptProposal) => {
     proposal.pptPath = guards().assertWritableWorkspacePath(proposal.pptPath)
-    return applyPptProposalToFile(proposal)
+    // 接受 AI 提案与手动编辑走同一条写回通道：压撤销栈、bump revision，
+    // 否则接受提案后无法撤销，且下一个手动编辑的乐观锁版本对不上
+    deps.pptEditService ??= new PptEditService(join(app.getPath('userData'), 'ppt-undo'))
+    return deps.pptEditService.apply(proposal.pptPath, proposal.operations)
   })
 
   ipcMain.handle(
