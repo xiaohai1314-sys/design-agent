@@ -372,8 +372,12 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   }
 
   const runSelectedWorkflow = useCallback((): void => {
-    if (workflowQueueRef.current.length > 0) {
-      setNotice('已有画布工作流在执行')
+    if (
+      workflowQueueRef.current.length > 0 ||
+      workflowTotalRef.current > 0 ||
+      pendingAiJobRef.current
+    ) {
+      setNotice('已有画布工作流或 AI 任务在执行')
       return
     }
     const first = nodesRef.current.find(

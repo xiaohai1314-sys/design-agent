@@ -26,6 +26,8 @@ export const CalibrationStep4: React.FC<{
   flashToast: (msg: string) => void
   setError: (v: string | null) => void
   setReport: (r: CalibrationBuildingReport) => void
+  /** 重新识别后同步刷新 Step 3 的草稿输入，避免退回 Step 3 仍显示旧层高/女儿墙 */
+  syncDraftsFromReport: (r: CalibrationBuildingReport) => void
   setBuildResult: React.Dispatch<React.SetStateAction<CalibrationBuildResult | null>>
   bumpReviewReloadKey: () => void
   setStep: (s: 3) => void
@@ -45,6 +47,7 @@ export const CalibrationStep4: React.FC<{
   flashToast,
   setError,
   setReport,
+  syncDraftsFromReport,
   setBuildResult,
   bumpReviewReloadKey,
   setStep
@@ -123,7 +126,10 @@ export const CalibrationStep4: React.FC<{
               level: activeReviewFloor.level,
               editedPlan
             })
-            if (res.report) setReport(res.report)
+            if (res.report) {
+              setReport(res.report)
+              syncDraftsFromReport(res.report)
+            }
             if (res.warnings?.length) setError(res.warnings.join('；'))
             setBuildResult((prev) =>
               prev
@@ -152,7 +158,10 @@ export const CalibrationStep4: React.FC<{
               level: activeReviewFloor.level,
               layers
             })
-            if (res.report) setReport(res.report)
+            if (res.report) {
+              setReport(res.report)
+              syncDraftsFromReport(res.report)
+            }
             if (res.warnings?.length) setError(res.warnings.join('；'))
             setBuildResult((prev) =>
               prev

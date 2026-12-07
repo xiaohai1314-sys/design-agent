@@ -730,6 +730,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
           flashToast={flashToast}
           setError={setError}
           setReport={setReport}
+          syncDraftsFromReport={syncDraftsFromReport}
           setBuildResult={setBuildResult}
           bumpReviewReloadKey={() => setReviewReloadKey((k) => k + 1)}
           setStep={setStep}

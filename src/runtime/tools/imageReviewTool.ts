@@ -139,20 +139,28 @@ export function createImageReviewTool(params: {
       if (refPath && !refMime) throw new Error('参考图只支持 png / jpg / webp')
 
       const imagePath = target.replace(/\\/g, '/')
-      const referenceImagePath = refPath?.replace(/\\/g, '/')
+      const prepared = prepareImageForReview(readFileSync(target), mime)
+      if (!prepared) {
+        const reason = `图片过大（${Math.round(statSync(target).size / 1024 / 1024)}MB）且无法自动压缩，请先缩小尺寸再审查`
+        params.recordToolData(callId, {
+          kind: 'image_review',
+          imagePath,
+          reviewed: false,
+          pass: null,
+          issues: [],
+          reason
+        })
+        return JSON.stringify({ pass: null, reviewed: false, reason })
+      }
+      const refPrepared = refPath && refMime ? prepareImageForReview(readFileSync(refPath), refMime) : null
+      // 参考图只有成功编码后才回传路径，避免 toolData 声称做了双图对照而实际没传图
+      const referenceImagePath =
+        refPrepared && refPath ? refPath.replace(/\\/g, '/') : undefined
       const base: Omit<ImageReviewToolData, 'reviewed' | 'pass' | 'issues'> = {
         kind: 'image_review',
         imagePath,
         ...(referenceImagePath ? { referenceImagePath } : {})
       }
-
-      const prepared = prepareImageForReview(readFileSync(target), mime)
-      if (!prepared) {
-        const reason = `图片过大（${Math.round(statSync(target).size / 1024 / 1024)}MB）且无法自动压缩，请先缩小尺寸再审查`
-        params.recordToolData(callId, { ...base, reviewed: false, pass: null, issues: [], reason })
-        return JSON.stringify({ pass: null, reviewed: false, reason })
-      }
-      const refPrepared = refPath && refMime ? prepareImageForReview(readFileSync(refPath), refMime) : null
 
       const profile = params.profilePath ? loadProjectProfile(params.profilePath) : null
       const contextParts = [
