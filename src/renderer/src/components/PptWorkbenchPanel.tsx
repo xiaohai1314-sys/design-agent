@@ -100,6 +100,8 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
     let cancelled = false
     setLoading(true)
     setError(null)
+    // 切换文件：revision 归零重取，沿用旧文件的 revision 必报 stale
+    revisionRef.current = undefined
     window.designAgent.files
       .readBytes(filePath)
       .then(async (res) => {
@@ -355,6 +357,8 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
         setError(res.error || '没有可撤销的版本')
         return
       }
+      // undo 在主进程 bumpRevision：渲染端必须同步，否则下一次编辑必报 stale
+      if (typeof res.revision === 'number') revisionRef.current = res.revision
       setCanUndo(res.canUndo)
       setReloadNonce((n) => n + 1)
     } catch (err) {

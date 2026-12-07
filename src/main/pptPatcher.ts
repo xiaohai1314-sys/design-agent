@@ -49,7 +49,11 @@ function buildRunPr(style?: {
   if (style?.bold !== undefined) attrs.push(`b="${style.bold ? '1' : '0'}"`)
   const hex = safeHex(style?.colorHex)
   const fill = hex ? `<a:solidFill><a:srgbClr val="${hex}"/></a:solidFill>` : ''
-  const latin = style?.fontFace ? `<a:latin typeface="${escapeXml(style.fontFace)}"/>` : ''
+  // OOXML CT_TextCharacterProperties 的子元素顺序是固定的：
+  // ln → 填充 → latin/ea/cs/sym…。latin 必须在 solidFill 之后，否则 PowerPoint 打开报文件损坏。
+  // 中文字体必须同时写 <a:ea>，只写 <a:latin> 对中文无效。
+  const face = style?.fontFace ? escapeXml(style.fontFace) : ''
+  const latin = face ? `<a:latin typeface="${face}"/><a:ea typeface="${face}"/>` : ''
   return `<a:rPr ${attrs.join(' ')}>${fill}${latin}</a:rPr>`
 }
 
@@ -199,10 +203,38 @@ function patchShapeInSlideXml(
             : `${fillTag}${body}`
         }
         if (op.fontFace) {
-          const latinTag = `<a:latin typeface="${escapeXml(op.fontFace)}"/>`
-          body = /<a:latin\b[^>]*\/>/.test(body)
-            ? body.replace(/<a:latin\b[^>]*\/>/, latinTag)
-            : `${latinTag}${body}`
+          // CT_TextCharacterProperties 顺序：latin/ea 必须在 solidFill 之后、
+          // 在 hlink 等之前。实现：先移除已有 latin/ea/cs，再按顺序把字体标签
+          // 追加到所有「填充/效果类」元素之后（即切掉尾部的 hlink 类元素）。
+          const face = escapeXml(op.fontFace)
+          body = body.replace(/<a:(latin|ea|cs|sym)\b[^>]*\/>/g, '')
+          const faceTags = `<a:latin typeface="${face}"/><a:ea typeface="${face}"/>`
+          // 插到 solidFill / 效果 / uLn / uFill 之后；都没有就插到 body 开头
+          // 之前（body 此时应只剩 hlinkClick 等排在 latin 后的元素，也要放其前）
+          const insertBeforeRe = /<(a:hlink\w*|a:rtl|a:extLst)\b/
+          const insertMatch = insertBeforeRe.exec(body)
+          if (insertMatch) {
+            body = `${body.slice(0, insertMatch.index)}${faceTags}${body.slice(insertMatch.index)}`
+          } else {
+            body = `${body}${faceTags}`
+          }
+        }
+        // 兜底：若 body 中 latin 出现在 solidFill 之前（历史脏数据/旧版本写入），整段重排
+        const latinIdx = body.indexOf('<a:latin')
+        const fillIdx = body.indexOf('<a:solidFill')
+        if (latinIdx >= 0 && fillIdx >= 0 && latinIdx < fillIdx) {
+          const latinMatch = /<a:latin\b[^>]*\/>/.exec(body)
+          if (latinMatch) {
+            body = body.replace(latinMatch[0], '')
+            const fillAfterLatin = body.indexOf('<a:solidFill')
+            const afterFill = /<\/a:solidFill>/.exec(body.slice(fillAfterLatin))
+            if (fillAfterLatin >= 0 && afterFill) {
+              const at = fillAfterLatin + afterFill.index + afterFill[0].length
+              body = `${body.slice(0, at)}${latinMatch[0]}${body.slice(at)}`
+            } else {
+              body = `${body}${latinMatch[0]}`
+            }
+          }
         }
         return body ? `<a:rPr${attrs}>${body}</a:rPr>` : `<a:rPr${attrs}/>`
       }
@@ -336,7 +368,7 @@ function buildImagePic(op: PptOperation, id: number, rId: string, slideW: number
 
 async function insertImage(
   zip: JSZip,
-  slideNum: number,
+  slideXmlPath: string,
   slideXml: string,
   op: PptOperation,
   slideW: number,
@@ -352,7 +384,8 @@ async function insertImage(
   const mediaPath = `ppt/media/image${mediaNo}.${img.ext}`
   zip.file(mediaPath, img.base64, { base64: true })
 
-  const relPath = `ppt/slides/_rels/slide${slideNum}.xml.rels`
+  const baseName = slideXmlPath.split('/').pop() ?? ''
+  const relPath = `ppt/slides/_rels/${baseName}.rels`
   let relXml = (await zip.file(relPath)?.async('string')) ?? ''
   if (!relXml) {
     relXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
@@ -380,15 +413,118 @@ async function insertImage(
   return { ...insertBeforeSpTreeEnd(slideXml, pic), error: undefined }
 }
 
-async function deleteSlide(zip: JSZip, slideNum: number): Promise<boolean> {
+/**
+ * add_note：写演讲者备注。备注存放在独立 notesSlideN.xml；
+ * 已有备注时改其正文文本，没有则从 notesMaster 建最小 notesSlide 并挂 rels + Content_Types。
+ */
+async function addNoteToSlide(
+  zip: JSZip,
+  slideXmlPath: string,
+  _slideXml: string,
+  note: string
+): Promise<{ xml: string; patched: boolean }> {
+  if (!note.trim()) return { xml: _slideXml, patched: false }
+  const baseName = slideXmlPath.split('/').pop() ?? ''
+  const slideNum = parseInt(/slide(\d+)\.xml/i.exec(baseName)?.[1] ?? '0', 10)
+  const relsPath = `ppt/slides/_rels/${baseName}.rels`
+
+  let relXml = (await zip.file(relsPath)?.async('string')) ?? ''
+  if (!relXml) {
+    relXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+  }
+
+  // 找已有 notesSlide
+  const existing = /Type="[^"]*\/notesSlide"\s+Target="([^"]+)"/.exec(relXml)
+  if (existing) {
+    const notesPath = existing[1].replace(/^(\.\.\/)+/, 'ppt/').replace(/^\/+/, '')
+    const notesFile = zip.file(notesPath)
+    if (notesFile) {
+      const notesXml = await notesFile.async('string')
+      // 只替换「幻灯片图像占位符」之后的正文占位符里的第一个 <a:t>，其余清空
+      const bodyPhRe = /(<p:sp>(?:(?!<p:sp>).)*?type="body"[\s\S]*?<\/p:sp>)/
+      if (bodyPhRe.test(notesXml)) {
+        const nextNotes = notesXml.replace(bodyPhRe, (sp) => {
+          let first = true
+          return sp.replace(/<a:t>[\s\S]*?<\/a:t>/g, (t) => {
+            if (first) {
+              first = false
+              return `<a:t>${escapeXml(note)}</a:t>`
+            }
+            return '<a:t></a:t>'
+          })
+        })
+        zip.file(notesPath, nextNotes)
+        return { xml: _slideXml, patched: true }
+      }
+    }
+  }
+
+  // 没有备注页：需要 notesMaster；没有 master 时放弃（补建 master 超出 patch 职责）
+  const notesMaster = Object.keys(zip.files).find(
+    (n) => /^ppt\/notesMasters\/notesMaster\d+\.xml$/.test(n)
+  )
+  if (!notesMaster) return { xml: _slideXml, patched: false }
+
+  // 新建 notesSlide：从 master 复制占位结构并写入备注文本
+  const masterXml = await zip.file(notesMaster)!.async('string')
+  const bodyPh = /<p:sp>(?:(?!<p:sp>).)*?type="body"[\s\S]*?<\/p:sp>/.exec(masterXml)?.[0]
+  const notePh = bodyPh
+    ? bodyPh.replace(/<a:t>[\s\S]*?<\/a:t>/g, (m0) =>
+        // 全部清空，随后第一个位置写入备注文本
+        '<a:t></a:t>'
+      ).replace('<a:t></a:t>', `<a:t>${escapeXml(note)}</a:t>`)
+    : ''
+  const nextShapeNum = maxNumericSuffix(
+    Object.keys(zip.files).filter((n) => /^ppt\/notesSlides\//.test(n)),
+    /notesSlide(\d+)\.xml/
+  ) + 1
+  const notesPath = `ppt/notesSlides/notesSlide${nextShapeNum}.xml`
+  const notesXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
+    'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
+    '<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>' +
+    '<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>' +
+    notePh +
+    '</p:spTree></p:cSld></p:notes>'
+  zip.file(notesPath, notesXml)
+
+  // 挂 slide rels
+  const relIds = [...relXml.matchAll(/Id="rId(\d+)"/g)].map((m) => Number(m[1]))
+  const rId = `rId${(relIds.length > 0 ? Math.max(...relIds) : 0) + 1}`
+  relXml = relXml.replace(
+    '</Relationships>',
+    `<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide${nextShapeNum}.xml"/></Relationships>`
+  )
+  zip.file(relsPath, relXml)
+
+  // Content_Types Override
+  const ctFile = zip.file('[Content_Types].xml')
+  if (ctFile) {
+    let ct = await ctFile.async('string')
+    if (!ct.includes(`/ppt/notesSlides/notesSlide${nextShapeNum}.xml`)) {
+      ct = ct.replace(
+        '</Types>',
+        `<Override PartName="/ppt/notesSlides/notesSlide${nextShapeNum}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/></Types>`
+      )
+      zip.file('[Content_Types].xml', ct)
+    }
+  }
+  return { xml: _slideXml, patched: true }
+}
+
+/** 按真实 XML 路径删页：从 rels 反查 rId，再从 presentation.xml 移除 sldId */async function deleteSlide(zip: JSZip, slideXmlPath: string): Promise<boolean> {
   const presFile = zip.file('ppt/presentation.xml')
   const relsFile = zip.file('ppt/_rels/presentation.xml.rels')
   if (!presFile || !relsFile) return false
   let rels = await relsFile.async('string')
   let pres = await presFile.async('string')
 
+  const targetInRels = slideXmlPath.replace(/^ppt\//, '')
   const relRe = new RegExp(
-    `<Relationship\\b[^>]*Target="slides/slide${slideNum}\\.xml"[^>]*/>`,
+    `<Relationship\\b[^>]*Target="${targetInRels.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*/>`,
     'i'
   )
   const relMatch = relRe.exec(rels)
@@ -400,14 +536,18 @@ async function deleteSlide(zip: JSZip, slideNum: number): Promise<boolean> {
 
   zip.file('ppt/presentation.xml', pres)
   zip.file('ppt/_rels/presentation.xml.rels', rels)
-  zip.remove(`ppt/slides/slide${slideNum}.xml`)
-  zip.remove(`ppt/slides/_rels/slide${slideNum}.xml.rels`)
+  zip.remove(slideXmlPath)
+  const relsName = `${slideXmlPath.split('/').pop() ?? ''}.rels`
+  zip.remove(`ppt/slides/_rels/${relsName}`)
   // 同步移除 [Content_Types].xml 里该幻灯片的 Override，否则 PowerPoint 会报文件损坏
   const ctFile = zip.file('[Content_Types].xml')
   if (ctFile) {
     const ct = await ctFile.async('string')
     const nextCt = ct.replace(
-      new RegExp(`<Override\\b[^>]*PartName="/ppt/slides/slide${slideNum}\\.xml"[^>]*/>`, 'i'),
+      new RegExp(
+        `<Override\\b[^>]*PartName="/${slideXmlPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*/>`,
+        'i'
+      ),
       ''
     )
     if (nextCt !== ct) zip.file('[Content_Types].xml', nextCt)
@@ -424,6 +564,47 @@ async function readSlideSize(zip: JSZip): Promise<{ w: number; h: number }> {
   return { w: Number(m[1]) || DEFAULT_W, h: Number(m[2]) || DEFAULT_H }
 }
 
+/**
+ * slideId（slide-N，N 是播放顺序号）→ 真实 XML 路径映射。
+ * 必须经 presentation.xml 的 sldId 顺序 + rels 映射解析——删页/调序后播放顺序
+ * 与文件名编号错位，按 `ppt/slides/slideN.xml` 直拼会改错页或静默落空。
+ * 与 pptParser.ts 的 slidePaths 解析同一口径。
+ */
+async function resolveSlideXmlPaths(zip: JSZip): Promise<string[]> {
+  const pres = zip.file('ppt/presentation.xml')
+  const relsFile = zip.file('ppt/_rels/presentation.xml.rels')
+  if (pres && relsFile) {
+    const presXml = await pres.async('string')
+    const relsXml = await relsFile.async('string')
+    const orderedRelIds: string[] = []
+    const sldIdRe = /<p:sldId\b[^>]*r:id="([^"]+)"/g
+    let m: RegExpExecArray | null
+    while ((m = sldIdRe.exec(presXml)) !== null) orderedRelIds.push(m[1])
+    const idToTarget = new Map<string, string>()
+    const relRe = /<Relationship\b([^>]*)\/?>/g
+    let r: RegExpExecArray | null
+    while ((r = relRe.exec(relsXml)) !== null) {
+      const id = /Id="([^"]+)"/.exec(r[1])?.[1]
+      const target = /Target="([^"]+)"/.exec(r[1])?.[1]
+      if (id && target) {
+        idToTarget.set(id, `ppt/${target.replace(/^\/+/, '').replace(/^ppt\//, '')}`)
+      }
+    }
+    const paths = orderedRelIds
+      .map((rid) => idToTarget.get(rid))
+      .filter((p): p is string => Boolean(p))
+    if (paths.length > 0) return paths
+  }
+  // 回退：按文件编号排序（与旧口径一致）
+  return Object.keys(zip.files)
+    .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
+    .sort(
+      (a, b) =>
+        (parseInt(/slide(\d+)\.xml/i.exec(a)?.[1] ?? '0', 10) || 0) -
+        (parseInt(/slide(\d+)\.xml/i.exec(b)?.[1] ?? '0', 10) || 0)
+    )
+}
+
 /** 把一组编辑操作写回 .pptx（原子：先在内存生成完整 zip，再一次写盘） */
 export async function applyPptOperationsToFile(
   pptPath: string,
@@ -437,16 +618,21 @@ export async function applyPptOperationsToFile(
     const zip = await JSZip.loadAsync(raw)
     const { w: slideW, h: slideH } = await readSlideSize(zip)
     let appliedCount = 0
+    const slideXmlPaths = await resolveSlideXmlPaths(zip)
 
     for (const op of operations) {
-      const slideNum = slideNumberFromId(op.slideId)
+      const slideIdx = slideNumberFromId(op.slideId) - 1
       if (op.op === 'delete_slide') {
-        if (await deleteSlide(zip, slideNum)) appliedCount++
+        // 按播放顺序找到该页的真实 XML 路径再删（含 rels 与 Content_Types）
+        const targetPath = slideXmlPaths[slideIdx]
+        if (targetPath) {
+          if (await deleteSlide(zip, targetPath)) appliedCount++
+        }
         continue
       }
-      const slideXmlPath = `ppt/slides/slide${slideNum}.xml`
-      const file = zip.file(slideXmlPath)
-      if (!file) continue
+      const slideXmlPath = slideXmlPaths[slideIdx]
+      const file = slideXmlPath ? zip.file(slideXmlPath) : null
+      if (!file || !slideXmlPath) continue
       const xml = await file.async('string')
       let nextXml = xml
       let patched = false
@@ -455,7 +641,7 @@ export async function applyPptOperationsToFile(
         const sp = buildTextBoxSp(op, nextShapeId(xml), slideW, slideH)
         ;({ xml: nextXml, patched } = insertBeforeSpTreeEnd(xml, sp))
       } else if (op.op === 'insert_image') {
-        const res = await insertImage(zip, slideNum, xml, op, slideW, slideH)
+        const res = await insertImage(zip, slideXmlPath, xml, op, slideW, slideH)
         nextXml = res.xml
         patched = res.patched
         if (res.error) return { ok: false, appliedCount, error: res.error }
@@ -472,6 +658,8 @@ export async function applyPptOperationsToFile(
         ))
       } else if (op.op === 'set_background') {
         ;({ xml: nextXml, patched } = setBackgroundInSlideXml(xml, op.colorHex ?? ''))
+      } else if (op.op === 'add_note') {
+        ;({ xml: nextXml, patched } = await addNoteToSlide(zip, slideXmlPath, xml, op.text ?? ''))
       } else {
         const shapeId = shapeIdFromElementId(op.elementId)
         if (!shapeId) continue
