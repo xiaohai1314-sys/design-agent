@@ -67,7 +67,10 @@ interface PptWorkbenchPanelProps {
   selection: PptWorkbenchSelection | null
   pendingProposal: PptProposal | null
   onChangeSelection: (sel: PptWorkbenchSelection | null) => void
-  onResolveProposal: (pptPath: string, accept: boolean) => Promise<void>
+  onResolveProposal: (
+    pptPath: string,
+    accept: boolean
+  ) => Promise<{ ok?: boolean; canUndo?: boolean; revision?: number } | void>
 }
 
 export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
@@ -101,6 +104,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
   // revision 清回 undefined，乐观锁形同虚设
   useEffect(() => {
     revisionRef.current = undefined
+    setCanUndo(false)
   }, [filePath])
 
   useEffect(() => {
@@ -858,10 +862,16 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
               disabled={resolving}
               onClick={() => {
                 setResolving(true)
-                void onResolveProposal(filePath, true).finally(() => {
-                  setResolving(false)
-                  setReloadNonce((n) => n + 1)
-                })
+                // 接受提案在主进程 bump 了 revision：必须同步，否则下一次手动编辑必报 stale
+                void onResolveProposal(filePath, true)
+                  .then((res) => {
+                    if (res && typeof res.revision === 'number') revisionRef.current = res.revision
+                    if (res && typeof res.canUndo === 'boolean') setCanUndo(res.canUndo)
+                  })
+                  .finally(() => {
+                    setResolving(false)
+                    setReloadNonce((n) => n + 1)
+                  })
               }}
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 text-white text-xs hover:bg-emerald-700 cursor-pointer"
             >

@@ -148,7 +148,10 @@ export interface WorkspaceState {
   clearDraftConversationRefs: () => void
 
   setPptSelection: (sel: PptWorkbenchSelection | null) => void
-  resolvePptProposal: (pptPath: string, accept: boolean) => Promise<void>
+  resolvePptProposal: (
+    pptPath: string,
+    accept: boolean
+  ) => Promise<{ ok?: boolean; canUndo?: boolean; revision?: number } | void>
 
   sendMessage: (params: {
     text: string

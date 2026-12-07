@@ -97,7 +97,10 @@ interface RightWorkbenchProps {
   onAttachAnnotations: (ref: ModelAnnotationRef) => void
   onAttachFileToChat?: (att: AgentAttachment) => void
   onChangePptSelection: (sel: PptWorkbenchSelection | null) => void
-  onResolvePptProposal: (pptPath: string, accept: boolean) => Promise<void>
+  onResolvePptProposal: (
+    pptPath: string,
+    accept: boolean
+  ) => Promise<{ ok?: boolean; canUndo?: boolean; revision?: number } | void>
   onClose: () => void
 }
 

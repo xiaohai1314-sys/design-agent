@@ -985,7 +985,14 @@ export interface DesignAgentBridgeApi {
     writeImage: (filePath: string) => Promise<{ ok: boolean; error?: string }>
   }
   pptWorkbench: {
-    applyProposal: (proposal: PptProposal) => Promise<{ ok: boolean; appliedCount: number; error?: string }>
+    applyProposal: (proposal: PptProposal) => Promise<{
+      ok: boolean
+      appliedCount: number
+      canUndo?: boolean
+      /** 接受提案同样走 PptEditService：返回递增后的修订号，渲染端必须同步 */
+      revision?: number
+      error?: string
+    }>
     /** 手动编辑：写回一组操作，返回是否还能继续撤销；带 operationId 幂等重放、expectedRevision 乐观锁 */
     applyEdits: (payload: {
       pptPath: string

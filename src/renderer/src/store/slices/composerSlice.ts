@@ -41,17 +41,21 @@ export const createComposerSlice: StateSliceCreator = (set, get) => ({
     const key = pptPath.replace(/\\/g, '/').toLowerCase()
     const prop = get().pendingPptProposals[key]
     if (!prop) return
+    let applied: { ok?: boolean; canUndo?: boolean; revision?: number } | undefined
     if (accept) {
       const res = await window.designAgent.pptWorkbench.applyProposal(prop)
       if (!res.ok) {
         console.error('Failed to apply PPT proposal:', res.error)
         return
       }
+      applied = res
     }
     set((state) => {
       const next = { ...state.pendingPptProposals }
       delete next[key]
       return { pendingPptProposals: next }
     })
+    // 接受提案在主进程 bump 了 revision：透传给工作台同步乐观锁与撤销状态
+    return applied
   },
 })

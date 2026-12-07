@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { posix } from 'node:path'
 import JSZip from 'jszip'
 import type { PptOperation } from '@shared/protocol'
 import { patchRPrChildren } from './pptRpr'
@@ -18,6 +19,18 @@ function escapeXml(str: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+}
+
+/**
+ * 往第一个「成对」<a:p> 里补一个文本 run：跳过自闭合 <a:p/>（插进去会拼出
+ * 非法 XML），并插在 <a:pPr> 之后（pPr 必须是 a:p 的第一个子元素）。
+ */
+function injectNoteRunIntoFirstParagraph(xml: string, note: string): string {
+  const escaped = escapeXml(note)
+  return xml.replace(
+    /(<a:p\b(?![^>]*\/>)[^>]*>)((?:<a:pPr\b[^>]*(?:\/>|>[\s\S]*?<\/a:pPr>))?)/,
+    (_m, open: string, pPr: string) => `${open}${pPr}<a:r><a:t>${escaped}</a:t></a:r>`
+  )
 }
 
 /** 颜色值只接受 6 位十六进制，避免非法值被直接拼进 XML 破坏文件 */
@@ -406,8 +419,8 @@ async function addNoteToSlide(
   }
 
   // 找已有 notesSlide：按关系元素匹配，不依赖 Type/Target 的属性顺序
-  const notesRel = (relXml.match(/<Relationship\b[^>]*\/>/g) ?? []).find((el) =>
-    /Type="[^"]*\/notesSlide"/.test(el)
+  const notesRel = (relXml.match(/<Relationship\b[^>]*(?:\/>|>[\s\S]*?<\/Relationship>)/g) ?? []).find(
+    (el) => /Type="[^"]*\/notesSlide"/.test(el)
   )
   const existingTarget = notesRel ? /Target="([^"]+)"/.exec(notesRel)?.[1] : undefined
   if (existingTarget) {
@@ -421,7 +434,8 @@ async function addNoteToSlide(
         let wrote = false
         const nextNotes = notesXml.replace(bodyPhRe, (sp) => {
           let first = true
-          const out = sp.replace(/<a:t>[\s\S]*?<\/a:t>/g, () => {
+          // 带属性的 <a:t xml:space="preserve"> 也要匹配
+          const out = sp.replace(/<a:t\b[^>]*>[\s\S]*?<\/a:t>/g, () => {
             if (first) {
               first = false
               wrote = true
@@ -431,7 +445,7 @@ async function addNoteToSlide(
           })
           if (wrote) return out
           // 占位符里没有任何 <a:t>：往第一个 <a:p> 里补一个 run，不能静默空操作
-          const injected = out.replace(/<a:p\b([^>]*)>/, `<a:p$1><a:r><a:t>${escapeXml(note)}</a:t></a:r>`)
+          const injected = injectNoteRunIntoFirstParagraph(out, note)
           wrote = injected !== out
           return injected
         })
@@ -451,17 +465,17 @@ async function addNoteToSlide(
   // 新建 notesSlide：从 master 复制占位结构并写入备注文本
   const masterXml = await zip.file(notesMaster)!.async('string')
   const bodyPh = /<p:sp>(?:(?!<p:sp>).)*?type="body"[\s\S]*?<\/p:sp>/.exec(masterXml)?.[0]
-  const notePh = bodyPh
-    ? (() => {
-        const cleared = bodyPh.replace(/<a:t>[\s\S]*?<\/a:t>/g, '<a:t></a:t>')
-        if (cleared.includes('<a:t></a:t>')) {
-          // 全部清空后只在第一个位置写入备注文本
-          return cleared.replace('<a:t></a:t>', `<a:t>${escapeXml(note)}</a:t>`)
-        }
-        // master 占位符没有文本 run：往第一个 <a:p> 里补一个
-        return cleared.replace(/<a:p\b([^>]*)>/, `<a:p$1><a:r><a:t>${escapeXml(note)}</a:t></a:r>`)
-      })()
-    : ''
+  // master 里找不到正文占位符时放弃：写一个没有备注文本的空备注页只会误导
+  if (!bodyPh) return { xml: _slideXml, patched: false }
+  const notePh = (() => {
+    const cleared = bodyPh.replace(/<a:t\b[^>]*>[\s\S]*?<\/a:t>/g, '<a:t></a:t>')
+    if (cleared.includes('<a:t></a:t>')) {
+      // 全部清空后只在第一个位置写入备注文本（回调避免 note 里的 $& 被当成替换模式）
+      return cleared.replace('<a:t></a:t>', () => `<a:t>${escapeXml(note)}</a:t>`)
+    }
+    // master 占位符没有文本 run：往第一个 <a:p> 里补一个
+    return injectNoteRunIntoFirstParagraph(cleared, note)
+  })()
   const nextShapeNum = maxNumericSuffix(
     Object.keys(zip.files).filter((n) => /^ppt\/notesSlides\//.test(n)),
     /notesSlide(\d+)\.xml/
@@ -528,8 +542,9 @@ async function deleteSlide(zip: JSZip, slideXmlPath: string): Promise<boolean> {
   const baseName = slideXmlPath.split('/').pop() ?? ''
   if (!baseName) return false
   // 不同工具写出的 Target 形式不同（slides/x.xml、/ppt/slides/x.xml）：
-  // 按「Type 以 /slide 结尾 + Target 文件名相同」匹配，不依赖前缀与属性顺序
-  const relElements = rels.match(/<Relationship\b[^>]*\/>/g) ?? []
+  // 按「Type 以 /slide 结尾 + Target 文件名相同」匹配，不依赖前缀与属性顺序；
+  // 关系元素可能是自闭合也可能是成对标签
+  const relElements = rels.match(/<Relationship\b[^>]*(?:\/>|>[\s\S]*?<\/Relationship>)/g) ?? []
   const relElement = relElements.find((el) => {
     const type = /Type="([^"]+)"/.exec(el)?.[1] ?? ''
     const target = /Target="([^"]+)"/.exec(el)?.[1] ?? ''
@@ -539,14 +554,17 @@ async function deleteSlide(zip: JSZip, slideXmlPath: string): Promise<boolean> {
   const idMatch = /Id="([^"]+)"/.exec(relElement)
   if (!idMatch) return false
   rels = rels.replace(relElement, '')
-  pres = pres.replace(new RegExp(`<p:sldId\\b[^>]*r:id="${idMatch[1]}"[^>]*/>`), '')
+  pres = pres.replace(
+    new RegExp(`<p:sldId\\b[^>]*r:id="${idMatch[1]}"[^>]*(?:/>|>[\\s\\S]*?</p:sldId>)`),
+    ''
+  )
 
   // 清理被删页关联的备注页，避免 notesSlide 与 [Content_Types] 留下悬空引用
   const slideRelsPath = `ppt/slides/_rels/${baseName}.rels`
   const slideRelsFile = zip.file(slideRelsPath)
   if (slideRelsFile) {
     const slideRels = await slideRelsFile.async('string')
-    const notesTarget = (slideRels.match(/<Relationship\b[^>]*\/>/g) ?? [])
+    const notesTarget = (slideRels.match(/<Relationship\b[^>]*(?:\/>|>[\s\S]*?<\/Relationship>)/g) ?? [])
       .map((el) => ({
         type: /Type="([^"]+)"/.exec(el)?.[1] ?? '',
         target: /Target="([^"]+)"/.exec(el)?.[1] ?? ''
@@ -562,7 +580,7 @@ async function deleteSlide(zip: JSZip, slideXmlPath: string): Promise<boolean> {
         const ct = await ctFile.async('string')
         const nextCt = ct.replace(
           new RegExp(
-            `<Override\\b[^>]*PartName="/${notesPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*/>`,
+            `<Override\\b[^>]*PartName="/${notesPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*(?:/>|>[\\s\\S]*?</Override>)`,
             'i'
           ),
           ''
@@ -582,7 +600,7 @@ async function deleteSlide(zip: JSZip, slideXmlPath: string): Promise<boolean> {
     const ct = await ctFile.async('string')
     const nextCt = ct.replace(
       new RegExp(
-        `<Override\\b[^>]*PartName="/${slideXmlPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*/>`,
+        `<Override\\b[^>]*PartName="/${slideXmlPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*(?:/>|>[\\s\\S]*?</Override>)`,
         'i'
       ),
       ''
@@ -624,7 +642,9 @@ async function resolveSlideXmlPaths(zip: JSZip): Promise<string[]> {
       const id = /Id="([^"]+)"/.exec(r[1])?.[1]
       const target = /Target="([^"]+)"/.exec(r[1])?.[1]
       if (id && target) {
-        idToTarget.set(id, `ppt/${target.replace(/^\/+/, '').replace(/^ppt\//, '')}`)
+        // ./slides/x.xml 之类的相对写法要规范化，否则拼出 ppt/./slides/x.xml
+        const cleaned = target.replace(/^\/+/, '').replace(/^ppt\//, '')
+        idToTarget.set(id, posix.normalize(`ppt/${cleaned}`))
       }
     }
     const paths = orderedRelIds

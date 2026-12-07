@@ -339,7 +339,9 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
     // 接受 AI 提案与手动编辑走同一条写回通道：压撤销栈、bump revision，
     // 否则接受提案后无法撤销，且下一个手动编辑的乐观锁版本对不上
     deps.pptEditService ??= new PptEditService(join(app.getPath('userData'), 'ppt-undo'))
-    return deps.pptEditService.apply(proposal.pptPath, proposal.operations)
+    return deps.pptEditService.apply(proposal.pptPath, proposal.operations, {
+      operationId: proposal.proposalId
+    })
   })
 
   ipcMain.handle(
