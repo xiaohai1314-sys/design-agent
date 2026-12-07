@@ -280,13 +280,22 @@ return [
 // ---------- 裁剪贴回合成的绘制参数 ----------
 
 /**
-* 贴回绘制参数：编辑后的裁剪图（尺寸可能与 bbox 不一致，如模型改了输出尺寸）
-* 一律拉伸填满 bbox 区域，保证与原图严丝合缝。
-*/
+ * 贴回绘制参数：编辑后的裁剪图按「等比 contain」缩放后居中贴进 bbox——
+ * 尺寸与原 bbox 比例不一致时不再强行非等比拉伸（会把人/家具拉扁）；
+ * 留白区域保留原图像素，边缘由调用方做羽化过渡。
+ */
 export function pasteBackDrawParams(
-bbox: { x: number; y: number; w: number; h: number},
-_editedW: number,
-_editedH: number
-): { dx: number; dy: number; dw: number; dh: number} {
-return { dx: bbox.x, dy: bbox.y, dw: bbox.w, dh: bbox.h}
+  bbox: { x: number; y: number; w: number; h: number },
+  editedW: number,
+  editedH: number
+): { dx: number; dy: number; dw: number; dh: number } {
+  const bw = Math.max(1, bbox.w)
+  const bh = Math.max(1, bbox.h)
+  if (!(editedW > 0) || !(editedH > 0)) {
+    return { dx: bbox.x, dy: bbox.y, dw: bw, dh: bh }
+  }
+  const scale = Math.min(bw / editedW, bh / editedH)
+  const dw = editedW * scale
+  const dh = editedH * scale
+  return { dx: bbox.x + (bw - dw) / 2, dy: bbox.y + (bh - dh) / 2, dw, dh }
 }

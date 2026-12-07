@@ -55,6 +55,11 @@ export interface CanvasPendingAiJob {
   startedAt: number
   /** 功能一：本 job 对应的配方 id（超时/失败时标 failed，完成由 tracker 对账回填） */
   recipeId?: string
+  /** 单回合多批交付时继续落位的锚点（首张交付后占位卡已移除） */
+  anchorX?: number
+  anchorY?: number
+  /** 已落位交付数：>0 时回合结束不再补「纯文字」便签 */
+  placedCount?: number
 }
 
 /** 节点任务迟迟没有进入 running 时移除占位卡（与 CanvasBoard AI 栏同一口径） */
@@ -479,8 +484,8 @@ export function usePendingAiJob(deps: {
     const freshDeliverables = deliverables.filter((d) => !job.baselinePaths.has(d.path))
     if (freshDeliverables.length > 0 && (!running || freshDeliverables.some((d) => isImagePath(d.path)))) {
       const placeholder = nodesRef.current.find((n) => n.id === job.placeholderId)
-      const anchorX = placeholder?.x ?? 420
-      const anchorY = placeholder?.y ?? 120
+      const anchorX = job.anchorX ?? placeholder?.x ?? 420
+      const anchorY = job.anchorY ?? placeholder?.y ?? 120
       const withoutPlaceholder = nodesRef.current.filter((n) => n.id !== job.placeholderId)
       const startZ = nextZ(withoutPlaceholder)
 
@@ -492,6 +497,13 @@ export function usePendingAiJob(deps: {
           sourceNodeIds: job.sourceIds
         })
       )
+      // 已落位路径登记进 baseline：同一回合后续交付继续复用本 job 落位，
+      // 不能首张交付就释放 job，否则多图/审图重出的后续成图全部丢失
+      for (const item of freshDeliverables) job.baselinePaths.add(item.path)
+      job.placedCount = (job.placedCount ?? 0) + created.length
+      // 占位卡已移除时，下一批交付从本批末尾继续往下排
+      job.anchorX = anchorX
+      job.anchorY = anchorY + created.length * 244
 
       const remainingEdges = edgesRef.current.filter((e) => e.to !== job.placeholderId)
       const label = job.prompt.length > 10 ? `${job.prompt.slice(0, 10)}…` : job.prompt
@@ -512,7 +524,8 @@ export function usePendingAiJob(deps: {
       applyGraph([...withoutPlaceholder, ...created], [...remainingEdges, ...newEdges])
       setSelection(new Set(created.map((n) => n.id)))
       setNotice(`AI 已生成 ${created.length} 项成果并落位连线`)
-      pendingAiJobRef.current = null
+      // 回合仍在跑：保留 job 等后续交付；已结束则收尾
+      if (!running) pendingAiJobRef.current = null
       return
     }
 
@@ -524,7 +537,8 @@ export function usePendingAiJob(deps: {
         return () => window.clearTimeout(timer)
       }
       const placeholder = nodesRef.current.find((n) => n.id === job.placeholderId)
-      if (placeholder) {
+      // 已有成图落位时不再补便签，只收尾
+      if (placeholder && (job.placedCount ?? 0) === 0) {
         const noteNode: CanvasNode = {
           id: newNodeId(),
           type: 'note',

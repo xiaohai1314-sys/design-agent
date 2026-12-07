@@ -63,10 +63,14 @@ describe('localEdit · 选区几何', () => {
     expect(selectionBBox(tiny, 1000, 1000)).toBeNull()
   })
 
-  it('pasteBackDrawParams 一律拉伸填满 bbox（编辑图尺寸变了也不错位）', () => {
+  it('pasteBackDrawParams 等比 contain 居中（不再非等比拉伸）', () => {
     const bbox = { x: 100, y: 50, w: 400, h: 300 }
+    // 同比例：正好填满
     expect(pasteBackDrawParams(bbox, 400, 300)).toEqual({ dx: 100, dy: 50, dw: 400, dh: 300 })
-    expect(pasteBackDrawParams(bbox, 1024, 1024)).toEqual({ dx: 100, dy: 50, dw: 400, dh: 300 })
+    // 1:1 编辑图：按高适配，左右留白并水平居中
+    expect(pasteBackDrawParams(bbox, 1024, 1024)).toEqual({ dx: 150, dy: 50, dw: 300, dh: 300 })
+    // 4:1 宽图：按宽适配，上下留白并垂直居中
+    expect(pasteBackDrawParams(bbox, 800, 200)).toEqual({ dx: 100, dy: 150, dw: 400, dh: 100 })
   })
 })
 

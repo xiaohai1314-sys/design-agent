@@ -95,20 +95,25 @@ function loadImageEl(src: string): Promise<HTMLImageElement> {
   })
 }
 
-/** 在任意尺度的 ctx 上画选区形状（归一化坐标 → 目标画布宽高换算） */
+/**
+ * 在任意尺度的 ctx 上按时间顺序画选区形状（归一化坐标 → 目标画布宽高换算）。
+ * 画笔与橡皮按笔画先后逐条应用（per-stroke 合成模式），否则「先擦后画」的新笔画
+ * 会被最后统一回放的旧橡皮轨迹抹掉。
+ */
 function paintShapes(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   rects: NormRect[],
   strokes: BrushStroke[],
-  onlyPaint: boolean
+  ops: { paint: GlobalCompositeOperation; erase: GlobalCompositeOperation }
 ): void {
+  ctx.globalCompositeOperation = ops.paint
   for (const r of rects) {
     ctx.fillRect(r.x * w, r.y * h, r.w * w, r.h * h)
   }
   for (const s of strokes) {
-    if (onlyPaint && s.erase) continue
+    ctx.globalCompositeOperation = s.erase ? ops.erase : ops.paint
     if (s.points.length === 0) continue
     ctx.lineWidth = Math.max(1, s.radius * 2 * w)
     ctx.lineCap = 'round'
@@ -123,6 +128,35 @@ function paintShapes(
     }
     ctx.stroke()
   }
+  ctx.globalCompositeOperation = 'source-over'
+}
+
+/** 把编辑结果按 p 贴回原图：等比尺寸 + 边缘羽化，避免硬边接缝与拉伸畸变 */
+function drawFeatheredEdit(
+  ctx: CanvasRenderingContext2D,
+  editImg: HTMLImageElement,
+  p: { dx: number; dy: number; dw: number; dh: number }
+): void {
+  const w = Math.max(1, Math.round(p.dw))
+  const h = Math.max(1, Math.round(p.dh))
+  const tmp = document.createElement('canvas')
+  tmp.width = w
+  tmp.height = h
+  const tctx = tmp.getContext('2d')
+  if (!tctx) return
+  tctx.drawImage(editImg, 0, 0, w, h)
+  const feather = Math.max(2, Math.round(Math.min(w, h) * 0.04))
+  const mask = document.createElement('canvas')
+  mask.width = w
+  mask.height = h
+  const mctx = mask.getContext('2d')
+  if (!mctx) return
+  mctx.filter = `blur(${feather}px)`
+  mctx.fillStyle = '#fff'
+  mctx.fillRect(feather, feather, Math.max(1, w - feather * 2), Math.max(1, h - feather * 2))
+  tctx.globalCompositeOperation = 'destination-in'
+  tctx.drawImage(mask, 0, 0)
+  ctx.drawImage(tmp, p.dx, p.dy)
 }
 
 type ToolMode = 'rect' | 'brush' | 'erase'
@@ -155,7 +189,7 @@ export const LocalEditHost: React.FC<LocalEditHostDeps> = (deps) => {
         if (!ctx) throw new Error('canvas 不可用')
         ctx.drawImage(origImg, 0, 0)
         const p = pasteBackDrawParams(pending.bbox, editImg.naturalWidth, editImg.naturalHeight)
-        ctx.drawImage(editImg, p.dx, p.dy, p.dw, p.dh)
+        drawFeatheredEdit(ctx, editImg, p)
         const dataUrl = canvas.toDataURL('image/png')
         const att = await window.designAgent.agent.writeTempImage({
           base64: dataUrl.split(',')[1] ?? '',
@@ -281,16 +315,14 @@ const LocalEditEditor: React.FC<{
     ctx.fillStyle = 'rgba(37, 99, 235, 0.35)'
     ctx.strokeStyle = 'rgba(37, 99, 235, 0.9)'
     const rects = draftRect ? [...selection.rects, draftRect] : selection.rects
-    paintShapes(ctx, display.w, display.h, rects, selection.strokes, true)
-    if (draftStrokeRef.current && !draftStrokeRef.current.erase) {
-      paintShapes(ctx, display.w, display.h, [], [draftStrokeRef.current], true)
-    }
-    // 橡皮轨迹用 destination-out 从已绘选区里擦掉（近似预览）
-    ctx.globalCompositeOperation = 'destination-out'
-    const eraseStrokes = selection.strokes.filter((s) => s.erase)
-    if (draftStrokeRef.current?.erase) eraseStrokes.push(draftStrokeRef.current)
-    paintShapes(ctx, display.w, display.h, [], eraseStrokes, false)
-    ctx.globalCompositeOperation = 'source-over'
+    const strokes = draftStrokeRef.current
+      ? [...selection.strokes, draftStrokeRef.current]
+      : selection.strokes
+    // 画笔/橡皮按笔画时间顺序合成：橡皮只擦它之前的笔画，擦后再画不受影响
+    paintShapes(ctx, display.w, display.h, rects, strokes, {
+      paint: 'source-over',
+      erase: 'destination-out'
+    })
   }, [selection, draftRect, display, draftTick])
 
   const posOf = (e: React.PointerEvent): { x: number; y: number } => {
@@ -352,20 +384,14 @@ const LocalEditEditor: React.FC<{
     if (!ctx) return null
     ctx.fillStyle = '#000'
     ctx.fillRect(0, 0, natural.w, natural.h)
-    ctx.globalCompositeOperation = 'destination-out'
+    // 选区挖成透明（destination-out），橡皮按时间顺序恢复黑色；
+    // 不能最后统一回放旧橡皮，否则擦后再画的区域会被抹掉
     ctx.fillStyle = '#000'
     ctx.strokeStyle = '#000'
-    paintShapes(ctx, natural.w, natural.h, selection.rects, selection.strokes, true)
-    // 橡皮轨迹恢复为不透明（不编辑）
-    ctx.globalCompositeOperation = 'source-over'
-    paintShapes(
-      ctx,
-      natural.w,
-      natural.h,
-      [],
-      selection.strokes.filter((s) => s.erase),
-      false
-    )
+    paintShapes(ctx, natural.w, natural.h, selection.rects, selection.strokes, {
+      paint: 'destination-out',
+      erase: 'source-over'
+    })
     return canvas.toDataURL('image/png')
   }
 
