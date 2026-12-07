@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, relative, sep } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
@@ -300,10 +300,22 @@ export async function buildIndex(
   // rebuild=true 与常规增量是两条任务：不能让 rebuild 复用一次增量 Promise 后静默丢参数
   const cacheKey = `${queueKey(folder)}\u0000${force ? 'rebuild' : 'incremental'}`
   const running = building.get(cacheKey)
-  if (running) return running
+  if (running) {
+    // 排队等待共享构建的调用者：等共享 Promise 落定后再检查自己的 signal——
+    // 等待期间被取消只让本次调用抛 AbortError，不影响共享构建本身
+    try {
+      await running
+    } catch {
+      // 共享构建失败时同样抛 AbortError（若已取消）或原错误
+    }
+    signal?.throwIfAborted()
+    return running
+  }
 
-  // 目录级串行化 + 同目录同模式去重；任务内部的 IO 用调用方 signal 之外的方式执行不了，
-  // 这里只把 signal 用于抽取循环的取消检查，写盘不受 signal 影响（排队中的 B 不被取消的 A 拖垮）
+  // 同目录同模式并发去重 + 目录级串行化。
+  // 关键：共享的构建 Promise 绝不引用任何单个调用者的 signal——
+  // A 取消时只让 A 自己抛 AbortError，等待同一个 Promise 的 B 不受影响；
+  // 共享构建流程自身不随某个调用者中途取消（写盘 / 缓存也不受单个调用者 signal 影响）
   const task = enqueueByFolder(folder, async (): Promise<DocIndex> => {
     const previous = force ? { version: INDEX_VERSION, builtAt: '', files: {} } : readIndex(folder)
     const files = collectDocuments(folder)
@@ -312,7 +324,7 @@ export async function buildIndex(
     let skippedFiles = 0
 
     for (const filePath of files) {
-      signal?.throwIfAborted()
+      // 不引用任何调用者的 signal：共享构建属于所有等待者，单个调用者取消不影响它
       if (totalChunks >= MAX_TOTAL_CHUNKS) {
         skippedFiles += 1
         continue
@@ -330,7 +342,8 @@ export async function buildIndex(
         continue
       }
       try {
-        const sections = await extractFile(filePath, pythonExe, signal)
+        // 共享构建不引用任何调用者的 signal：单个调用者取消不应中断对其他等待者仍有效的构建
+        const sections = await extractFile(filePath, pythonExe)
         const chunks: DocChunk[] = []
         for (const section of sections) {
           for (const text of chunkText(section.text)) {
@@ -346,6 +359,9 @@ export async function buildIndex(
           ...(chunks.length === 0 ? { error: '抽取不到正文（可能是扫描件或加密文档）' } : {})
         }
       } catch (err) {
+        // 抽取被中途 abort（AbortError）：错误只属于当前调用者，绝不能写进索引缓存
+        // （否则该文件条目被 AbortError 文本永久污染，后续查询永远拿不到正文），直接向上抛
+        if (err instanceof Error && err.name === 'AbortError') throw err
         next.files[filePath] = {
           mtimeMs: stat.mtimeMs,
           size: stat.size,
@@ -382,8 +398,18 @@ export async function buildIndex(
       // 原子写盘：写临时文件后 rename 替换，避免查询中途读到大 JSON 的半截内容。
       // 临时文件名加 randomUUID：即使并发绕过队列（跨进程），也不会互相覆盖同一个 tmp
       const tmpPath = `${indexPath(folder)}.${randomUUID()}.tmp`
-      writeFileSync(tmpPath, `${JSON.stringify(next)}\n`, 'utf8')
-      renameSync(tmpPath, indexPath(folder))
+      try {
+        writeFileSync(tmpPath, `${JSON.stringify(next)}\n`, 'utf8')
+        renameSync(tmpPath, indexPath(folder))
+      } catch (writeErr) {
+        // 写盘 / rename 失败：清掉孤儿 tmp，不留垃圾文件
+        try {
+          rmSync(tmpPath, { force: true })
+        } catch {
+          // ignore
+        }
+        throw writeErr
+      }
     } catch {
       // 索引写不进去（只读目录）时不影响本次检索
     }
@@ -392,7 +418,11 @@ export async function buildIndex(
 
   building.set(cacheKey, task)
   try {
-    return await task
+    const result = await task
+    // 排队 / 共享构建期间调用者自身被取消：只让本次调用抛 AbortError，
+    // 共享构建结果对未取消的其他等待者依然有效
+    signal?.throwIfAborted()
+    return result
   } finally {
     building.delete(cacheKey)
   }

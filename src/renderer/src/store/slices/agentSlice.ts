@@ -266,10 +266,12 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
           }
           // review_plan 的 tool-result 而没有后续 ask_plan_review/error/done（如重提失败、断点恢复）时，
           // 全屏弹窗会以 submitting=true 永久死锁：结果落回 toolCalls 展示后必须清掉弹窗。
+          // 在线模式 createPlanTools 未接 recordToolData，toolData 恒 null——必须同时看事件 name。
           if (
-            event.toolData &&
-            typeof event.toolData === 'object' &&
-            (event.toolData as { kind?: string }).kind === 'review_plan'
+            event.name === 'review_plan' ||
+            (event.toolData &&
+              typeof event.toolData === 'object' &&
+              (event.toolData as { kind?: string }).kind === 'review_plan')
           ) {
             nextPlanReview = null
           }
@@ -313,6 +315,8 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
             hint: event.hint,
             imagePath: event.imagePath
           }
+          // 全屏弹窗（审批/追问/图片编辑）只可能同时挂起一个，切换时必须清掉其他弹窗防死锁
+          nextPlanReview = null
           break
         case 'ask_plan_review':
           nextPlanReview = {

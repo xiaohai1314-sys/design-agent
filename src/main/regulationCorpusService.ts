@@ -343,8 +343,10 @@ export class RegulationCorpusService {
       const newFiles = entries.map(([relPath]) => relPath.replace(/\\/g, '/'))
       this.assertCorpusVersion(stagingDir, manifest, newFiles)
 
-      // 全部文件校验通过后才动托管目录；每个文件先备份旧 dest，rename 新文件到位，
-      // 失败时回滚备份，避免「删了旧的、新的没进去」的不可恢复中间态
+      // 全部文件校验通过后才动托管目录；每个文件先备份旧 dest，rename 新文件到位。
+      // 整个替换循环视为一个事务：任一步（包括备份 rename 自身）失败，
+      // 按逆序回滚所有已创建的备份（backup→dest）并删除已落位的新文件；
+      // 失败路径绝不删除未还原的备份，避免留下半写现场
       mkdirSync(this.options.managedDir, { recursive: true })
       const previous = this.readMeta()
       const backups: Array<{ backup: string; dest: string; existed: boolean }> = []
@@ -357,30 +359,28 @@ export class RegulationCorpusService {
           const backup = existed ? `${dest}.bak-${randomUUID()}` : ''
           if (existed) renameSync(dest, backup)
           backups.push({ backup, dest, existed })
+          renameSync(src, dest)
+        }
+      } catch (err) {
+        // 失败回滚：逆序还原备份；第 1 个文件已成功、第 2 个失败时也能整体还原。
+        // 还原失败的备份保留在现场，交由下一次更新覆盖
+        for (const b of [...backups].reverse()) {
           try {
-            renameSync(src, dest)
-          } catch (err) {
-            // rename 失败：回滚已完成的备份，保持旧语料原样
-            for (const b of [...backups].reverse()) {
-              try {
-                if (b.existed) renameSync(b.backup, b.dest)
-                else rmSync(b.dest, { force: true })
-              } catch {
-                // 回滚失败只能保留现场，交由下一次更新覆盖
-              }
-            }
-            throw err
+            if (b.existed && existsSync(b.backup)) renameSync(b.backup, b.dest)
+            else if (!b.existed) rmSync(b.dest, { force: true })
+          } catch {
+            // 保留现场
           }
         }
-      } finally {
-        // 全部成功后清理备份；回滚后备份已移回原位，不会误删
-        for (const b of backups) {
-          if (b.existed && existsSync(b.backup)) {
-            try {
-              rmSync(b.backup, { force: true })
-            } catch {
-              // ignore
-            }
+        throw err
+      }
+      // 全部成功后才清理备份
+      for (const b of backups) {
+        if (b.existed && existsSync(b.backup)) {
+          try {
+            rmSync(b.backup, { force: true })
+          } catch {
+            // ignore
           }
         }
       }

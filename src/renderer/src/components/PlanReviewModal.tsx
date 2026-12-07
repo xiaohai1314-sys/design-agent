@@ -682,6 +682,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
   const handleConfirm = async (): Promise<void> => {
     if (!doc) return
     setSubmitting(true)
+    setError(null)
     try {
       await onConfirm(doc as unknown as Record<string, unknown>)
     } catch (err) {
@@ -708,6 +709,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
     }
     if (changes > 0 && !window.confirm(`重新识别会丢掉已经改的 ${changes} 处，确定吗？`)) return
     setSubmitting(true)
+    setError(null)
     try {
       await onReextract(layers)
     } catch (err) {

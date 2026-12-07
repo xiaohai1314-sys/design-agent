@@ -145,7 +145,6 @@ export const App: React.FC = () => {
   const [activeScenePreset, setActiveScenePreset] = useState<SceneToolboxPreset | null>(null)
   const [sceneParamValues, setSceneParamValues] = useState<Record<string, string>>({})
   const [initialToolboxCode, setInitialToolboxCode] = useState<string | null>(null)
-  // 轻页面 Tab 化试点（对齐知末 Tab 系统）：打开过的页面保持挂载（CSS 隐藏），切走不丢状态
   const { openPages, openPage, closePage } = usePageTabs(activeView, setActiveView)
   const [sendError, setSendError] = useState<string | null>(null)
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
@@ -217,7 +216,6 @@ export const App: React.FC = () => {
       return
     }
     setSendError(null)
-    if (composerMode === 'regulation') setComposerMode('general')
     await createNewTask({ title: sub.title })
     setActiveView('chat')
     setActiveScenePreset(null)
@@ -236,8 +234,9 @@ export const App: React.FC = () => {
 
   const handleFillFeature = async (sub: FeatureSubmission): Promise<void> => {
     if (!activeTaskId || turnCount > 0) {
-      if (composerMode === 'regulation') setComposerMode('general')
       await createNewTask({ title: sub.title })
+    } else if (composerMode !== 'general') {
+      setComposerMode('general')
     }
     setActiveView('chat')
     setInputText(sub.text)
@@ -534,7 +533,10 @@ export const App: React.FC = () => {
         })}
         onSelectTask={(tid) => void selectTask(tid)}
         onCloseTab={closeTab}
-        onCreateTask={() => void createNewTask()}
+        onCreateTask={() => {
+          if (composerMode !== 'general') setComposerMode('general')
+          void createNewTask()
+        }}
         onFocusSearch={() => {
           if (activeView === 'calibration') setActiveView('chat')
           if (sidebarCollapsed) {
@@ -648,8 +650,7 @@ export const App: React.FC = () => {
             onPreview={(p, t) => openFilePreview(p, t)}
             onAttachToNewTask={(att) => {
               setActiveView('chat')
-              // 只有「新会话」附图片才切到生图模式；已有对话里附资料不静默改当前模式
-              if (att.kind === 'image' && !activeTaskId) setComposerMode('image')
+                if (att.kind === 'image' && !activeTaskId) setComposerMode('image')
               appendAttachedFiles([att])
             }}
           />
@@ -690,7 +691,7 @@ export const App: React.FC = () => {
               setActiveView('chat')
             }}
             onRunAiPrompt={async (prompt, attachments) => {
-              if (composerMode === 'regulation') setComposerMode('general')
+              if (composerMode !== 'general') setComposerMode('general')
               const res = await sendMessage({
                 text: prompt,
                 attachments: attachments.length > 0 ? attachments : undefined

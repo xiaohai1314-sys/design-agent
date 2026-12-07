@@ -7,6 +7,21 @@ import JSZip from 'jszip'
 import { LoaderCircle, ZoomIn, ZoomOut } from 'lucide-react'
 import clsx from 'clsx'
 
+/** URL 属性白名单校验：实体编码（如 java&#x09;script:）解码后属性值可能含控制字符，
+ * 不能只 trim/startsWith——先剥掉全部空白与控制字符再比对协议 */
+function isSafeUrlAttr(raw: string): boolean {
+  const compact = raw.replace(/[\s\u0000- ]+/g, '').toLowerCase()
+  if (compact === '' || compact.startsWith('#')) return true // 相对路径 / 锚点
+  if (compact.startsWith('http:') || compact.startsWith('https:') || compact.startsWith('mailto:'))
+    return true
+  if (/^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(compact)) return true
+  // 无协议前缀（冒号不出现在首个 / 前）视为相对路径
+  const colon = compact.indexOf(':')
+  if (colon < 0) return true
+  const slash = compact.indexOf('/')
+  return slash >= 0 && slash < colon
+}
+
 /** S4：Word 转出的 HTML 在插入页面前去掉脚本、事件属性和危险链接（mammoth 不保证输出安全） */
 function sanitizeHtml(html: string): string {
   // 先剥掉控制字符（\t/\n/\r 除外，它们不影响标签解析且可能出现在合法文本里）：
@@ -14,20 +29,27 @@ function sanitizeHtml(html: string): string {
   const cleaned = html.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
   const doc = new DOMParser().parseFromString(cleaned, 'text/html')
   doc
-    .querySelectorAll('script,iframe,object,embed,style,link,meta,base,form,frame,frameset,svg')
+    .querySelectorAll(
+      'script,iframe,object,embed,style,link,meta,base,form,frame,frameset,svg,template,math'
+    )
     .forEach((el) => el.remove())
   doc.querySelectorAll('*').forEach((el) => {
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase()
-      const value = attr.value.trim().toLowerCase()
-      const isUrlAttr = ['href', 'src', 'xlink:href', 'action', 'formaction', 'srcset'].includes(name)
-      const dangerousUrl =
-        value.startsWith('javascript:') ||
-        value.startsWith('vbscript:') ||
-        // data: URL 只放行非 SVG 图片类型；data:image/svg+xml 可携带内嵌脚本
-        (value.startsWith('data:') &&
-          !/^data:image\/(png|jpeg|gif|webp);/.test(value))
-      if (name.startsWith('on') || (isUrlAttr && dangerousUrl)) el.removeAttribute(attr.name)
+      // srcdoc 可携带完整 HTML（包括 script），一律删除
+      if (name === 'srcdoc') {
+        el.removeAttribute(attr.name)
+        continue
+      }
+      if (name === 'srcset') {
+        // srcset 按逗号拆项，任一项不合规整属性删除
+        const entries = attr.value.split(',').map((entry) => entry.trim().split(/\s+/)[0] ?? '')
+        if (entries.some((entry) => !isSafeUrlAttr(entry))) el.removeAttribute(attr.name)
+        continue
+      }
+      const isUrlAttr = ['href', 'src', 'xlink:href', 'action', 'formaction'].includes(name)
+      if (name.startsWith('on') || (isUrlAttr && !isSafeUrlAttr(attr.value)))
+        el.removeAttribute(attr.name)
     }
   })
   return doc.body.innerHTML

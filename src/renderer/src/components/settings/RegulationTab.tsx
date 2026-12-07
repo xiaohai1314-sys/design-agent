@@ -273,6 +273,7 @@ export function RegulationTab({
         <div className="flex items-center gap-2">
           <input
             type="text"
+            readOnly
             value={draft.regulation?.folderPath ?? ''}
             onChange={(e) =>
               setDraft({
@@ -280,6 +281,7 @@ export function RegulationTab({
                 regulation: { ...(draft.regulation ?? { folderPath: '' }), folderPath: e.target.value }
               })
             }
+            title="路径由「浏览文件夹」选择，手输路径不会被保存"
             className="flex-1 px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
           />
           <button
@@ -289,6 +291,20 @@ export function RegulationTab({
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span>浏览文件夹</span>
+          </button>
+          <button
+            type="button"
+            disabled={!draft.regulation?.folderPath?.trim()}
+            onClick={() =>
+              setDraft({
+                ...draft,
+                regulation: { ...(draft.regulation ?? { folderPath: '' }), folderPath: '' }
+              })
+            }
+            title="清空后保存，将改用内置 / 在线语料目录"
+            className="px-3 py-2 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-secondary-ink disabled:opacity-50 cursor-pointer"
+          >
+            <span>清空</span>
           </button>
         </div>
       </div>
@@ -308,8 +324,10 @@ export function RegulationTab({
         <div className="flex items-center gap-2">
           <input
             type="text"
+            readOnly
             value={draft.documents?.folderPath ?? ''}
             onChange={(e) => setDraft({ ...draft, documents: { folderPath: e.target.value } })}
+            title="路径由「浏览文件夹」选择，手输路径不会被保存"
             className="flex-1 px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
           />
           <button
@@ -319,6 +337,15 @@ export function RegulationTab({
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span>浏览文件夹</span>
+          </button>
+          <button
+            type="button"
+            disabled={!draft.documents?.folderPath?.trim()}
+            onClick={() => setDraft({ ...draft, documents: { folderPath: '' } })}
+            title="清空后保存，文档检索工具将不可用"
+            className="px-3 py-2 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-secondary-ink disabled:opacity-50 cursor-pointer"
+          >
+            <span>清空</span>
           </button>
         </div>
       </div>
@@ -352,6 +379,20 @@ export function RegulationTab({
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span>浏览文件夹</span>
+          </button>
+          <button
+            type="button"
+            disabled={!draft.inspiration?.folderPath?.trim()}
+            onClick={() =>
+              setDraft({
+                ...draft,
+                inspiration: { ...(draft.inspiration ?? { folderPath: '' }), folderPath: '' }
+              })
+            }
+            title="清空后保存，灵感检索将不可用"
+            className="px-3 py-2 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-secondary-ink disabled:opacity-50 cursor-pointer"
+          >
+            <span>清空</span>
           </button>
         </div>
       </div>
@@ -398,6 +439,20 @@ export function RegulationTab({
             >
               <FolderOpen className="w-3.5 h-3.5" />
               <span>浏览文件夹</span>
+            </button>
+            <button
+              type="button"
+              disabled={!draft.inspiration?.clipModelDir?.trim()}
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  inspiration: { ...(draft.inspiration ?? { folderPath: '' }), clipModelDir: '' }
+                })
+              }
+              title="清空后保存，向量模型将回退到默认目录"
+              className="px-3 py-2 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-secondary-ink disabled:opacity-50 cursor-pointer"
+            >
+              <span>清空</span>
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">

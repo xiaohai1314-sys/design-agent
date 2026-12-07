@@ -166,11 +166,13 @@ function patchShapeInSlideXml(
       return { xml: slideXml, patched: false }
     }
     const lines = op.text.split(/\r?\n/)
-      const paragraphs = block.match(/<a:p\b(?![^>]*\/>)[^>]*>[\s\S]*?<\/a:p>/g) ?? []
+    // 自闭合 <a:p/> 先展开成成对标签：否则段落计数漏掉它导致行数误判退回全量重建
+    const expandedBlock = block.replace(/<a:p\b([^>]*)\/>/g, (_m, attrs: string) => `<a:p${attrs}></a:p>`)
+    const paragraphs = expandedBlock.match(/<a:p\b(?![^>]*\/>)[^>]*>[\s\S]*?<\/a:p>/g) ?? []
     if (paragraphs.length === lines.length && paragraphs.length > 0) {
       // 行数一致时只替换 <a:t> 内容，保留原有字号、颜色、字体与段落属性
       let lineIndex = 0
-      block = block.replace(/<a:p\b(?![^>]*\/>)[^>]*>[\s\S]*?<\/a:p>/g, (p) => {
+      block = expandedBlock.replace(/<a:p\b(?![^>]*\/>)[^>]*>[\s\S]*?<\/a:p>/g, (p) => {
         const line = lines[lineIndex++]
         let first = true
         let out = p.replace(
@@ -185,20 +187,15 @@ function patchShapeInSlideXml(
             return `<a:t${attrs}></a:t>`
           }
         )
-        // 空段落没有 <a:t>（如 <a:p><a:endParaRPr/></a:p>）且本行非空：补一个 run，
-        // 插到 endParaRPr 之前（run 必须在 endParaRPr 之前，否则非法）
+        // 空段落没有 <a:t>（如 <a:p><a:endParaRPr/></a:p>）且本行非空：补一个 run。
+        // 插入位置：可选 <a:pPr> 之后（pPr 必须是段落第一个子元素），否则插在
+        // 开标签后；run 必须在 endParaRPr 之前。
         if (!/<a:t\b/.test(p) && line !== '') {
           const run = `<a:r><a:t>${escapeXml(line)}</a:t></a:r>`
-          let injected = false
-          const withRun = out.replace(/(<a:endParaRPr\b)/, (m) => {
-            injected = true
-            return `${run}${m}`
-          })
-          if (!injected) {
-            out = withRun.replace(/^<a:p\b(?![^>]*\/>)[^>]*>/, (open) => `${open}${run}`)
-          } else {
-            out = withRun
-          }
+          out = out.replace(
+            /^(<a:p\b(?![^>]*\/>)[^>]*>)((?:<a:pPr\b[^>]*(?:\/>|>[\s\S]*?<\/a:pPr>))?)/,
+            (_m, open: string, pPr: string) => `${open}${pPr}${run}`
+          )
         }
         return out
       })
@@ -255,10 +252,12 @@ export function applyUpdateStyleToBlock(block: string, op: PptOperation): string
       return body.trim() ? `<a:rPr${attrs}>${body}</a:rPr>` : `<a:rPr${attrs}/>`
     }
   )
-  if (!/<a:rPr\b/.test(next)) {
-      const rPr = buildRunPr(op)
-    next = next.replace(/<a:r\b[^>]*>([\s\S]*?)<\/a:r>/g, (_m, inner) => `<a:r>${rPr}${inner}</a:r>`)
-  }
+  // 刚补写进空段落的 run 可能整段没有 rPr：必须逐 <a:r> 检查补写，不能整块判一次
+  next = next.replace(/(<a:r\b(?![^>]*\/>)[^>]*>)([\s\S]*?)<\/a:r>/g, (_m, open: string, inner: string) => {
+    if (/<a:rPr\b/.test(inner)) return open + inner + '</a:r>'
+    const rPr = buildRunPr(op)
+    return `${open}${rPr}${inner}</a:r>`
+  })
   if (op.align) next = patchAlignInBlock(next, op.align)
   return next
 }
@@ -474,6 +473,7 @@ async function addNoteToSlide(
     if (bodyPhRe.test(notesXml)) {
       let wrote = false
       const nextNotes = notesXml.replace(bodyPhRe, (sp) => {
+
         let first = true
         // 带属性的 <a:t xml:space="preserve"> 与自闭合 <a:t/> 都要匹配
         const out = sp.replace(
@@ -498,6 +498,9 @@ async function addNoteToSlide(
       zip.file(notesPath, nextNotes)
       return { xml: _slideXml, patched: true }
     }
+    // notesFile 存在但 body 占位符未命中：如实返回未写入，不能穿透下去
+    // 重复新建一个 notesSlide（会让 slide rels 出现两条 notesSlide 关系）
+    return { xml: _slideXml, patched: false }
   }
 
   // 没有备注页：需要 notesMaster；没有 master 时放弃（补建 master 超出 patch 职责）
@@ -508,7 +511,7 @@ async function addNoteToSlide(
 
   // 新建 notesSlide：从 master 复制占位结构并写入备注文本
   const masterXml = await zip.file(notesMaster)!.async('string')
-  const bodyPh = /<p:sp>(?:(?!<p:sp>).)*?type="body"[\s\S]*?<\/p:sp>/.exec(masterXml)?.[0]
+  const bodyPh = /<p:sp>(?:(?!<p:sp>)[\s\S])*?type="body"[\s\S]*?<\/p:sp>/.exec(masterXml)?.[0]
   // master 里找不到正文占位符时放弃：写一个没有备注文本的空备注页只会误导
   if (!bodyPh) return { xml: _slideXml, patched: false }
   const notePh = (() => {
@@ -585,9 +588,6 @@ async function deleteSlide(zip: JSZip, slideXmlPath: string): Promise<boolean> {
 
   const baseName = slideXmlPath.split('/').pop() ?? ''
   if (!baseName) return false
-  // 不同工具写出的 Target 形式不同（slides/x.xml、/ppt/slides/x.xml）：
-  // 按「Type 以 /slide 结尾 + Target 文件名相同」匹配，不依赖前缀与属性顺序；
-  // 关系元素可能是自闭合也可能是成对标签
   const relElements = rels.match(/<Relationship\b[^>]*(?:\/>|>[\s\S]*?<\/Relationship>)/g) ?? []
   const relElement = relElements.find((el) => {
     const type = /Type="([^"]+)"/.exec(el)?.[1] ?? ''
@@ -603,7 +603,6 @@ async function deleteSlide(zip: JSZip, slideXmlPath: string): Promise<boolean> {
     ''
   )
 
-  // 清理被删页关联的备注页，避免 notesSlide 与 [Content_Types] 留下悬空引用
   const slideRelsPath = `ppt/slides/_rels/${baseName}.rels`
   const slideRelsFile = zip.file(slideRelsPath)
   if (slideRelsFile) {

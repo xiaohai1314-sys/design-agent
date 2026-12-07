@@ -697,7 +697,10 @@ EOF
       const res = parseDxfPreview(build('0', '6.283185307179586'))
       expect(res.ok).toBe(true)
       if (!res.ok) return
-      expect(res.entities?.[0]?.closed).toBe(true)
+      const pl = res.entities?.[0]
+      expect(pl?.kind).toBe('polyline')
+      if (pl?.kind !== 'polyline') return
+      expect(pl.closed).toBe(true)
     }
     // ea<sa（如 1.5π → 0.5π 表示跨圈弧）时终角补 2π，且为开放折线
     {
@@ -713,5 +716,324 @@ EOF
       expect(pl.pts[pl.pts.length - 1][0]).toBeCloseTo(0, 6)
       expect(pl.pts[pl.pts.length - 1][1]).toBeCloseTo(50, 6)
     }
+  })
+
+  it('剪切矩阵（|sx|==|sy| 但列不正交）中 CIRCLE/ARC 降级为折线不被误画成正圆', () => {
+    // 外层 INSERT 非等比缩放 (2,1) + 内层 INSERT 旋转 45°：
+    // 合成矩阵列范数相等（|scaleX|==|scaleY|）但 ac+bd≠0（剪切），圆会被剪切成椭圆
+    const dxf = `0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+INNER
+10
+0
+20
+0
+0
+CIRCLE
+8
+0
+10
+0
+20
+0
+40
+10
+0
+ARC
+8
+0
+10
+0
+20
+0
+40
+10
+50
+0
+51
+90
+0
+ENDBLK
+0
+BLOCK
+2
+OUTER
+10
+0
+20
+0
+0
+INSERT
+2
+INNER
+10
+0
+20
+0
+41
+1
+42
+1
+50
+45
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+INSERT
+2
+OUTER
+10
+0
+20
+0
+41
+2
+42
+1
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(dxf)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    const entities = res.entities ?? []
+    const pl = entities.filter((e) => e.kind === 'polyline')
+    const circles = entities.filter((e) => e.kind === 'circle')
+    const arcs = entities.filter((e) => e.kind === 'arc')
+    // 圆与弧均被剪切成折线，不保留 circle/arc 图元
+    expect(circles.length).toBe(0)
+    expect(arcs.length).toBe(0)
+    expect(pl.length).toBe(2)
+    // 折线点间距离有差异（剪切后不是正圆）：采样到不同半径
+    const circlePl = pl.find((e) => e.kind === 'polyline' && e.closed && e.pts.length > 20)
+    expect(circlePl).toBeDefined()
+    if (circlePl?.kind !== 'polyline') return
+    const radii = circlePl.pts.map(([x, y]) => Math.hypot(x, y))
+    expect(Math.max(...radii) - Math.min(...radii)).toBeGreaterThan(2)
+  })
+
+  it('ELLIPSE 单侧角度非有限时重置为整圆 closed=true', () => {
+    const build = (sa: string | null, ea: string | null): string => `0
+SECTION
+2
+ENTITIES
+0
+ELLIPSE
+8
+0
+10
+0
+20
+0
+11
+100
+21
+0
+40
+0.5
+${sa === null ? '' : `41\n${sa}\n`}${ea === null ? '' : `42\n${ea}\n`}0
+ENDSEC
+0
+EOF
+`
+    // 42（ea）非有限：应重置 sa=0, ea=2π 整圆
+    {
+      const res = parseDxfPreview(build('0.7853981633974483', 'NaN'))
+      expect(res.ok).toBe(true)
+      if (!res.ok) return
+      const pl = res.entities?.[0]
+      expect(pl?.kind).toBe('polyline')
+      if (pl?.kind !== 'polyline') return
+      expect(pl.closed).toBe(true)
+      // 整圆：起点 t=0 → (100,0)
+      expect(pl.pts[0][0]).toBeCloseTo(100, 6)
+      expect(pl.pts[0][1]).toBeCloseTo(0, 6)
+    }
+    // 只有 41（sa）非有限：同样重置整圆
+    {
+      const res = parseDxfPreview(build('NaN', '1.5707963267948966'))
+      expect(res.ok).toBe(true)
+      if (!res.ok) return
+      const pl = res.entities?.[0]
+      expect(pl?.kind).toBe('polyline')
+      if (pl?.kind !== 'polyline') return
+      expect(pl.closed).toBe(true)
+      expect(pl.pts[0][0]).toBeCloseTo(100, 6)
+    }
+  })
+
+  it('HATCH 边列表路径：弧边圆心（10/20）不混入边界点列，线段顶点正常', () => {
+    // 一条边列表路径：线段边 (0,0)-(100,0) + 弧边（圆心 (50,0) 半径 50，0°→180°，圆心码 10/20 在边内）
+    const dxf = `0
+SECTION
+2
+ENTITIES
+0
+HATCH
+8
+0
+10
+0
+20
+0
+30
+0
+210
+0
+220
+0
+230
+1
+2
+SOLID
+70
+1
+71
+0
+91
+1
+92
+1
+93
+2
+72
+0
+10
+0
+20
+0
+11
+100
+21
+0
+72
+1
+10
+50
+20
+0
+40
+50
+50
+0
+51
+180
+0
+73
+1
+98
+1
+10
+50
+20
+50
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(dxf)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    const pl = res.entities?.[0]
+    expect(pl?.kind).toBe('polyline')
+    if (pl?.kind !== 'polyline') return
+    // 弧边圆心 (50,0) 不能出现在点列中作为"顶点"（若无区分会被推入）
+    // 线段边贡献 2 个顶点；弧边贡献离散点列（不包含圆心）
+    const hasCenter = pl.pts.some(([x, y]) => x === 50 && y === 0)
+    // 弧从 (100,0) 到 (0,0) 半圆，离散点都在 y>0 或端点，圆心 (50,0) 恰好也在线段端点集之外但
+    // 弧离散不产生 (50,0)（半圆中点在 (50,50)）——只有把圆心当顶点混入时才会出现
+    // 注意线段边顶点不含 (50,0)，因此 hasCenter 为 false
+    expect(hasCenter).toBe(false)
+    // 至少包含线段端点 (0,0) 与 (100,0) 以及弧离散点 (50,50)
+    expect(pl.pts.some(([x, y]) => x === 0 && y === 0)).toBe(true)
+    expect(pl.pts.some(([x, y]) => x === 100 && y === 0)).toBe(true)
+    const arcMid = pl.pts.some(([x, y]) => Math.abs(x - 50) < 3 && Math.abs(y - 50) < 3)
+    expect(arcMid).toBe(true)
+  })
+
+  it('HATCH 不可见路径（pathType bit 2）不产出边界折线', () => {
+    const dxf = `0
+SECTION
+2
+ENTITIES
+0
+HATCH
+8
+0
+10
+0
+20
+0
+30
+0
+210
+0
+220
+0
+230
+1
+2
+SOLID
+70
+1
+71
+0
+91
+2
+92
+1
+93
+1
+72
+0
+10
+0
+20
+0
+11
+10
+21
+10
+92
+2
+93
+1
+72
+0
+10
+20
+20
+20
+11
+30
+21
+30
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(dxf)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    // 只有 pathType=1（可见外边界）产出，pathType=2（不可见）跳过
+    expect(res.entityTotal).toBe(1)
+    const pl = res.entities?.[0]
+    if (pl?.kind !== 'polyline') return
+    expect(pl.pts.length).toBe(2)
   })
 })

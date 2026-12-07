@@ -2,24 +2,11 @@ import type { CadEntity, CadLayerInfo, CadPreviewResult, CadSnapPoint } from '@s
 
 /** AutoCAD ACI 标准色号到浅色/深色高对比可读颜色映射 */
 const ACI_PALETTE: Record<number, string> = {
-  1: '#ef4444', // Red
-  2: '#eab308', // Yellow
-  3: '#22c55e', // Green
-  4: '#06b6d4', // Cyan
-  5: '#3b82f6', // Blue
-  6: '#d946ef', // Magenta
-  7: '#e4e4e7', // White/Default (在深色 CAD 画布上显示为亮灰白)
-  8: '#9ca3af', // Gray
-  9: '#d1d5db', // Light Gray
-  30: '#f97316',
-  40: '#f59e0b',
-  50: '#eab308',
-  140: '#38bdf8',
-  250: '#52525b',
-  251: '#71717a',
-  252: '#a1a1aa',
-  253: '#d4d4d8',
-  254: '#e4e4e7'
+  1: '#ef4444', 2: '#eab308', 3: '#22c55e', 4: '#06b6d4',
+  5: '#3b82f6', 6: '#d946ef', 7: '#e4e4e7', 8: '#9ca3af',
+  9: '#d1d5db', 30: '#f97316', 40: '#f59e0b', 50: '#eab308',
+  140: '#38bdf8', 250: '#52525b', 251: '#71717a', 252: '#a1a1aa',
+  253: '#d4d4d8', 254: '#e4e4e7'
 }
 
 function aciToHex(aci: number): string {
@@ -34,8 +21,7 @@ function aciToHex(aci: number): string {
 
 export function decodeDxfBuffer(buf: Buffer): string {
   const head = buf.subarray(0, 64).toString('latin1')
-  if (head.startsWith('AutoCAD Binary DXF')) {
-    throw new Error('暂不支持二进制格式 DXF，请导出为 ASCII DXF 或 DWG')
+  if (head.startsWith('AutoCAD Binary DXF')) { throw new Error('暂不支持二进制格式 DXF，请导出为 ASCII DXF 或 DWG')
   }
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf)
@@ -139,23 +125,19 @@ function parseEntityList(
   const entities: CadEntity[] = []
   const inserts: RawInsert[] = []
   let i = startIdx
-
   while (i < pairs.length) {
     const p = pairs[i]
-    if (p.code === 0 && p.value === endToken) {
-      return { entities, inserts, nextIdx: i + 1 }
+    if (p.code === 0 && p.value === endToken) { return { entities, inserts, nextIdx: i + 1 }
     }
     if (p.code !== 0) {
       i++
       continue
     }
-
     const type = p.value
     i++
     let layer = '0'
     let colorCode: number | undefined
     let linetype = ''
-
     if (type === 'LINE') {
       let x1 = 0, y1 = 0, x2 = 0, y2 = 0
       while (i < pairs.length && pairs[i].code !== 0) {
@@ -301,7 +283,6 @@ function parseEntityList(
         else if (code === 50) sa = (num(value) * Math.PI) / 180
         else if (code === 51) ea = (num(value) * Math.PI) / 180
       }
-      // 终角 <= 起始角时补一整圈（跨 0° 的弧，如 350°→10°；360°/0° 默认整圆）
       if (!(Number.isFinite(sa) && Number.isFinite(ea))) { sa = 0; ea = Math.PI * 2 }
       else if (ea <= sa) ea += Math.PI * 2
       if (r > 0 && Number.isFinite(cx) && Number.isFinite(cy)) {
@@ -330,20 +311,20 @@ function parseEntityList(
         else if (code === 41) sa = num(value)
         else if (code === 42) ea = num(value)
       }
-      const majorR = Math.hypot(mx, my)
-      const minorR = majorR * ratio
+      const majorR = Math.hypot(mx, my), minorR = majorR * ratio
       if (majorR > 0 && minorR > 0 && Number.isFinite(cx) && Number.isFinite(cy)) {
-        const isFull = !Number.isFinite(sa) || !Number.isFinite(ea) || Math.abs(ea - sa - Math.PI * 2) < 1e-9
-        // 非法角度回退整圆；终角 <= 起始角时终角加 2π（参数化角可为负，如 -90°→90°）
-        if (!Number.isFinite(sa)) sa = 0
-        if (!Number.isFinite(ea)) ea = Math.PI * 2
+        let isFull = false
+        if (!Number.isFinite(sa) || !Number.isFinite(ea)) {
+          sa = 0
+          ea = Math.PI * 2
+          isFull = true
+        } else if (Math.abs(ea - sa - Math.PI * 2) < 1e-5) { isFull = true
+        }
         if (ea <= sa) ea += Math.PI * 2
-        const theta = Math.atan2(my, mx)
-        const steps = 64
+        const theta = Math.atan2(my, mx), steps = 64
         const pts: Array<[number, number]> = []
         for (let s = 0; s <= steps; s++) {
-          const t = sa + ((ea - sa) * s) / steps
-          const lx = majorR * Math.cos(t)
+          const t = sa + ((ea - sa) * s) / steps, lx = majorR * Math.cos(t)
           const ly = minorR * Math.sin(t)
           pts.push([cx + lx * Math.cos(theta) - ly * Math.sin(theta), cy + lx * Math.sin(theta) + ly * Math.cos(theta)])
         }
@@ -356,7 +337,6 @@ function parseEntityList(
         })
       }
     } else if (type === 'SPLINE') {
-      // 控制点直接连成多段线近似（建筑审图足够；真 Nurbs 求值代价高）
       const ctrl: Array<[number, number]> = []
       let cx: number | null = null
       while (i < pairs.length && pairs[i].code !== 0) {
@@ -391,38 +371,138 @@ function parseEntityList(
         entities.push({ kind: 'polyline', layer, color: colorCode ? aciToHex(colorCode) : undefined, closed: false, pts })
       }
     } else if (type === 'HATCH') {
-      // 只取边界路径点列作多段线（填充本身不渲染）
       const paths: Array<Array<[number, number]>> = []
       let cur: Array<[number, number]> | null = null
+      let bulges: Map<number, number> | null = null
+      let vtxIdx = -1
+      let inPath = false
+      let decided = false
+      let isEdgePath = false
+      let hasBulge = false
+      let pathClosed = false
+      let edgeType = -1
+      let edgeData: Partial<Record<number, number>> | null = null
+      let pathUnsupported = false
+      let pathType = 0
       let hx: number | null = null
+      const finalizeEdge = (): void => {
+        const d = edgeData
+        edgeData = null
+        if (!d || pathUnsupported || !cur) return
+        const rad = (deg: number | undefined): number | undefined =>
+          deg === undefined ? undefined : (deg * Math.PI) / 180
+        if (edgeType === 0) {
+          const x1 = d[10], y1 = d[20], x2 = d[11], y2 = d[21]
+          if (
+            Number.isFinite(x1) && Number.isFinite(y1) &&
+            Number.isFinite(x2) && Number.isFinite(y2)
+          ) {
+            cur.push([x1 as number, y1 as number])
+            cur.push([x2 as number, y2 as number])
+          }
+        } else if (edgeType === 1) {
+          const acx = d[10], acy = d[20], r = d[40], sa = rad(d[50]) ?? 0
+          let ea = rad(d[51]) ?? 0
+          if (
+            acx !== undefined && acy !== undefined &&
+            r !== undefined && r > 0 &&
+            Number.isFinite(acx) && Number.isFinite(acy) &&
+            Number.isFinite(sa) && Number.isFinite(ea)
+          ) {
+            if (ea <= sa) ea += Math.PI * 2
+            const steps = 24
+            for (let s = 0; s <= steps; s++) {
+              const a = sa + ((ea - sa) * s) / steps
+              cur.push([acx + r * Math.cos(a), acy + r * Math.sin(a)])
+            }
+          }
+        }
+      }
+      const finalizePath = (): void => {
+        finalizeEdge()
+        if (cur && cur.length >= 2 && !pathUnsupported && (pathType & 2) === 0) {
+          if (bulges && bulges.size > 0) {
+            const flat: Array<[number, number]> = [cur[0]]
+            for (let k = 0; k < cur.length; k++) {
+              const b = bulges.get(k) ?? 0
+              const next = k + 1 < cur.length ? cur[k + 1] : pathClosed ? cur[0] : null
+              if (next) flat.push(...discretizeBulge(cur[k], next, b))
+            }
+            paths.push(flat)
+          } else {
+            paths.push(cur)
+          }
+        }
+        cur = null
+        bulges = null
+        vtxIdx = -1
+        inPath = false
+        decided = false
+        isEdgePath = false
+        hasBulge = false
+        pathClosed = false
+        edgeType = -1
+        edgeData = null
+        pathUnsupported = false
+        pathType = 0
+        hx = null
+      }
       while (i < pairs.length && pairs[i].code !== 0) {
         const { code, value } = pairs[i++]
         if (code === 8) layer = value
         else if (code === 62) colorCode = parseInt(value, 10)
-        else if (code === 10) hx = num(value)
-        else if (code === 20 && hx !== null) {
-          const y = num(value)
-          if (Number.isFinite(hx) && Number.isFinite(y) && cur) cur.push([hx, y])
-          hx = null
-        } else if (code === 92) {
-          // 新边界路径开始
-          if (cur && cur.length >= 2) paths.push(cur)
+        else if (code === 92) {
+          finalizePath()
+          pathType = parseInt(value, 10) || 0
+          inPath = true
           cur = []
         } else if (code === 75 || code === 76 || code === 98 || code === 47) {
-          // 边界数据之后的部分（填充样式 75/76、种子点 98/10-20 等）不属于边界路径
-          if (cur && cur.length >= 2) paths.push(cur)
-          cur = null
+          finalizePath()
           hx = null
           break
+        } else if (!inPath || !cur) {
+        } else if (code === 72 && !decided) {
+          if (pairs[i] && pairs[i].code === 73) {
+            decided = true
+            isEdgePath = false
+            hasBulge = parseInt(value, 10) === 1
+          } else {
+            decided = true
+            isEdgePath = true
+            edgeType = parseInt(value, 10)
+            edgeData = {}
+            if (edgeType !== 0 && edgeType !== 1) pathUnsupported = true
+          }
+        } else if (code === 72 && isEdgePath) {
+          finalizeEdge()
+          edgeType = parseInt(value, 10)
+          edgeData = {}
+          if (edgeType !== 0 && edgeType !== 1) pathUnsupported = true
+        } else if (code === 73 && !isEdgePath) {
+          pathClosed = parseInt(value, 10) === 1
+        } else if (isEdgePath) {
+          const n = num(value)
+          if (Number.isFinite(n)) (edgeData ??= {})[code] = n
+        } else {
+          if (code === 10) hx = num(value)
+          else if (code === 20 && hx !== null) {
+            const y = num(value)
+            if (Number.isFinite(hx) && Number.isFinite(y)) {
+              cur.push([hx, y])
+              vtxIdx++
+            }
+            hx = null
+          } else if (code === 42 && hasBulge && vtxIdx >= 0) {
+            const b = num(value)
+            if (Number.isFinite(b) && b !== 0) (bulges ??= new Map()).set(vtxIdx, b)
+          }
         }
       }
-      if (cur && cur.length >= 2) paths.push(cur)
+      finalizePath()
       for (const pts of paths) {
         entities.push({ kind: 'polyline', layer, color: colorCode ? aciToHex(colorCode) : undefined, closed: true, pts })
       }
     } else if (type === 'DIMENSION') {
-      // 标注有自己的匿名块（code 2 指向 *Dnnn）：拆成块引用，展开时取其内嵌图元。
-      // 组码 12/22 才是块插入平移量（默认 0,0）；10/20 是尺寸线定义点（WCS），不是平移，不能用来挪块。
       let block = ''
       let x = 0, y = 0
       while (i < pairs.length && pairs[i].code !== 0) {
@@ -433,8 +513,7 @@ function parseEntityList(
         else if (code === 22) y = num(value)
       }
       if (block) {
-        const ox = Number.isFinite(x) ? x : 0
-        const oy = Number.isFinite(y) ? y : 0
+        const ox = Number.isFinite(x) ? x : 0, oy = Number.isFinite(y) ? y : 0
         inserts.push({ block, layer, x: ox, y: oy, sx: 1, sy: 1, rot: 0 })
       }
     } else if (type === 'TEXT' || type === 'MTEXT' || type === 'ATTRIB') {
@@ -490,7 +569,6 @@ function parseEntityList(
       while (i < pairs.length && pairs[i].code !== 0) i++
     }
   }
-
   return { entities, inserts, nextIdx: i }
 }
 
@@ -537,15 +615,11 @@ function insertAffine(
 /** 纯解析：DXF 文本 → 可预览图元/图层/包围盒（无文件 IO，可在 worker 中执行） */
 export function parseDxfPreview(text: string): CadPreviewResult {
   try {
-    const pairs = tokenizeDxf(text)
-
-    const layerColors = new Map<string, string>()
-    const layerVisible = new Map<string, boolean>()
-    const blocks = new Map<string, RawBlock>()
+    const pairs = tokenizeDxf(text), layerColors = new Map<string, string>()
+    const layerVisible = new Map<string, boolean>(), blocks = new Map<string, RawBlock>()
     let topEntities: CadEntity[] = []
     let topInserts: Array<{ block: string; layer: string; x: number; y: number; sx: number; sy: number; rot: number }> = []
     let insUnits = 4 // 默认毫米
-
     let i = 0
     while (i < pairs.length) {
       if (pairs[i].code === 0 && pairs[i].value === 'SECTION' && i + 1 < pairs.length && pairs[i + 1].code === 2) {
@@ -553,8 +627,7 @@ export function parseDxfPreview(text: string): CadPreviewResult {
         i += 2
         if (secName === 'HEADER') {
           while (i < pairs.length && !(pairs[i].code === 0 && pairs[i].value === 'ENDSEC')) {
-            if (pairs[i].code === 9 && pairs[i].value === '$INSUNITS' && i + 1 < pairs.length) {
-              insUnits = parseInt(pairs[i + 1].value, 10) || 4
+            if (pairs[i].code === 9 && pairs[i].value === '$INSUNITS' && i + 1 < pairs.length) { insUnits = parseInt(pairs[i + 1].value, 10) || 4
             }
             i++
           }
@@ -608,14 +681,9 @@ export function parseDxfPreview(text: string): CadPreviewResult {
       }
       i++
     }
-
-    // 递归展开块引用（含块内 INSERT 嵌套与 DIMENSION 匿名块），防环限深 8；
-    // 带负 scale 的镜像块会把 ARC 变成镜像弧，此时圆弧按离散点列展开保方向
     const expanded: CadEntity[] = []
     let truncated = false
-    const MAX_ENTITIES = 65000
-    const MAX_DEPTH = 8
-
+    const MAX_ENTITIES = 65000, MAX_DEPTH = 8
     const pushEntity = (ent: CadEntity, layer: string): void => {
       if (expanded.length >= MAX_ENTITIES) {
         truncated = true
@@ -623,23 +691,20 @@ export function parseDxfPreview(text: string): CadPreviewResult {
       }
       expanded.push({ ...ent, layer: ent.layer === '0' ? layer : ent.layer })
     }
-
     const mirrorAwareArc = (
       ent: Extract<CadEntity, { kind: 'arc' }>,
       m: Affine
     ): CadEntity => {
-      const det = m.a * m.d - m.b * m.c
-      const scaleX = Math.hypot(m.a, m.b)
+      const det = m.a * m.d - m.b * m.c, scaleX = Math.hypot(m.a, m.b)
       const scaleY = Math.hypot(m.c, m.d)
       const [cx, cy] = applyAffine(m, ent.cx, ent.cy)
-      // 等比缩放（含双负缩放 |sx|==|sy|）：圆仍是圆，圆心矩阵变换、半径×|scale|、角度叠加块旋转
-      if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
-        return { kind: 'polyline', layer: ent.layer, color: ent.color, closed: false, pts: [] }
+      if (!Number.isFinite(cx) || !Number.isFinite(cy)) { return { kind: 'polyline', layer: ent.layer, color: ent.color, closed: false, pts: [] }
       }
-      if (Math.abs(scaleX - scaleY) < 1e-9 * Math.max(1, scaleX)) {
-        // atan2(-0, -1) 会返回 -π，此处归一化到 +π
+      if (
+        Math.abs(scaleX - scaleY) < 1e-9 * Math.max(1, scaleX) &&
+        Math.abs(m.a * m.c + m.b * m.d) < 1e-9 * Math.max(1, scaleX * scaleY)
+      ) {
         const blockRot = m.b === 0 && m.a < 0 ? Math.PI : Math.atan2(m.b, m.a)
-        // 行列式 < 0（镜像）：角度方向取反，θ' = blockRot − θ
         const [sa, ea] = det < 0
           ? [blockRot - ent.endAngle, blockRot - ent.startAngle]
           : [ent.startAngle + blockRot, ent.endAngle + blockRot]
@@ -652,7 +717,6 @@ export function parseDxfPreview(text: string): CadPreviewResult {
           endAngle: ea
         }
       }
-      // 镜像或非等比缩放：弧离散成点列逐点矩阵变换，保证弧段形状与方向正确
       const steps = 24
       let sweep = ent.endAngle - ent.startAngle
       while (sweep <= 0) sweep += Math.PI * 2
@@ -663,15 +727,12 @@ export function parseDxfPreview(text: string): CadPreviewResult {
       }
       return { kind: 'polyline', layer: ent.layer, color: ent.color, closed: false, pts }
     }
-
     const expandInsert = (ins: RawInsert, depth: number, parentM: Affine, visiting: Set<string>): void => {
       if (depth > MAX_DEPTH || truncated) return
-      // 循环引用保护：该块的引用已在当前展开链上时跳过
       if (visiting.has(ins.block)) return
       const blk = blocks.get(ins.block)
       if (!blk) return
       visiting.add(ins.block)
-      // 本块变换矩阵 = 父矩阵 ∘ INSERT(平移×旋转×缩放，含块基点平移)——矩阵复合遵守仿射非交换性
       const m = mulAffine(parentM, insertAffine(ins, blk.baseX, blk.baseY))
       const toWorld = (px: number, py: number): [number, number] => applyAffine(m, px, py)
       for (const ent of blk.entities) {
@@ -682,12 +743,13 @@ export function parseDxfPreview(text: string): CadPreviewResult {
         } else if (ent.kind === 'circle') {
           const [cx, cy] = toWorld(ent.cx, ent.cy)
           if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue
-          const scaleX = Math.hypot(m.a, m.b)
-          const scaleY = Math.hypot(m.c, m.d)
-          if (Math.abs(scaleX - scaleY) < 1e-9 * Math.max(1, scaleX)) {
+          const scaleX = Math.hypot(m.a, m.b), scaleY = Math.hypot(m.c, m.d)
+          if (
+            Math.abs(scaleX - scaleY) < 1e-9 * Math.max(1, scaleX) &&
+            Math.abs(m.a * m.c + m.b * m.d) < 1e-9 * Math.max(1, scaleX * scaleY)
+          ) {
             pushEntity({ ...ent, cx, cy, r: ent.r * scaleX }, effLayer)
           } else {
-            // 非等比缩放：圆降级为折线近似（逐点矩阵变换）
             const steps = 48
             const pts: Array<[number, number]> = []
             for (let s = 0; s <= steps; s++) {
@@ -715,7 +777,6 @@ export function parseDxfPreview(text: string): CadPreviewResult {
       }
       visiting.delete(ins.block)
     }
-
     for (const ent of topEntities) {
       if (truncated) break
       pushEntity(ent, ent.layer)
@@ -724,12 +785,8 @@ export function parseDxfPreview(text: string): CadPreviewResult {
       if (truncated) break
       expandInsert(ins, 0, { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }, new Set())
     }
-
-    if (expanded.length === 0) {
-      return { ok: false, error: '图纸中未解析到可显示的模型空间图元（可能仅含天正私有实体或空白图）' }
+    if (expanded.length === 0) { return { ok: false, error: '图纸中未解析到可显示的模型空间图元（可能仅含天正私有实体或空白图）' }
     }
-
-    // 统计图层、包围盒与捕捉特征点
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
     const extendBox = (x: number, y: number): void => {
       if (!Number.isFinite(x) || !Number.isFinite(y)) return
@@ -738,18 +795,15 @@ export function parseDxfPreview(text: string): CadPreviewResult {
       if (x > maxX) maxX = x
       if (y > maxY) maxY = y
     }
-
     const layerCounts = new Map<string, number>()
     const snapPoints: CadSnapPoint[] = []
     const maxSnaps = 15000
-
     for (const ent of expanded) {
       layerCounts.set(ent.layer, (layerCounts.get(ent.layer) ?? 0) + 1)
       if (!layerColors.has(ent.layer)) {
         layerColors.set(ent.layer, '#e4e4e7')
         layerVisible.set(ent.layer, true)
       }
-
       if (ent.kind === 'polyline') {
         for (let k = 0; k < ent.pts.length; k++) {
           const [x, y] = ent.pts[k]
@@ -765,14 +819,11 @@ export function parseDxfPreview(text: string): CadPreviewResult {
       } else if (ent.kind === 'circle' || ent.kind === 'arc') {
         extendBox(ent.cx - ent.r, ent.cy - ent.r)
         extendBox(ent.cx + ent.r, ent.cy + ent.r)
-        if (snapPoints.length < maxSnaps) {
-          snapPoints.push({ x: ent.cx, y: ent.cy, kind: 'center', layer: ent.layer })
+        if (snapPoints.length < maxSnaps) { snapPoints.push({ x: ent.cx, y: ent.cy, kind: 'center', layer: ent.layer })
         }
-      } else if (ent.kind === 'text') {
-        extendBox(ent.x, ent.y)
+      } else if (ent.kind === 'text') { extendBox(ent.x, ent.y)
       }
     }
-
     const layers: CadLayerInfo[] = [...layerCounts.entries()]
       .map(([name, entityCount]) => ({
         name,
@@ -781,9 +832,7 @@ export function parseDxfPreview(text: string): CadPreviewResult {
         entityCount
       }))
       .sort((a, b) => b.entityCount - a.entityCount)
-
     const unitMap: Record<number, string> = { 1: 'in', 2: 'ft', 4: 'mm', 5: 'cm', 6: 'm' }
-
     return {
       ok: true,
       layers,
@@ -794,7 +843,6 @@ export function parseDxfPreview(text: string): CadPreviewResult {
       entityTotal: expanded.length,
       ...(truncated ? { truncated: true } : {})
     }
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  } catch (err) { return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
 }

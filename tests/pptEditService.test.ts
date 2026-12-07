@@ -162,4 +162,32 @@ describe('PptEditService', () => {
     expect(stale.ok).toBe(false)
     expect(stale.error).toContain('stale')
   })
+
+  it('大小写路径：apply 不改变磁盘文件名大小写，normKey 只做内存表 key', async () => {
+    resetDeck()
+    // 原文件 sample.pptx；用大写写法路径访问（NTFS 指向同一文件），apply 后
+    // 文件名必须仍保持 sample.pptx 的原始大小写，不能被改写成全小写
+    const upperPath = join(sandbox, 'SAMPLE.pptx')
+    copyFileSync(FIXTURE, upperPath)
+    const svc = new PptEditService(draftsDir)
+
+    const res = await svc.apply(upperPath, BG_GREEN, { operationId: 'case-1' })
+    expect(res.ok).toBe(true)
+
+    const names = readdirSync(sandbox).filter((f) => f.endsWith('.pptx'))
+    expect(names).toContain('SAMPLE.pptx')
+    // 全小写路径看到的仍是同一个文件（NTFS 大小写不敏感），撤销栈共享一份
+    const replay = await svc.apply(upperPath.toLowerCase(), BG_GREEN, {
+      operationId: 'case-1',
+      expectedRevision: res.revision
+    })
+    expect(replay.ok).toBe(true)
+    expect(replay.revision).toBe(1) // 幂等重放返回缓存 revision
+
+    // undo 用原大小写路径写回也不改名
+    const undone = await svc.undo(upperPath)
+    expect(undone.ok).toBe(true)
+    expect(readdirSync(sandbox).filter((f) => f.endsWith('.pptx'))).toContain('SAMPLE.pptx')
+    rmSync(upperPath, { force: true })
+  })
 })

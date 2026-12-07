@@ -69,7 +69,9 @@ export const createWorkspaceSlice: StateSliceCreator = (set, get) => ({
       slices: {
         ...state.slices,
         [created.id]: emptySlice()
-      }
+      },
+      // 新建任务入口（工具箱/画布运行）不携带上一次的专用模式；首页默认入口显式要求保留
+      ...(options?.preserveComposerMode ? {} : { composerMode: 'general' as const })
     }))
     return created
   },
@@ -119,8 +121,12 @@ export const createWorkspaceSlice: StateSliceCreator = (set, get) => ({
       }
     })
     const nextActive = get().activeTaskId
-    if (nextActive) {
+    if (currentActive === taskId && nextActive) {
+      // 只有删除的是当前活跃任务时才切换；删后台无关任务不应重置当前会话的 composerMode
       await get().selectTask(nextActive)
+    } else if (currentActive === taskId && !nextActive) {
+      // 删掉最后一个任务：切回首页并归位输入模式
+      set({ composerMode: 'general' })
     }
   },
 
@@ -158,8 +164,8 @@ export const createWorkspaceSlice: StateSliceCreator = (set, get) => ({
       return {
         openTabIds: nextTabs,
         activeTaskId: nextActive,
-        // 关闭当前页签落到另一个任务时归位输入模式，避免 regulation 跨任务污染
-        ...(state.activeTaskId === taskId && nextActive ? { composerMode: 'general' } : {})
+        // 关闭当前页签（落到另一任务或空）都归位输入模式，避免 regulation 跨任务污染
+        ...(state.activeTaskId === taskId ? { composerMode: 'general' as const } : {})
       }
     })
   },

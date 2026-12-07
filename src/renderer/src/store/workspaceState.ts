@@ -124,6 +124,8 @@ export interface WorkspaceState {
     title?: string
     projectId?: string | null
     rootDir?: string
+    /** 首页默认入口保留当前 composerMode；其他入口一律归位 general */
+    preserveComposerMode?: boolean
   }) => Promise<TaskSummary>
   /** 追问分支：从源任务某轮回答分叉出新任务（继承上下文），失败返回 null */
   branchTask: (sourceTaskId: string, turnId: string) => Promise<TaskSummary | null>

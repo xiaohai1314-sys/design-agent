@@ -78,6 +78,48 @@ describe('documentTool 索引构建（dirty / 串行化）', () => {
     const leftovers = readdirSync(dir).filter((n) => n.includes('.tmp'))
     expect(leftovers).toEqual([])
   })
+
+  test('A 取消不影响共享构建与 B 等待者', async () => {
+    writeFileSync(join(dir, 'a.md'), '取消隔离测试：这一段正文足够长，可以切出检索片段。')
+    const ac = new AbortController()
+    const pA = buildIndex(dir, 'python', ac.signal)
+    const pB = buildIndex(dir, 'python')
+    ac.abort()
+    await expect(pA).rejects.toThrow() // A 自己抛 AbortError
+    const idx = await pB // B 拿到完整共享构建结果，不受影响
+    expect(Object.keys(idx.files).length).toBe(1)
+    expect(idx.files[join(dir, 'a.md')].chunks.length).toBeGreaterThan(0)
+    // 索引已正常写盘，没有被 A 的取消污染
+    expect(existsSync(join(dir, '.design-agent-doc-index.json'))).toBe(true)
+  })
+
+  test('共享构建期间调用者被取消：调用者抛 AbortError，结果仍对后续查询有效', async () => {
+    writeFileSync(join(dir, 'a.md'), '排队取消测试。')
+    // 先发起一个慢构建（占住队列），让第二个调用者排队
+    const first = buildIndex(dir, 'python')
+    const ac = new AbortController()
+    const second = buildIndex(dir, 'python', ac.signal)
+    ac.abort()
+    await first
+    await expect(second).rejects.toThrow()
+  })
+
+  test('AbortError 不写进索引缓存（不永久污染文件条目）', async () => {
+    const ac = new AbortController()
+    // 模拟抽取中途被 abort：md 文件本身没问题，用 signal 在返回前取消
+    const p = buildIndex(dir, 'python', ac.signal)
+    // 构建同步开始前就取消——调用者侧在排队/返回检查点抛 AbortError
+    ac.abort()
+    await expect(p).rejects.toThrow()
+    // 没有任何含 Abort 字样的缓存被写盘
+    if (existsSync(join(dir, '.design-agent-doc-index.json'))) {
+      const raw = readFileSync(join(dir, '.design-agent-doc-index.json'), 'utf8')
+      expect(raw).not.toMatch(/abort/i)
+    }
+    // 重新无取消构建：文件正常入索引
+    const idx = await buildIndex(dir, 'python', undefined, true)
+    expect(idx.files[join(dir, 'a.md')]?.error).toBeUndefined()
+  })
 })
 
 describe('excelCellText（既有行为回归）', () => {

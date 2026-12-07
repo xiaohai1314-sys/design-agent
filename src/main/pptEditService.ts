@@ -77,21 +77,25 @@ export class PptEditService {
     operations: PptOperation[],
     options?: { operationId?: string; expectedRevision?: number }
   ): Promise<PptEditResult> {
-    const pptPath = this.normKey(rawPath)
-    return this.withLock(pptPath, () => this.applyUnlocked(pptPath, operations, options))
+    // key 只用于内存表（撤销栈 / 乐观锁 / 幂等表）；磁盘 IO 必须走 rawPath
+    // 保留原大小写，否则 NTFS 上 rename 会把 Report.pptx 改名成 report.pptx，
+    // 大小写敏感文件系统上则直接报文件不存在。
+    const key = this.normKey(rawPath)
+    return this.withLock(key, () => this.applyUnlocked(key, rawPath, operations, options))
   }
 
   private async applyUnlocked(
-    pptPath: string,
+    key: string,
+    diskPath: string,
     operations: PptOperation[],
     options?: { operationId?: string; expectedRevision?: number }
   ): Promise<PptEditResult> {
-    if (!existsSync(pptPath)) {
-      return { ok: false, appliedCount: 0, canUndo: false, error: `PPT 文件不存在：${pptPath}` }
+    if (!existsSync(diskPath)) {
+      return { ok: false, appliedCount: 0, canUndo: false, error: `PPT 文件不存在：${diskPath}` }
     }
     let before: Buffer
     try {
-      before = readFileSync(pptPath)
+      before = readFileSync(diskPath)
     } catch (err) {
       return {
         ok: false,
@@ -108,15 +112,15 @@ export class PptEditService {
     // 幂等重放：同 operationId 同内容 → 返回上次结果，不再应用
     const opId = options?.operationId
     if (opId) {
-      const records = this.idempotency.get(pptPath)
+      const records = this.idempotency.get(key)
       const prior = records?.get(opId)
       if (prior) {
         if (prior.requestHash !== requestHash) {
           return {
             ok: false,
             appliedCount: 0,
-            canUndo: this.canUndo(pptPath),
-            revision: this.revisionOf(pptPath),
+            canUndo: this.canUndo(key),
+            revision: this.revisionOf(key),
             error: 'out_of_scope：operationId 与此前请求相同但内容不同'
           }
         }
@@ -126,49 +130,49 @@ export class PptEditService {
 
     // 乐观锁：调用方声明基于哪个修订号编辑，不符即拒绝
     if (typeof options?.expectedRevision === 'number') {
-      const current = this.revisionOf(pptPath)
+      const current = this.revisionOf(key)
       if (current !== options.expectedRevision) {
         return {
           ok: false,
           appliedCount: 0,
-          canUndo: this.canUndo(pptPath),
+          canUndo: this.canUndo(key),
           revision: current,
           error: `stale：文件已被其他编辑更新（期望 revision ${options.expectedRevision}，当前 ${current}），请刷新后重试`
         }
       }
     }
 
-    const stack = this.undoStacks.get(pptPath) ?? []
+    const stack = this.undoStacks.get(key) ?? []
     stack.push(before)
     while (stack.length > MAX_UNDO) stack.shift()
-    this.undoStacks.set(pptPath, stack)
-    this.exhausted.delete(pptPath)
-    this.persistDraft(pptPath, before)
+    this.undoStacks.set(key, stack)
+    this.exhausted.delete(key)
+    this.persistDraft(key, before)
 
-    const result = await applyPptOperationsToFile(pptPath, operations)
+    const result = await applyPptOperationsToFile(diskPath, operations)
     if (!result.ok) {
       stack.pop()
       return { ...result, canUndo: stack.length > 0 }
     }
-    const revision = this.bumpRevision(pptPath)
+    const revision = this.bumpRevision(key)
     const withRevision = { ...result, canUndo: stack.length > 0, revision }
-    if (opId) this.rememberIdempotency(pptPath, opId, requestHash, withRevision)
+    if (opId) this.rememberIdempotency(key, opId, requestHash, withRevision)
     return withRevision
   }
 
   async undo(rawPath: string): Promise<PptUndoResult> {
-    const pptPath = this.normKey(rawPath)
-    return this.withLock(pptPath, () => this.undoUnlocked(pptPath, rawPath))
+    const key = this.normKey(rawPath)
+    return this.withLock(key, () => this.undoUnlocked(key, rawPath))
   }
 
-  private undoUnlocked(pptPath: string, diskPath: string): PptUndoResult {
-    const stack = this.undoStacks.get(pptPath) ?? []
+  private undoUnlocked(key: string, diskPath: string): PptUndoResult {
+    const stack = this.undoStacks.get(key) ?? []
     if (stack.length > 0) {
       const previous = stack.pop()!
       try {
         this.writeAtomic(diskPath, previous)
-        if (stack.length === 0) this.exhausted.add(pptPath)
-        return { ok: true, canUndo: stack.length > 0, revision: this.bumpRevision(pptPath) }
+        if (stack.length === 0) this.exhausted.add(key)
+        return { ok: true, canUndo: stack.length > 0, revision: this.bumpRevision(key) }
       } catch (err) {
         stack.push(previous)
         return {
@@ -179,17 +183,17 @@ export class PptEditService {
       }
     }
     // 内存栈为空：只有本次会话从未撤销过（例如重启后）才用磁盘快照兜底
-    if (this.exhausted.has(pptPath)) {
+    if (this.exhausted.has(key)) {
       return { ok: false, canUndo: false, error: '没有可撤销的版本' }
     }
-    const draft = this.popLatestDraft(pptPath)
+    const draft = this.popLatestDraft(key)
     if (!draft) {
-      this.exhausted.add(pptPath)
+      this.exhausted.add(key)
       return { ok: false, canUndo: false, error: '没有可撤销的版本' }
     }
     try {
       this.writeAtomic(diskPath, draft)
-      return { ok: true, canUndo: false, revision: this.bumpRevision(pptPath) }
+      return { ok: true, canUndo: false, revision: this.bumpRevision(key) }
     } catch (err) {
       return {
         ok: false,
