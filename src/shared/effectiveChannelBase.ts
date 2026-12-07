@@ -1,4 +1,5 @@
 import type { ImageChannelTestLevel, ImageGenChannel } from './protocol'
+import { sameOrigin } from './urlOrigin'
 import { getVideoVendorMeta } from './videoPresets'
 import { getMeshVendorMeta } from './modelingPresets'
 
@@ -51,5 +52,10 @@ function sameEffectiveBase(
 ): boolean {
   const a = effectiveImageChannelBaseUrl(next, level)
   const b = effectiveImageChannelBaseUrl(current, level)
-  return Boolean(a && b) && new URL(a).origin === new URL(b).origin
+  if (!a && !b) {
+    return level === 'save'
+      ? !next?.baseUrl?.trim() && !current?.baseUrl?.trim()
+      : true
+  }
+  return sameOrigin(a, b)
 }

@@ -36,11 +36,12 @@ describe('modelViewerScene 资源释放', () => {
     expect(geoDisposed).toBe(false)
   })
 
-  it('测距按模型包围盒识别毫米源单位', () => {
+  it('测距按模型包围盒识别毫米源单位，auto 按显示尺度选单位', () => {
     expect(formatMeasureDistance(3.5, 'mm')).toContain('3500 mm')
     expect(formatMeasureDistance(3500, 'mm', 6000)).toContain('3500 mm')
-    expect(formatMeasureDistance(120, 'auto')).toContain('120000 mm')
-    expect(formatMeasureDistance(120000, 'auto', 200000)).toContain('120.000 m')
+    expect(formatMeasureDistance(120, 'auto')).toBe('120 mm（≈0.120 m）')
+    expect(formatMeasureDistance(0.35, 'auto')).toBe('350 mm（≈0.350 m）')
+    expect(formatMeasureDistance(120000, 'auto', 200000)).toBe('120.000 m')
   })
 
   it('clearSceneGroup 先释放再清空子节点', () => {

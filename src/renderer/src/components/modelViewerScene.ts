@@ -85,11 +85,12 @@ export function makeAnnotationBadgeSprite(
 
 /** raw 为 GLB 坐标（通常单位为米）；maxDim >= 100 视为毫米建模，先折算成米再显示。 */
 export function formatMeasureDistance(raw: number, unit: MeasureUnit, maxDim?: number): string {
-  const meters = maxDim !== undefined && maxDim >= 100 ? raw / 1000 : raw
+  const isMmSource = maxDim !== undefined ? maxDim >= 100 : raw >= 100
+  const meters = isMmSource ? raw / 1000 : raw
   const asMm = (): string => `${(meters * 1000).toFixed(0)} mm（≈${meters.toFixed(3)} m）`
   if (unit === 'mm') return asMm()
   if (unit === 'm') return `${meters.toFixed(3)} m`
-  return meters >= 100 ? asMm() : `${meters.toFixed(3)} m`
+  return meters < 1 ? asMm() : `${meters.toFixed(3)} m`
 }
 
 export function computePresetCameraOffset(preset: ModelViewPreset, dist: number): [number, number, number] {

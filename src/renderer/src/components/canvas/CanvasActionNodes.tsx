@@ -251,10 +251,6 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       if (startTimerRef.current) window.clearTimeout(startTimerRef.current)
       startTimerRef.current = window.setTimeout(() => {
         startTimerRef.current = null
-        if (startTimerRef.current) {
-          window.clearTimeout(startTimerRef.current)
-          startTimerRef.current = null
-        }
         const job = pendingAiJobRef.current
         if (!job || job.placeholderId !== placeholderId || job.sawRunning) return
         if (job.recipeId) markRecipeFailed(job.recipeId)

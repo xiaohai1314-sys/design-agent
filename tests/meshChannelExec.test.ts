@@ -90,10 +90,15 @@ describe('meshChannelExec resolve / body / parse', () => {
     expect(meshExtFromUrl('https://x/download')).toBe('glb')
   })
 
-  test('魔数识别拒绝 JSON 错误页、接受合法 glTF', () => {
+  test('魔数识别拒绝 JSON 错误页、接受合法 glTF（含 >64KB）', () => {
     expect(meshMagicExt(Buffer.from('glTF' + '0'.repeat(8)))).toBe('glb')
     expect(meshMagicExt(Buffer.from('{"error":"bad"}'))).toBeNull()
     expect(meshMagicExt(Buffer.from(JSON.stringify({ asset: { version: '2.0' } })))).toBe('gltf')
+    const large = JSON.stringify({
+      asset: { version: '2.0' },
+      buffers: [{ uri: 'x'.repeat(80 * 1024) }]
+    })
+    expect(meshMagicExt(Buffer.from(large))).toBe('gltf')
   })
 
   test('baseUrl 与端点版本前缀去重', () => {

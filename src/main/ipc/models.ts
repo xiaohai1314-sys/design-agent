@@ -62,7 +62,9 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
     }
     const curImg = current.imageGen
     if (next.imageGen) {
-      if (curImg && imageChannelSourceChanged(next.imageGen, curImg) && isPlaceholder(next.imageGen.apiKey)) {
+      const nextPrimary = next.imageGen.channels?.[0] ?? next.imageGen
+      const curPrimary = curImg?.channels?.[0] ?? curImg
+      if (curImg && imageChannelSourceChanged(nextPrimary, curPrimary) && isPlaceholder(next.imageGen.apiKey)) {
         changed.add('imageGen')
       }
       const curChannels = new Map((curImg?.channels ?? []).map((c) => [c.id, c]))
@@ -177,9 +179,9 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
     async (_e, channel: ImageGenChannel, level: ImageChannelTestLevel) => {
       const imageGen = store.getModelSettings().imageGen
       const savedChannel =
-        imageGen.channels?.find((c) => c.id === channel.id) ??
-        imageGen.channels?.[0] ??
-        imageGen
+        !channel.id || channel.id === 'primary'
+          ? imageGen.channels?.[0] ?? imageGen
+          : imageGen.channels?.find((c) => c.id === channel.id) ?? imageGen
       const targetBaseUrl = effectiveImageChannelBaseUrl(channel, level)
       const savedBaseUrl = effectiveImageChannelBaseUrl(savedChannel, level)
       let target =

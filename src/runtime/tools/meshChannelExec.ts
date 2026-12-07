@@ -217,15 +217,19 @@ export function meshMagicExt(buf: Buffer): 'glb' | 'gltf' | 'obj' | 'fbx' | 'stl
   if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'glTF') return 'glb'
   if (buf.length >= 4 && buf.toString('utf8', 0, 1) === '{') {
     try {
-      const json = JSON.parse(buf.toString('utf8', 0, Math.min(buf.length, 64 * 1024))) as unknown
-      if (
-        json &&
-        typeof json === 'object' &&
-        'asset' in json &&
-        typeof (json as { asset?: unknown }).asset === 'object' &&
-        (json as { asset?: unknown }).asset !== null &&
-        'version' in (json as { asset: Record<string, unknown> }).asset
-      ) {
+      if (buf.length <= 10 * 1024 * 1024) {
+        const json = JSON.parse(buf.toString('utf8')) as unknown
+        if (
+          json &&
+          typeof json === 'object' &&
+          'asset' in json &&
+          typeof (json as { asset?: unknown }).asset === 'object' &&
+          (json as { asset?: unknown }).asset !== null &&
+          'version' in (json as { asset: Record<string, unknown> }).asset
+        ) {
+          return 'gltf'
+        }
+      } else if (/"asset"\s*:\s*\{[^}]*"version"\s*:/.test(buf.toString('utf8', 0, 64 * 1024))) {
         return 'gltf'
       }
     } catch {

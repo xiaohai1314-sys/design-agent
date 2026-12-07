@@ -769,18 +769,18 @@ export async function convertModelToGlb(
       if (!blenderExe) {
         return { ok: false, error: '预览 .blend 需要本机已安装 Blender' }
       }
-      const expr = [
-        'import bpy, sys',
-        "out = sys.argv[sys.argv.index('--') + 1]",
-        "bpy.ops.export_scene.gltf(filepath=out, export_format='GLB', export_apply=True, export_cameras=False, export_lights=False)"
-      ].join('\n')
+      const expr = ['import bpy, sys', "out = sys.argv[sys.argv.index('--') + 1]", "bpy.ops.export_scene.gltf(filepath=out, export_format='GLB', export_apply=True, export_cameras=False, export_lights=False)"].join('\n')
       const glbPath = join(dirname(cachedGlbPath), `${basename(cachedGlbPath, '.glb')}.${process.pid}.blend.tmp.glb`)
-      await new Promise<void>((resB, rejB) => {
-        execFile(blenderExe, ['-b', '--factory-startup', '-Y', filePath, '--python-expr', expr, '--', glbPath], { timeout: 60000, windowsHide: true }, (err) => (err ? rejB(err) : resB()))
-      })
-      const glbContent = readFileSync(glbPath)
+      let glbContent: Buffer
+      try {
+        await new Promise<void>((resB, rejB) => {
+          execFile(blenderExe, ['-b', '--factory-startup', '-Y', filePath, '--python-expr', expr, '--', glbPath], { timeout: 60000, windowsHide: true }, (err) => (err ? rejB(err) : resB()))
+        })
+        glbContent = readFileSync(glbPath)
+      } finally {
+        rmSync(glbPath, { force: true })
+      }
       writeModelCacheAndEvict(cacheDir, cachedGlbPath, glbContent)
-      rmSync(glbPath, { force: true })
       return {
         ok: true,
         glbPath: cachedGlbPath,

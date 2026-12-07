@@ -216,8 +216,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
 
     const syncOrthoFrustum = (camPos: THREE.Vector3, target: THREE.Vector3, resetZoom = true): void => {
       const dist = Math.max(0.1, camPos.distanceTo(target))
-      const zoom = resetZoom ? 1 : orthoCam.zoom
-      const halfH = (dist * Math.tan(THREE.MathUtils.degToRad(perspCam.fov / 2))) / zoom
+      const halfH = dist * Math.tan(THREE.MathUtils.degToRad(perspCam.fov / 2))
       const w = Math.max(1, container.clientWidth)
       const h = Math.max(1, container.clientHeight)
       const asp = w / h
