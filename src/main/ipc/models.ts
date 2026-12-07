@@ -23,33 +23,80 @@ import { keyBackfillAllowed } from './keyBackfill'
 export function registerModelsIpc(deps: MainIpcDeps): void {
   const { store, guards, assertAuthorizedModelFolder } = deps
 
-  // 保存时 restoreSecrets 会按 id 回填脱敏 Key：若同一条目的 baseUrl 被改到别的
-  // 域名，旧 Key 必须清掉，否则会被保存并随「测试连接」泄露给第三方
-  const dropSecretsOnOriginChange = (next: ModelSettingsState, current: ModelSettingsState): void => {
+  // restoreSecrets / fillCcSwitchKeys 会按 id 回填脱敏或空的 Key：若同一条目的
+  // baseUrl 被改到别的域名，旧 Key 必须清掉，否则会随「测试连接」泄露给第三方。
+  // 但用户主动填了新服务商的真实 Key 时必须保留——只清「掩码/空」的占位值，
+  // 且判断基于提交的 incoming（restore 之后已无法区分）。
+  type KeyRef = string
+  const originChangedPlaceholders = (next: ModelSettingsState, current: ModelSettingsState): Set<KeyRef> => {
+    const changed = new Set<KeyRef>()
+    const isPlaceholder = (k?: string): boolean => !k || isMaskedKey(k)
     const curProfiles = new Map(current.profiles.map((p) => [p.id, p]))
     for (const p of next.profiles) {
       const cur = curProfiles.get(p.id)
-      if (cur && !sameOrigin(p.baseUrl, cur.baseUrl)) p.apiKey = ''
+      if (cur && !sameOrigin(p.baseUrl, cur.baseUrl) && isPlaceholder(p.apiKey)) {
+        changed.add(`profile:${p.id}`)
+      }
     }
-    if (next.vision && current.vision && !sameOrigin(next.vision.baseUrl, current.vision.baseUrl)) {
-      next.vision.apiKey = ''
+    if (
+      next.vision &&
+      current.vision &&
+      !sameOrigin(next.vision.baseUrl, current.vision.baseUrl) &&
+      isPlaceholder(next.vision.apiKey)
+    ) {
+      changed.add('vision')
     }
     const curImg = current.imageGen
     if (next.imageGen) {
-      if (curImg && !sameOrigin(next.imageGen.baseUrl, curImg.baseUrl)) next.imageGen.apiKey = ''
+      if (
+        curImg &&
+        !sameOrigin(next.imageGen.baseUrl, curImg.baseUrl) &&
+        isPlaceholder(next.imageGen.apiKey)
+      ) {
+        changed.add('imageGen')
+      }
       const curChannels = new Map((curImg?.channels ?? []).map((c) => [c.id, c]))
       for (const ch of next.imageGen.channels ?? []) {
         const cur = curChannels.get(ch.id)
-        if (cur && !sameOrigin(ch.baseUrl, cur.baseUrl)) ch.apiKey = ''
+        if (cur && !sameOrigin(ch.baseUrl, cur.baseUrl) && isPlaceholder(ch.apiKey)) {
+          changed.add(`channel:${ch.id}`)
+        }
       }
     }
+    if (
+      next.webSearch &&
+      current.webSearch &&
+      next.webSearch.provider !== current.webSearch.provider &&
+      isPlaceholder(next.webSearch.apiKey)
+    ) {
+      changed.add('webSearch')
+    }
+    return changed
+  }
+
+  const clearKeysByRef = (settings: ModelSettingsState, refs: Set<KeyRef>): void => {
+    if (refs.size === 0) return
+    for (const p of settings.profiles) {
+      if (refs.has(`profile:${p.id}`)) p.apiKey = ''
+    }
+    if (refs.has('vision') && settings.vision) settings.vision.apiKey = ''
+    if (refs.has('imageGen') && settings.imageGen) settings.imageGen.apiKey = ''
+    if (settings.imageGen) {
+      for (const ch of settings.imageGen.channels ?? []) {
+        if (refs.has(`channel:${ch.id}`)) ch.apiKey = ''
+      }
+    }
+    if (refs.has('webSearch') && settings.webSearch) settings.webSearch.apiKey = ''
   }
 
   ipcMain.handle(IPC_CHANNELS.ModelsGetSettings, () => maskSecrets(store.getModelSettings()))
   ipcMain.handle(IPC_CHANNELS.ModelsSaveSettings, async (_e, incoming: ModelSettingsState) => {
     const current = store.getModelSettings()
+    // 先基于 incoming 判定哪些条目是「改了 baseUrl 但 Key 仍是占位值」，
+    // 再回填，最后把这些条目的 Key 清空（用户新填的明文 Key 不在集合里，会被保留）
+    const placeholderRefs = originChangedPlaceholders(incoming, current)
     const settings = restoreSecrets(await fillCcSwitchKeys(deps.pythonExe, incoming), current)
-    dropSecretsOnOriginChange(settings, current)
+    clearKeysByRef(settings, placeholderRefs)
     const requestedFolders: Array<[string | undefined, string | undefined]> = [
       [settings.regulation?.folderPath, current.regulation?.folderPath],
       [settings.documents?.folderPath, current.documents?.folderPath],

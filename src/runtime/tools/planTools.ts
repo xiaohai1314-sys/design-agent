@@ -184,12 +184,18 @@ export function createPlanTools(params: {
     const hasOutput = existsSync(outPath)
     const fresh = hasOutput && (opts?.beforeMtimeMs === undefined || mtimeOf(outPath) > opts.beforeMtimeMs)
     const codeOk =
-      result.code === 0 ||
+      (result.code === 0 && hasOutput) ||
       (opts?.allowedNonZeroCodes?.includes(result.code) === true && fresh)
     const parts = codeOk
       ? [result.text, `输出文件：${outPath}`]
       : [result.text, `（脚本退出码 ${result.code}，没有生成结果）`]
-    if (data) parts.push(JSON.stringify(data, null, 1))
+    // 失败时磁盘上可能还留着上一次的 JSON：绝不能把它当本轮结果塞给模型
+    if (codeOk && data) {
+      const json = JSON.stringify(data, null, 1)
+      parts.push(
+        json.length > MAX_INLINE_JSON ? `${json.slice(0, MAX_INLINE_JSON)}\n…（摘要超长已截断）` : json
+      )
+    }
     return parts.filter(Boolean).join('\n\n')
   }
 
@@ -355,8 +361,9 @@ export function createPlanTools(params: {
       const result = await run('plan_quantity.py', args)
       const data = outPath.toLowerCase().endsWith('.json') ? loadJson(outPath) : null
       let priceNote = ''
-      if (!prices && priceSource) {
-        const meta = loadJson(priceSource) as { region?: string; effectiveDate?: string } | null
+      // 失败时不能宣称「已套用单价库」：那是上一轮成功时的状态描述
+      if (result.code === 0 && !prices && priceSource) {
+        const meta = loadJsonForDigest(priceSource) as { region?: string; effectiveDate?: string } | null
         const tag = [meta?.region, meta?.effectiveDate].filter(Boolean).join(' ')
         priceNote = `已套用全局造价单价库${tag ? `（${tag}）` : ''}：${priceSource.replace(/\\/g, '/')}（可在「设置 → 记忆与资料」更新）`
       }
