@@ -1,7 +1,6 @@
 import { app, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, shell } from 'electron'
 import { basename, dirname, extname, join, resolve } from 'node:path'
-import { createHash } from 'node:crypto'
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { IPC_CHANNELS, type WorkspaceEntry } from '@shared/ipc'
@@ -41,13 +40,6 @@ function readThumbCache(
   } catch {
     return null
   }
-}
-
-/** 流式计算文件摘要：图片缓存键要用它，不能同步整份读入把主线程卡住 */
-async function sha1OfFile(filePath: string): Promise<string> {
-  const hash = createHash('sha1')
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk as Buffer)
-  return hash.digest('hex')
 }
 
 let thumbCacheWrites = 0
@@ -156,15 +148,11 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
         return { ok: true, dataUrl: `data:image/svg+xml;base64,${b64}`, mtimeMs: st.mtimeMs }
       }
       // 磁盘缓存命中：跳过 nativeImage 解码原图（大板重开时最耗时的部分）。
-      // 小文件（≤64MB）流式算一次内容摘要进键，避免同大小同 mtime 的覆盖写命中旧图；
-      // 大文件仍用原值 mtime + size（不额外全量读一遍）。
-      const imageDigest = st.size <= 64 * 1024 * 1024
-        ? await sha1OfFile(filePath)
-        : undefined
+      // 缓存键用 (路径, mtime, size)：覆盖写/回滚 mtime 必变；不再每次读全文件算
+      // SHA-1（百张图开画布 = 读盘近 GB，画布缩略图查询因此变成纯 stat）
       const cacheKey = thumbCacheKeyFor(filePath, {
         mtimeMs: st.mtimeMs,
-        sizeBytes: st.size,
-        digest: imageDigest
+        sizeBytes: st.size
       })
       const cached = readThumbCache(cacheKey)
       if (cached) {

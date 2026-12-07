@@ -121,6 +121,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
       .then((res) => {
         if (cancelled) return
         dataBboxRef.current = res.bbox
+        dataVersionRef.current += 1
         setData(res)
         const vis: Record<string, boolean> = {}
         for (const l of res.layers ?? []) vis[l.name] = l.visible
@@ -148,6 +149,14 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
     for (const l of data?.layers ?? []) m.set(l.name, l.color)
     return m
   }, [data?.layers])
+
+  // 静态层缓存键的图层部分预计算：不能每次鼠标移动都 JSON.stringify 图层表
+  const layerStyleKey = useMemo(
+    () => `${JSON.stringify(layerVis)}|${JSON.stringify(Array.from(layerColorMap.entries()))}`,
+    [layerVis, layerColorMap]
+  )
+  // 数据版本：换图/重新解析后必须让离屏静态层失效（filePath 相同也不复用旧画布）
+  const dataVersionRef = useRef(0)
 
   const screenToWorld = (sx: number, sy: number): [number, number] => {
     const el = canvasRef.current
@@ -187,7 +196,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
     // 大图每次鼠标移动都全量重绘 65k 图元会卡死；叠层（批注/测量/捕捉/十字线）
     // 每次重画，图元只在缩放/平移/图层切换/数据更新时重绘
     const { scale } = viewRef.current
-    const staticKey = `${w}x${h}@${dpr}|${viewRef.current.centerX},${viewRef.current.centerY},${scale}|${JSON.stringify(layerVis)}|${JSON.stringify(Array.from(layerColorMap.entries()))}|${renderTick}`
+    const staticKey = `${filePath}|${dataVersionRef.current}|${w}x${h}@${dpr}|${viewRef.current.centerX},${viewRef.current.centerY},${scale}|${layerStyleKey}`
     let staticCanvas = staticCanvasRef.current
     if (!staticCanvas || staticKeyRef.current !== staticKey) {
       const off = document.createElement('canvas')

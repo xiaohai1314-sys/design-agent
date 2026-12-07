@@ -950,6 +950,13 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
             onCancel={() => setCalibratorOpen(false)}
             onConfirm={(lines, knownMm, imageSize) => {
               setCalibratorOpen(false)
+              // 参考图可能是桌面/下载目录的工作区外文件：挂进对话附件后，
+              // calibrate_perspective 的 allowedReadPaths 才放行读取，不会报越界
+              onAttachFileToChat?.({
+                path: previewTarget.path,
+                name: previewTarget.title,
+                kind: 'image'
+              })
               onSendTextToChat?.(
                 buildPerspectiveCalibrationPrompt({
                   imagePath: previewTarget.path,

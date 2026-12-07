@@ -43,14 +43,24 @@ async function handle(msg: Request): Promise<unknown> {
       return encodeVector(await engine.embedImage(readFileSync(msg.path)))
     }
     case 'clip-both': {
-      // 一次前向同时出文本与图像向量（embedBoth）：索引重建省掉一次双塔推理
+      // 一次前向同时出文本与图像向量（embedBoth）：索引重建省掉一次双塔推理。
+      // 图片解码/推理失败不能连累文本向量：坏图/WebP 跳过 pixelValues，照常出文本
       const engine = await loadClipEngine(msg.modelDir)
       const { decodeImage, imageToTensor } = await import('../runtime/tools/clipEngine')
-      const pixelValues = msg.path ? imageToTensor(decodeImage(readFileSync(msg.path))) : undefined
+      let pixelValues: Float32Array | undefined
+      let imageError: string | undefined
+      if (msg.path) {
+        try {
+          pixelValues = imageToTensor(decodeImage(readFileSync(msg.path)))
+        } catch (err) {
+          imageError = err instanceof Error ? err.message : String(err)
+        }
+      }
       const both = await engine.embedBoth({ text: msg.text, pixelValues })
       return {
         ...(both.text ? { text: encodeVector(both.text) } : {}),
-        ...(both.image ? { image: encodeVector(both.image) } : {})
+        ...(both.image ? { image: encodeVector(both.image) } : {}),
+        ...(imageError ? { imageError } : {})
       }
     }
     default:
@@ -58,16 +68,27 @@ async function handle(msg: Request): Promise<unknown> {
   }
 }
 
-// compute worker：承接主进程的 CPU 密集任务，避免阻塞 Electron 主线程
+// compute worker：承接主进程的 CPU 密集任务，避免阻塞 Electron 主线程。
+// CLIP 推理串行排队：单 session 并发 run 与 half 切换存在竞态
+let clipQueue: Promise<void> = Promise.resolve()
+
 parentPort?.on('message', (msg: Request) => {
   if (!msg || typeof msg.id !== 'number') return
-  void handle(msg)
-    .then((result) => parentPort?.postMessage({ id: msg.id, ok: true, result }))
-    .catch((err) =>
-      parentPort?.postMessage({
-        id: msg.id,
-        ok: false,
-        error: err instanceof Error ? err.message : String(err)
+  const run = (): Promise<void> =>
+    handle(msg)
+      .then((result) => {
+        parentPort?.postMessage({ id: msg.id, ok: true, result })
       })
-    )
+      .catch((err) => {
+        parentPort?.postMessage({
+          id: msg.id,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      })
+  if (msg.kind.startsWith('clip')) {
+    clipQueue = clipQueue.then(run, run)
+  } else {
+    void run()
+  }
 })

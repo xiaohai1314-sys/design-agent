@@ -183,8 +183,8 @@ class ComputePool {
     modelDir: string,
     text: string,
     path?: string
-  ): Promise<{ text?: string; image?: string }> {
-    return this.request<{ text?: string; image?: string }>(
+  ): Promise<{ text?: string; image?: string; imageError?: string }> {
+    return this.request<{ text?: string; image?: string; imageError?: string }>(
       { kind: 'clip-both', modelDir, text, path },
       180_000
     )

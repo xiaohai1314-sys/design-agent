@@ -724,6 +724,10 @@ export async function rebuildInspirationIndex(params: {
           rec.imageVector = encodeVector(both.image)
           imageVectorCount += 1
         }
+        // 坏图/WebP 解码失败：文本向量保留，图像侧单独记错误
+        if (both.imageError) {
+          errors.push({ path: img ?? rec.id, error: `图像向量失败：${both.imageError}` })
+        }
       } catch (err) {
         errors.push({
           path: img ?? rec.id,

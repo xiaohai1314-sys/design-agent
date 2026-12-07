@@ -46,19 +46,21 @@ export async function clipEmbedImage(modelDir: string, imagePath: string): Promi
 /**
  * 文本 + 图像一次前向（embedBoth）：索引重建对每条记录只跑一次双塔推理，
  * 比「先 embedText 空跑 ViT、再 embedImage 跑一遍」省一半计算。
+ * 图片解码/推理失败不连累文本向量：照常返回 text，并用 imageError 说明图像侧原因。
  */
 export async function clipEmbedBoth(
   modelDir: string,
   text: string,
   imagePath?: string
-): Promise<{ text?: Float32Array; image?: Float32Array }> {
+): Promise<{ text?: Float32Array; image?: Float32Array; imageError?: string }> {
   try {
     const res = await getComputePool('clip').clipEmbedBoth(modelDir, text, imagePath)
-    const out: { text?: Float32Array; image?: Float32Array } = {}
+    const out: { text?: Float32Array; image?: Float32Array; imageError?: string } = {}
     const textVec = decodeVector(res.text)
     const imageVec = decodeVector(res.image)
     if (textVec) out.text = textVec
     if (imageVec) out.image = imageVec
+    if (res.imageError) out.imageError = res.imageError
     if (out.text || out.image || !imagePath) return out
   } catch (err) {
     if (!(err instanceof WorkerUnavailableError)) throw err
@@ -67,7 +69,16 @@ export async function clipEmbedBoth(
   const engine = await fallbackEngine(modelDir)
   if (!engine) throw new Error('向量模型未就绪')
   const { decodeImage, imageToTensor } = await import('../runtime/tools/clipEngine')
-  const pixelValues = imagePath ? imageToTensor(decodeImage(readFileSync(imagePath))) : undefined
-  return engine.embedBoth({ text, pixelValues })
+  let pixelValues: Float32Array | undefined
+  let imageError: string | undefined
+  if (imagePath) {
+    try {
+      pixelValues = imageToTensor(decodeImage(readFileSync(imagePath)))
+    } catch (err) {
+      imageError = err instanceof Error ? err.message : String(err)
+    }
+  }
+  const both = await engine.embedBoth({ text, pixelValues })
+  return { ...both, ...(imageError ? { imageError } : {}) }
 }
 
