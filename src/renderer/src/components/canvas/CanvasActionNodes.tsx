@@ -261,7 +261,7 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
         placeholderId,
         sourceIds,
         prompt: text,
-        baselinePaths: new Set(deliverables.map((d) => d.path)),
+        baselinePaths: new Set(deliverablesRef.current.map((d) => d.path)),
         sawRunning: false,
         startedAt: Date.now()
       }
@@ -321,7 +321,6 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     [
       activeTaskId,
       applyGraph,
-      deliverables,
       edgesRef,
       nodesRef,
       onRunAiPrompt,
@@ -335,33 +334,39 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   // 回合终态回调：成功则把新落位图片接入下游并推进队列；失败/中止立即清空队列
   if (onJobFinishedRef) {
     onJobFinishedRef.current = (res: CanvasJobFinishedPayload) => {
+      // 非工作流回合（普通 AI 栏/局部修图）没有队列，不参与串联推进
+      if (workflowTotalRef.current === 0) return
       const queue = workflowQueueRef.current
-      const nextId = queue[0]
-      if (!nextId) return
-      queue.shift()
       if (!res.ok) {
         workflowQueueRef.current = []
         workflowTotalRef.current = 0
         setNotice('画布工作流已中止')
         return
       }
-      if (res.createdNodes.length > 0) {
-        // 把本步成图连到所有下游动作节点，作为下一步的参考图
-        const edges = edgesRef.current
-        const extra: CanvasEdge[] = []
-        for (const out of res.createdNodes) {
-          for (const src of res.sourceIds) {
-            extra.push({ id: newEdgeId(), from: src, to: out.id, kind: 'ai', label: '工作流' })
-          }
-        }
-        applyGraph(nodesRef.current, [...edges, ...extra])
-      }
-      const nextNode = nodesRef.current.find((n) => n.id === nextId)
-      if (nextNode) void runActionNode(nextNode)
-      else if (queue.length === 0) {
+      // 最后一步完成：队列已空，收尾并提示总数
+      if (queue.length === 0) {
         const total = workflowTotalRef.current
         workflowTotalRef.current = 0
         setNotice(`已按拓扑顺序运行 ${total} 个节点`)
+        return
+      }
+      const nextId = queue.shift()!
+      if (res.createdNodes.length > 0) {
+        // 把本步成图连到下一步动作节点作为参考图（去重，避免重复画上游边）
+        const existing = new Set(edgesRef.current.map((e) => `${e.from}->${e.to}`))
+        const extra: CanvasEdge[] = []
+        for (const out of res.createdNodes) {
+          if (existing.has(`${out.id}->${nextId}`)) continue
+          extra.push({ id: newEdgeId(), from: out.id, to: nextId, kind: 'ai', label: '工作流' })
+        }
+        applyGraph(nodesRef.current, [...edgesRef.current, ...extra])
+      }
+      const nextNode = nodesRef.current.find((n) => n.id === nextId)
+      if (nextNode) void runActionNode(nextNode)
+      else {
+        workflowQueueRef.current = []
+        workflowTotalRef.current = 0
+        setNotice('画布工作流中止：下一个节点已不存在')
       }
     }
   }
@@ -708,6 +713,26 @@ export function usePendingAiJob(deps: {
         return () => window.clearTimeout(timer)
       }
       const placeholder = nodesRef.current.find((n) => n.id === job.placeholderId)
+      // 外部停止 / 模型报错的回合不能生成「AI 回复已完成」假便签，直接清占位卡并标配方失败
+      const latestAssistant = activeTaskId
+        ? [...(useWorkspaceStore.getState().slices[activeTaskId]?.turns ?? [])]
+            .reverse()
+            .find((t) => t.role === 'assistant')
+        : undefined
+      const failedTurn =
+        latestAssistant?.role === 'assistant' &&
+        (latestAssistant.status === 'aborted' || latestAssistant.status === 'error')
+      if (failedTurn) {
+        if (job.recipeId) markRecipeFailed(job.recipeId)
+        applyGraph(
+          nodesRef.current.filter((n) => n.id !== job.placeholderId),
+          edgesRef.current.filter((e) => e.to !== job.placeholderId && e.from !== job.placeholderId)
+        )
+        const finished = { ok: false, createdNodes: [], sourceIds: job.sourceIds }
+        pendingAiJobRef.current = null
+        onFinished?.(finished)
+        return
+      }
       // 已有成图落位时不再补便签，只收尾
       if (placeholder && (job.placedCount ?? 0) === 0) {
         const noteNode: CanvasNode = {
@@ -740,7 +765,12 @@ export function usePendingAiJob(deps: {
         )
         setSelection(new Set([noteNode.id]))
       }
-      const finished = { ok: false, createdNodes: [], sourceIds: job.sourceIds }
+      const placed = job.createdNodes ?? []
+      const finished = {
+        ok: (job.placedCount ?? 0) > 0,
+        createdNodes: placed,
+        sourceIds: job.sourceIds
+      }
       pendingAiJobRef.current = null
       onFinished?.(finished)
     }
