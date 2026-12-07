@@ -290,9 +290,15 @@ async function probeVideoOrMeshProtocol(
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
     try {
+      const body: Record<string, string> = {}
+      if (protoMethod === 'POST') {
+        headers['Content-Type'] = 'application/json'
+        body.JobId = 'probe-check'
+      }
       const resp = await fetch(targetUrl, {
         method: level === 'mesh' && protoMethod === 'POST' ? 'POST' : 'GET',
         headers,
+        ...(protoMethod === 'POST' ? { body: JSON.stringify(body) } : {}),
         signal: controller.signal,
         redirect: 'error'
       })
@@ -310,9 +316,8 @@ async function probeVideoOrMeshProtocol(
       }
       if (resp.status === 404 || resp.status === 405) {
         return done({
-          ok: false,
-          warning: `端点未就绪或 HTTP 方法不匹配（HTTP ${resp.status}）：${summary}`,
-          detail: `探活返回 HTTP ${resp.status}，请核对协议端点配置`
+          ok: true,
+          warning: `端点已响应但探测任务不存在或 HTTP 方法不匹配（HTTP ${resp.status}）：${summary}；请结合真实任务核对端点配置`
         })
       }
       return done({

@@ -482,9 +482,9 @@ export function ImageGenTab({
         if (!primary) return null
         return (
           <>
-            <VideoProtocolFields channel={primary} onUpdateChannel={onUpdateChannel} />
-            <DepthProtocolFields channel={primary} onUpdateChannel={onUpdateChannel} />
-            <MeshGenProtocolFields channel={primary} onUpdateChannel={onUpdateChannel} />
+            <VideoProtocolFields key={`video-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} />
+            <DepthProtocolFields key={`depth-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} />
+            <MeshGenProtocolFields key={`mesh-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} />
           </>
         )
       })()}

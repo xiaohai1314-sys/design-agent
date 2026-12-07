@@ -115,26 +115,20 @@ def main():
                 print('PREVIEW_PID',proc.pid,flush=True)
                 print('PREVIEW_LOG',log_file,flush=True)
                 return
-        elif a.action=='render':
-            if not re.fullmatch(r'[A-Za-z0-9_\-]+', a.composition):
+        elif a.action in ('render', 'render-check'):
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_\-]*', a.composition):
                 raise RuntimeError('Composition id contains unsafe characters')
             output=a.output.strip() or ('out/'+a.composition+'-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'.mp4')
             out_path=(project/output).resolve()
             if not out_path.is_relative_to(project.resolve()):
                 raise RuntimeError('Render output must stay inside the project directory')
             cmd+=['render',a.composition,str(out_path)]
+            if a.action=='render-check': cmd+=['--frames=0-29','--scale=0.5','--concurrency=2']
             if a.browser:
                 if not a.browser.is_file():raise RuntimeError('Browser executable does not exist')
                 cmd+=['--browser-executable='+str(a.browser.resolve())]
             print('OUTPUT',out_path,flush=True)
-        else:
-            output='out/verification-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.mp4'
-            cmd+=['render',a.composition,output,'--frames=0-29','--scale=0.5','--concurrency=2']
-            if a.browser:
-                if not a.browser.is_file():raise RuntimeError('Browser executable does not exist')
-                cmd+=['--browser-executable='+str(a.browser.resolve())]
-            print('OUTPUT',project/output,flush=True)
-    print('RUN',subprocess.list2cmdline(cmd),flush=True)
+        print('RUN',subprocess.list2cmdline(cmd),flush=True)
     result=subprocess.run(cmd,cwd=project,env=env)
     if result.returncode: raise RuntimeError('Command failed with exit code '+str(result.returncode))
 

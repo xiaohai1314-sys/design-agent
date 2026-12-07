@@ -4,6 +4,7 @@ import {
   buildMeshPollUrl,
   buildMeshSubmitBody,
   meshExtFromUrl,
+  meshMagicExt,
   parseMeshPoll,
   parseMeshTaskId,
   resolveMeshGenProtocol,
@@ -87,6 +88,18 @@ describe('meshChannelExec resolve / body / parse', () => {
     expect(meshExtFromUrl('https://x/m.glb?sig=1')).toBe('glb')
     expect(meshExtFromUrl('https://x/m.OBJ')).toBe('obj')
     expect(meshExtFromUrl('https://x/download')).toBe('glb')
+  })
+
+  test('魔数识别拒绝 JSON 错误页、接受合法 glTF', () => {
+    expect(meshMagicExt(Buffer.from('glTF' + '0'.repeat(8)))).toBe('glb')
+    expect(meshMagicExt(Buffer.from('{"error":"bad"}'))).toBeNull()
+    expect(meshMagicExt(Buffer.from(JSON.stringify({ asset: { version: '2.0' } })))).toBe('gltf')
+  })
+
+  test('baseUrl 与端点版本前缀去重', () => {
+    expect(buildMeshPollUrl('https://api.example.com/v2/openapi', { ...proto, pollPath: '/v2/openapi/task' }, 't')).toBe(
+      'https://api.example.com/v2/openapi/task/t'
+    )
   })
 
   test('Tripo / Meshy / Hunyuan3D 厂商预设与白名单清洗', async () => {

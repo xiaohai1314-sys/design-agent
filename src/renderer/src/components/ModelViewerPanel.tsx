@@ -214,9 +214,10 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     const loader = new GLTFLoader()
     let modelRoot: THREE.Group | null = null
 
-    const syncOrthoFrustum = (camPos: THREE.Vector3, target: THREE.Vector3): void => {
+    const syncOrthoFrustum = (camPos: THREE.Vector3, target: THREE.Vector3, resetZoom = true): void => {
       const dist = Math.max(0.1, camPos.distanceTo(target))
-      const halfH = dist * Math.tan(THREE.MathUtils.degToRad(perspCam.fov / 2)) * orthoCam.zoom
+      const zoom = resetZoom ? 1 : orthoCam.zoom
+      const halfH = (dist * Math.tan(THREE.MathUtils.degToRad(perspCam.fov / 2))) / zoom
       const w = Math.max(1, container.clientWidth)
       const h = Math.max(1, container.clientHeight)
       const asp = w / h
@@ -226,7 +227,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       orthoCam.bottom = -halfH
       orthoCam.near = perspCam.near
       orthoCam.far = perspCam.far
-      orthoCam.zoom = 1
+      if (resetZoom) orthoCam.zoom = 1
       orthoCam.position.copy(camPos)
       orthoCam.lookAt(target)
       orthoCam.updateProjectionMatrix()
@@ -414,7 +415,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       const h = Math.max(1, container.clientHeight)
       perspCam.aspect = w / h
       perspCam.updateProjectionMatrix()
-      if (activeCam === orthoCam) syncOrthoFrustum(orthoCam.position, controls.target)
+      if (activeCam === orthoCam) syncOrthoFrustum(orthoCam.position, controls.target, false)
       renderer.setSize(w, h)
       renderDirtyRef.current = true
     })
@@ -760,7 +761,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
             ) : (
               <>
                 <span className="font-semibold text-orange-400">
-                  直线距离：{formatMeasureDistance(Math.hypot(measurePts[1][0] - measurePts[0][0], measurePts[1][1] - measurePts[0][1], measurePts[1][2] - measurePts[0][2]), measureUnit)}
+                  直线距离：{formatMeasureDistance(Math.hypot(measurePts[1][0] - measurePts[0][0], measurePts[1][1] - measurePts[0][1], measurePts[1][2] - measurePts[0][2]), measureUnit, stats ? Math.max(...stats.size) : undefined)}
                 </span>
                 <button
                   type="button"

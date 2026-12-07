@@ -11,6 +11,7 @@ import {
   writeFileSync,
   type Dirent
 } from 'node:fs'
+import type { WriteStream } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import type {
@@ -96,7 +97,23 @@ export function getClipModelStatus(modelDir: string): ClipModelStatus {
   }
 }
 
-/** 流式计算文件 SHA-256（模型权重较大，不能整份读入内存） */
+/** 模型权重较大，Windows 上刚关闭的句柄可能仍被占用；删除失败时重试。 */
+async function removeWithRetry(filePath: string): Promise<void> {
+  await new Promise<void>((resolve) => {
+    let retries = 0
+    const tryRemove = (): void => {
+      try {
+        rmSync(filePath, { force: true })
+        resolve()
+      } catch {
+        if (retries++ < 5) setTimeout(tryRemove, 100)
+        else resolve()
+      }
+    }
+    tryRemove()
+  })
+}
+
 async function sha256OfFile(filePath: string): Promise<string> {
   const hash = createHash('sha256')
   await new Promise<void>((resolve, reject) => {
@@ -106,6 +123,13 @@ async function sha256OfFile(filePath: string): Promise<string> {
     stream.once('end', () => resolve())
   })
   return hash.digest('hex')
+}
+
+async function waitForClose(stream: WriteStream): Promise<void> {
+  await new Promise<void>((resolve) => {
+    if (stream.closed) return resolve()
+    stream.once('close', resolve)
+  })
 }
 
 export async function downloadClipModel(
@@ -139,25 +163,57 @@ export async function downloadClipModel(
           rmSync(dest, { force: true })
         }
         const url = clipDownloadUrl(spec.url, customBase)
-        assertSafeResultUrl(url)
-        const connectAbort = new AbortController()
-        const onMasterAbort = (): void => connectAbort.abort()
-        masterAbort.signal.addEventListener('abort', onMasterAbort, { once: true })
-        const connectTimer = setTimeout(() => connectAbort.abort(), 30000)
-        let resp: Response
-        try {
-          resp = await fetch(url, { signal: connectAbort.signal, redirect: 'error' })
-        } catch (err: unknown) {
+        let curUrl = url
+        let resp: Response | undefined
+        let fetchError: unknown
+        for (let redirectCount = 0; redirectCount <= 5; redirectCount++) {
+          assertSafeResultUrl(curUrl)
+          const connectAbort = new AbortController()
+          const onMasterAbort = (): void => connectAbort.abort()
+          masterAbort.signal.addEventListener('abort', onMasterAbort, { once: true })
+          const connectTimer = setTimeout(() => connectAbort.abort(), 30000)
+          try {
+            resp = await fetch(curUrl, { signal: connectAbort.signal, redirect: 'manual' })
+            fetchError = undefined
+          } catch (err: unknown) {
+            resp = undefined
+            fetchError = err
+          } finally {
+            clearTimeout(connectTimer)
+            masterAbort.signal.removeEventListener('abort', onMasterAbort)
+          }
+          if (fetchError) break
+          const status = resp?.status ?? 0
+          if (status >= 300 && status < 400) {
+            const location = resp?.headers.get('location')
+            if (!location || redirectCount === 5) {
+              fetchError = new Error(`下载地址重定向次数过多或缺少 Location（HTTP ${status}）`)
+              break
+            }
+            let next: URL
+            try {
+              next = new URL(location, curUrl)
+            } catch {
+              fetchError = new Error(`下载地址返回非法重定向地址：${location.slice(0, 160)}`)
+              break
+            }
+            if (next.protocol !== 'https:') {
+              fetchError = new Error(`重定向地址协议不允许：${next.protocol}`)
+              break
+            }
+            curUrl = next.toString()
+            continue
+          }
+          break
+        }
+        if (fetchError) {
           if (masterAbort.signal.aborted) throw new Error('已取消下载向量模型')
           throw new Error(
-            `连接下载地址失败（${spec.name}）：${err instanceof Error ? err.message : String(err)}（可在下方切换国内镜像 hf-mirror.com 后重试）`
+            `连接下载地址失败（${spec.name}）：${fetchError instanceof Error ? fetchError.message : String(fetchError)}（可在下方切换国内镜像 hf-mirror.com 后重试）`
           )
-        } finally {
-          clearTimeout(connectTimer)
-          masterAbort.signal.removeEventListener('abort', onMasterAbort)
         }
-        if (!resp.ok || !resp.body) {
-          throw new Error(`下载 ${spec.name} 失败（HTTP ${resp.status}）：请检查网络或切换镜像源后重试`)
+        if (!resp?.ok || !resp.body) {
+          throw new Error(`下载 ${spec.name} 失败（HTTP ${resp?.status ?? 0}）：请检查网络或切换镜像源后重试`)
         }
         const total = Number(resp.headers.get('content-length')) || spec.expectedBytes
         const hardLimit = spec.expectedBytes + 1024 * 1024
@@ -233,44 +289,30 @@ export async function downloadClipModel(
             if (streamError) throw streamError
           }
           await new Promise<void>((res, rej) => {
-            out.once('error', rej)
-            out.end(() => res())
+            const onFail = (err: Error): void => rej(err)
+            out.once('error', onFail)
+            out.end(() => {
+              out.off('error', onFail)
+              res()
+            })
+          })
+          await new Promise<void>((resolve) => {
+            if (out.closed) return resolve()
+            out.once('close', resolve)
           })
         } catch (downloadErr) {
           void reader.cancel().catch(() => undefined)
           out.destroy()
+          await waitForClose(out)
           out.off('error', onWriteError)
-          await new Promise<void>((resolve) => {
-            let retries = 0
-            const tryRemove = (): void => {
-              try {
-                rmSync(tmp, { force: true })
-                resolve()
-              } catch {
-                if (retries++ < 5) setTimeout(tryRemove, 100)
-                else resolve()
-              }
-            }
-            tryRemove()
-          })
+          await removeWithRetry(tmp)
           throw downloadErr
         }
+        await waitForClose(out)
         out.off('error', onWriteError)
         const digest = await sha256OfFile(tmp).catch(() => '')
         if (digest !== spec.sha256) {
-          await new Promise<void>((resolve) => {
-            let retries = 0
-            const tryRemove = (): void => {
-              try {
-                rmSync(tmp, { force: true })
-                resolve()
-              } catch {
-                if (retries++ < 5) setTimeout(tryRemove, 100)
-                else resolve()
-              }
-            }
-            tryRemove()
-          })
+          await removeWithRetry(tmp)
           throw new Error(`下载 ${spec.name} 校验失败（SHA-256 不匹配），请重试`)
         }
         renameSync(tmp, dest)

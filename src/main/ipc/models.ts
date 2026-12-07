@@ -31,7 +31,7 @@ import { runWebSearch } from '@shared/webSearch'
 import type { MainIpcDeps } from './types'
 import { assertRequestedFoldersApproved } from './settingsFolderGuard'
 import { keyBackfillAllowed } from './keyBackfill'
-import { effectiveImageChannelBaseUrl } from '@shared/effectiveChannelBase'
+import { effectiveImageChannelBaseUrl, imageChannelSourceChanged } from '@shared/effectiveChannelBase'
 
 /** 模型配置域：设置读写 / 测活 / 拉取模型列表 / CLIP 模型 / 灵感库向量索引重建 / CC Switch */
 export function registerModelsIpc(deps: MainIpcDeps): void {
@@ -62,21 +62,13 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
     }
     const curImg = current.imageGen
     if (next.imageGen) {
-      if (
-        curImg &&
-        !sameOrigin(next.imageGen.baseUrl, curImg.baseUrl) &&
-        isPlaceholder(next.imageGen.apiKey)
-      ) {
+      if (curImg && imageChannelSourceChanged(next.imageGen, curImg) && isPlaceholder(next.imageGen.apiKey)) {
         changed.add('imageGen')
       }
       const curChannels = new Map((curImg?.channels ?? []).map((c) => [c.id, c]))
       for (const ch of next.imageGen.channels ?? []) {
         const cur = curChannels.get(ch.id)
-        if (
-          cur &&
-          !sameOrigin(effectiveImageChannelBaseUrl(ch), effectiveImageChannelBaseUrl(cur)) &&
-          isPlaceholder(ch.apiKey)
-        ) {
+        if (cur && imageChannelSourceChanged(ch, cur) && isPlaceholder(ch.apiKey)) {
           changed.add(`channel:${ch.id}`)
         }
       }
@@ -184,13 +176,16 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
     IPC_CHANNELS.ModelsTestImageChannel,
     async (_e, channel: ImageGenChannel, level: ImageChannelTestLevel) => {
       const imageGen = store.getModelSettings().imageGen
-      const savedChannel = imageGen.channels?.find((c) => c.id === channel.id) ?? imageGen
-      let target = sameOrigin(
-        effectiveImageChannelBaseUrl(channel),
-        effectiveImageChannelBaseUrl(savedChannel)
-      )
-        ? restoreSecrets(channel, savedChannel)
-        : channel
+      const savedChannel =
+        imageGen.channels?.find((c) => c.id === channel.id) ??
+        imageGen.channels?.[0] ??
+        imageGen
+      const targetBaseUrl = effectiveImageChannelBaseUrl(channel, level)
+      const savedBaseUrl = effectiveImageChannelBaseUrl(savedChannel, level)
+      let target =
+        targetBaseUrl && savedBaseUrl && sameOrigin(targetBaseUrl, savedBaseUrl)
+          ? restoreSecrets(channel, savedChannel)
+          : channel
       // 同源回填后仍可能是脱敏占位：绝不能把掩码当真实 Key 发给服务端
       if (isMaskedKey(target.apiKey)) target = { ...target, apiKey: '' }
       // CC Switch 导入、保存前测试：Key 只存在于 ccUid 对应的 CC Switch 记录里，
@@ -204,8 +199,8 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
         const candidateBaseUrl = (await findCcSwitchCandidate(deps.pythonExe, channel.ccUid))?.baseUrl
         if (
           keyBackfillAllowed({
-            requestedBaseUrl: effectiveImageChannelBaseUrl(channel),
-            savedBaseUrl: effectiveImageChannelBaseUrl(savedChannel),
+            requestedBaseUrl: targetBaseUrl,
+            savedBaseUrl,
             candidateBaseUrl
           })
         ) {
@@ -238,14 +233,16 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
         if (
           (!apiKey || isMaskedKey(apiKey)) &&
           ch?.apiKey &&
-          sameOrigin(effectiveImageChannelBaseUrl({ ...ch, ...payload }), effectiveImageChannelBaseUrl(ch))
+          payload.baseUrl?.trim() &&
+          sameOrigin(payload.baseUrl, ch.baseUrl)
         ) {
           apiKey = ch.apiKey
         }
         if (
           (!apiKey || isMaskedKey(apiKey)) &&
           img.apiKey &&
-          sameOrigin(effectiveImageChannelBaseUrl({ ...ch, ...payload }), effectiveImageChannelBaseUrl(img))
+          payload.baseUrl?.trim() &&
+          sameOrigin(payload.baseUrl, img.baseUrl)
         ) {
           apiKey = img.apiKey
         }

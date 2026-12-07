@@ -552,9 +552,11 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     }
   }
 
+  const cancelClipDownloadRequested = useRef(false)
   const handleDownloadClipModel = async (): Promise<void> => {
     const dir = draft?.inspiration?.clipModelDir?.trim()
     if (!dir || clipDownloading) return
+    cancelClipDownloadRequested.current = false
     setClipDownloading(true)
     setClipDownloadPct(0)
     setClipError(null)
@@ -569,7 +571,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
       })
       setClipStatus(status)
     } catch (err) {
-      setClipError(err instanceof Error ? err.message : String(err))
+      const msg = err instanceof Error ? err.message : String(err)
+      if (!cancelClipDownloadRequested.current && !/取消/.test(msg)) setClipError(msg)
     } finally {
       off()
       setClipDownloading(false)
@@ -577,6 +580,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   }
 
   const handleCancelClipDownload = async (): Promise<void> => {
+    cancelClipDownloadRequested.current = true
     await window.designAgent.models.cancelClipModelDownload().catch(() => undefined)
     setClipDownloading(false)
     setClipError(null)

@@ -16,9 +16,9 @@ export const MODEL_VIEW_PRESETS: Array<{ id: ModelViewPreset; label: string }> =
 /** 释放场景里所有几何/材质/纹理，避免切换模型时显存泄漏（Sprite 的共享几何不释放） */
 export function disposeSceneResources(root: THREE.Object3D): void {
   root.traverse((obj) => {
-    if ((obj as THREE.Sprite).isSprite) return
+    const sprite = obj as THREE.Sprite
     const node = obj as THREE.Mesh & THREE.Line & THREE.Points
-    node.geometry?.dispose?.()
+    if (!sprite.isSprite) node.geometry?.dispose?.()
     const material = node.material
     const materials = Array.isArray(material) ? material : material ? [material] : []
     for (const m of materials) {
@@ -83,12 +83,13 @@ export function makeAnnotationBadgeSprite(
   return sprite
 }
 
-export function formatMeasureDistance(rawMeters: number, unit: MeasureUnit): string {
-  if (unit === 'mm') return `${(rawMeters * 1000).toFixed(0)} mm（≈${rawMeters.toFixed(3)} m）`
-  if (unit === 'm') return `${rawMeters.toFixed(3)} m`
-  return rawMeters >= 100
-    ? `${(rawMeters * 1000).toFixed(0)} mm（≈${rawMeters.toFixed(3)} m）`
-    : `${rawMeters.toFixed(3)} m`
+/** raw 为 GLB 坐标（通常单位为米）；maxDim >= 100 视为毫米建模，先折算成米再显示。 */
+export function formatMeasureDistance(raw: number, unit: MeasureUnit, maxDim?: number): string {
+  const meters = maxDim !== undefined && maxDim >= 100 ? raw / 1000 : raw
+  const asMm = (): string => `${(meters * 1000).toFixed(0)} mm（≈${meters.toFixed(3)} m）`
+  if (unit === 'mm') return asMm()
+  if (unit === 'm') return `${meters.toFixed(3)} m`
+  return meters >= 100 ? asMm() : `${meters.toFixed(3)} m`
 }
 
 export function computePresetCameraOffset(preset: ModelViewPreset, dist: number): [number, number, number] {

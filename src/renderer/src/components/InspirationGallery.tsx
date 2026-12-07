@@ -69,8 +69,11 @@ export const InspirationGallery: React.FC<{
   const [hits, setHits] = useState<InspirationHit[]>([])
   const requestIdRef = useRef(0)
   const mountedRef = useRef(true)
-  useEffect(() => () => {
-    mountedRef.current = false
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
   }, [])
 
   const runSearch = useCallback(async (q: string, k: 'all' | 'recipe' | 'asset') => {
@@ -208,9 +211,9 @@ export const InspirationGallery: React.FC<{
                 </div>
                 {h.filePath && (
                   <div className="flex items-center gap-1.5 pt-2 mt-auto border-t border-line/70 flex-wrap">
-                    <Button variant="secondary" size="xs" onClick={() => onPreview(h.filePath!, h.title)}>
+                    <Button variant="secondary" size="xs" onClick={() => onPreview(imgPath ?? h.filePath!, h.title)}>
                       <Eye className="w-3 h-3" />
-                      <span>{imgPath ? '预览' : '打开目录'}</span>
+                      <span>{isInspirationImagePath(h.filePath) ? '预览' : imgPath ? '预览贴图' : h.kind === 'asset' && /\.(glb|gltf|obj|fbx|stl|hdr|exr)$/i.test(h.filePath) ? '预览模型' : '打开目录'}</span>
                     </Button>
                     {attachPath && (
                       <Button

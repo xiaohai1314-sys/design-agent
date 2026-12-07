@@ -98,10 +98,7 @@ export function buildMeshSubmitBody(input: {
 
   const body: Record<string, unknown> = {}
   if (proto.model) body.model = proto.model
-  if (input.imageDataUrl) {
-    if (proto.imageField.includes('.')) setByPath(body, proto.imageField, input.imageDataUrl)
-    else body[proto.imageField] = input.imageDataUrl
-  }
+  if (input.imageDataUrl) setByPath(body, proto.imageField, input.imageDataUrl)
   if (input.prompt) body.prompt = input.prompt
   return body
 }
@@ -218,7 +215,24 @@ export function meshExtFromUrl(url: string): string {
 /** 下载内容的魔数校验：拒绝把 HTML/ZIP/JSON 错存成 .glb */
 export function meshMagicExt(buf: Buffer): 'glb' | 'gltf' | 'obj' | 'fbx' | 'stl' | null {
   if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'glTF') return 'glb'
-  if (buf.length >= 4 && buf.toString('utf8', 0, 1) === '{') return 'gltf'
+  if (buf.length >= 4 && buf.toString('utf8', 0, 1) === '{') {
+    try {
+      const json = JSON.parse(buf.toString('utf8', 0, Math.min(buf.length, 64 * 1024))) as unknown
+      if (
+        json &&
+        typeof json === 'object' &&
+        'asset' in json &&
+        typeof (json as { asset?: unknown }).asset === 'object' &&
+        (json as { asset?: unknown }).asset !== null &&
+        'version' in (json as { asset: Record<string, unknown> }).asset
+      ) {
+        return 'gltf'
+      }
+    } catch {
+      return null
+    }
+    return null
+  }
   const text = buf.toString('utf8', 0, Math.min(buf.length, 4096))
   if (/^\s*(v |vt |vn |f |o |g |mtllib |usemtl )/m.test(text)) return 'obj'
   if (buf.length >= 23 && buf.toString('latin1', 0, 23).includes('Kaydara FBX Binary')) return 'fbx'
@@ -235,8 +249,19 @@ function joinMeshUrl(baseUrl: string, path: string): string {
     }
     return target.toString()
   }
-  const base = baseUrl.replace(/\/+$/, '')
-  return base + (path.startsWith('/') ? path : `/${path}`)
+  let base = baseUrl.replace(/\/+$/, '')
+  let suffix = path.startsWith('/') ? path : `/${path}`
+  const versionPrefixes = ['/v2/openapi', '/openapi/v2', '/openapi/v1', '/v1/openapi', '/v1', '/v2', '/openapi']
+  const baseTail = versionPrefixes.find((prefix) => base.toLowerCase().endsWith(prefix.toLowerCase()))
+  if (baseTail) {
+    const candidate = suffix.startsWith('/') ? suffix : `/${suffix}`
+    if (candidate.toLowerCase().startsWith(baseTail.toLowerCase())) {
+      const nextChar = candidate.slice(baseTail.length, baseTail.length + 1)
+      if (!nextChar || nextChar === '/') suffix = candidate.slice(baseTail.length)
+    }
+    if (!suffix || suffix === '/') suffix = '/'
+  }
+  return base + suffix
 }
 
 export interface MeshRunDeps {

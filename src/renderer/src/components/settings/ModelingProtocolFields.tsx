@@ -71,14 +71,23 @@ export const MeshGenProtocolFields: React.FC<{
   const [testResult, setTestResult] = useState<ImageChannelTestResult | null>(null)
   const reqSeqRef = useRef(0)
   const mountedRef = useRef(true)
-  useEffect(() => () => { mountedRef.current = false }, [])
   useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+  const invalidate = (): void => {
     reqSeqRef.current += 1
     setTestResult(null)
-  }, [channel.id, meshGen.enabled, meshGen.preset])
+    setTesting(false)
+  }
+  useEffect(() => {
+    invalidate()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channel.id, channel.baseUrl, channel.apiKey, channel.model, channel.ccUid, meshGen.enabled, meshGen.preset])
   const patch = (p: Partial<MeshGenProtocol>): void => {
-    reqSeqRef.current += 1
-    setTestResult(null)
+    invalidate()
     onUpdateChannel(channel.id, { meshGen: { ...meshGen, ...p } })
   }
 
@@ -157,8 +166,8 @@ export const MeshGenProtocolFields: React.FC<{
           }`}
         >
           {testResult.ok
-            ? `✅ ${testResult.detail ?? '图生 3D 协议测试通过'}（${testResult.latencyMs}ms）`
-            : `❌ ${testResult.error ?? '测试失败'}`}
+            ? `✅ ${testResult.detail ?? '图生 3D 协议测试通过'}${testResult.warning ? `（注意：${testResult.warning}）` : ''}（${testResult.latencyMs}ms）`
+            : `❌ ${testResult.error ?? testResult.warning ?? '测试失败'}`}
         </div>
       )}
       {meshGen.enabled && (

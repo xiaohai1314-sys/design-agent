@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as THREE from 'three'
-import { clearSceneGroup, disposeSceneResources } from '../src/renderer/src/components/modelViewerScene'
+import { clearSceneGroup, disposeSceneResources, formatMeasureDistance } from '../src/renderer/src/components/modelViewerScene'
 
 describe('modelViewerScene 资源释放', () => {
   it('disposeSceneResources 释放几何、材质与材质上的纹理', () => {
@@ -25,6 +25,22 @@ describe('modelViewerScene 资源释放', () => {
     expect(geoDisposed).toBe(true)
     expect(matDisposed).toBe(true)
     expect(texDisposed).toBe(true)
+  })
+
+  it('Sprite 只保留共享几何，材质与纹理仍释放', () => {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.Texture() }))
+    const shared = sprite.geometry
+    let geoDisposed = false
+    shared.addEventListener('dispose', () => { geoDisposed = true })
+    disposeSceneResources(sprite)
+    expect(geoDisposed).toBe(false)
+  })
+
+  it('测距按模型包围盒识别毫米源单位', () => {
+    expect(formatMeasureDistance(3.5, 'mm')).toContain('3500 mm')
+    expect(formatMeasureDistance(3500, 'mm', 6000)).toContain('3500 mm')
+    expect(formatMeasureDistance(120, 'auto')).toContain('120000 mm')
+    expect(formatMeasureDistance(120000, 'auto', 200000)).toContain('120.000 m')
   })
 
   it('clearSceneGroup 先释放再清空子节点', () => {

@@ -127,11 +127,10 @@ export function createModelingTools(params: {
       return false
     }
   }
-  const canCallChannel = (c: ImageGenChannel, hasPresetDefaultBase = false): boolean =>
-    Boolean(c.apiKey.trim()) ||
-    c.protocol === 'controlnet' ||
-    isLocalServiceUrl(c.baseUrl) ||
-    hasPresetDefaultBase
+  const canCallChannel = (c: ImageGenChannel): boolean =>
+    Boolean(c.apiKey.trim()) || c.protocol === 'controlnet' || isLocalServiceUrl(c.baseUrl)
+  const hasResolvableBaseUrl = (c: ImageGenChannel, hasPresetDefaultBase = false): boolean =>
+    Boolean(c.baseUrl.trim()) || hasPresetDefaultBase
 
   // estimate_depth：仅当至少一个渠道显式启用深度协议时注册（放行本地免 Key 服务）
   const depthChannels = configuredChannels
@@ -206,8 +205,8 @@ export function createModelingTools(params: {
       (entry): entry is { channel: (typeof entry)['channel']; proto: NonNullable<(typeof entry)['proto']> } =>
         channelMeshGenEnabled(entry.channel) &&
         entry.proto !== null &&
-        (Boolean(entry.channel.apiKey.trim()) ||
-          isLocalServiceUrl(entry.channel.baseUrl) ||
+        (Boolean(entry.channel.apiKey.trim()) || isLocalServiceUrl(entry.channel.baseUrl)) &&
+        (Boolean(entry.channel.baseUrl.trim()) ||
           Boolean(getMeshVendorMeta(entry.proto.preset)?.defaultBaseUrl))
     )
   if (meshChannels.length > 0) {
