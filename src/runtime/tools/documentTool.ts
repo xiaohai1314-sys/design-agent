@@ -159,8 +159,14 @@ function excelCellText(v: unknown): string {
     }
     const direct = richText(o)
     if (direct !== null) return direct
-    // 公式单元格优先取缓存计算结果 result；没算过时回显公式
-    if (typeof o.result === 'string' || typeof o.result === 'number') return String(o.result)
+    // 公式单元格优先取缓存计算结果 result（字符串/数字/布尔）；没算过时回显公式
+    if (
+      typeof o.result === 'string' ||
+      typeof o.result === 'number' ||
+      typeof o.result === 'boolean'
+    ) {
+      return String(o.result)
+    }
     if (o.formula) return `=${String(o.formula)}`
     if (o.sharedFormula) return `=${String(o.sharedFormula)}`
     // 超链接单元格：text 可能是字符串或富文本对象，先于一般 text 判断
@@ -169,6 +175,7 @@ function excelCellText(v: unknown): string {
       return label ? `${label} (${o.hyperlink})` : String(o.hyperlink)
     }
     if (o.error) return `#ERR(${String(o.error)})`
+    if (typeof o.text === 'string') return o.text
   }
   return String(v)
 }

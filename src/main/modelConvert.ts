@@ -7,7 +7,8 @@ import { isPathWithinRoot } from '@shared/workspacePaths'
 import {
   applyXformAndYUp as applyXformAndYUpPure,
   det3 as det3Of,
-  flattenXformRowMajor
+  flattenXformRowMajor,
+  mul4
 } from './rhinoTransform'
 
 /**
@@ -316,19 +317,37 @@ export async function convertModelToGlb(
 
       const layers = doc.layers()
       const materials = doc.materials()
+      const objects = doc.objects()
+      const defs = doc.instanceDefinitions()
+      // 所有临时 Embind 句柄（objects.get / geometry / attributes / layers.get /
+      // materials.get / 临时 getMesh / 定义句柄）都必须在 finally 里逐个 delete：
+      // 残留任一句柄都会把整份 ONX_Model 钉死在 WASM 堆里
+      const garbage: any[] = []
+      const track = <T>(h: T): T => {
+        if (h) garbage.push(h)
+        return h
+      }
       const outMats: RawMatInput[] = []
       const matCache = new Map<string, number>()
 
+      const layerAt = (idx: number): any => {
+        if (idx < 0 || idx >= layers.count) return null
+        return track(layers.findIndex ? layers.findIndex(idx) : layers.get(idx))
+      }
+      const materialAt = (idx: number): any => {
+        if (idx < 0 || idx >= materials.count) return null
+        return track(materials.findIndex ? materials.findIndex(idx) : materials.get(idx))
+      }
+
       const resolveMat = (attrs: any): number => {
         const fromObj =
-          attrs.materialSource === rhino.ObjectMaterialSource.MaterialFromObject &&
-          attrs.materialIndex >= 0 &&
-          attrs.materialIndex < materials.count
+          attrs.materialSource === rhino.ObjectMaterialSource.MaterialFromObject && attrs.materialIndex >= 0
         const mKey = fromObj ? `m${attrs.materialIndex}` : `l${attrs.layerIndex}`
         if (matCache.has(mKey)) return matCache.get(mKey)!
         let mItem: RawMatInput
-        if (fromObj) {
-          const m = materials.get(attrs.materialIndex)
+        // 删过材质的文档索引稀疏：findIndex 取不到时回退图层颜色，不能直接 .get
+        const m = fromObj ? materialAt(attrs.materialIndex) : null
+        if (m) {
           const pbr = m.physicallyBased()
           mItem = pbr.supported
             ? {
@@ -347,11 +366,36 @@ export async function convertModelToGlb(
                 ]
               }
         } else {
-          const lyr = attrs.layerIndex >= 0 && attrs.layerIndex < layers.count ? layers.get(attrs.layerIndex) : null
-          const col = lyr?.color ?? { r: 200, g: 200, b: 200, a: 255 }
-          mItem = {
-            name: lyr?.fullPath,
-            baseColor: [srgbToLinear(col.r), srgbToLinear(col.g), srgbToLinear(col.b), 1]
+          const lyr = layerAt(attrs.layerIndex)
+          // 图层可以挂渲染材质（lyr.renderMaterialIndex）：优先于图层颜色
+          const lyrMat =
+            lyr && typeof lyr.renderMaterialIndex === 'number' && lyr.renderMaterialIndex >= 0
+              ? materialAt(lyr.renderMaterialIndex)
+              : null
+          if (lyrMat) {
+            const pbr = lyrMat.physicallyBased()
+            mItem = pbr.supported
+              ? {
+                  name: lyrMat.name,
+                  baseColor: [pbr.baseColor.r, pbr.baseColor.g, pbr.baseColor.b, pbr.opacity ?? 1],
+                  metallic: pbr.metallic,
+                  roughness: pbr.roughness
+                }
+              : {
+                  name: lyrMat.name,
+                  baseColor: [
+                    srgbToLinear(lyrMat.diffuseColor.r),
+                    srgbToLinear(lyrMat.diffuseColor.g),
+                    srgbToLinear(lyrMat.diffuseColor.b),
+                    1 - (lyrMat.transparency || 0)
+                  ]
+                }
+          } else {
+            const col = lyr?.color ?? { r: 200, g: 200, b: 200, a: 255 }
+            mItem = {
+              name: lyr?.fullPath,
+              baseColor: [srgbToLinear(col.r), srgbToLinear(col.g), srgbToLinear(col.b), 1]
+            }
           }
         }
         outMats.push(mItem)
@@ -360,55 +404,111 @@ export async function convertModelToGlb(
       }
 
       const outMeshes: RawMeshInput[] = []
-      const objects = doc.objects()
 
-      // 块实例（门窗/家具/柱网在 Rhino 里基本都是块引用）：InstanceReference 通过
-      // parentIdefId（字符串 UUID，不是序号）指向 InstanceDefinition；定义里对象 id
-      // 在 attributes().id 上，实例变换在 iref.xform 上。按定义 id → 网格列表建映射，
-      // 主循环里遇到块引用就按实例矩阵展开；跳过定义原型对象，避免原点冒出幽灵几何。
-      const defs = doc.instanceDefinitions()
-      const defIdToGeom = new Map<string, any[]>()
-      const tempMeshes: any[] = [] // getMesh 产生的临时句柄，最后统一释放
-      if (defs) {
-        for (let d = 0; d < defs.count; d++) {
-          const def = defs.get(d)
-          const rawIds: unknown = def?.getObjectIds?.() ?? []
-          const idList: string[] = Array.isArray(rawIds) ? rawIds.map(String) : []
-          const geoms: any[] = []
-          for (const oid of idList) {
-            let ref: any = null
-            for (let i = 0; i < objects.count; i++) {
-              const cand = objects.get(i)
-              if (cand.attributes().id === oid) {
-                ref = cand
-                break
-              }
-            }
-            if (!ref) continue
-            const g = ref.geometry()
-            if (!g) continue
-            if (g.objectType === rhino.ObjectType.Mesh) geoms.push(g)
-            else if (g.objectType === rhino.ObjectType.Brep && g.faces) {
-              const faces = g.faces()
-              for (let f = 0; f < faces.count; f++) {
-                const fm = faces.get(f).getMesh(rhino.MeshType.Any)
-                if (fm) {
-                  geoms.push(fm)
-                  tempMeshes.push(fm)
-                }
-              }
-            } else if (
-              (g.objectType === rhino.ObjectType.Extrusion || g.objectType === rhino.ObjectType.SubD) &&
-              g.getMesh
-            ) {
-              const gm = g.getMesh(rhino.MeshType.Any)
-              if (gm) {
-                geoms.push(gm)
-                tempMeshes.push(gm)
-              }
+      interface MeshBufferItem {
+        kind: 'mesh'
+        positions: Float32Array
+        normals?: Float32Array
+        indices: Uint32Array
+        material: number
+        layer?: string
+        name: string
+      }
+      interface RefBufferItem {
+        kind: 'ref'
+        parentId: string
+        xf: number[] | null
+        name: string
+      }
+      type DefItem = MeshBufferItem | RefBufferItem
+
+      // 几何 → 原始缓冲（Rhino Z-up 原坐标，实例化时再套矩阵 + 一次 Y-up）
+      const bufferMeshesFromGeometry = (geom: any, attrs: any, name: string): MeshBufferItem[] => {
+        const meshes: any[] = []
+        if (geom.objectType === rhino.ObjectType.Mesh) meshes.push(geom)
+        else if (geom.objectType === rhino.ObjectType.Brep && geom.faces) {
+          const faces = geom.faces()
+          for (let f = 0; f < faces.count; f++) {
+            const fm = faces.get(f).getMesh(rhino.MeshType.Any)
+            if (fm) {
+              meshes.push(fm)
+              garbage.push(fm)
             }
           }
-          defIdToGeom.set(String(def.id), geoms)
+        } else if (
+          (geom.objectType === rhino.ObjectType.Extrusion || geom.objectType === rhino.ObjectType.SubD) &&
+          geom.getMesh
+        ) {
+          const gm = geom.getMesh(rhino.MeshType.Any)
+          if (gm) {
+            meshes.push(gm)
+            garbage.push(gm)
+          }
+        }
+        const items: MeshBufferItem[] = []
+        if (meshes.length === 0) return items
+        const material = resolveMat(attrs)
+        const lyr = layerAt(attrs.layerIndex)
+        for (const rm of meshes) {
+          const b = rm.toThreejsBuffers(false)
+          if (!b.position?.length) continue
+          const indices = b.index
+            ? Uint32Array.from(b.index as ArrayLike<number>)
+            : Uint32Array.from({ length: b.position.length / 3 }, (_, q) => q)
+          if (indices.length === 0) continue
+          const normals =
+            b.normal?.length === b.position.length ? Float32Array.from(b.normal) : undefined
+          items.push({
+            kind: 'mesh',
+            positions: Float32Array.from(b.position),
+            normals,
+            indices,
+            material,
+            layer: lyr?.fullPath,
+            name
+          })
+        }
+        return items
+      }
+
+      // 块定义预处理：每个定义记录网格缓冲与「子块引用」（嵌套块在 Rhino 里
+      // 很常见：楼层 → 户型 → 家具块），展开时递归组合矩阵
+      const defItems = new Map<string, DefItem[]>()
+      if (defs) {
+        for (let d = 0; d < defs.count; d++) {
+          const def = track(defs.get(d))
+          if (!def) continue
+          const rawIds: unknown = def.getObjectIds?.() ?? []
+          const idList: string[] = Array.isArray(rawIds) ? rawIds.map(String) : []
+          const items: DefItem[] = []
+          for (const oid of idList) {
+            const ref =
+              objects.findId?.(oid) ??
+              (() => {
+                for (let i = 0; i < objects.count; i++) {
+                  const cand = objects.get(i)
+                  if (cand.attributes().id === oid) return cand
+                  track(cand)
+                }
+                return null
+              })()
+            if (!ref) continue
+            track(ref)
+            const attrs = track(ref.attributes())
+            const g = track(ref.geometry())
+            if (!g) continue
+            if (g.objectType === rhino.ObjectType.InstanceReference) {
+              items.push({
+                kind: 'ref',
+                parentId: String((g as any).parentIdefId),
+                xf: flattenXformRowMajor((g as any).xform),
+                name: attrs.name || 'Instance'
+              })
+              continue
+            }
+            items.push(...bufferMeshesFromGeometry(g, attrs, attrs.name || 'Object'))
+          }
+          defItems.set(String(def.id), items)
         }
       }
 
@@ -433,93 +533,55 @@ export async function convertModelToGlb(
         return out
       }
 
-      const pushMesh = (
-        rm: any,
-        attrs: any,
-        xform: number[] | null,
-        flip: boolean,
-        name: string
-      ): void => {
-        const b = rm.toThreejsBuffers(false)
-        const posLen = b.position.length
-        const idxLen = b.index?.length ?? b.position.length / 3
-        if (!posLen || !idxLen) return
-        const positions = applyXformAndYUp(b.position, xform, false)
-        const hasNorms = b.normal?.length === b.position.length
-        const normals = hasNorms ? applyXformAndYUp(b.normal, xform, true) : undefined
-        let indices: Uint32Array
-        if (b.index) {
-          const idxArr = new Uint32Array(b.index.length)
-          for (let q = 0; q < b.index.length; q++) idxArr[q] = b.index[q]
-          indices = flip ? flipWinding(idxArr) : idxArr
-        } else {
-          const cnt = b.position.length / 3
-          const idxArr = new Uint32Array(cnt)
-          for (let q = 0; q < cnt; q++) idxArr[q] = q
-          indices = flip ? flipWinding(idxArr) : idxArr
-        }
-        const lyr =
-          attrs.layerIndex >= 0 && attrs.layerIndex < layers.count ? layers.get(attrs.layerIndex) : null
+      const pushBuffered = (item: MeshBufferItem, xform: number[] | null, flip: boolean): void => {
         outMeshes.push({
-          positions,
-          normals,
-          indices,
-          material: resolveMat(attrs),
-          name,
-          extras: lyr ? { layer: lyr.fullPath } : undefined
+          positions: applyXformAndYUp(item.positions, xform, false),
+          normals: item.normals ? applyXformAndYUp(item.normals, xform, true) : undefined,
+          indices: flip ? flipWinding(item.indices) : item.indices,
+          material: item.material,
+          name: item.name,
+          extras: item.layer ? { layer: item.layer } : undefined
         })
       }
 
       let instanceExpanded = 0
+      // 嵌套块递归展开：combined = parentXform · childXform；visited 按路径防环
+      const expandDef = (defId: string, parentXf: number[] | null, visited: Set<string>): void => {
+        if (visited.has(defId)) return
+        const items = defItems.get(defId)
+        if (!items) return
+        visited.add(defId)
+        for (const item of items) {
+          if (item.kind === 'mesh') {
+            const mirrored = parentXf ? det3(parentXf) < 0 : false
+            pushBuffered(item, parentXf, mirrored)
+            instanceExpanded += 1
+          } else {
+            const combined = parentXf && item.xf ? mul4(parentXf, item.xf) : (parentXf ?? item.xf)
+            expandDef(item.parentId, combined, visited)
+          }
+        }
+        visited.delete(defId)
+      }
+
       try {
         for (let idx = 0; idx < objects.count; idx++) {
-          const obj = objects.get(idx)
-          const attrs = obj.attributes()
+          const obj = track(objects.get(idx))
+          if (!obj) continue
+          const attrs = track(obj.attributes())
           // 块定义原型：只在展开实例时使用，跳过避免在 (0,0,0) 冒出幽灵几何
           if (attrs.isInstanceDefinitionObject) continue
-          const geom = obj.geometry()
+          const geom = track(obj.geometry())
           if (!geom) continue
 
           if (geom.objectType === rhino.ObjectType.InstanceReference) {
             const iref = geom as any
-            const geoms = defIdToGeom.get(String(iref.parentIdefId))
-            if (!geoms || geoms.length === 0) continue
-            const xf = flattenXform(iref.xform)
-            const mirrored = xf ? det3(xf) < 0 : false
-            const instName = attrs.name || `Instance_${idx + 1}`
-            for (const gm of geoms) {
-              pushMesh(gm, attrs, xf, mirrored, instName)
-              instanceExpanded++
-            }
+            expandDef(String(iref.parentIdefId), flattenXform(iref.xform), new Set())
             continue
           }
 
-          const rMeshes: any[] = []
-          if (geom.objectType === rhino.ObjectType.Mesh) {
-            rMeshes.push(geom)
-          } else if (geom.objectType === rhino.ObjectType.Brep && geom.faces) {
-            const faces = geom.faces()
-            for (let f = 0; f < faces.count; f++) {
-              const fm = faces.get(f).getMesh(rhino.MeshType.Any)
-              if (fm) {
-                rMeshes.push(fm)
-                tempMeshes.push(fm)
-              }
-            }
-          } else if (
-            (geom.objectType === rhino.ObjectType.Extrusion || geom.objectType === rhino.ObjectType.SubD) &&
-            geom.getMesh
-          ) {
-            const gm = geom.getMesh(rhino.MeshType.Any)
-            if (gm) {
-              rMeshes.push(gm)
-              tempMeshes.push(gm)
-            }
-          }
-          if (rMeshes.length === 0) continue
-
-          for (const rm of rMeshes) {
-            pushMesh(rm, attrs, null, false, attrs.name || `Object_${idx + 1}`)
+          for (const item of bufferMeshesFromGeometry(geom, attrs, attrs.name || `Object_${idx + 1}`)) {
+            pushBuffered(item, null, false)
           }
         }
 
@@ -531,13 +593,23 @@ export async function convertModelToGlb(
         writeFileSync(cachedGlbPath, glb)
         return { ok: true, glbBase64: Buffer.from(glb).toString('base64'), detail }
       } finally {
-        // rhino3dm 的 Embind 句柄必须用 delete() 释放（destroy() 在空文档上会抛
-        // WASM table 错误、非空文档上也不真正释放）；临时 getMesh 句柄先单独释放
-        for (const tm of tempMeshes) {
+        // 释放全部内层句柄：残留任一 obj.geometry()/layers.get() 等句柄都会把整份
+        // ONX_Model 钉在 WASM 堆里；最后经原型链释放表句柄（表上的 delete(index)
+        // 遮蔽了 Embind 析构），再 doc.delete()
+        for (const h of garbage) {
           try {
-            tm.delete?.()
+            h.delete?.()
           } catch {
-            // 已随文档释放时忽略
+            // 已释放或表方法签名不符时忽略
+          }
+        }
+        for (const t of [objects, layers, materials, defs]) {
+          if (!t) continue
+          try {
+            const base = Object.getPrototypeOf(Object.getPrototypeOf(t)) as { delete?: () => void }
+            base?.delete?.call(t)
+          } catch {
+            // ignore
           }
         }
         try {
@@ -572,12 +644,16 @@ export async function convertModelToGlb(
                 mtlSeen.add(mtlName.toLowerCase())
                 fileList.AddFile(mtlName, new Uint8Array(readFileSync(mtlPath)))
               }
-              // .mtl 内 map_Kd/map_Ka 等引用的贴图也要进 FileList，否则 .obj 变纯白模
+              // .mtl 内 map_Kd/map_Ka 等引用的贴图也要进 FileList，否则 .obj 变纯白模。
+              // 行内可能带选项（map_Kd -s 2 2 1 tex.png）：文件名取最后一个 token
               const mtlTxt = readFileSync(mtlPath, 'utf8')
               for (const mm of mtlTxt.matchAll(/^\s*map_(?:Kd|Ka|Ke|Ks|d|bump)\s+(.+?)\s*$/gim)) {
-                const texPath = isAbsolute(mm[1]) ? mm[1] : resolve(dir, mm[1].trim())
+                const tokens = mm[1].trim().split(/\s+/)
+                const rawName = tokens[tokens.length - 1] ?? ''
+                if (!rawName) continue
+                const texPath = isAbsolute(rawName) ? rawName : resolve(dir, rawName)
                 if (existsSync(texPath) && isPathWithinRoot(dir, texPath)) {
-                  const texName = mm[1].trim().replace(/\\/g, '/')
+                  const texName = rawName.replace(/\\/g, '/')
                   if (!mtlSeen.has(texName.toLowerCase())) {
                     mtlSeen.add(texName.toLowerCase())
                     fileList.AddFile(texName, new Uint8Array(readFileSync(texPath)))
@@ -596,7 +672,14 @@ export async function convertModelToGlb(
         for (const m of txt.matchAll(/"(?:uri|buffer)"\s*:\s*"([^"]+)"/g)) {
           const ref = m[1]
           if (!ref || ref.startsWith('data:')) continue
-          const refPath = isAbsolute(ref) ? ref : resolve(dir, ref)
+          // URI 里的 %20 等编码要解码后才能落到真实文件名；FileList 仍按原 URI 注册
+          let decoded = ref
+          try {
+            decoded = decodeURIComponent(ref.split(/[?#]/)[0])
+          } catch {
+            decoded = ref
+          }
+          const refPath = isAbsolute(decoded) ? decoded : resolve(dir, decoded)
           if (existsSync(refPath) && isPathWithinRoot(dir, refPath) && !seen.has(ref.toLowerCase())) {
             seen.add(ref.toLowerCase())
             fileList.AddFile(ref, new Uint8Array(readFileSync(refPath)))

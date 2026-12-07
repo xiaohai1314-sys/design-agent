@@ -1,5 +1,11 @@
 import { describe, expect, it as test } from 'vitest'
-import { applyXformAndYUp, det3, flattenXformRowMajor } from '../src/main/rhinoTransform'
+import {
+  applyXformAndYUp,
+  det3,
+  flattenXformRowMajor,
+  inverseTranspose3,
+  mul4
+} from '../src/main/rhinoTransform'
 
 const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
@@ -39,5 +45,34 @@ describe('rhinoTransform（.3dm 几何变换）', () => {
       })
     ).toBeNull()
     expect(flattenXformRowMajor(undefined)).toBeNull()
+  })
+
+  test('mul4：嵌套块矩阵组合（先子后父）', () => {
+    const T1 = [1, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    const T2 = [1, 0, 0, 0, 0, 1, 0, 20, 0, 0, 1, 0, 0, 0, 0, 1]
+    // combined = T1·T2：点先被 T2 平移 (0,20,0)，再被 T1 平移 (10,0,0)
+    const combined = mul4(T1, T2)
+    const out = applyXformAndYUp(new Float32Array([0, 0, 0]), combined, false)
+    expect(Array.from(out)).toEqual([10, 0, -20])
+  })
+
+  test('inverseTranspose3：等比缩放取倒数，奇异返回 null', () => {
+    const S2 = [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1]
+    expect(inverseTranspose3(S2)?.map((v) => Math.round(v * 1000) / 1000)).toEqual([
+      0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5
+    ])
+    expect(inverseTranspose3([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])).toBeNull()
+  })
+
+  test('非等比缩放：法线乘逆转置而非 M（光照方向不歪斜）', () => {
+    // M = diag(2,1,1)，法线 (1,1,0)/√2
+    const M = [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    const n = new Float32Array([Math.SQRT1_2, Math.SQRT1_2, 0])
+    const out = applyXformAndYUp(n, M, true)
+    // 逆转置 = diag(0.5,1,1) → (0.5,1,0)/|(0.5,1,0)| ≈ (0.447,0.894,0)，
+    // 再做一次 Y-up：(x, z, -y) → (0.447, 0, -0.894)
+    expect(Math.abs(out[0] - 0.4472)).toBeLessThan(1e-3)
+    expect(Math.abs(out[1])).toBeLessThan(1e-6)
+    expect(Math.abs(out[2] + 0.8944)).toBeLessThan(1e-3)
   })
 })

@@ -15,5 +15,6 @@ export function workRootFromProduct(target: string): string {
     if (parent === dir) break
     dir = parent
   }
-  return dirname(dirname(target))
+  // 未找到 .design-agent 层：返回产物所在目录（继续向上剥可能逃出工作区）
+  return dirname(target)
 }
