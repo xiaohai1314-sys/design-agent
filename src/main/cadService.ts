@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import type { CadPreviewResult } from '@shared/ipc'
 import { decodeDxfBuffer, parseDxfPreview } from './cadParse'
@@ -21,6 +21,23 @@ export class CadPreviewService {
     return null
   }
 
+  /**
+   * DXF 缓存完整性：只查 size>128 会把转换中途崩溃留下的残缺文件永久当有效缓存。
+   * DXF 以 EOF 段结尾（AcDbEntity 规范），残文件没有——校验尾部再命中。
+   */
+  private isValidDxfCache(path: string): boolean {
+    try {
+      const st = statSync(path)
+      if (st.size <= 128) return false
+      // 只读尾部 64 字节判断 EOF（避免整读大文件）
+      const fd = readFileSync(path)
+      const tail = fd.subarray(Math.max(0, fd.length - 64)).toString('latin1')
+      return /\bEOF\b\s*$/.test(tail)
+    } catch {
+      return false
+    }
+  }
+
   private async ensureDxfFile(filePath: string): Promise<string> {
     const ext = extname(filePath).toLowerCase()
     if (ext === '.dxf') return filePath
@@ -32,8 +49,16 @@ export class CadPreviewService {
       .digest('hex')
       .slice(0, 20)
     const cachedDxf = join(this.cacheDir, `${key}.dxf`)
-    if (existsSync(cachedDxf) && statSync(cachedDxf).size > 128) {
+    if (existsSync(cachedDxf) && this.isValidDxfCache(cachedDxf)) {
       return cachedDxf
+    }
+    // 残缺缓存：清掉再重转，否则转换器 -y 覆盖前异常退出时会一直命中坏文件
+    if (existsSync(cachedDxf)) {
+      try {
+        unlinkSync(cachedDxf)
+      } catch {
+        // 清理失败不阻断，转换器 -y 会覆盖
+      }
     }
 
     const converter = this.findDwgConverter()
@@ -47,9 +72,15 @@ export class CadPreviewService {
         ['-y', '-o', cachedDxf, filePath],
         { timeout: 60000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
         (err, _stdout, stderr) => {
-          if (existsSync(cachedDxf) && statSync(cachedDxf).size > 128) {
+          if (this.isValidDxfCache(cachedDxf)) {
             resolveConv()
           } else {
+            // 残缺产物一并清掉，下次进来自动重转
+            try {
+              if (existsSync(cachedDxf)) unlinkSync(cachedDxf)
+            } catch {
+              // ignore
+            }
             rejectConv(new Error(`DWG 转换失败：${err?.message || String(stderr).slice(-200)}`))
           }
         }

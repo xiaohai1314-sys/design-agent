@@ -253,7 +253,9 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
       '.yml',
       '.xml'
     ])
-    if (textExts.has(ext) && st.size <= 2 * 1024 * 1024) {
+    // JSON 放宽到 8MB：20-30 图层复杂施工图的 .review.json 超过 2MB 会被当二进制
+    // 拒读，审核框彻底打不开；预览渲染端对大 JSON 自行折叠
+    if (textExts.has(ext) && st.size <= (ext === '.json' ? 8 : 2) * 1024 * 1024) {
       return {
         kind: 'text' as const,
         content: readFileSync(filePath, 'utf8'),

@@ -89,6 +89,20 @@ export function createPlanTools(params: {
     }
   }
 
+  /**
+   * 摘要读取：不设大小上限（digest 只取少量字段，24KB 截断会让真实大图的
+   * plan.json / building.json 摘要静默变 null，模型侧完全看不到已生成的结果）。
+   * 解析失败才回 null。内联进上下文仍由 render 的 data 大小自然控制。
+   */
+  function loadJsonForDigest(path: string): Record<string, unknown> | null {
+    if (!existsSync(path)) return null
+    try {
+      return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+    } catch {
+      return null
+    }
+  }
+
   const LAYER_FLAGS: Array<[string, string]> = [
     ['wall_layer', '--wall-layer'],
     ['room_layer', '--room-layer'],
@@ -150,8 +164,13 @@ export function createPlanTools(params: {
   }
 
   function render(result: RunResult, outPath: string, data: unknown): string {
-    // 失败时不报输出文件：模型看到「输出文件：…」会以为已经写出去了
-    const parts = result.code === 0 ? [result.text, `输出文件：${outPath}`] : [result.text, `（脚本退出码 ${result.code}，没有生成结果）`]
+    // 退出码 1/2 不是执行失败：plan_codecheck / plan_furnish 发现不满足项时正常写完
+    // 结果文件再以 1 退出（2 = 规则库不覆盖），结果必须照常展示，否则模型连文件在哪都看不到
+    const hasOutput = existsSync(outPath)
+    const parts =
+      result.code === 0 || (result.code === 1 && hasOutput)
+        ? [result.text, `输出文件：${outPath}`]
+        : [result.text, `（脚本退出码 ${result.code}，没有生成结果）`]
     if (data) parts.push(JSON.stringify(data, null, 1))
     return parts.filter(Boolean).join('\n\n')
   }
@@ -189,7 +208,7 @@ export function createPlanTools(params: {
       const outPath = input.out ? outPathOf(input.out, ['.plan.json']) : defaultOut(source, '.plan.json')
       const args = [source, '--out', outPath, ...extractArgs(input)]
       const result = await run('plan_extract.py', args)
-      const plan = loadJson(outPath)
+      const plan = loadJsonForDigest(outPath)
       return render(result, outPath, plan ? digest(plan) : null)
     }
   })
@@ -227,7 +246,7 @@ export function createPlanTools(params: {
       if (wall_layer) args.push('--wall-layer', wall_layer)
       if (building_type) args.push('--building-type', building_type)
       const result = await run('plan_building.py', args)
-      const building = loadJson(outPath)
+      const building = loadJsonForDigest(outPath)
       const data = building
         ? {
             storey: building.storey,
@@ -267,12 +286,13 @@ export function createPlanTools(params: {
       if (/\.building\.json$/i.test(target)) {
         return '规范初查只接受单层 plan.json。building.json 里每层的平面在 floors[].plan，请先用 plan_extract 按层提取（或从 building.json 拆出），再逐层调用 plan_check。'
       }
-      const args = ['--plan', target, '--no-image']
+      // 不再硬编码 --no-image：report-pack 约定需要初查标注图，默认让脚本自行产出
+      const args = ['--plan', target]
       if (building_type) args.push('--building-type', building_type)
       if (ceiling_height) args.push('--ceiling-height', String(ceiling_height))
       if (rules) args.push('--rules', inside(rules, 'rules', true))
       const result = await run('plan_codecheck.py', args)
-      const report = loadJson(target.replace(/\.plan\.json$|\.json$/, '.codecheck.json'))
+      const report = loadJsonForDigest(target.replace(/\.plan\.json$|\.json$/, '.codecheck.json'))
       return render(result, target.replace(/\.plan\.json$|\.json$/, '.codecheck.md'), report)
     }
   })
@@ -346,7 +366,7 @@ export function createPlanTools(params: {
       if (min_passage) args.push('--min-passage', String(min_passage))
       if (tol) args.push('--tol', String(tol))
       const result = await run('plan_furnish.py', args)
-      return render(result, outPath, loadJson(outPath.replace(/\.dxf$/i, '.json')))
+      return render(result, outPath, loadJsonForDigest(outPath.replace(/\.dxf$/i, '.json')))
     }
   })
 
