@@ -217,6 +217,7 @@ export const App: React.FC = () => {
       return
     }
     setSendError(null)
+    if (composerMode === 'regulation') setComposerMode('general')
     await createNewTask({ title: sub.title })
     setActiveView('chat')
     setActiveScenePreset(null)
@@ -235,6 +236,7 @@ export const App: React.FC = () => {
 
   const handleFillFeature = async (sub: FeatureSubmission): Promise<void> => {
     if (!activeTaskId || turnCount > 0) {
+      if (composerMode === 'regulation') setComposerMode('general')
       await createNewTask({ title: sub.title })
     }
     setActiveView('chat')
@@ -688,6 +690,7 @@ export const App: React.FC = () => {
               setActiveView('chat')
             }}
             onRunAiPrompt={async (prompt, attachments) => {
+              if (composerMode === 'regulation') setComposerMode('general')
               const res = await sendMessage({
                 text: prompt,
                 attachments: attachments.length > 0 ? attachments : undefined

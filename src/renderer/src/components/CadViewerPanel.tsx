@@ -799,6 +799,14 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
         </div>
       </div>
 
+      {/* 图元截断告警横幅 */}
+      {data.truncated && (
+        <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/50 text-[11px] text-amber-400 flex items-center gap-1.5">
+          <Info className="w-3.5 h-3.5 shrink-0" />
+          <span>图元超过 65000，仅显示部分内容，完整图纸请用本机 AutoCAD 打开查看</span>
+        </div>
+      )}
+
       {/* 主画布容器 */}
       <div
         ref={containerRef}

@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { readFile, readdir, stat as statAsync } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { extname, join } from 'node:path'
@@ -15,6 +16,7 @@ import type {
   WebSearchConfig,
   PermissionMode
 } from '@shared/protocol'
+import { samePath } from '@shared/workspacePaths'
 import { normalizeImageGenConfig } from '@shared/imageChannels'
 import { readJsonSafe, writeJsonAtomic, mapApiKeys, encryptSecret, decryptSecret, getSafeStorage, hasPlaintextKeys } from './storeInternals'
 
@@ -245,7 +247,8 @@ export class SettingsDomain {
   /** 实际生效的规范目录：用户自定义目录 > 在线更新的托管语料 > 内置示例 */
   resolveRegulationFolder(): string {
     const custom = this.getModelSettings().regulation?.folderPath?.trim()
-    if (custom && custom !== this.store.defaultRegulationDir) return custom
+    // Windows 路径大小写不敏感：用 samePath 比较，避免 `C:\Regulations` 变体被当成自定义目录
+    if (custom && !samePath(custom, this.store.defaultRegulationDir)) return custom
     if (existsSync(join(this.store.managedRegulationDir, '.corpus-meta.json'))) return this.store.managedRegulationDir
     return this.store.defaultRegulationDir
   }
@@ -253,6 +256,15 @@ export class SettingsDomain {
   /** 应用默认的规范目录（内置资源或用户数据目录），用于区分「用户自定义」 */
   getDefaultRegulationDir(): string {
     return this.store.defaultRegulationDir
+  }
+
+  /** 只读统计专用：直接 parse（带 BOM 容错），失败返回 null；绝不能用 readJsonSafe（损坏时会写 .corrupt-* 备份文件） */
+  private parseJsonForStats(text: string): unknown {
+    try {
+      return JSON.parse(text.replace(/^﻿/, '')) as unknown
+    } catch {
+      return null
+    }
   }
 
   getRegulationStats(): RegulationStatsResult {
@@ -282,7 +294,7 @@ export class SettingsDomain {
                 // 忽略单个文件的时间读取失败
               }
               if (ext === '.json') {
-                const parsed = readJsonSafe<unknown>(full, null)
+                const parsed = this.parseJsonForStats(readFileSync(full, 'utf8'))
                 if (Array.isArray(parsed)) {
                   chunkCount += parsed.length
                 } else if (parsed && typeof parsed === 'object') {
@@ -312,11 +324,11 @@ export class SettingsDomain {
   }
 
   /**
-   * 规范库统计：文件遍历同步完成（目录普遍不大），DB stats 子进程改为异步执行，
-   * 避免在 Electron 主线程上 execFileSync 最长阻塞 2.5s。
+   * 规范库统计：目录遍历与 JSON 解析全部异步（fs/promises），不再在主线程同步读大 JSON；
+   * DB stats 子进程异步执行，避免在 Electron 主线程上阻塞。
    */
   async getRegulationStatsAsync(): Promise<RegulationStatsResult> {
-    const stats = this.getRegulationStats()
+    const stats = await this.getRegulationStatsFsAsync()
     const folderPath = this.resolveRegulationFolder()
     const dbPath = join(folderPath, '.design-agent-reg-index.db')
     if (!existsSync(dbPath) || !existsSync(this.store.regIndexerExe)) return stats
@@ -335,5 +347,69 @@ export class SettingsDomain {
       // fallback to file-walk count
     }
     return stats
+  }
+
+  private async getRegulationStatsFsAsync(): Promise<RegulationStatsResult> {
+    const folderPath = this.resolveRegulationFolder()
+    const sampleFiles: string[] = []
+    let fileCount = 0
+    let chunkCount = 0
+    let latestMtime = 0
+
+    const walk = async (dir: string): Promise<void> => {
+      if (!dir) return
+      let entries
+      try {
+        entries = await readdir(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        if (entry.name.startsWith('.')) continue
+        const full = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          await walk(full)
+          continue
+        }
+        if (!entry.isFile()) continue
+        const ext = extname(entry.name).toLowerCase()
+        if (!['.json', '.md', '.txt', '.pdf'].includes(ext)) continue
+        fileCount += 1
+        if (sampleFiles.length < 12) sampleFiles.push(entry.name)
+        try {
+          const mtime = (await statAsync(full)).mtimeMs
+          if (mtime > latestMtime) latestMtime = mtime
+        } catch {
+          // 忽略单个文件的时间读取失败
+        }
+        if (ext === '.json') {
+          let text = ''
+          try {
+            text = await readFile(full, 'utf8')
+          } catch {
+            continue
+          }
+          const parsed = this.parseJsonForStats(text)
+          if (Array.isArray(parsed)) {
+            chunkCount += parsed.length
+          } else if (parsed && typeof parsed === 'object') {
+            const obj = parsed as { citations?: unknown[]; chunks?: unknown[] }
+            if (Array.isArray(obj.citations)) chunkCount += obj.citations.length
+            else if (Array.isArray(obj.chunks)) chunkCount += obj.chunks.length
+          }
+        } else {
+          chunkCount += 1
+        }
+      }
+    }
+    await walk(folderPath)
+
+    return {
+      folderPath,
+      fileCount,
+      chunkCount,
+      sampleFiles,
+      ...(latestMtime > 0 ? { updatedAt: new Date(latestMtime).toISOString() } : {})
+    }
   }
 }

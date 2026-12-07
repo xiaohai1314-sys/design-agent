@@ -318,4 +318,161 @@ describe('applyPptOperationsToFile', () => {
     const media = Object.keys(zip2.files).filter((n) => /^ppt\/media\/image\d+\./.test(n))
     expect(media.length).toBeGreaterThanOrEqual(1)
   })
+
+  it('update_text 兼容自闭合 <a:t/>（展开成成对标签，不拼出非法 XML）', async () => {
+    const path = join(sandbox, 'self-closing-t.pptx')
+    copyFileSync(FIXTURE, path)
+    const zip = await JSZip.loadAsync(readFileSync(path))
+    let slide1 = await zip.file('ppt/slides/slide1.xml')!.async('string')
+    slide1 = slide1.replace(
+      /<p:txBody>[\s\S]*?<\/p:txBody>/,
+      '<p:txBody><a:bodyPr/><a:lstStyle/>' +
+        '<a:p><a:r><a:t/></a:r></a:p>' +
+        '<a:p><a:r><a:t>第二段</a:t></a:r></a:p>' +
+        '</p:txBody>'
+    )
+    zip.file('ppt/slides/slide1.xml', slide1)
+    const outPath = join(sandbox, 'self-closing-t.out.pptx')
+    writeFileSync(outPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+    const deck = await parsePptxDeck(readFileSync(outPath), true)
+    const el = deck.slides[0].elements.find((e) => e.text.includes('第二段'))
+    expect(el).toBeTruthy()
+
+    const res = await applyPptOperationsToFile(outPath, [
+      { op: 'update_text', slideId: el!.slideId, elementId: el!.elementId, text: '自闭合改写\n第二行' }
+    ])
+    expect(res.ok).toBe(true)
+    expect(res.appliedCount).toBe(1)
+
+    const zip2 = await JSZip.loadAsync(readFileSync(outPath))
+    const xml = await zip2.file('ppt/slides/slide1.xml')!.async('string')
+    // 自闭合被展开成 <a:t>内容</a:t>，绝不能出现 <a:t/>文本</a:t> 这种非法结构
+    expect(xml).toContain('自闭合改写')
+    expect(xml).not.toMatch(/<a:t\b[^>]*\/>[^<]*<\/a:t>/)
+    const parsed = await parsePptxDeck(readFileSync(outPath), true)
+    const outEl = parsed.slides[0].elements.find((e) => e.text.includes('自闭合改写'))
+    expect(outEl?.text).toContain('第二行')
+  })
+
+  it('update_style 兼容自闭合 <a:p/>：pPr 不会被插到段落外面', async () => {
+    const path = join(sandbox, 'self-closing-p.pptx')
+    copyFileSync(FIXTURE, path)
+    const zip = await JSZip.loadAsync(readFileSync(path))
+    let slide1 = await zip.file('ppt/slides/slide1.xml')!.async('string')
+    slide1 = slide1.replace(
+      /<p:txBody>[\s\S]*?<\/p:txBody>/,
+      '<p:txBody><a:bodyPr/><a:lstStyle/>' +
+        '<a:p><a:r><a:t>普通段</a:t></a:r></a:p>' +
+        '<a:p/>' +
+        '</p:txBody>'
+    )
+    zip.file('ppt/slides/slide1.xml', slide1)
+    const outPath = join(sandbox, 'self-closing-p.out.pptx')
+    writeFileSync(outPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+    const deck = await parsePptxDeck(readFileSync(outPath), true)
+    const el = deck.slides[0].elements.find((e) => e.text.includes('普通段'))
+    expect(el).toBeTruthy()
+
+    const res = await applyPptOperationsToFile(outPath, [
+      { op: 'update_style', slideId: el!.slideId, elementId: el!.elementId, align: 'center' }
+    ])
+    expect(res.ok).toBe(true)
+
+    const zip2 = await JSZip.loadAsync(readFileSync(outPath))
+    const xml = await zip2.file('ppt/slides/slide1.xml')!.async('string')
+    // 自闭合 <a:p/> 被展开且 pPr 在段落内部
+    expect(xml).toMatch(/<a:p[^>]*><a:pPr[^>]*\balgn="ctr"\/><\/a:p>/)
+    expect(xml).not.toContain('</a:p><a:pPr')
+    // XML 结构合法（能被 exceljs/pptParser 重新解析）
+    const parsed = await parsePptxDeck(readFileSync(outPath), true)
+    const outEl = parsed.slides[0].elements.find((e) => e.text.includes('普通段'))
+    expect(outEl?.paragraphs[0]?.align).toBe('center')
+  })
+
+  it('update_text 空段落（无 <a:t>）补写 run，不丢字', async () => {
+    const path = join(sandbox, 'empty-para.pptx')
+    copyFileSync(FIXTURE, path)
+    const zip = await JSZip.loadAsync(readFileSync(path))
+    let slide1 = await zip.file('ppt/slides/slide1.xml')!.async('string')
+    slide1 = slide1.replace(
+      /<p:txBody>[\s\S]*?<\/p:txBody>/,
+      '<p:txBody><a:bodyPr/><a:lstStyle/>' +
+        '<a:p><a:endParaRPr lang="zh-CN"/></a:p>' +
+        '<a:p><a:r><a:t>第二段</a:t></a:r></a:p>' +
+        '</p:txBody>'
+    )
+    zip.file('ppt/slides/slide1.xml', slide1)
+    const outPath = join(sandbox, 'empty-para.out.pptx')
+    writeFileSync(outPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+    const deck = await parsePptxDeck(readFileSync(outPath), true)
+    const el = deck.slides[0].elements.find((e) => e.text.includes('第二段'))
+    expect(el).toBeTruthy()
+
+    const res = await applyPptOperationsToFile(outPath, [
+      { op: 'update_text', slideId: el!.slideId, elementId: el!.elementId, text: '补写的首行\n第二行' }
+    ])
+    expect(res.ok).toBe(true)
+
+    const zip2 = await JSZip.loadAsync(readFileSync(outPath))
+    const xml = await zip2.file('ppt/slides/slide1.xml')!.async('string')
+    expect(xml).toContain('补写的首行')
+    // run 必须插在 endParaRPr 之前（OOXML 子元素顺序）
+    expect(xml).toMatch(/<a:r><a:t>补写的首行<\/a:t><\/a:r><a:endParaRPr/)
+  })
+
+  it('add_note 兼容多行 shape XML 与带 true/false 的 b 属性', async () => {
+    const path = join(sandbox, 'add-note-multiline.pptx')
+    copyFileSync(FIXTURE, path)
+    // 构造已有 notesSlide、占位符含多行属性且 b="true" 的场景
+    const zip = await JSZip.loadAsync(readFileSync(path))
+    const slide2RelsPath = 'ppt/slides/_rels/slide2.xml.rels'
+    let rels = (await zip.file(slide2RelsPath)?.async('string')) ?? ''
+    rels = rels.replace(
+      '</Relationships>',
+      '<Relationship Id="rId900" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide7.xml"/></Relationships>'
+    )
+    zip.file(slide2RelsPath, rels)
+    zip.file(
+      'ppt/notesSlides/notesSlide7.xml',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
+        'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
+        '<p:cSld><p:spTree>' +
+        '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image"/><p:cNvSpPr/><p:nvPr>' +
+        '<p:ph type="sldImg"/></p:nvPr></p:nvSpPr>\n  <p:spPr><a:xfrm><a:off x="0" y="0"/></a:xfrm></p:spPr>' +
+        '<p:txBody><a:bodyPr/><a:p><a:endParaRPr/></a:p></p:txBody></p:sp>' +
+        '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder"/><p:cNvSpPr/><p:nvPr>' +
+        '<p:ph type="body"/></p:nvPr></p:nvSpPr>\n  <p:spPr/>\n  <p:txBody><a:bodyPr/>\n  ' +
+        '<a:p><a:r><a:rPr b="true"/><a:t>old</a:t></a:r></a:p>\n  </p:txBody></p:sp>' +
+        '</p:spTree></p:cSld></p:notes>'
+    )
+    const outPath = join(sandbox, 'add-note-multiline.out.pptx')
+    writeFileSync(outPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+    const deck = await parsePptxDeck(readFileSync(outPath), true)
+    const slide2 = deck.slides.find((s) => s.slideXmlPath === 'ppt/slides/slide2.xml')
+    expect(slide2?.noteText).toBe('old')
+
+    const res = await applyPptOperationsToFile(outPath, [
+      { op: 'add_note', slideId: slide2!.slideId, note: '多行结构备注' }
+    ])
+    expect(res.ok).toBe(true)
+    expect(res.appliedCount).toBe(1)
+
+    const zip2 = await JSZip.loadAsync(readFileSync(outPath))
+    const notes = await zip2.file('ppt/notesSlides/notesSlide7.xml')!.async('string')
+    expect(notes).toContain('多行结构备注')
+    // 备注写进了 body 占位符，而不是 sldImg 占位符
+    const bodyIdx = notes.indexOf('type="body"')
+    expect(notes.indexOf('多行结构备注')).toBeGreaterThan(bodyIdx)
+    // rels 只有一条 notesSlide 关系（existingTarget 命中后没有穿透新建第二条）
+    const rels2 = await zip2.file(slide2RelsPath)!.async('string')
+    const noteRelCount = (rels2.match(/<Relationship\b[^>]*(?:\/>|>[\s\S]*?<\/Relationship>)/g) ?? [])
+      .filter((el) => /Type="[^"]*\/notesSlide"/.test(el)).length
+    expect(noteRelCount).toBe(1)
+  })
 })

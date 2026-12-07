@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, relative, sep } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
@@ -267,18 +268,43 @@ function readIndex(folder: string): DocIndex {
 
 const building = new Map<string, Promise<DocIndex>>()
 
-async function buildIndex(
+/**
+ * 按归一化目录路径串行化索引构建（Windows 大小写不敏感）：
+ * rebuild 与 incremental 也要排队，避免对同一索引文件并发写。
+ */
+const folderQueues = new Map<string, Promise<unknown>>()
+
+function queueKey(folder: string): string {
+  const norm = folder.replace(/\\/g, '/').replace(/\/+$/, '')
+  return process.platform === 'win32' ? norm.toLowerCase() : norm
+}
+
+function enqueueByFolder<T>(folder: string, task: () => Promise<T>): Promise<T> {
+  const key = queueKey(folder)
+  const prev = folderQueues.get(key) ?? Promise.resolve()
+  const next = prev.catch(() => undefined).then(task)
+  folderQueues.set(
+    key,
+    next.catch(() => undefined)
+  )
+  return next
+}
+
+/** 单测导出：索引构建核心（dirty 跳写 / 目录级串行化 / 独立临时文件名） */
+export async function buildIndex(
   folder: string,
   pythonExe: string,
   signal?: AbortSignal,
   force = false
 ): Promise<DocIndex> {
   // rebuild=true 与常规增量是两条任务：不能让 rebuild 复用一次增量 Promise 后静默丢参数
-  const cacheKey = `${folder}\u0000${force ? 'rebuild' : 'incremental'}`
+  const cacheKey = `${queueKey(folder)}\u0000${force ? 'rebuild' : 'incremental'}`
   const running = building.get(cacheKey)
   if (running) return running
 
-  const task = (async (): Promise<DocIndex> => {
+  // 目录级串行化 + 同目录同模式去重；任务内部的 IO 用调用方 signal 之外的方式执行不了，
+  // 这里只把 signal 用于抽取循环的取消检查，写盘不受 signal 影响（排队中的 B 不被取消的 A 拖垮）
+  const task = enqueueByFolder(folder, async (): Promise<DocIndex> => {
     const previous = force ? { version: INDEX_VERSION, builtAt: '', files: {} } : readIndex(folder)
     const files = collectDocuments(folder)
     const next: DocIndex = { version: INDEX_VERSION, builtAt: new Date().toISOString(), files: {} }
@@ -333,16 +359,36 @@ async function buildIndex(
       next.truncated = `索引已达上限（${MAX_TOTAL_CHUNKS} 段），还有 ${skippedFiles} 个文件未收录`
     }
 
+    // dirty 跟踪：缓存命中的文件保持原对象引用；只有真有变更（或强制重建）才重写几十 MB 索引
+    let dirty = force
+    if (!dirty) {
+      const prevKeys = Object.keys(previous.files)
+      const nextKeys = Object.keys(next.files)
+      if (prevKeys.length !== nextKeys.length || previous.truncated !== next.truncated) {
+        dirty = true
+      } else {
+        for (const [key, entry] of Object.entries(next.files)) {
+          if (previous.files[key] !== entry) {
+            dirty = true
+            break
+          }
+        }
+      }
+    }
+
+    if (!dirty) return { ...next, builtAt: previous.builtAt }
+
     try {
-      // 原子写盘：写临时文件后 rename 替换，避免查询中途读到大 JSON 的半截内容
-      const tmpPath = `${indexPath(folder)}.${process.pid}.tmp`
+      // 原子写盘：写临时文件后 rename 替换，避免查询中途读到大 JSON 的半截内容。
+      // 临时文件名加 randomUUID：即使并发绕过队列（跨进程），也不会互相覆盖同一个 tmp
+      const tmpPath = `${indexPath(folder)}.${randomUUID()}.tmp`
       writeFileSync(tmpPath, `${JSON.stringify(next)}\n`, 'utf8')
       renameSync(tmpPath, indexPath(folder))
     } catch {
       // 索引写不进去（只读目录）时不影响本次检索
     }
     return next
-  })()
+  })
 
   building.set(cacheKey, task)
   try {

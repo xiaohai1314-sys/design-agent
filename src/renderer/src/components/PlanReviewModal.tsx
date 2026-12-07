@@ -838,7 +838,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
               <div className="text-xs font-semibold text-brand">平面识别结果人工审核</div>
               <div className="text-sm font-semibold text-ink mt-0.5 truncate">{hint}</div>
             </div>
-            <button type="button" onClick={() => void handleCancel()} className="p-1.5 rounded-lg text-subtle-ink hover:text-secondary-ink hover:bg-line/60 cursor-pointer">
+            <button type="button" disabled={submitting} onClick={() => void handleCancel()} className="p-1.5 rounded-lg text-subtle-ink hover:text-secondary-ink hover:bg-line/60 disabled:opacity-40 cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>

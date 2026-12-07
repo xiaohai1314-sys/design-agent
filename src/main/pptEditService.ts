@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 import type { PptOperation } from '@shared/protocol'
 import { applyPptOperationsToFile } from './pptPatcher'
@@ -54,11 +63,21 @@ export class PptEditService {
 
   constructor(private readonly draftsDir: string) {}
 
+  /**
+   * Windows 文件系统不区分路径大小写（F:\A.pptx 与 f:\a.pptx 是同一个文件）：
+   * undo 栈 / revision / 幂等表全部按小写 key 存取，否则同一路径两种写法会拿到
+   * 两套撤销栈、乐观锁也形同虚设。调用链统一用 normKey 归一。
+   */
+  private normKey(pptPath: string): string {
+    return pptPath.toLowerCase()
+  }
+
   async apply(
-    pptPath: string,
+    rawPath: string,
     operations: PptOperation[],
     options?: { operationId?: string; expectedRevision?: number }
   ): Promise<PptEditResult> {
+    const pptPath = this.normKey(rawPath)
     return this.withLock(pptPath, () => this.applyUnlocked(pptPath, operations, options))
   }
 
@@ -137,16 +156,17 @@ export class PptEditService {
     return withRevision
   }
 
-  async undo(pptPath: string): Promise<PptUndoResult> {
-    return this.withLock(pptPath, () => this.undoUnlocked(pptPath))
+  async undo(rawPath: string): Promise<PptUndoResult> {
+    const pptPath = this.normKey(rawPath)
+    return this.withLock(pptPath, () => this.undoUnlocked(pptPath, rawPath))
   }
 
-  private undoUnlocked(pptPath: string): PptUndoResult {
+  private undoUnlocked(pptPath: string, diskPath: string): PptUndoResult {
     const stack = this.undoStacks.get(pptPath) ?? []
     if (stack.length > 0) {
       const previous = stack.pop()!
       try {
-        writeFileSync(pptPath, previous)
+        this.writeAtomic(diskPath, previous)
         if (stack.length === 0) this.exhausted.add(pptPath)
         return { ok: true, canUndo: stack.length > 0, revision: this.bumpRevision(pptPath) }
       } catch (err) {
@@ -168,13 +188,30 @@ export class PptEditService {
       return { ok: false, canUndo: false, error: '没有可撤销的版本' }
     }
     try {
-      writeFileSync(pptPath, draft)
+      this.writeAtomic(diskPath, draft)
       return { ok: true, canUndo: false, revision: this.bumpRevision(pptPath) }
     } catch (err) {
       return {
         ok: false,
         canUndo: false,
         error: err instanceof Error ? err.message : String(err)
+      }
+    }
+  }
+
+  /** 原子写盘：先写同目录临时文件再 renameSync 替换，中途失败不会把原 PPT 写坏 */
+  private writeAtomic(target: string, buf: Buffer): void {
+    const tmp = `${target}.tmp-undo-${process.pid}-${Date.now()}`
+    try {
+      writeFileSync(tmp, buf)
+      renameSync(tmp, target)
+    } finally {
+      if (existsSync(tmp)) {
+        try {
+          unlinkSync(tmp)
+        } catch {
+          // ignore cleanup failure
+        }
       }
     }
   }

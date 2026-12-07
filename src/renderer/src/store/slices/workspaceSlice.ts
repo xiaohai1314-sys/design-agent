@@ -31,10 +31,9 @@ export const createWorkspaceSlice: StateSliceCreator = (set, get) => ({
         activeTaskId: taskId,
         activeView: 'chat',
         openTabIds,
-        // 切到另一个已有任务时重置输入模式，避免上一个任务的模式污染；
-        // 新建首个任务（此前无活动任务）时保留首页所选模式
-        composerMode:
-          state.activeTaskId && state.activeTaskId !== taskId ? 'general' : state.composerMode,
+        // 切到任务时一律重置输入模式：regulation 只在首页显式进入规范对话时生效，
+        // 首页（activeTaskId===null）切入历史任务、跨任务切换都不携带上一次的模式
+        composerMode: 'general',
         slices: {
           ...state.slices,
           [taskId]: {
@@ -156,7 +155,12 @@ export const createWorkspaceSlice: StateSliceCreator = (set, get) => ({
       const nextTabs = state.openTabIds.filter((id) => id !== taskId)
       const nextActive =
         state.activeTaskId === taskId ? (nextTabs[nextTabs.length - 1] ?? null) : state.activeTaskId
-      return { openTabIds: nextTabs, activeTaskId: nextActive }
+      return {
+        openTabIds: nextTabs,
+        activeTaskId: nextActive,
+        // 关闭当前页签落到另一个任务时归位输入模式，避免 regulation 跨任务污染
+        ...(state.activeTaskId === taskId && nextActive ? { composerMode: 'general' } : {})
+      }
     })
   },
 

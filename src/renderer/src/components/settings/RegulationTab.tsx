@@ -334,6 +334,7 @@ export function RegulationTab({
         <div className="flex items-center gap-2">
           <input
             type="text"
+            readOnly
             value={draft.inspiration?.folderPath ?? ''}
             onChange={(e) =>
               setDraft({
@@ -341,6 +342,7 @@ export function RegulationTab({
                 inspiration: { ...draft.inspiration, folderPath: e.target.value }
               })
             }
+            title="路径由「浏览文件夹」选择，手输路径不会被保存"
             className="flex-1 px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
           />
           <button
@@ -378,6 +380,7 @@ export function RegulationTab({
           <div className="flex items-center gap-2">
             <input
               type="text"
+              readOnly
               value={draft.inspiration?.clipModelDir ?? ''}
               onChange={(e) =>
                 setDraft({
@@ -385,6 +388,7 @@ export function RegulationTab({
                   inspiration: { ...draft.inspiration, clipModelDir: e.target.value }
                 })
               }
+              title="路径由「浏览文件夹」选择，手输路径不会被保存"
               className="flex-1 px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
             />
             <button

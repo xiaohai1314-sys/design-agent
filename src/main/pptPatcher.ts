@@ -63,9 +63,6 @@ function buildRunPr(style?: {
   if (style?.bold !== undefined) attrs.push(`b="${style.bold ? '1' : '0'}"`)
   const hex = safeHex(style?.colorHex)
   const fill = hex ? `<a:solidFill><a:srgbClr val="${hex}"/></a:solidFill>` : ''
-  // OOXML CT_TextCharacterProperties 的子元素顺序是固定的：
-  // ln → 填充 → latin/ea/cs/sym…。latin 必须在 solidFill 之后，否则 PowerPoint 打开报文件损坏。
-  // 中文字体必须同时写 <a:ea>，只写 <a:latin> 对中文无效。
   const face = style?.fontFace ? escapeXml(style.fontFace) : ''
   const latin = face ? `<a:latin typeface="${face}"/><a:ea typeface="${face}"/>` : ''
   return `<a:rPr ${attrs.join(' ')}>${fill}${latin}</a:rPr>`
@@ -119,7 +116,6 @@ function patchXfrm(block: string, op: PptOperation, slideW: number, slideH: numb
       return `${open}${offExt}</${open.includes('<p:') ? 'p' : 'a'}:xfrm>`
     })
   }
-  // 自闭合的 <p:spPr/>（占位符常见）要先展开再插 xfrm
   const selfClosing = /<p:spPr\b([^>]*)\/>/
   if (selfClosing.test(block)) {
     return block.replace(selfClosing, `<p:spPr$1><a:xfrm>${offExt}</a:xfrm></p:spPr>`)
@@ -131,18 +127,25 @@ function patchXfrm(block: string, op: PptOperation, slideW: number, slideH: numb
 function patchAlignInBlock(block: string, align: string): string {
   const algn = ALIGN_MAP[align]
   if (!algn) return block
-  return block.replace(/(<a:p\b[^>]*>)([\s\S]*?)(<\/a:p>)/g, (_m, open, inner, close) => {
-    if (/<a:pPr\b[^>]*\balgn="[^"]*"/.test(inner)) {
-      return `${open}${inner.replace(/<a:pPr\b([^>]*?)\balgn="[^"]*"/, `<a:pPr$1algn="${algn}"`)}${close}`
+  // 成对 <a:p> 用负向前瞻排除自闭合：`<a:p\b[^>]*>` 会把 <a:p/> 当开标签，
+  // 导致 pPr 被插到段落外面拼出非法 XML
+  let next = block.replace(
+    /(<a:p\b(?![^>]*\/>)[^>]*>)([\s\S]*?)(<\/a:p>)/g,
+    (_m, open, inner, close) => {
+      if (/<a:pPr\b[^>]*\balgn="[^"]*"/.test(inner)) {
+        return `${open}${inner.replace(/<a:pPr\b([^>]*?)\balgn="[^"]*"/, `<a:pPr$1algn="${algn}"`)}${close}`
+      }
+      if (/<a:pPr\b[^>]*\/>/.test(inner)) {
+        return `${open}${inner.replace(/<a:pPr\b([^>]*)\/>/, `<a:pPr$1 algn="${algn}"/>`)}${close}`
+      }
+      if (/<a:pPr\b[^>]*>/.test(inner)) {
+        return `${open}${inner.replace(/<a:pPr\b([^>]*)>/, `<a:pPr$1 algn="${algn}">`)}${close}`
+      }
+      return `${open}<a:pPr algn="${algn}"/>${inner}${close}`
     }
-    if (/<a:pPr\b[^>]*\/>/.test(inner)) {
-      return `${open}${inner.replace(/<a:pPr\b([^>]*)\/>/, `<a:pPr$1 algn="${algn}"/>`)}${close}`
-    }
-    if (/<a:pPr\b[^>]*>/.test(inner)) {
-      return `${open}${inner.replace(/<a:pPr\b([^>]*)>/, `<a:pPr$1 algn="${algn}">`)}${close}`
-    }
-    return `${open}<a:pPr algn="${algn}"/>${inner}${close}`
-  })
+  )
+  next = next.replace(/<a:p\b([^>]*)\/>/g, (_m, attrs: string) => `<a:p${attrs}><a:pPr algn="${algn}"/></a:p>`)
+  return next
 }
 
 function patchShapeInSlideXml(
@@ -163,23 +166,41 @@ function patchShapeInSlideXml(
       return { xml: slideXml, patched: false }
     }
     const lines = op.text.split(/\r?\n/)
-    const paragraphs = block.match(/<a:p\b[\s\S]*?<\/a:p>/g) ?? []
+      const paragraphs = block.match(/<a:p\b(?![^>]*\/>)[^>]*>[\s\S]*?<\/a:p>/g) ?? []
     if (paragraphs.length === lines.length && paragraphs.length > 0) {
       // 行数一致时只替换 <a:t> 内容，保留原有字号、颜色、字体与段落属性
       let lineIndex = 0
-      block = block.replace(/<a:p\b[\s\S]*?<\/a:p>/g, (p) => {
+      block = block.replace(/<a:p\b(?![^>]*\/>)[^>]*>[\s\S]*?<\/a:p>/g, (p) => {
         const line = lines[lineIndex++]
         let first = true
-        return p.replace(/<a:t\b[^>]*>[\s\S]*?<\/a:t>/g, (t) => {
-          if (first) {
-            first = false
-            // 空行也要保留 <a:t> 元素本身（可带 xml:space），只清内容——
-            // 把标签整个删掉会破坏段落结构或让 PowerPoint 报损坏
-            const open = /^<a:t\b[^>]*>/.exec(t)?.[0] ?? '<a:t>'
-            return `${open}${escapeXml(line)}</a:t>`
+        let out = p.replace(
+          /<a:t\b([^>]*)\/>|<a:t\b([^>]*)>([\s\S]*?)<\/a:t>/g,
+          (t, selfAttrs: string | undefined, openAttrs: string | undefined) => {
+            const attrs = ((openAttrs ?? selfAttrs ?? '') as string).trimEnd()
+            if (first) {
+              first = false
+                                return `<a:t${attrs}>${escapeXml(line)}</a:t>`
+            }
+            if (selfAttrs !== undefined) return `<a:t${attrs}/>`
+            return `<a:t${attrs}></a:t>`
           }
-          return t.replace(/^<a:t\b[^>]*>[\s\S]*$/, '<a:t></a:t>')
-        })
+        )
+        // 空段落没有 <a:t>（如 <a:p><a:endParaRPr/></a:p>）且本行非空：补一个 run，
+        // 插到 endParaRPr 之前（run 必须在 endParaRPr 之前，否则非法）
+        if (!/<a:t\b/.test(p) && line !== '') {
+          const run = `<a:r><a:t>${escapeXml(line)}</a:t></a:r>`
+          let injected = false
+          const withRun = out.replace(/(<a:endParaRPr\b)/, (m) => {
+            injected = true
+            return `${run}${m}`
+          })
+          if (!injected) {
+            out = withRun.replace(/^<a:p\b(?![^>]*\/>)[^>]*>/, (open) => `${open}${run}`)
+          } else {
+            out = withRun
+          }
+        }
+        return out
       })
     } else {
       block = block.replace(/<p:txBody>[\s\S]*?<\/p:txBody>/, (txBody) => {
@@ -224,8 +245,8 @@ export function applyUpdateStyleToBlock(block: string, op: PptOperation): string
       }
       if (op.bold !== undefined) {
         const bVal = op.bold ? '1' : '0'
-        attrs = /\bb="[01]"/.test(attrs)
-          ? attrs.replace(/\bb="[01]"/, `b="${bVal}"`)
+        attrs = /\bb="(?:[01]|true|false)"/.test(attrs)
+          ? attrs.replace(/\bb="(?:[01]|true|false)"/, `b="${bVal}"`)
           : `${attrs} b="${bVal}"`
       }
       const hex = safeHex(op.colorHex)
@@ -235,8 +256,7 @@ export function applyUpdateStyleToBlock(block: string, op: PptOperation): string
     }
   )
   if (!/<a:rPr\b/.test(next)) {
-    // 占位符的 run 常常没有 rPr，补一个再写样式
-    const rPr = buildRunPr(op)
+      const rPr = buildRunPr(op)
     next = next.replace(/<a:r\b[^>]*>([\s\S]*?)<\/a:r>/g, (_m, inner) => `<a:r>${rPr}${inner}</a:r>`)
   }
   if (op.align) next = patchAlignInBlock(next, op.align)
@@ -443,33 +463,40 @@ async function addNoteToSlide(
   if (existingTarget) {
     const notesPath = existingTarget.replace(/^(\.\.\/)+/, 'ppt/').replace(/^\/+/, '')
     const notesFile = zip.file(notesPath)
-    if (notesFile) {
-      const notesXml = await notesFile.async('string')
-      // 只替换「幻灯片图像占位符」之后的正文占位符里的第一个 <a:t>，其余清空
-      const bodyPhRe = /(<p:sp>(?:(?!<p:sp>).)*?type="body"[\s\S]*?<\/p:sp>)/
-      if (bodyPhRe.test(notesXml)) {
-        let wrote = false
-        const nextNotes = notesXml.replace(bodyPhRe, (sp) => {
-          let first = true
-          // 带属性的 <a:t xml:space="preserve"> 也要匹配
-          const out = sp.replace(/<a:t\b[^>]*>[\s\S]*?<\/a:t>/g, () => {
+    if (!notesFile) {
+      // rels 已指向 notesSlide 但文件不在 zip：立即放弃，不能穿透下去再挂一个
+      // 新 notesSlide 关系——那样 slide 的 rels 里会有两条 notesSlide 关系
+      return { xml: _slideXml, patched: false }
+    }
+    const notesXml = await notesFile.async('string')
+    // 只替换「幻灯片图像占位符」之后的正文占位符里的第一个 <a:t>，其余清空
+    const bodyPhRe = /(<p:sp>(?:[\s\S](?!<p:sp>))*?type="body"[\s\S]*?<\/p:sp>)/
+    if (bodyPhRe.test(notesXml)) {
+      let wrote = false
+      const nextNotes = notesXml.replace(bodyPhRe, (sp) => {
+        let first = true
+        // 带属性的 <a:t xml:space="preserve"> 与自闭合 <a:t/> 都要匹配
+        const out = sp.replace(
+          /<a:t\b([^>]*)\/>|<a:t\b([^>]*)>([\s\S]*?)<\/a:t>/g,
+          (_t, selfAttrs: string | undefined, openAttrs: string | undefined) => {
             if (first) {
               first = false
               wrote = true
+              // 自闭合 <a:t/> 也要展开成成对标签再写内容
               return `<a:t>${escapeXml(note)}</a:t>`
             }
-            return '<a:t></a:t>'
-          })
-          if (wrote) return out
-          // 占位符里没有任何 <a:t>：往第一个 <a:p> 里补一个 run，不能静默空操作
-          const injected = injectNoteRunIntoFirstParagraph(out, note)
-          wrote = injected !== out
-          return injected
-        })
-        if (!wrote) return { xml: _slideXml, patched: false }
-        zip.file(notesPath, nextNotes)
-        return { xml: _slideXml, patched: true }
-      }
+            return selfAttrs !== undefined ? `<a:t${selfAttrs}/>` : `<a:t${openAttrs ?? ''}></a:t>`
+          }
+        )
+        if (wrote) return out
+        // 占位符里没有任何 <a:t>：往第一个 <a:p> 里补一个 run，不能静默空操作
+        const injected = injectNoteRunIntoFirstParagraph(out, note)
+        wrote = injected !== out
+        return injected
+      })
+      if (!wrote) return { xml: _slideXml, patched: false }
+      zip.file(notesPath, nextNotes)
+      return { xml: _slideXml, patched: true }
     }
   }
 
@@ -485,7 +512,7 @@ async function addNoteToSlide(
   // master 里找不到正文占位符时放弃：写一个没有备注文本的空备注页只会误导
   if (!bodyPh) return { xml: _slideXml, patched: false }
   const notePh = (() => {
-    const cleared = bodyPh.replace(/<a:t\b[^>]*>[\s\S]*?<\/a:t>/g, '<a:t></a:t>')
+    const cleared = bodyPh.replace(/<a:t\b[^>]*\/>|<a:t\b[^>]*>[\s\S]*?<\/a:t>/g, '<a:t></a:t>')
     if (cleared.includes('<a:t></a:t>')) {
       // 全部清空后只在第一个位置写入备注文本（回调避免 note 里的 $& 被当成替换模式）
       return cleared.replace('<a:t></a:t>', () => `<a:t>${escapeXml(note)}</a:t>`)

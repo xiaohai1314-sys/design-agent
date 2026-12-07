@@ -199,7 +199,11 @@ export function createTurnInteractions(ctx: TurnInteractionContext) {
   ): Promise<PlanReviewAnswer> =>
     ctx.runExclusive(async () => {
       ctx.signal.throwIfAborted()
-      const callId = _id || ctx.getCurrentToolCallId()
+      // _id 可能是带 #r{n} 后缀的多轮重提展示 ID（planTools review_plan 逐轮换 id 防迟到答复），
+      // 只能用于弹窗去重/展示；写入 checkpoint 的必须是真实模型 tool_call id，否则重启恢复时
+      // 与 AIMessage.tool_calls[].id 不匹配，LLM 侧会报 HTTP 400。
+      const displayId = _id || ctx.getCurrentToolCallId()
+      const callId = ctx.getCurrentToolCallId() || _id
       saveCheckpoint({
         kind: 'ask_plan_review',
         toolCallId: callId,
@@ -212,13 +216,13 @@ export function createTurnInteractions(ctx: TurnInteractionContext) {
         type: 'ask_plan_review',
         requestId: ctx.requestId,
         threadId: ctx.threadId,
-        id: callId,
+        id: displayId,
         hint,
         planPath,
         prepPath
       })
       const answer = await new Promise<PlanReviewAnswer>((resolveReview, rejectReview) => {
-        ctx.pending.setPlanReview({ id: callId, resolve: resolveReview, reject: rejectReview })
+        ctx.pending.setPlanReview({ id: displayId, resolve: resolveReview, reject: rejectReview })
       })
       ctx.pending.setPlanReview(null)
       saveCheckpoint()

@@ -439,6 +439,10 @@ export function createPlanTools(params: {
           const baseCallId = resolveToolCallId(runManager, config)
           const prepPath = join(dirname(target), 'review', `${planStem(target)}.review.json`)
           const notes: string[] = []
+          // 重提失败时不能直接 return 结束挂起：Agent 模式的弹窗还开着，运行时只发 tool-result
+          // 而不再发 ask_plan_review/done，前端会以 submitting=true 永久死锁。带着错误 hint 再弹一轮，
+          // 让用户改图层映射重试或取消。
+          let retryHint = ''
           // 用户可能改图层用途后要求重新识别，最多来回几轮
           for (let round = 0; round < 5; round += 1) {
             // 逐轮换 id：多轮重提共用同一 callId 会让防串轮判定把上一轮迟到的回答
@@ -448,7 +452,13 @@ export function createPlanTools(params: {
             if (prep.code !== 0 || !existsSync(prepPath)) {
               return `审核准备失败，未弹出审核框：\n${prep.text}`
             }
-            const answer = await waitForPlanReview(roundCallId, target, prepPath, hint?.trim() || '核对识别出的墙、门窗、柱、房间和楼梯，改好后点确认')
+            const answer = await waitForPlanReview(
+              roundCallId,
+              target,
+              prepPath,
+              retryHint || hint?.trim() || '核对识别出的墙、门窗、柱、房间和楼梯，改好后点确认'
+            )
+            retryHint = ''
             if (answer.action === 'cancel') {
               return [...notes, '用户取消了平面审核，plan.json 未改动。请询问用户是按自动识别结果继续，还是先修改图纸。'].join('\n')
             }
@@ -468,7 +478,9 @@ export function createPlanTools(params: {
               if (!source.file) return '原图路径不在 plan.json 里，无法重新识别。'
               const result = await run('plan_extract.py', [String(source.file), '--out', target, ...extractArgs(input)])
               if (result.code !== 0) {
-                return [...notes, `按新图层重新识别失败，plan.json 保持上一版：\n${result.text}`].join('\n')
+                // 不结束挂起：把失败信息作为 hint 带回下一轮审核框，plan.json 仍是上一版
+                retryHint = `按图层重新识别失败，plan.json 保持上一版，可调整图层映射后重试或点取消：\n${result.text.slice(0, 500)}`
+                continue
               }
               notes.push(`已按用户指定的图层重新识别（${Object.entries(answer.layers).filter(([, v]) => v.length).map(([k, v]) => `${k}=${v.join(',')}`).join('；')}）。`)
               continue

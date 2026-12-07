@@ -96,11 +96,18 @@ export function createTurnTools(params: TurnToolsParams): {
     : []
   const allowedReadPaths = [...params.filelistPaths, ...params.conversationRefPaths]
   // 灵感库目录必须可读：AI 搜出灵感图后要能 read_file 看图 / 垫图，
-  // 否则 search_inspiration 命中的路径全部被路径鉴权拦截（闭环断裂）
+  // 否则 search_inspiration 命中的路径全部被路径鉴权拦截（闭环断裂）。
+  // 规范库与文档知识库目录同理：检索工具只读，但引用条文原文/文档片段需要 read_file 放行。
   const inspirationRoot = params.inspirationFolder?.trim()
-  const readOnlyRoots = [skillsRoot, resolvePresetsRoot(undefined, skillsRoot), inspirationRoot].filter(
-    (p): p is string => Boolean(p)
-  )
+  const regulationRoot = params.regulationFolder?.trim()
+  const documentRoot = params.documentFolder?.trim()
+  const readOnlyRoots = [
+    skillsRoot,
+    resolvePresetsRoot(undefined, skillsRoot),
+    inspirationRoot,
+    regulationRoot,
+    documentRoot
+  ].filter((p): p is string => Boolean(p))
 
   const baseTools = createWorkspaceTools({
     rootDir,

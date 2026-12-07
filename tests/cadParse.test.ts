@@ -235,15 +235,20 @@ EOF
     const res = parseDxfPreview(dxf)
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    // 镜像块里的弧应被展开成 polyline 点列（而不是带 startAngle 的 arc）
-    const kinds = res.entities?.map((e) => e.kind) ?? []
-    expect(kinds).not.toContain('arc')
-    const pl = res.entities?.[0]
-    if (pl?.kind !== 'polyline') return
-    // 镜像 sx=-1：弧采样点 x 全部翻转到负半边
-    expect(pl.pts.every(([x]) => x <= 0)).toBe(true)
-    // 起点仍在 y≈0（角度 0 的采样点 (100,0) → (-100,0)）
-    expect(pl.pts[0][1]).toBeCloseTo(0, 5)
+    // 等比镜像（|sx|==|sy|，det<0）：仍是 arc，但角度方向取反（θ'=rot−θ），几何形状正确
+    const arc = res.entities?.[0]
+    expect(arc?.kind).toBe('arc')
+    if (arc?.kind !== 'arc') return
+    expect(arc.cx).toBeCloseTo(0, 6)
+    expect(arc.cy).toBeCloseTo(0, 6)
+    expect(arc.r).toBeCloseTo(100, 6)
+    // 原 0°→90° 弧镜像 sx=-1 后点集为角度 π/2 → π 的弧段（方向反走但点集不变）
+    expect(arc.startAngle).toBeCloseTo(Math.PI / 2, 6)
+    expect(arc.endAngle).toBeCloseTo(Math.PI, 6)
+    // 采样验证：弧中点角度 3π/4 → 点 (-70.7, 70.7)
+    const midA = (arc.startAngle + arc.endAngle) / 2
+    expect(100 * Math.cos(midA)).toBeCloseTo(-70.71, 2)
+    expect(100 * Math.sin(midA)).toBeCloseTo(70.71, 2)
   })
 
   it('DIMENSION 拆成其匿名块内嵌图元', () => {
@@ -301,5 +306,412 @@ EOF
     const pl = res.entities?.[0]
     if (pl?.kind !== 'polyline') return
     expect(pl.pts[1]).toEqual([500, 0])
+  })
+
+  it('DIMENSION 组码 10/20 是尺寸线定义点不作为平移；12/22 才是块插入偏移', () => {
+    const buildDim = (extra: string): string => `0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+*D1
+10
+0
+20
+0
+0
+LINE
+8
+0
+10
+0
+20
+0
+11
+500
+21
+0
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+DIMENSION
+8
+0
+2
+*D1
+${extra}0
+ENDSEC
+0
+EOF
+`
+    // 10/20 为大坐标（尺寸线定义点 WCS）时图元不得漂移
+    {
+      const res = parseDxfPreview(buildDim('10\n10000\n20\n5000\n'))
+      expect(res.ok).toBe(true)
+      if (!res.ok) return
+      expect(res.entityTotal).toBe(1)
+      const pl = res.entities?.[0]
+      if (pl?.kind !== 'polyline') return
+      expect(pl.pts[0]).toEqual([0, 0])
+      expect(pl.pts[1]).toEqual([500, 0])
+    }
+    // 12/22 才是匿名块插入平移
+    {
+      const res = parseDxfPreview(buildDim('12\n30\n22\n40\n'))
+      expect(res.ok).toBe(true)
+      if (!res.ok) return
+      const pl = res.entities?.[0]
+      if (pl?.kind !== 'polyline') return
+      expect(pl.pts[0]).toEqual([30, 40])
+      expect(pl.pts[1]).toEqual([530, 40])
+    }
+  })
+
+  it('嵌套块旋转×缩放矩阵复合：子块旋转 + 外层缩放正确叠加', () => {
+    // OUTER 内 INSERT INNER（插入点 (10,0)，无旋转），INNER 含 LINE (0,0)-(10,0)；
+    // 顶层 INSERT OUTER 带旋转 90°、等比缩放 2
+    const dxf = `0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+INNER
+10
+0
+20
+0
+0
+LINE
+8
+0
+10
+0
+20
+0
+11
+10
+21
+0
+0
+ENDBLK
+0
+BLOCK
+2
+OUTER
+10
+0
+20
+0
+0
+INSERT
+2
+INNER
+10
+10
+20
+0
+41
+1
+42
+1
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+INSERT
+2
+OUTER
+10
+0
+20
+0
+41
+2
+42
+2
+50
+90
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(dxf)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    const pl = res.entities?.[0]
+    if (pl?.kind !== 'polyline') return
+    // INNER 线段 (0,0)-(10,0)：在 OUTER 局部被平移到 (10,0)-(20,0)，再旋转 90° 缩放 2 → (0,20)-(0,40)
+    expect(pl.pts[0][0]).toBeCloseTo(0, 6)
+    expect(pl.pts[0][1]).toBeCloseTo(20, 6)
+    expect(pl.pts[1][0]).toBeCloseTo(0, 6)
+    expect(pl.pts[1][1]).toBeCloseTo(40, 6)
+  })
+
+  it('双负缩放（sx=-1,sy=-1）块中的 ARC 角度平移 π 后仍是圆弧不丢失', () => {
+    const dxf = `0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+B
+10
+0
+20
+0
+0
+ARC
+8
+0
+10
+0
+20
+0
+40
+10
+50
+0
+51
+90
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+INSERT
+2
+B
+10
+100
+20
+50
+41
+-1
+42
+-1
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(dxf)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    const arc = res.entities?.[0]
+    expect(arc?.kind).toBe('arc')
+    if (arc?.kind !== 'arc') return
+    // 双负缩放行列式>0：圆心经矩阵变换 (0,0)→(100,50)，半径 10，角度 +π
+    expect(arc.cx).toBeCloseTo(100, 6)
+    expect(arc.cy).toBeCloseTo(50, 6)
+    expect(arc.r).toBeCloseTo(10, 6)
+    expect(arc.startAngle).toBeCloseTo(Math.PI, 6)
+    expect(arc.endAngle).toBeCloseTo(Math.PI + Math.PI / 2, 6)
+  })
+
+  it('块自引用（循环引用）不导致死循环', () => {
+    const dxf = `0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+SELF
+10
+0
+20
+0
+0
+LINE
+8
+0
+10
+0
+20
+0
+11
+5
+21
+0
+0
+INSERT
+2
+SELF
+10
+10
+20
+0
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+INSERT
+2
+SELF
+10
+0
+20
+0
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(dxf)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    // 自引用被跳过：只有块内自身那条 LINE 展开（不无限递归）
+    expect(res.entityTotal).toBe(1)
+  })
+
+  it('HATCH 种子点（code 98 之后）不再混入边界路径', () => {
+    const dxf = `0
+SECTION
+2
+ENTITIES
+0
+HATCH
+8
+0
+10
+0
+20
+0
+30
+0
+210
+0
+220
+0
+230
+1
+2
+SOLID
+70
+1
+71
+0
+91
+1
+92
+1
+93
+2
+72
+0
+73
+1
+10
+0
+20
+0
+10
+100
+20
+0
+10
+100
+20
+100
+98
+2
+10
+50
+20
+50
+10
+60
+20
+60
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(dxf)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    const pl = res.entities?.[0]
+    if (pl?.kind !== 'polyline') return
+    // 只有 3 个边界点，种子点 (50,50)/(60,60) 不得出现
+    expect(pl.pts.length).toBe(3)
+    expect(pl.pts.every(([x, y]) => (x === 0 || x === 100) && (y === 0 || y === 100))).toBe(true)
+  })
+
+  it('ELLIPSE 部分椭圆（ea<sa 跨圈）closed=false，整椭圆 closed=true', () => {
+    const build = (sa: string, ea: string): string => `0
+SECTION
+2
+ENTITIES
+0
+ELLIPSE
+8
+0
+10
+0
+20
+0
+11
+100
+21
+0
+40
+0.5
+41
+${sa}
+42
+${ea}
+0
+ENDSEC
+0
+EOF
+`
+    // 整椭圆 0 → 2π
+    {
+      const res = parseDxfPreview(build('0', '6.283185307179586'))
+      expect(res.ok).toBe(true)
+      if (!res.ok) return
+      expect(res.entities?.[0]?.closed).toBe(true)
+    }
+    // ea<sa（如 1.5π → 0.5π 表示跨圈弧）时终角补 2π，且为开放折线
+    {
+      const res = parseDxfPreview(build('4.71238898038469', '1.5707963267948966'))
+      expect(res.ok).toBe(true)
+      if (!res.ok) return
+      const pl = res.entities?.[0]
+      if (pl?.kind !== 'polyline') return
+      expect(pl.closed).toBe(false)
+      // 起点 t=1.5π：(0,-50)；终点 t=0.5π+2π：(0,50)
+      expect(pl.pts[0][0]).toBeCloseTo(0, 6)
+      expect(pl.pts[0][1]).toBeCloseTo(-50, 6)
+      expect(pl.pts[pl.pts.length - 1][0]).toBeCloseTo(0, 6)
+      expect(pl.pts[pl.pts.length - 1][1]).toBeCloseTo(50, 6)
+    }
   })
 })

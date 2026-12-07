@@ -231,8 +231,20 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
   // operationId 用「文件 + 序号」本地生成，重试/双击重放不会把同一次编辑应用两遍
   const revisionRef = useRef<number | undefined>(undefined)
   const opSeqRef = useRef(0)
+  // applyOps 串行队列：并发样式编辑各自基于旧 deck 发请求会互相踩 revision，
+  // 排队后每次提交都带着上一次写回后的 revision
+  const opsQueueRef = useRef<Promise<void>>(Promise.resolve())
 
-  const applyOps = async (ops: PptOperation[]): Promise<boolean> => {
+  const applyOps = (ops: PptOperation[]): Promise<boolean> => {
+    const run = opsQueueRef.current.then(() => applyOpsLocked(ops), () => applyOpsLocked(ops))
+    opsQueueRef.current = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
+  }
+
+  const applyOpsLocked = async (ops: PptOperation[]): Promise<boolean> => {
     if (ops.length === 0) return false
     setBusy(true)
     try {
@@ -869,13 +881,15 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                     if (res && res.ok === false) setError(res.error || 'AI 提案应用失败')
                     if (res && typeof res.revision === 'number') revisionRef.current = res.revision
                     if (res && typeof res.canUndo === 'boolean') setCanUndo(res.canUndo)
+                    // 只有应用成功才触发重载：失败时重载 effect 会 setError(null)
+                    // 把刚设置的报错清掉，用户永远看不到失败原因
+                    if (res && res.ok !== false) setReloadNonce((n) => n + 1)
                   })
                   .catch((err: unknown) => {
                     setError(err instanceof Error ? err.message : String(err))
                   })
                   .finally(() => {
                     setResolving(false)
-                    setReloadNonce((n) => n + 1)
                   })
               }}
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 text-white text-xs hover:bg-emerald-700 cursor-pointer"

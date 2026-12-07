@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import {
@@ -17,7 +17,9 @@ import type {
   RegulationCorpusUpdateResult,
   RegulationStatsResult
 } from '@shared/ipc'
+import { samePath } from '@shared/workspacePaths'
 import { resolveSafeRelativePath } from './skillSyncService'
+import { assertSafeResultUrl, readLimitedBuffer } from '../runtime/tools/resultDownloadGuard'
 
 const execFileAsync = promisify(execFile)
 
@@ -87,15 +89,43 @@ export function compareCorpusVersions(a: string, b: string): number {
   return 0
 }
 
+/** 语料更新地址校验：https + 拒绝内网/本机（SSRF），复用生成结果下载的防护 */
 function assertHttpsUrl(raw: string): string {
-  let url: URL
-  try {
-    url = new URL(raw)
-  } catch {
-    throw new Error('更新地址不是合法 URL')
-  }
+  const url = assertSafeResultUrl(raw)
   if (url.protocol !== 'https:') throw new Error('更新地址必须是 https://')
   return url.toString()
+}
+
+/**
+ * 受控重定向拉取：手动跟随 30x，每一跳重新做 https + SSRF 校验，
+ * 防 https 清单 302 跳到 http://169.254.169.254 这类内网地址。
+ */
+const MAX_REDIRECTS = 3
+
+async function fetchWithGuardedRedirects(
+  rawUrl: string,
+  timeoutMs: number,
+  headers?: Record<string, string>
+): Promise<Response> {
+  let url = rawUrl
+  for (let hops = 0; ; hops += 1) {
+    // 清单与文件拉取统一走 https + 内网拒绝；每跳重校验
+    url = assertHttpsUrl(url)
+    const res = await fetch(url, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: headers ?? { Accept: 'application/json' }
+    })
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {})
+      const location = res.headers.get('location')
+      if (!location) throw new Error(`重定向缺少 Location（HTTP ${res.status}）`)
+      if (hops >= MAX_REDIRECTS) throw new Error('重定向次数超过上限，已中止')
+      url = new URL(location, url).toString()
+      continue
+    }
+    return res
+  }
 }
 
 function resolveFileUrl(
@@ -106,9 +136,7 @@ function resolveFileUrl(
 ): string {
   if (entry.url && /^https:\/\//i.test(entry.url)) return entry.url
   const base = manifest.baseUrl
-    ? manifest.baseUrl.endsWith('/')
-      ? manifest.baseUrl
-      : `${manifest.baseUrl}/`
+    ? assertHttpsUrl(manifest.baseUrl.endsWith('/') ? manifest.baseUrl : `${manifest.baseUrl}/`)
     : manifestUrl.slice(0, manifestUrl.lastIndexOf('/') + 1)
   return new URL(relPath.replace(/\\/g, '/'), base).toString()
 }
@@ -181,8 +209,10 @@ export class RegulationCorpusService {
   }
 
   private sourceOf(folder: string): RegulationCorpusSource {
-    if (folder === this.options.managedDir) return 'managed'
-    if (folder === this.options.bundledDir || folder === this.options.defaultDir) return 'bundled'
+    // Windows 路径大小写不敏感，用 samePath 比较，避免 `C:\Corpus` 与 `c:\corpus` 被判成 custom
+    if (samePath(folder, this.options.managedDir)) return 'managed'
+    if (samePath(folder, this.options.bundledDir) || samePath(folder, this.options.defaultDir))
+      return 'bundled'
     return 'custom'
   }
 
@@ -208,15 +238,11 @@ export class RegulationCorpusService {
 
   private async fetchManifest(rawUrl: string): Promise<{ url: string; manifest: RemoteCorpusManifest }> {
     const url = assertHttpsUrl(rawUrl)
-    const res = await fetch(url, {
-      signal: AbortSignal.timeout(this.options.timeoutMs ?? 15000),
-      headers: { Accept: 'application/json' }
-    })
+    const res = await fetchWithGuardedRedirects(url, this.options.timeoutMs ?? 15000)
     if (!res.ok) throw new Error(`拉取语料清单失败: HTTP ${res.status}`)
-    const text = await res.text()
-    if (Buffer.byteLength(text, 'utf8') > MANIFEST_MAX_BYTES) {
-      throw new Error('语料清单超过 1MB，已拒绝')
-    }
+    // 流式限量读取，防超大清单先全量入内存
+    const buf = await readLimitedBuffer(res, MANIFEST_MAX_BYTES)
+    const text = buf.toString('utf8')
     let manifest: RemoteCorpusManifest
     try {
       manifest = JSON.parse(text) as RemoteCorpusManifest
@@ -293,12 +319,12 @@ export class RegulationCorpusService {
       for (const [relPath, entry] of entries) {
         const dest = resolveSafeRelativePath(stagingDir, relPath)
         const fileUrl = resolveFileUrl(url, manifest, relPath, entry)
-        const res = await fetch(fileUrl, { signal: AbortSignal.timeout(this.options.timeoutMs ?? 60000) })
+        const res = await fetchWithGuardedRedirects(fileUrl, this.options.timeoutMs ?? 60000, {
+          Accept: 'application/octet-stream'
+        })
         if (!res.ok) throw new Error(`下载语料失败 (${relPath}): HTTP ${res.status}`)
-        const buf = Buffer.from(await res.arrayBuffer())
-        if (buf.length > FILE_MAX_BYTES) {
-          throw new Error(`语料文件过大 (${relPath}): ${buf.length} 字节`)
-        }
+        // 流式限量读取：超 64MB 即中断，避免全量入内存 OOM
+        const buf = await readLimitedBuffer(res, FILE_MAX_BYTES)
         totalBytes += buf.length
         if (totalBytes > TOTAL_MAX_BYTES) throw new Error('语料总量超过上限，已中止')
         if (typeof entry.size === 'number' && entry.size >= 0 && buf.length !== entry.size) {
@@ -308,8 +334,8 @@ export class RegulationCorpusService {
           throw new Error(`文件校验失败 (${relPath}): sha256 不匹配`)
         }
         mkdirSync(dirname(dest), { recursive: true })
-        // 临时文件 + rename 原子替换：写盘中断不留半截语料文件
-        const tmpDest = `${dest}.${process.pid}.tmp`
+        // 临时文件名加 randomUUID：多任务/重试并发时不互相覆盖
+        const tmpDest = `${dest}.${randomUUID()}.tmp`
         writeFileSync(tmpDest, buf)
         renameSync(tmpDest, dest)
       }
@@ -317,15 +343,46 @@ export class RegulationCorpusService {
       const newFiles = entries.map(([relPath]) => relPath.replace(/\\/g, '/'))
       this.assertCorpusVersion(stagingDir, manifest, newFiles)
 
-      // 全部文件校验通过后才动托管目录；先落新文件，再删旧文件
+      // 全部文件校验通过后才动托管目录；每个文件先备份旧 dest，rename 新文件到位，
+      // 失败时回滚备份，避免「删了旧的、新的没进去」的不可恢复中间态
       mkdirSync(this.options.managedDir, { recursive: true })
       const previous = this.readMeta()
-      for (const relPath of newFiles) {
-        const src = resolveSafeRelativePath(stagingDir, relPath)
-        const dest = resolveSafeRelativePath(this.options.managedDir, relPath)
-        mkdirSync(dirname(dest), { recursive: true })
-        rmSync(dest, { force: true })
-        renameSync(src, dest)
+      const backups: Array<{ backup: string; dest: string; existed: boolean }> = []
+      try {
+        for (const relPath of newFiles) {
+          const src = resolveSafeRelativePath(stagingDir, relPath)
+          const dest = resolveSafeRelativePath(this.options.managedDir, relPath)
+          mkdirSync(dirname(dest), { recursive: true })
+          const existed = existsSync(dest)
+          const backup = existed ? `${dest}.bak-${randomUUID()}` : ''
+          if (existed) renameSync(dest, backup)
+          backups.push({ backup, dest, existed })
+          try {
+            renameSync(src, dest)
+          } catch (err) {
+            // rename 失败：回滚已完成的备份，保持旧语料原样
+            for (const b of [...backups].reverse()) {
+              try {
+                if (b.existed) renameSync(b.backup, b.dest)
+                else rmSync(b.dest, { force: true })
+              } catch {
+                // 回滚失败只能保留现场，交由下一次更新覆盖
+              }
+            }
+            throw err
+          }
+        }
+      } finally {
+        // 全部成功后清理备份；回滚后备份已移回原位，不会误删
+        for (const b of backups) {
+          if (b.existed && existsSync(b.backup)) {
+            try {
+              rmSync(b.backup, { force: true })
+            } catch {
+              // ignore
+            }
+          }
+        }
       }
 
       let removedFiles = 0
@@ -349,7 +406,7 @@ export class RegulationCorpusService {
         ...(manifest.region ? { region: manifest.region } : {})
       }
       const metaPath = join(this.options.managedDir, META_FILE)
-      const metaTmp = `${metaPath}.${process.pid}.tmp`
+      const metaTmp = `${metaPath}.${randomUUID()}.tmp`
       writeFileSync(metaTmp, JSON.stringify(meta, null, 2), 'utf8')
       renameSync(metaTmp, metaPath)
 

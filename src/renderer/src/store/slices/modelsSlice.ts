@@ -17,8 +17,15 @@ export const createModelsSlice: StateSliceCreator = (set, get) => ({
   setSettingsModalOpen: (open) => set({ settingsModalOpen: open }),
 
   saveModelSettings: async (next) => {
+    const prev = get().modelSettings
     const saved = await window.designAgent.models.saveSettings(next)
     set({ modelSettings: saved })
+    // 保存设置后规范目录（或文档库目录）变更时刷新状态，RegulationTab 的统计卡片才会跟着更新
+    const regulationChanged = prev?.regulation?.folderPath !== saved.regulation?.folderPath
+    const documentsChanged = prev?.documents?.folderPath !== saved.documents?.folderPath
+    if (regulationChanged || documentsChanged) {
+      await get().refreshRegulationStats().catch(() => {})
+    }
   },
 
   setActiveProfileId: async (profileId) => {

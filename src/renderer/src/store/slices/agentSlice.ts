@@ -264,6 +264,15 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
               nextTodos = td.todos
             }
           }
+          // review_plan 的 tool-result 而没有后续 ask_plan_review/error/done（如重提失败、断点恢复）时，
+          // 全屏弹窗会以 submitting=true 永久死锁：结果落回 toolCalls 展示后必须清掉弹窗。
+          if (
+            event.toolData &&
+            typeof event.toolData === 'object' &&
+            (event.toolData as { kind?: string }).kind === 'review_plan'
+          ) {
+            nextPlanReview = null
+          }
           break
         case 'subagent':
           if (asst) {
@@ -285,6 +294,8 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
             message: event.message,
             delta: event.delta
           }
+          // 新的审批/追问挂起说明当前轮已离开审核框挂起（如断点恢复走了别的分支），弹窗必须清掉防死锁
+          nextPlanReview = null
           break
         case 'ask_user':
           nextAskUser = {
@@ -293,6 +304,7 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
             questions: event.questions,
             interaction: event.interaction
           }
+          nextPlanReview = null
           break
         case 'ask_image_edit':
           nextImageEdit = {

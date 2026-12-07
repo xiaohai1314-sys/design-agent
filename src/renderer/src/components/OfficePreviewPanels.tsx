@@ -9,7 +9,10 @@ import clsx from 'clsx'
 
 /** S4：Word 转出的 HTML 在插入页面前去掉脚本、事件属性和危险链接（mammoth 不保证输出安全） */
 function sanitizeHtml(html: string): string {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
+  // 先剥掉控制字符（\t/\n/\r 除外，它们不影响标签解析且可能出现在合法文本里）：
+  // 控制字符可以藏在标签名/属性名里骗过下面的选择器校验（如 <scr\u0000ipt>）
+  const cleaned = html.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+  const doc = new DOMParser().parseFromString(cleaned, 'text/html')
   doc
     .querySelectorAll('script,iframe,object,embed,style,link,meta,base,form,frame,frameset,svg')
     .forEach((el) => el.remove())
@@ -21,7 +24,9 @@ function sanitizeHtml(html: string): string {
       const dangerousUrl =
         value.startsWith('javascript:') ||
         value.startsWith('vbscript:') ||
-        (value.startsWith('data:') && !value.startsWith('data:image/'))
+        // data: URL 只放行非 SVG 图片类型；data:image/svg+xml 可携带内嵌脚本
+        (value.startsWith('data:') &&
+          !/^data:image\/(png|jpeg|gif|webp);/.test(value))
       if (name.startsWith('on') || (isUrlAttr && dangerousUrl)) el.removeAttribute(attr.name)
     }
   })
@@ -246,25 +251,32 @@ function parseWorksheet(ws: ExcelJS.Worksheet): SheetCellData[][] {
   const skipSet = new Set<string>()
   const spanMap = new Map<string, { rowSpan: number; colSpan: number }>()
 
+  // 与渲染边界一致：合并区展开钳制在 300×60 内，否则一个跨几千行的合并区
+  // 会把 skipSet 撑爆、冻死主线程
+  const maxRow = Math.min(ws.rowCount || 0, 300)
+  const maxCol = Math.min(ws.columnCount || 0, 60)
   for (const ref of merges) {
     const [a, b] = ref.split(':')
     if (!a || !b) continue
     const start = parseCellRef(a)
     const end = parseCellRef(b)
+    // 合并区起点越界（钳制边界之外）不渲染，避免 rowSpan 指向不存在的行
+    if (start.r >= maxRow || start.c >= maxCol) continue
+    const clippedEnd = {
+      r: Math.min(end.r, maxRow - 1),
+      c: Math.min(end.c, maxCol - 1)
+    }
     spanMap.set(`${start.r},${start.c}`, {
-      rowSpan: end.r - start.r + 1,
-      colSpan: end.c - start.c + 1
+      rowSpan: clippedEnd.r - start.r + 1,
+      colSpan: clippedEnd.c - start.c + 1
     })
-    for (let r = start.r; r <= end.r; r++) {
-      for (let c = start.c; c <= end.c; c++) {
+    for (let r = start.r; r <= clippedEnd.r; r++) {
+      for (let c = start.c; c <= clippedEnd.c; c++) {
         if (r !== start.r || c !== start.c) skipSet.add(`${r},${c}`)
       }
     }
   }
 
-  // 与旧实现一致：最多渲染 300 行 × 60 列
-  const maxRow = Math.min(ws.rowCount || 0, 300)
-  const maxCol = Math.min(ws.columnCount || 0, 60)
   const cells: SheetCellData[][] = []
   for (let r = 0; r < maxRow; r++) {
     const row: SheetCellData[] = []
@@ -293,22 +305,26 @@ export const SheetPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) 
   const [sheets, setSheets] = useState<Array<{ name: string; cells: SheetCellData[][] }>>([])
   const [parsing, setParsing] = useState(false)
 
-  // 切换文件时重置 sheet 选择与解析状态，避免把上一个文件的 tab/错误带过来
+  // 切换文件时重置 sheet 选择与解析状态，避免把上一个文件的 tab/错误带过来，
+  // 并终止旧解析的 loading 态（cancelled 分支也要 setParsing(false)，否则卡死在加载页）
   useEffect(() => {
     setActiveSheetIdx(0)
     setSheets([])
+    setParsing(false)
   }, [filePath])
 
   // exceljs 的 load 是异步的，改为 effect + state（旧实现用 xlsx 同步解析）
   useEffect(() => {
     if (!bytes) {
       setSheets([])
+      setParsing(false)
       return
     }
     // exceljs 只支持 OOXML (.xlsx/.xlsm)：旧版二进制 .xls 是 BIFF 格式，
     // 喂给 xlsx.load 会抛出难懂的库内错误，必须提前明确告知
     if (/\.xls$/i.test(filePath)) {
       setSheets([])
+      setParsing(false)
       return
     }
     let cancelled = false
