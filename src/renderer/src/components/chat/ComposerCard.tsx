@@ -37,6 +37,7 @@ import {
 import { McpConnectorTogglePanel } from '../McpConnectorMenu'
 import { ComposerPromptTools } from '../ComposerPromptTools'
 import { MODE_CONFIG, type ModeConfigEntry } from '../../modeConfig'
+import { imageChannelsOf } from '@shared/imageChannels'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import { useShallow } from 'zustand/react/shallow'
 
@@ -104,6 +105,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     importAndActivateCandidate,
     mcpConnectors,
     modelSettings,
+    pendingImageChannelId,
     openFilePreview,
     permissionMode,
     pptSelection,
@@ -116,6 +118,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     setActiveProfileId,
     setAiSchemeMode,
     setComposerMode,
+    setPendingImageChannelId,
     setPermissionMode,
     setPptSelection,
     setThinkingEnabled,
@@ -134,6 +137,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
       importAndActivateCandidate: s.importAndActivateCandidate,
       mcpConnectors: s.mcpConnectors,
       modelSettings: s.modelSettings,
+      pendingImageChannelId: s.pendingImageChannelId,
       openFilePreview: s.openFilePreview,
       permissionMode: s.permissionMode,
       pptSelection: s.pptSelection,
@@ -146,6 +150,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
       setActiveProfileId: s.setActiveProfileId,
       setAiSchemeMode: s.setAiSchemeMode,
       setComposerMode: s.setComposerMode,
+      setPendingImageChannelId: s.setPendingImageChannelId,
       setPermissionMode: s.setPermissionMode,
       setPptSelection: s.setPptSelection,
       setThinkingEnabled: s.setThinkingEnabled,
@@ -154,6 +159,11 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
       toggleMcpConnector: s.toggleMcpConnector
     }))
   )
+
+  const pendingChannel =
+    pendingImageChannelId && modelSettings?.imageGen
+      ? imageChannelsOf(modelSettings.imageGen).find((c) => c.id === pendingImageChannelId)
+      : undefined
 
   const {
     isHomeEmpty,
@@ -371,6 +381,20 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                   className="underline underline-offset-2 hover:text-amber-700"
                 >
                   清空
+                </button>
+              </div>
+            )}
+            {/* 单次生图渠道覆盖（模板/一键同款选中）：只影响下一条消息 */}
+            {pendingChannel && (
+              <div className="mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-brand-soft border border-brand-border text-[11px] text-brand-deep">
+                <span>本轮生图渠道：{pendingChannel.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setPendingImageChannelId(null)}
+                  title="取消单次渠道覆盖"
+                  className="text-brand/70 hover:text-brand-deep cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
                 </button>
               </div>
             )}

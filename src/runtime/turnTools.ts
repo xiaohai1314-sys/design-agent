@@ -54,6 +54,8 @@ export interface TurnToolsParams {
   turnSceneParam: SceneParam | undefined
   /** 输入区模式：按模式裁剪主智能体工具集（缺省 general 不裁剪） */
   composerMode?: ComposerMode
+  /** 单次生图渠道覆盖：本轮出图优先走该渠道，不改全局主渠道 */
+  preferredImageChannelId?: string
   pptSelection: unknown
   filelistPaths: string[]
   conversationRefPaths: string[]
@@ -126,6 +128,7 @@ export function createTurnTools(params: TurnToolsParams): {
     readOnlyRoots,
     modelProfile,
     imageGenConfig: params.imageGenConfig,
+    preferredImageChannelId: params.preferredImageChannelId,
     sceneParam: params.turnSceneParam,
     signal,
     requireApproval: params.requireApproval,
@@ -206,19 +209,23 @@ export function createTurnTools(params: TurnToolsParams): {
     allowedReadPaths,
     waitForPlanReview: params.waitForPlanReview as never
   })
+  // 本轮审图裁决：deliver 用它做硬闸门（未通过的图片禁止交付，未审图的只提醒）
+  const reviewVerdicts = new Map<string, { pass: boolean; issues: string[] }>()
   const imageReviewTool = params.visionProfile
     ? createImageReviewTool({
         rootDir,
         modelProfile: params.visionProfile,
         profilePath: params.projectProfileFile,
         signal,
-        recordToolData: params.recordToolData
+        recordToolData: params.recordToolData,
+        onReviewed: (path, verdict) => reviewVerdicts.set(path.replace(/\\/g, '/'), verdict)
       })
     : null
 
   const deliverTool = createDeliverTool({
     rootDir,
-    onDeliver: params.onDeliver as never
+    onDeliver: params.onDeliver as never,
+    getReviewVerdict: (path) => reviewVerdicts.get(path.replace(/\\/g, '/'))
   })
 
   // 子智能体可能换了模型（subagentModel），能不能看图要按它自己的模型判断，不能沿用主模型的结论。

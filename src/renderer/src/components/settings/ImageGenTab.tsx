@@ -394,7 +394,8 @@ export function ImageGenTab({
             {(
               [
                 ['generate', '文生图'],
-                ['edit', '图生图']
+                ['edit', '图生图'],
+                ['structure', '结构锁定出图']
               ] as Array<[ImageChannelRole, string]>
             ).map(([role, label]) => {
               const primary = imageChannelsOf(draft.imageGen)[0]
@@ -411,6 +412,32 @@ export function ImageGenTab({
                 </label>
               )
             })}
+          </div>
+        </div>
+
+        <div>
+          <label className="block font-medium text-secondary-ink mb-1">主渠道单次最多参考图</label>
+          <div className="flex items-center gap-2 px-1 py-1">
+            <input
+              type="number"
+              min={1}
+              max={10}
+              value={
+                imageChannelsOf(draft.imageGen)[0]?.maxRefImages ??
+                (imageChannelsOf(draft.imageGen)[0]?.protocol === 'ark' ? 10 : 1)
+              }
+              onChange={(e) => {
+                const primary = imageChannelsOf(draft.imageGen)[0]
+                if (!primary) return
+                onUpdateChannel(primary.id, {
+                  maxRefImages: Math.min(10, Math.max(1, Number(e.target.value) || 1))
+                })
+              }}
+              className="w-16 px-2 py-1 rounded-md border border-line bg-surface outline-none focus:border-brand"
+            />
+            <span className="text-xs text-subtle-ink">
+              张（≥2 才能注册 render_with_structure 结构锁定出图）
+            </span>
           </div>
         </div>
       </div>

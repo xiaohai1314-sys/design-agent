@@ -127,6 +127,8 @@ export function createImageTools(params: {
   rootDir: string
   modelProfile?: ModelProviderProfile
   imageGenConfig?: ImageGenConfig
+  /** 单次生图渠道覆盖：本轮优先走该渠道（模板/一键同款），不改全局主渠道 */
+  preferredImageChannelId?: string
   /** 当前轮次的任务上下文（目录 featureCode / toolTitle），用于生图渠道按任务路由 */
   sceneParam?: SceneParam
   signal: AbortSignal
@@ -208,8 +210,14 @@ export function createImageTools(params: {
           protocol: 'auto'
         }
       : null
-  const candidateChannels: ImageGenChannel[] =
-    usableConfigured.length > 0 ? usableConfigured : profileChannel ? [profileChannel] : []
+  const candidateChannels: ImageGenChannel[] = (() => {
+    const base = usableConfigured.length > 0 ? usableConfigured : profileChannel ? [profileChannel] : []
+    const preferred = params.preferredImageChannelId
+      ? base.find((c) => c.id === params.preferredImageChannelId)
+      : undefined
+    // 单次覆盖：把模板/一键同款选中的渠道提到降级链最前，其余顺序不变
+    return preferred ? [preferred, ...base.filter((c) => c.id !== preferred.id)] : base
+  })()
 
   if (candidateChannels.length > 0) {
     const saveImageBuffer = (buf: Buffer, outPath: string): number => {

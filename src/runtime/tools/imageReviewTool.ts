@@ -107,6 +107,8 @@ export function createImageReviewTool(params: {
   profilePath?: string
   signal: AbortSignal
   recordToolData: (toolCallId: string, data: ImageReviewToolData) => void
+  /** 把本轮裁决登记给 deliver 做硬闸门：未通过的图片禁止交付 */
+  onReviewed?: (path: string, verdict: { pass: boolean; issues: string[] }) => void
 }): DynamicStructuredTool {
   return new DynamicStructuredTool({
     name: TOOL_NAMES.REVIEW_IMAGE,
@@ -209,6 +211,7 @@ export function createImageReviewTool(params: {
           promptFix: parsed.prompt_fix ?? ''
         }
         params.recordToolData(callId, data)
+        params.onReviewed?.(imagePath, { pass: data.pass === true, issues: data.issues })
         return JSON.stringify(
           {
             reviewed: true,

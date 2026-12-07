@@ -5,7 +5,6 @@ import {
   filterTemplates,
   loadPromptTemplates,
   matchImageChannel,
-  promoteImageChannel,
   templateCategories,
   templateSummary,
   type PromptTemplate
@@ -20,7 +19,7 @@ import { useWorkspaceStore } from '../store/useWorkspaceStore'
  */
 export function useTemplateChannelBinding(): (t: PromptTemplate) => Promise<string> {
   const modelSettings = useWorkspaceStore((s) => s.modelSettings)
-  const saveModelSettings = useWorkspaceStore((s) => s.saveModelSettings)
+  const setPendingImageChannelId = useWorkspaceStore((s) => s.setPendingImageChannelId)
   return async (t: PromptTemplate): Promise<string> => {
     if (!t.model?.trim()) return `已填入模版「${t.name}」的提示词`
     if (!modelSettings) return `模版建议模型「${t.model}」，当前无模型配置，未切换渠道`
@@ -36,11 +35,9 @@ export function useTemplateChannelBinding(): (t: PromptTemplate) => Promise<stri
     if (channels[0]?.id === matched.id) {
       return `已填入提示词，当前主渠道「${matched.name}」即绑定模型 ${matched.model}`
     }
-    await saveModelSettings({
-      ...modelSettings,
-      imageGen: promoteImageChannel({ ...imageGen, channels }, matched.id)
-    })
-    return `已填入提示词，并切换生图主渠道为「${matched.name}」（${matched.model}）`
+    // 只覆盖当次生成，不改全局主渠道（模板不应静默改写用户设置）
+    setPendingImageChannelId(matched.id)
+    return `已填入提示词，本轮将优先使用「${matched.name}」（${matched.model}），不改全局主渠道`
   }
 }
 

@@ -34,6 +34,7 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
       mcp: enabledMcp.length > 0 ? enabledMcp : undefined,
       sceneParam,
       composerMode: get().composerMode,
+      imageChannelId: get().pendingImageChannelId ?? undefined,
       thinking: get().thinkingEnabled,
       profileId: get().modelSettings?.activeProfileId,
       profile: get().aiSchemeMode ? 'ai-scheme-v1' : 'default'
@@ -79,6 +80,8 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
         }
       ]
       return {
+        // 单次渠道覆盖只作用于这一条消息，发出后清空
+        pendingImageChannelId: null,
         slices: {
           ...state.slices,
           [taskId!]: {

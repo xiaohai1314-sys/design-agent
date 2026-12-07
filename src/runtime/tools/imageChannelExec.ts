@@ -20,7 +20,10 @@ export function mimeForExt(p: string): string {
 export function normalizeOpenAiBaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim().replace(/\/+$/, '').replace(/\/images\/(generations|edits)$/i, '')
   if (!trimmed) return 'https://api.openai.com/v1'
-  return /\/v\d+$/i.test(trimmed) ? trimmed : `${trimmed}/v1`
+  // 已带版本段（/v1、/v1beta、/v1beta/openai、/v1/...）就不要再加 /v1，
+  // 否则 Gemini 兼容层 .../v1beta/openai 会被拼成 .../v1beta/openai/v1
+  if (/\/v\d+(?:beta)?(?:\/openai)?$/i.test(trimmed) || /\/v\d+\//i.test(trimmed)) return trimmed
+  return `${trimmed}/v1`
 }
 
 export function withRequestTimeout(parentSignal: AbortSignal, timeoutMs: number): AbortSignal {
@@ -76,6 +79,8 @@ export async function tryChatCompletionsImageFallback(params: {
   /** 画幅尺寸：支持 chat 出图的渠道（如 Gemini 兼容层）会读取它，不能静默丢弃 */
   size?: string
   signal: AbortSignal
+  /** 失败原因回调：把 401/429/审核拒绝等真实错误带回调用方，不再静默吞掉 */
+  onError?: (message: string) => void
 }): Promise<Buffer | null> {
   const endpoint = `${params.baseUrl}/chat/completions`
   const refs = (params.refPaths ?? []).filter(Boolean)
@@ -109,9 +114,14 @@ export async function tryChatCompletionsImageFallback(params: {
     })
   } catch (err) {
     if (params.signal.aborted) throw err
+    params.onError?.(formatFetchError(err, params.signal, IMAGE_REQUEST_TIMEOUT_MS / 1000))
     return null
   }
-  if (!resp.ok) return null
+  if (!resp.ok) {
+    const body = (await resp.text().catch(() => '')).slice(0, 220)
+    params.onError?.(`HTTP ${resp.status}${body ? `：${body}` : ''}`)
+    return null
+  }
 
   const json = (await resp.json()) as {
     choices?: Array<{
@@ -156,6 +166,7 @@ export async function tryChatCompletionsImageFallback(params: {
   if (mdUrlMatch) {
     return decodeImagePayload({ dataUrlOrUrl: mdUrlMatch[1], signal: params.signal })
   }
+  params.onError?.('chat 接口返回了文本但没有图片（可能触发了审核拒绝或该模型不支持在对话里出图）')
   return null
 }
 
@@ -321,7 +332,10 @@ export async function runImageOnChannel(params: {
         prompt: req.prompt,
         refPaths: refPaths.length > 0 ? refPaths : undefined,
         size,
-        signal
+        signal,
+        onError: (msg) => {
+          imgErrText = msg
+        }
       })
     } catch (err) {
       if (signal.aborted) throw err

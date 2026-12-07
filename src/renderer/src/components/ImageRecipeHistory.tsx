@@ -9,7 +9,7 @@ import {
   getRecipes,
   subscribeRecipes
 } from '../imageRecipeTracker'
-import { matchImageChannel, promoteImageChannel } from '../promptTemplates'
+import { matchImageChannel } from '../promptTemplates'
 import { useWorkspaceStore } from '../store/useWorkspaceStore'
 import { AnchoredPopover } from './PromptTemplatePicker'
 import { Thumb } from './canvas/CanvasParts'
@@ -21,7 +21,7 @@ import { Thumb } from './canvas/CanvasParts'
  */
 export function useRecipeChannelSwitch(): (recipe: ImageRecipe) => Promise<string | null> {
   const modelSettings = useWorkspaceStore((s) => s.modelSettings)
-  const saveModelSettings = useWorkspaceStore((s) => s.saveModelSettings)
+  const setPendingImageChannelId = useWorkspaceStore((s) => s.setPendingImageChannelId)
   return async (recipe: ImageRecipe): Promise<string | null> => {
     if (!recipe.channelName && !recipe.model) return null
     if (!modelSettings?.imageGen?.enabled) return '生图未启用，未切换渠道'
@@ -38,11 +38,9 @@ export function useRecipeChannelSwitch(): (recipe: ImageRecipe) => Promise<strin
       return `配方渠道「${recipe.channelName ?? recipe.model}」在当前配置中不存在，未切换`
     }
     if (channels[0]?.id === matched.id) return null
-    await saveModelSettings({
-      ...modelSettings,
-      imageGen: promoteImageChannel({ ...imageGen, channels }, matched.id)
-    })
-    return `已切换生图主渠道为「${matched.name}」（${matched.model}）`
+    // 只覆盖当次生成，不改全局主渠道（一键同款不应静默改写用户设置）
+    setPendingImageChannelId(matched.id)
+    return `本轮将优先使用「${matched.name}」（${matched.model}），不改全局主渠道`
   }
 }
 

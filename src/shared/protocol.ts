@@ -606,6 +606,8 @@ export type RuntimeInbound =
       sceneParam?: SceneParam
       /** 输入区当前模式：用于按模式裁剪工具集（缺省 general = 不裁剪） */
       composerMode?: ComposerMode
+      /** 单次生图渠道覆盖：只影响本轮出图渠道排序，不改全局主渠道 */
+      imageChannelId?: string
       mcp?: SelectedMcpConnector[]
       mcpServers?: RuntimeMcpServerSpec[]
       annotations?: ModelAnnotationRef[]

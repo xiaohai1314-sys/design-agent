@@ -1178,6 +1178,7 @@ async function executeTurn(
       clipModelDir,
       turnSceneParam,
       composerMode,
+      preferredImageChannelId: 'imageChannelId' in msg ? msg.imageChannelId : undefined,
       pptSelection,
       filelistPaths: 'filelist' in msg
         ? (msg.filelist ?? []).flatMap((file) => (file.path ? [file.path] : []))

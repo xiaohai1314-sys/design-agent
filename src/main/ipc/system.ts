@@ -149,6 +149,7 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       transcriptPath: store.getTranscriptPath(task.id),
       sceneParam: payload.sceneParam,
       composerMode: payload.composerMode,
+      imageChannelId: payload.imageChannelId,
       mcp: selectedMcpList,
       mcpServers: enabledMcpSpecs,
       thinking: payload.thinking,

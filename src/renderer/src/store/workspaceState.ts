@@ -99,6 +99,8 @@ export interface WorkspaceState {
   openTabIds: string[]
   activeView: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas' | 'projects'
   composerMode: ComposerMode
+  /** 单次生图渠道覆盖（模板/一键同款选中）：仅下一次发送生效，不改全局主渠道 */
+  pendingImageChannelId: string | null
   recentFiles: RecentFileEntry[]
   regulationStats: RegulationStatsResult | null
   generalSettings: AppGeneralSettings | null
@@ -132,6 +134,7 @@ export interface WorkspaceState {
   closeTab: (taskId: string) => void
   setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas' | 'projects') => void
   setComposerMode: (mode: ComposerMode) => void
+  setPendingImageChannelId: (id: string | null) => void
   refreshRecentFiles: () => Promise<void>
   refreshRegulationStats: () => Promise<void>
   saveGeneralSettings: (next: AppGeneralSettings) => Promise<void>

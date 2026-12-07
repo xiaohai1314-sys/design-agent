@@ -220,16 +220,16 @@ export function reconcileRecipes(
     for (let i = startIdx + 1; i < turns.length; i++) {
       const turn = turns[i]
       if (turn.role !== 'assistant') continue
+      // 同一回合可能先出废图、审图后再重出：取该回合最后一张成图，而不是第一张
       for (const tc of turn.toolCalls ?? []) {
         const td = asGenerateToolData(tc.toolData)
         if (td && !usedPaths.has(td.imagePath!)) {
           matched = { td, size: extractToolSize(tc.args) }
-          break
         }
       }
-      if (matched) break
       if (turn.status === 'completed' || turn.status === 'error' || turn.status === 'aborted') {
         sawTerminal = true
+        break
       }
     }
     if (matched) {
