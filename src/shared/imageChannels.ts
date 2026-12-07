@@ -192,7 +192,10 @@ export function normalizeImageGenConfig(config: ImageGenConfig): ImageGenConfig 
 export function resolveImageChannels(config?: ImageGenConfig): ImageGenChannel[] {
   if (!config?.enabled) return []
   const normalized = normalizeImageGenConfig(config)
-  return (normalized.channels ?? []).filter((c) => c.enabled && c.apiKey.trim())
+  return (normalized.channels ?? []).filter(
+    // controlnet（本地 ComfyUI）免 Key：强制要求 apiKey 会把本地渠道在运行时静默剔除
+    (c) => c.enabled && (c.protocol === 'controlnet' || c.apiKey.trim())
+  )
 }
 
 /**

@@ -196,9 +196,13 @@ export async function runImageOnComfyChannel(params: {
     throw new Error('ComfyUI ControlNet 渠道需要一张控制图（深度图或线稿）')
   }
   const checkpoint = channel.model.trim()
-  const controlnetModel = (channel.editModel || channel.model).trim()
+  // editModel 是独立的 ControlNet 模型名，不能回退到 checkpoint（底模名传给
+  // ControlNetLoader 必崩）；此前 `||` 回退使下面的空值校验沦为死代码
+  const controlnetModel = (channel.editModel || '').trim()
   if (!checkpoint) throw new Error('ComfyUI 渠道未填写 checkpoint 名称（model 字段）')
-  if (!controlnetModel) throw new Error('ComfyUI 渠道未填写 ControlNet 模型名称（editModel 字段）')
+  if (!controlnetModel) {
+    throw new Error('ComfyUI 渠道未填写 ControlNet 模型名称（editModel 字段），不能拿底模 checkpoint 当 ControlNet 模型')
+  }
 
   const uploaded = await uploadImage(baseUrl, controlPath, signal)
   const { width, height } = parseComfySize(req.size || channel.defaultSize || params.fallbackDefaultSize)

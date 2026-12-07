@@ -611,7 +611,10 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     imageGen: ModelSettingsState['imageGen']
   ): Promise<string[]> => {
     if (!imageGen.enabled) return []
-    const targets = imageChannelsOf(imageGen).filter((c) => c.enabled && c.apiKey.trim())
+    // controlnet（本地 ComfyUI）免 Key，不能因 apiKey 为空被排除出探活
+    const targets = imageChannelsOf(imageGen).filter(
+      (c) => c.enabled && (c.protocol === 'controlnet' || c.apiKey.trim())
+    )
     if (targets.length === 0) return []
     const warnings: string[] = []
     await Promise.all(

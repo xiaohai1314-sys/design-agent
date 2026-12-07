@@ -94,12 +94,22 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
   )
   ipcMain.handle(
     IPC_CHANNELS.ModelsTestImageChannel,
-    (_e, channel: ImageGenChannel, level: ImageChannelTestLevel) => {
+    async (_e, channel: ImageGenChannel, level: ImageChannelTestLevel) => {
       const imageGen = store.getModelSettings().imageGen
       const savedChannel = imageGen.channels?.find((c) => c.id === channel.id) ?? imageGen
-      const target = sameOrigin(channel.baseUrl, savedChannel.baseUrl)
+      let target = sameOrigin(channel.baseUrl, savedChannel.baseUrl)
         ? restoreSecrets(channel, savedChannel)
         : channel
+      // CC Switch 导入、保存前测试：Key 只存在于 ccUid 对应的 CC Switch 记录里，
+      // 不回填则探活必败（与 LLM 测试连接的 restoreTestProfile 同口径）
+      if (
+        typeof channel.ccUid === 'string' &&
+        channel.ccUid &&
+        (!target.apiKey || isMaskedKey(target.apiKey))
+      ) {
+        const key = await resolveCcSwitchKey(deps.pythonExe, channel.ccUid)
+        if (key) target = { ...target, apiKey: key }
+      }
       return testImageChannelConnection(target, level)
     }
   )
