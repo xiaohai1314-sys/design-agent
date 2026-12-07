@@ -3,6 +3,22 @@ import { FolderOpen, RefreshCw, Save, Upload } from 'lucide-react'
 import type { PriceLibraryStats } from '@shared/ipc'
 
 /**
+ * 「保存并应用」的落盘决策：未加载完成或用户没改过的部分一律不写，
+ * 否则打开设置马上保存会用初始空串清空 global-preferences.md。
+ */
+export function memorySavePlan(s: {
+  prefsLoaded: boolean
+  prefsDirty: boolean
+  hasLibrary: boolean
+  metaDirty: boolean
+}): { savePrefs: boolean; saveMeta: boolean } {
+  return {
+    savePrefs: s.prefsLoaded && s.prefsDirty,
+    saveMeta: s.hasLibrary && s.metaDirty
+  }
+}
+
+/**
  * 设置 → 全局偏好（跨项目）与全局造价单价库。
  * registerSave：把本页的「保存全部」注册给设置弹窗的「保存并应用」按钮，
  * 否则用户改完偏好/单价库元信息直接点底部保存，改动会被静默丢弃。
@@ -18,6 +34,11 @@ export function MemoryTab({
   const [saving, setSaving] = useState(false)
   const [savedAt, setSavedAt] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // 「保存并应用」守卫：未加载完成 / 用户没改过时绝不能落盘，
+  // 否则打开设置马上保存会用初始空串把 global-preferences.md 清空
+  const [prefsLoaded, setPrefsLoaded] = useState(false)
+  const [prefsDirty, setPrefsDirty] = useState(false)
+  const [metaDirty, setMetaDirty] = useState(false)
 
   const [library, setLibrary] = useState<PriceLibraryStats | null>(null)
   const [regionInput, setRegionInput] = useState('')
@@ -32,6 +53,8 @@ export function MemoryTab({
       const res = await window.designAgent.memory.getGlobalPreferences()
       setPrefs(res.content)
       setPrefsPath(res.path)
+      setPrefsLoaded(true)
+      setPrefsDirty(false)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -45,31 +68,56 @@ export function MemoryTab({
       setLibrary(stats)
       if (stats.region) setRegionInput(stats.region)
       if (stats.effectiveDate) setDateInput(stats.effectiveDate)
+      setMetaDirty(false)
     } catch {
       // 单价库状态读取失败不影响偏好编辑
     }
   }
 
-  // 注册给设置弹窗「保存并应用」的统一保存：偏好 + 单价库元信息
-  const latestRef = useRef({ prefs, regionInput, dateInput, hasLibrary: false })
-  latestRef.current = { prefs, regionInput, dateInput, hasLibrary: Boolean(library?.exists) }
+  // 注册给设置弹窗「保存并应用」的统一保存：只写「已加载且用户改过」的部分
+  const latestRef = useRef({
+    prefs: '',
+    regionInput: '',
+    dateInput: '',
+    hasLibrary: false,
+    prefsLoaded: false,
+    prefsDirty: false,
+    metaDirty: false
+  })
+  latestRef.current = {
+    prefs,
+    regionInput,
+    dateInput,
+    hasLibrary: Boolean(library?.exists),
+    prefsLoaded,
+    prefsDirty,
+    metaDirty
+  }
   useEffect(() => {
     registerSave?.(async () => {
       const cur = latestRef.current
-      try {
-        await window.designAgent.memory.saveGlobalPreferences(cur.prefs)
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      const plan = memorySavePlan(cur)
+      let saved = false
+      if (plan.savePrefs) {
+        try {
+          await window.designAgent.memory.saveGlobalPreferences(cur.prefs)
+          saved = true
+          setPrefsDirty(false)
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
       }
-      if (cur.hasLibrary) {
+      if (plan.saveMeta) {
         const res = await window.designAgent.pricing.updateMeta({
           region: cur.regionInput,
           effectiveDate: cur.dateInput
         })
         if (!res.ok) return { ok: false, error: res.error ?? '单价库元信息保存失败' }
         if (res.stats) setLibrary(res.stats)
+        setMetaDirty(false)
+        saved = true
       }
-      setSavedAt(new Date().toLocaleTimeString())
+      if (saved) setSavedAt(new Date().toLocaleTimeString())
       return { ok: true }
     })
   }, [registerSave])
@@ -84,6 +132,8 @@ export function MemoryTab({
     setError(null)
     try {
       await window.designAgent.memory.saveGlobalPreferences(prefs)
+      setPrefsLoaded(true)
+      setPrefsDirty(false)
       setSavedAt(new Date().toLocaleTimeString())
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -106,6 +156,7 @@ export function MemoryTab({
         return
       }
       if (res.stats) setLibrary(res.stats)
+      setMetaDirty(false)
       setImportMsg(`已导入 ${res.stats?.itemCount ?? 0} 条单价`)
     } catch (err) {
       setImportMsg(`导入失败：${err instanceof Error ? err.message : String(err)}`)
@@ -149,7 +200,10 @@ export function MemoryTab({
         </div>
         <textarea
           value={prefs}
-          onChange={(e) => setPrefs(e.target.value)}
+          onChange={(e) => {
+            setPrefs(e.target.value)
+            setPrefsDirty(true)
+          }}
           rows={10}
           spellCheck={false}
           placeholder={'- 出图默认 16:9 横幅\n- 木作偏好浅色橡木，不用深色胡桃木\n- 汇报默认 12-16 页、素雅留白版式'}
@@ -193,14 +247,20 @@ export function MemoryTab({
           <input
             type="text"
             value={regionInput}
-            onChange={(e) => setRegionInput(e.target.value)}
+            onChange={(e) => {
+              setRegionInput(e.target.value)
+              setMetaDirty(true)
+            }}
             placeholder="适用地区（可选，如 北京 / 华东）"
             className="px-2.5 py-1.5 rounded-lg border border-line text-xs outline-none focus:border-brand"
           />
           <input
             type="text"
             value={dateInput}
-            onChange={(e) => setDateInput(e.target.value)}
+            onChange={(e) => {
+              setDateInput(e.target.value)
+              setMetaDirty(true)
+            }}
             placeholder="生效日期（可选，如 2026-11）"
             className="px-2.5 py-1.5 rounded-lg border border-line text-xs outline-none focus:border-brand"
           />

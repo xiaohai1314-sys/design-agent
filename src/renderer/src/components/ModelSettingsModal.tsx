@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { LlmTab } from './settings/LlmTab'
 import { ImageGenTab } from './settings/ImageGenTab'
 import { CcSwitchImportDialog } from './settings/CcSwitchImportDialog'
@@ -111,8 +111,12 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   // 用户还没保存的编辑（此前每次 settings 变化都 structuredClone 重置草稿）
   const draftInitRef = useRef(false)
   const genDraftInitRef = useRef(false)
-  // 记忆与资料页注册上来的统一保存（偏好 + 单价库元信息）
+  // 记忆与资料页注册上来的统一保存（偏好 + 单价库元信息）。
+  // 回调必须稳定引用：内联箭头会让 MemoryTab 的注册 effect 每次渲染重跑
   const memorySaveRef = useRef<(() => Promise<{ ok: boolean; error?: string }>) | null>(null)
+  const registerMemorySave = useCallback((fn: () => Promise<{ ok: boolean; error?: string }>) => {
+    memorySaveRef.current = fn
+  }, [])
   useEffect(() => {
     const justOpened = open && !wasOpenRef.current
     wasOpenRef.current = open
@@ -853,11 +857,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
         {/* 记忆与资料常驻挂载（display:none 隐藏）：切页签不丢未保存编辑，
             「保存并应用」也能统一保存它的偏好与单价库元信息 */}
         <div style={{ display: tab === 'memory' ? 'contents' : 'none' }}>
-          <MemoryTab
-            registerSave={(fn) => {
-              memorySaveRef.current = fn
-            }}
-          />
+          <MemoryTab registerSave={registerMemorySave} />
         </div>
 
         <div className="flex items-center justify-end gap-2.5 px-5 py-3 border-t border-line bg-surface-muted/60">
