@@ -23,7 +23,7 @@ const DEFAULT_MAX_LINES = 800
 // 既有超限文件登记（整改前遗留，逐步消化；新文件不得进入此表，超限即报错）
 // 消化时把该文件行数降到 800 以下后从此表移除
 const LEGACY_OVERSIZED = new Set([
-  'src/main/cadParse.ts',                 // 848（DXF 全类型图元解析+仿射块展开，拆分见后续重构）
+  // src/main/cadParse.ts 已拆出 HATCH 解析到 cadHatch.ts，降至 800 行以内
   'src/main/ccSwitchService.ts',          // 934
   'src/main/mcpManager.ts',               // 985
   'src/renderer/src/components/AssistantTurnView.tsx',   // 962

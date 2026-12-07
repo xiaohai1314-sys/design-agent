@@ -13,7 +13,7 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
   sendMessage: async ({ text, attachments, annotations, conversationRefs, sceneParam }) => {
     let taskId: string = get().activeTaskId ?? ''
     if (!taskId) {
-      const created = await get().createNewTask()
+      const created = await get().createNewTask({ preserveComposerMode: true })
       taskId = created.id
     }
 

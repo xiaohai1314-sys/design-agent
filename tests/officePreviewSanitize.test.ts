@@ -72,9 +72,10 @@ class FakeElement {
   }
 }
 
-/** parse5 树 → 最小 DOM 文档：querySelectorAll 按标签名匹配（含 template.content 遍历） */
+/** parse5 树 → 最小 DOM 文档：querySelectorAll 按标签名匹配（含 template.content 遍历）
+ *  scriptingEnabled: true 复现浏览器 DOMParser 对 noscript 的 RAWTEXT 解析（mXSS 的关键）。 */
 function buildDoc(html: string): { body: FakeElement; querySelectorAll(sel: string): FakeElement[] } {
-  const frag = parseFragment(html)
+  const frag = parseFragment(html, { scriptingEnabled: true })
   const root = new FakeElement('#root')
   const convert = (node: any, parent: FakeElement): FakeElement | null => {
     if (node.nodeName === '#text' || node.nodeName === '#comment') return null
@@ -125,6 +126,20 @@ function buildDoc(html: string): { body: FakeElement; querySelectorAll(sel: stri
     const visit = (el: FakeElement): void => {
       for (const c of el.childNodes) {
         if (matchAll || names.includes(c.nodeName)) found.push(c)
+        // scriptingEnabled 下 parse5 把 <noscript> 的内容存成 RAWTEXT 文本节点；
+        // 浏览器 querySelectorAll 仍按源结构匹配其中的标签（如 <noscript><style>…），
+        // 替身需为这些文本内标签生成可 remove 的假元素，才能测出 noscript 绕过。
+        if (c.nodeName === '#text') {
+          const text = String((c as any).value ?? '')
+          for (const m of text.matchAll(/<\s*\/?\s*([\w:-]+)/gi)) {
+            const name = m[1].toLowerCase()
+            if (matchAll || names.includes(name)) {
+              const el = new FakeElement(name)
+              el.parentNode = c.parentNode
+              found.push(el)
+            }
+          }
+        }
         visit(c)
         if (c.content) visit(c.content)
       }
@@ -163,10 +178,12 @@ const sanitizeHtml = new Function(
   'function isSafeUrlAttr(raw) { ' + isSafeUrlAttrBody + '\n}\nfunction sanitizeHtml(html) {\n' + sanitizeHtmlBody + '\n}\nreturn sanitizeHtml;'
 )(DOMParserShim)
 
-/** DOMParser(text/html) 的最小替身：parse5 语义，返回 body innerHTML */
+/** DOMParser(text/html) 的最小替身：parse5 语义，返回 body innerHTML
+ *  scriptingEnabled: true 复现浏览器对 noscript 的 RAWTEXT 解析；序列化时关掉该选项，
+ *  与 DOMParser 禁用脚本下的 innerHTML 一致（noscript 文本会转义输出）。 */
 function htmlBody(html: string): string {
-  const frag = parseFragment(html)
-  return serialize(frag)
+  const frag = parseFragment(html, { scriptingEnabled: true })
+  return serialize(frag, { scriptingEnabled: false })
 }
 
 describe('sanitizeHtml（parse5 复现 DOMParser 语义）', () => {
@@ -216,9 +233,21 @@ describe('sanitizeHtml（parse5 复现 DOMParser 语义）', () => {
     expect(out).not.toContain('alert')
   })
 
-  it('srcdoc 属性一律删除', () => {
-    const out = sanitizeHtml(htmlBody('<iframe srcdoc="<script>alert(1)</script>"></iframe>'))
+  it('srcdoc 属性一律删除（用 div 验证，避免被 iframe 移除掩盖）', () => {
+    const out = sanitizeHtml(htmlBody('<div srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;">x</div>'))
     expect(out).not.toContain('srcdoc')
+    expect(out).not.toContain('alert')
+    expect(out).toContain('<div>x</div>')
+  })
+
+  it('noscript mXSS：危险 img 不透出（DOMParser 禁用脚本时的 RAWTEXT 解析）', () => {
+    // DOMParser 把 <noscript> 当成普通元素，内部 title 的 "</noscript><img …>"
+    // 在序列化后可被重新解析成真实 <img onerror>；noscript 必须在移除名单里。
+    const out = sanitizeHtml(
+      htmlBody('<noscript><p title="</noscript><img src=x onerror=alert(1)>">hi</p></noscript>')
+    )
+    expect(out).not.toContain('noscript')
+    expect(out).not.toContain('onerror')
     expect(out).not.toContain('alert')
   })
 

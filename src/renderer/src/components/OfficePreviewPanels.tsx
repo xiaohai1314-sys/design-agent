@@ -30,7 +30,7 @@ function sanitizeHtml(html: string): string {
   const doc = new DOMParser().parseFromString(cleaned, 'text/html')
   doc
     .querySelectorAll(
-      'script,iframe,object,embed,style,link,meta,base,form,frame,frameset,svg,template,math'
+      'script,iframe,object,embed,style,link,meta,base,form,frame,frameset,svg,template,math,noscript'
     )
     .forEach((el) => el.remove())
   doc.querySelectorAll('*').forEach((el) => {

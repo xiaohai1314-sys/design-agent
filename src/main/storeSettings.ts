@@ -210,8 +210,8 @@ export class SettingsDomain {
       documents: saved.documents ?? defaultDocuments,
       vision: saved.vision ?? defaultVision,
       inspiration: {
-        folderPath: saved.inspiration?.folderPath ?? defaultInspiration.folderPath,
-        clipModelDir: saved.inspiration?.clipModelDir ?? defaultInspiration.clipModelDir,
+        folderPath: saved.inspiration?.folderPath?.trim() || defaultInspiration.folderPath,
+        clipModelDir: saved.inspiration?.clipModelDir?.trim() || defaultInspiration.clipModelDir,
         clipMirror:
           saved.inspiration?.clipMirror === 'hf-mirror' ||
           saved.inspiration?.clipMirror === 'custom'
@@ -238,7 +238,16 @@ export class SettingsDomain {
   saveModelSettings(settings: ModelSettingsState): ModelSettingsState {
     const normalized: ModelSettingsState = {
       ...settings,
-      imageGen: normalizeImageGenConfig(settings.imageGen)
+      imageGen: normalizeImageGenConfig(settings.imageGen),
+      // 界面「清空」会传空串；落盘前就归一化，saveModelSettings 的返回值与
+      // 后续 getModelSettings 都必须是有效目录，下载按钮才不会静默失效
+      inspiration: settings.inspiration
+        ? {
+            ...settings.inspiration,
+            folderPath: settings.inspiration.folderPath?.trim() || this.store.defaultInspirationDir,
+            clipModelDir: settings.inspiration.clipModelDir?.trim() || this.store.defaultClipModelDir
+          }
+        : settings.inspiration
     }
     this.writeModelSettings(normalized)
     return normalized

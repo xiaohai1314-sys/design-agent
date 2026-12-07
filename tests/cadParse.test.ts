@@ -620,7 +620,7 @@ SOLID
 91
 1
 92
-1
+3
 93
 2
 72
@@ -910,7 +910,7 @@ SOLID
 93
 2
 72
-0
+1
 10
 0
 20
@@ -920,7 +920,7 @@ SOLID
 21
 0
 72
-1
+2
 10
 50
 20
@@ -965,7 +965,7 @@ EOF
     expect(arcMid).toBe(true)
   })
 
-  it('HATCH 不可见路径（pathType bit 2）不产出边界折线', () => {
+  it('HATCH pathType bit 2（92=2）是多段线边界路径，应产出折线且用 10/20 顶点与 42 bulge 弧段', () => {
     const dxf = `0
 SECTION
 2
@@ -993,35 +993,27 @@ SOLID
 71
 0
 91
-2
-92
 1
-93
-1
-72
-0
-10
-0
-20
-0
-11
-10
-21
-10
 92
 2
-93
-1
 72
+1
+73
+1
+10
+0
+20
+0
+42
+1
+10
+100
+20
 0
 10
+100
 20
-20
-20
-11
-30
-21
-30
+100
 0
 ENDSEC
 0
@@ -1030,10 +1022,66 @@ EOF
     const res = parseDxfPreview(dxf)
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    // 只有 pathType=1（可见外边界）产出，pathType=2（不可见）跳过
     expect(res.entityTotal).toBe(1)
     const pl = res.entities?.[0]
     if (pl?.kind !== 'polyline') return
-    expect(pl.pts.length).toBe(2)
+    // 3 个顶点，第一段 bulge=1 离散成 16 点弧段（含端点），其余两段各 1 点
+    expect(pl.pts.length).toBe(19)
+    expect(pl.pts[0]).toEqual([0, 0])
+    expect(pl.pts[pl.pts.length - 2]).toEqual([100, 100])
+    expect(pl.pts[pl.pts.length - 1]).toEqual([0, 0]) // 73=1 闭合回起点
+    // bulge 弧段按半径 50 向 -y 方向凸起（bulge 为正时离散方向由弦向量决定）
+    const arcMid = pl.pts.some(([x, y]) => Math.abs(x - 50) < 3 && Math.abs(y + 50) < 3)
+    expect(arcMid).toBe(true)
+  })
+
+  it('HATCH 边列表中非 1/2 的 72 边类型不支持时丢弃该路径', () => {
+    const dxf = `0
+SECTION
+2
+ENTITIES
+0
+HATCH
+8
+0
+10
+0
+20
+0
+30
+0
+210
+0
+220
+0
+230
+1
+2
+SOLID
+70
+1
+71
+0
+91
+1
+92
+1
+72
+3
+10
+0
+20
+0
+11
+10
+21
+10
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(dxf)
+    expect(res.ok).toBe(false)
   })
 })

@@ -9,7 +9,7 @@ import {
   unlinkSync,
   writeFileSync
 } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { PptOperation } from '@shared/protocol'
 import { applyPptOperationsToFile } from './pptPatcher'
 
@@ -64,12 +64,15 @@ export class PptEditService {
   constructor(private readonly draftsDir: string) {}
 
   /**
-   * Windows 文件系统不区分路径大小写（F:\A.pptx 与 f:\a.pptx 是同一个文件）：
-   * undo 栈 / revision / 幂等表全部按小写 key 存取，否则同一路径两种写法会拿到
-   * 两套撤销栈、乐观锁也形同虚设。调用链统一用 normKey 归一。
+   * 内存表（撤销栈 / revision / 幂等表 / 快照键）统一走这里归一：
+   * - 先 resolve：F:\a\d.pptx 与 F:/a/d.pptx、相对路径与绝对路径视为同一文件；
+   * - Windows 文件系统不区分大小写，再 toLowerCase（F:\A.pptx 与 f:\a.pptx 同一文件）；
+   *   大小写敏感 OS 上必须保留大小写，否则 Report.pptx 与 report.pptx 会错误共用状态。
+   * 磁盘 IO 一律走 rawPath，避免 rename 改写文件名大小写或在敏感 OS 上找不到文件。
    */
   private normKey(pptPath: string): string {
-    return pptPath.toLowerCase()
+    const abs = resolve(pptPath)
+    return process.platform === 'win32' ? abs.toLowerCase() : abs
   }
 
   async apply(
@@ -268,7 +271,8 @@ export class PptEditService {
   }
 
   private draftKey(pptPath: string): string {
-    return createHash('sha1').update(pptPath.toLowerCase()).digest('hex').slice(0, 16)
+    // 调用方已传入 normKey 归一后的 key；这里封装同一口径，避免以后改动时表单化
+    return createHash('sha1').update(this.normKey(pptPath)).digest('hex').slice(0, 16)
   }
 
   private persistDraft(pptPath: string, buf: Buffer): void {

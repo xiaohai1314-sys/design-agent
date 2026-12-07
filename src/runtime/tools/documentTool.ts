@@ -268,6 +268,45 @@ function readIndex(folder: string): DocIndex {
 
 const building = new Map<string, Promise<DocIndex>>()
 
+/** 等待者计数：最后一个等待者结束（完成/取消/失败）时才中止共享抽取的内部 signal */
+interface BuildWaiters {
+  count: number
+  controller: AbortController
+}
+const buildWaiters = new Map<string, BuildWaiters>()
+
+function abortError(): Error {
+  const err = new Error('操作已取消')
+  err.name = 'AbortError'
+  return err
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof Error && (err.name === 'AbortError' || (err as NodeJS.ErrnoException).code === 'ABORT_ERR')) ||
+    (typeof err === 'object' && err !== null && (err as { name?: string }).name === 'AbortError')
+  )
+}
+
+/** 调用者 signal 提前取消时立即结束等待，不占用事件循环、不等待大文件跑完 */
+function abortPromise(signal?: AbortSignal): Promise<never> {
+  let onAbort: (() => void) | undefined
+  const promise = new Promise<never>((_resolve, reject) => {
+    if (!signal) return
+    onAbort = () => reject(abortError())
+    if (signal.aborted) {
+      onAbort()
+      return
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  // 正常完成也要摘掉监听，避免本次等待结束后 signal 上残留引用
+  void promise.catch(() => undefined).finally(() => {
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
+  })
+  return promise
+}
+
 /**
  * 按归一化目录路径串行化索引构建（Windows 大小写不敏感）：
  * rebuild 与 incremental 也要排队，避免对同一索引文件并发写。
@@ -301,21 +340,23 @@ export async function buildIndex(
   const cacheKey = `${queueKey(folder)}\u0000${force ? 'rebuild' : 'incremental'}`
   const running = building.get(cacheKey)
   if (running) {
-    // 排队等待共享构建的调用者：等共享 Promise 落定后再检查自己的 signal——
-    // 等待期间被取消只让本次调用抛 AbortError，不影响共享构建本身
+    const waiters = buildWaiters.get(cacheKey)!
+    waiters.count += 1
     try {
-      await running
-    } catch {
-      // 共享构建失败时同样抛 AbortError（若已取消）或原错误
+      // 等共享 Promise 或自己的取消信号，谁先到谁生效——取消后不再死等大 PDF 跑完
+      const result = await Promise.race([running, abortPromise(signal)])
+      signal?.throwIfAborted()
+      return result
+    } finally {
+      releaseWaiter(cacheKey, waiters)
     }
-    signal?.throwIfAborted()
-    return running
   }
 
   // 同目录同模式并发去重 + 目录级串行化。
-  // 关键：共享的构建 Promise 绝不引用任何单个调用者的 signal——
-  // A 取消时只让 A 自己抛 AbortError，等待同一个 Promise 的 B 不受影响；
-  // 共享构建流程自身不随某个调用者中途取消（写盘 / 缓存也不受单个调用者 signal 影响）
+  // 共享构建只引用内部 controller：任一调用者取消都只影响自己；最后一个等待者离开时
+  // 才中止内部 signal，让底层 extractFile（PDF 子进程）真正停下来
+  const controller = new AbortController()
+  const waiters: BuildWaiters = { count: 1, controller }
   const task = enqueueByFolder(folder, async (): Promise<DocIndex> => {
     const previous = force ? { version: INDEX_VERSION, builtAt: '', files: {} } : readIndex(folder)
     const files = collectDocuments(folder)
@@ -324,7 +365,6 @@ export async function buildIndex(
     let skippedFiles = 0
 
     for (const filePath of files) {
-      // 不引用任何调用者的 signal：共享构建属于所有等待者，单个调用者取消不影响它
       if (totalChunks >= MAX_TOTAL_CHUNKS) {
         skippedFiles += 1
         continue
@@ -342,8 +382,8 @@ export async function buildIndex(
         continue
       }
       try {
-        // 共享构建不引用任何调用者的 signal：单个调用者取消不应中断对其他等待者仍有效的构建
-        const sections = await extractFile(filePath, pythonExe)
+        // 所有等待者都离开后内部 signal 被 abort，extractFile 的 PDF 子进程会随之终止
+        const sections = await extractFile(filePath, pythonExe, controller.signal)
         const chunks: DocChunk[] = []
         for (const section of sections) {
           for (const text of chunkText(section.text)) {
@@ -359,9 +399,8 @@ export async function buildIndex(
           ...(chunks.length === 0 ? { error: '抽取不到正文（可能是扫描件或加密文档）' } : {})
         }
       } catch (err) {
-        // 抽取被中途 abort（AbortError）：错误只属于当前调用者，绝不能写进索引缓存
-        // （否则该文件条目被 AbortError 文本永久污染，后续查询永远拿不到正文），直接向上抛
-        if (err instanceof Error && err.name === 'AbortError') throw err
+        // AbortError：绝不把取消错误写进索引缓存，否则该文件条目被永久污染
+        if (isAbortError(err)) throw err
         next.files[filePath] = {
           mtimeMs: stat.mtimeMs,
           size: stat.size,
@@ -370,6 +409,9 @@ export async function buildIndex(
         }
       }
     }
+
+    // 最后一个等待者取消后，不继续写任何索引缓存（包括本轮已处理的部分）
+    if (controller.signal.aborted) throw abortError()
 
     if (skippedFiles > 0) {
       next.truncated = `索引已达上限（${MAX_TOTAL_CHUNKS} 段），还有 ${skippedFiles} 个文件未收录`
@@ -394,6 +436,8 @@ export async function buildIndex(
 
     if (!dirty) return { ...next, builtAt: previous.builtAt }
 
+    if (controller.signal.aborted) throw abortError()
+
     try {
       // 原子写盘：写临时文件后 rename 替换，避免查询中途读到大 JSON 的半截内容。
       // 临时文件名加 randomUUID：即使并发绕过队列（跨进程），也不会互相覆盖同一个 tmp
@@ -417,14 +461,23 @@ export async function buildIndex(
   })
 
   building.set(cacheKey, task)
+  buildWaiters.set(cacheKey, waiters)
   try {
-    const result = await task
-    // 排队 / 共享构建期间调用者自身被取消：只让本次调用抛 AbortError，
-    // 共享构建结果对未取消的其他等待者依然有效
+    const result = await Promise.race([task, abortPromise(signal)])
     signal?.throwIfAborted()
     return result
   } finally {
     building.delete(cacheKey)
+    buildWaiters.delete(cacheKey)
+    releaseWaiter(cacheKey, waiters)
+  }
+}
+
+/** 每个调用者结束（完成/取消/失败）时递减计数；归零才中止共享抽取 */
+function releaseWaiter(cacheKey: string, waiters: BuildWaiters): void {
+  waiters.count -= 1
+  if (waiters.count <= 0 && !waiters.controller.signal.aborted) {
+    waiters.controller.abort()
   }
 }
 

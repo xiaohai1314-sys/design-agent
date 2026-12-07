@@ -1,4 +1,5 @@
 import type { CadEntity, CadLayerInfo, CadPreviewResult, CadSnapPoint } from '@shared/ipc'
+import { discretizeBulge, parseHatchBoundary } from './cadHatch'
 
 /** AutoCAD ACI 标准色号到浅色/深色高对比可读颜色映射 */
 const ACI_PALETTE: Record<number, string> = {
@@ -84,37 +85,6 @@ interface RawBlock {
 function num(value: string): number {
   const n = parseFloat(value)
   return Number.isFinite(n) ? n : NaN
-}
-
-/** 多段线 Bulge 顶点（code 42）：把该段离散成圆弧近似点列 */
-function discretizeBulge(p1: [number, number], p2: [number, number], bulge: number): Array<[number, number]> {
-  if (!Number.isFinite(bulge) || Math.abs(bulge) < 1e-6) return [p2]
-  const dx = p2[0] - p1[0]
-  const dy = p2[1] - p1[1]
-  const chord = Math.hypot(dx, dy)
-  if (chord < 1e-9) return [p2]
-  const theta = 4 * Math.atan(bulge)
-  const sinHalf = Math.sin(theta / 2)
-  if (Math.abs(sinHalf) < 1e-9) return [p2]
-  const r = (chord / 2) / Math.abs(sinHalf)
-  const mx = (p1[0] + p2[0]) / 2
-  const my = (p1[1] + p2[1]) / 2
-  const apothem = r * Math.cos(theta / 2)
-  const sign = bulge > 0 ? 1 : -1
-  const nx = (-dy / chord) * sign
-  const ny = (dx / chord) * sign
-  const cx = mx + nx * apothem
-  const cy = my + ny * apothem
-  const a1 = Math.atan2(p1[1] - cy, p1[0] - cx)
-  const sweep = theta
-  const steps = 16
-  const out: Array<[number, number]> = []
-  for (let s = 1; s <= steps; s++) {
-    const t = a1 + (sweep * s) / steps
-    out.push([cx + r * Math.cos(t), cy + r * Math.sin(t)])
-  }
-  out[out.length - 1] = p2
-  return out
 }
 
 function parseEntityList(
@@ -371,137 +341,7 @@ function parseEntityList(
         entities.push({ kind: 'polyline', layer, color: colorCode ? aciToHex(colorCode) : undefined, closed: false, pts })
       }
     } else if (type === 'HATCH') {
-      const paths: Array<Array<[number, number]>> = []
-      let cur: Array<[number, number]> | null = null
-      let bulges: Map<number, number> | null = null
-      let vtxIdx = -1
-      let inPath = false
-      let decided = false
-      let isEdgePath = false
-      let hasBulge = false
-      let pathClosed = false
-      let edgeType = -1
-      let edgeData: Partial<Record<number, number>> | null = null
-      let pathUnsupported = false
-      let pathType = 0
-      let hx: number | null = null
-      const finalizeEdge = (): void => {
-        const d = edgeData
-        edgeData = null
-        if (!d || pathUnsupported || !cur) return
-        const rad = (deg: number | undefined): number | undefined =>
-          deg === undefined ? undefined : (deg * Math.PI) / 180
-        if (edgeType === 0) {
-          const x1 = d[10], y1 = d[20], x2 = d[11], y2 = d[21]
-          if (
-            Number.isFinite(x1) && Number.isFinite(y1) &&
-            Number.isFinite(x2) && Number.isFinite(y2)
-          ) {
-            cur.push([x1 as number, y1 as number])
-            cur.push([x2 as number, y2 as number])
-          }
-        } else if (edgeType === 1) {
-          const acx = d[10], acy = d[20], r = d[40], sa = rad(d[50]) ?? 0
-          let ea = rad(d[51]) ?? 0
-          if (
-            acx !== undefined && acy !== undefined &&
-            r !== undefined && r > 0 &&
-            Number.isFinite(acx) && Number.isFinite(acy) &&
-            Number.isFinite(sa) && Number.isFinite(ea)
-          ) {
-            if (ea <= sa) ea += Math.PI * 2
-            const steps = 24
-            for (let s = 0; s <= steps; s++) {
-              const a = sa + ((ea - sa) * s) / steps
-              cur.push([acx + r * Math.cos(a), acy + r * Math.sin(a)])
-            }
-          }
-        }
-      }
-      const finalizePath = (): void => {
-        finalizeEdge()
-        if (cur && cur.length >= 2 && !pathUnsupported && (pathType & 2) === 0) {
-          if (bulges && bulges.size > 0) {
-            const flat: Array<[number, number]> = [cur[0]]
-            for (let k = 0; k < cur.length; k++) {
-              const b = bulges.get(k) ?? 0
-              const next = k + 1 < cur.length ? cur[k + 1] : pathClosed ? cur[0] : null
-              if (next) flat.push(...discretizeBulge(cur[k], next, b))
-            }
-            paths.push(flat)
-          } else {
-            paths.push(cur)
-          }
-        }
-        cur = null
-        bulges = null
-        vtxIdx = -1
-        inPath = false
-        decided = false
-        isEdgePath = false
-        hasBulge = false
-        pathClosed = false
-        edgeType = -1
-        edgeData = null
-        pathUnsupported = false
-        pathType = 0
-        hx = null
-      }
-      while (i < pairs.length && pairs[i].code !== 0) {
-        const { code, value } = pairs[i++]
-        if (code === 8) layer = value
-        else if (code === 62) colorCode = parseInt(value, 10)
-        else if (code === 92) {
-          finalizePath()
-          pathType = parseInt(value, 10) || 0
-          inPath = true
-          cur = []
-        } else if (code === 75 || code === 76 || code === 98 || code === 47) {
-          finalizePath()
-          hx = null
-          break
-        } else if (!inPath || !cur) {
-        } else if (code === 72 && !decided) {
-          if (pairs[i] && pairs[i].code === 73) {
-            decided = true
-            isEdgePath = false
-            hasBulge = parseInt(value, 10) === 1
-          } else {
-            decided = true
-            isEdgePath = true
-            edgeType = parseInt(value, 10)
-            edgeData = {}
-            if (edgeType !== 0 && edgeType !== 1) pathUnsupported = true
-          }
-        } else if (code === 72 && isEdgePath) {
-          finalizeEdge()
-          edgeType = parseInt(value, 10)
-          edgeData = {}
-          if (edgeType !== 0 && edgeType !== 1) pathUnsupported = true
-        } else if (code === 73 && !isEdgePath) {
-          pathClosed = parseInt(value, 10) === 1
-        } else if (isEdgePath) {
-          const n = num(value)
-          if (Number.isFinite(n)) (edgeData ??= {})[code] = n
-        } else {
-          if (code === 10) hx = num(value)
-          else if (code === 20 && hx !== null) {
-            const y = num(value)
-            if (Number.isFinite(hx) && Number.isFinite(y)) {
-              cur.push([hx, y])
-              vtxIdx++
-            }
-            hx = null
-          } else if (code === 42 && hasBulge && vtxIdx >= 0) {
-            const b = num(value)
-            if (Number.isFinite(b) && b !== 0) (bulges ??= new Map()).set(vtxIdx, b)
-          }
-        }
-      }
-      finalizePath()
-      for (const pts of paths) {
-        entities.push({ kind: 'polyline', layer, color: colorCode ? aciToHex(colorCode) : undefined, closed: true, pts })
-      }
+      i = parseHatchBoundary(pairs, i, layer, colorCode ? aciToHex(colorCode) : undefined, entities)
     } else if (type === 'DIMENSION') {
       let block = ''
       let x = 0, y = 0
@@ -538,7 +378,7 @@ function parseEntityList(
           x,
           y,
           height: h > 0 ? h : 200,
-          rotation: rot,
+          rotation: Number.isFinite(rot) ? rot : 0,
           text: cleaned
         })
       }
@@ -665,7 +505,13 @@ export function parseDxfPreview(text: string): CadPreviewResult {
               const parsed = parseEntityList(pairs, i, 'ENDBLK')
               i = parsed.nextIdx
               if (bname && !bname.startsWith('*Model_Space') && !bname.startsWith('*Paper_Space')) {
-                blocks.set(bname, { name: bname, baseX: bx, baseY: by, entities: parsed.entities, inserts: parsed.inserts })
+                blocks.set(bname, {
+                  name: bname,
+                  baseX: Number.isFinite(bx) ? bx : 0,
+                  baseY: Number.isFinite(by) ? by : 0,
+                  entities: parsed.entities,
+                  inserts: parsed.inserts
+                })
               }
               continue
             }
