@@ -142,6 +142,24 @@ async function extractDocx(docxPath: string): Promise<string> {
   return res.value ?? ''
 }
 
+/** ExcelJS 单元格取值：公式/富文本/超链接是对象，String() 会变成 [object Object] */
+function cellText(v: unknown): string {
+  if (v == null) return ''
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v)
+  if (typeof v === 'object') {
+    const o = v as Record<string, unknown>
+    if (Array.isArray(o.richText)) {
+      return (o.richText as Array<{ text?: string }>).map((r) => r?.text ?? '').join('')
+    }
+    // 公式单元格优先取缓存计算结果 result
+    if (typeof o.result === 'string' || typeof o.result === 'number') return String(o.result)
+    if (o.formula) return `=${String(o.formula)}`
+    if (typeof o.text === 'string') return o.text
+    if (typeof o.hyperlink === 'string') return o.text ? `${o.text} (${o.hyperlink})` : String(o.hyperlink)
+  }
+  return String(v)
+}
+
 async function extractXlsx(xlsxPath: string): Promise<string> {
   const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()
@@ -152,7 +170,7 @@ async function extractXlsx(xlsxPath: string): Promise<string> {
     sheet.eachRow((row) => {
       const cells = (row.values as unknown[])
         .slice(1)
-        .map((v) => (v == null ? '' : String(v)))
+        .map((v) => cellText(v))
         .join('\t')
         .trim()
       if (cells) lines.push(cells)

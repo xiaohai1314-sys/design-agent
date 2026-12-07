@@ -511,7 +511,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   const handlePickRegulationFolder = async (): Promise<void> => {
     const folder = await window.designAgent.agent.pickFolder('model-settings')
     if (folder) {
-      setDraft({ ...draft, regulation: { folderPath: folder } })
+      // 保留 regulation 下其他字段（corpusManifestUrl 等），只改 folderPath
+      setDraft({ ...draft, regulation: { ...draft.regulation, folderPath: folder } })
     }
   }
 

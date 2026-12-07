@@ -8,6 +8,7 @@
  */
 import type { MeshGenProtocol } from '../../shared/modelingTypes'
 import { getByPath } from './videoChannelExec'
+import { withRequestTimeout } from './imageChannelExec'
 
 export interface ResolvedMeshGenProtocol {
   model: string
@@ -82,7 +83,7 @@ const PENDING_STATUSES = new Set([
   ''
 ])
 const SUCCESS_STATUSES = new Set(['succeeded', 'success', 'completed', 'complete', 'done', 'finished'])
-const FAILED_STATUSES = new Set(['failed', 'failure', 'error', 'cancelled', 'canceled', 'expired', 'rejected'])
+const FAILED_STATUSES = new Set(['failed', 'failure', 'error', 'cancelled', 'canceled', 'expired', 'timeout', 'rejected'])
 
 /** 只认明确成功状态；未知状态即使带结果字段也按 pending，避免拿旧 URL 冒充本轮结果 */
 export function isMeshSuccessStatus(status: string): boolean {
@@ -91,7 +92,14 @@ export function isMeshSuccessStatus(status: string): boolean {
 
 export function parseMeshPoll(json: unknown, proto: ResolvedMeshGenProtocol): MeshTaskState {
   const rawStatus = getByPath(json, proto.statusField)
-  const status = typeof rawStatus === 'string' ? rawStatus.trim().toLowerCase() : ''
+  // 数字状态码（0=pending/1=success…）与布尔：常见于国内厂商，字符串化后映射
+  const status = typeof rawStatus === 'string'
+    ? rawStatus.trim().toLowerCase()
+    : typeof rawStatus === 'number'
+      ? String(rawStatus)
+      : typeof rawStatus === 'boolean'
+        ? (rawStatus ? 'succeeded' : 'pending')
+        : ''
   if (FAILED_STATUSES.has(status)) {
     const errMsg =
       (typeof getByPath(json, 'error.message') === 'string' &&
@@ -107,9 +115,8 @@ export function parseMeshPoll(json: unknown, proto: ResolvedMeshGenProtocol): Me
   }
   if (status && PENDING_STATUSES.has(status)) return { state: 'pending', rawStatus: status }
   const url = getByPath(json, proto.resultField)
-  if (typeof url === 'string' && url.trim() && isMeshSuccessStatus(status)) {
-    return { state: 'success', url: url.trim() }
-  }
+  // 未知字符串状态 + 有结果地址：按成功（部分接口无状态字段、直接给结果）；无地址则 pending
+  if (typeof url === 'string' && url.trim()) return { state: 'success', url: url.trim() }
   return { state: 'pending', rawStatus: status }
 }
 
@@ -137,6 +144,7 @@ export interface MeshRunDeps {
 }
 
 const DEFAULT_MAX_MESH_DOWNLOAD_BYTES = 256 * 1024 * 1024
+const MESH_REQUEST_TIMEOUT_MS = 60_000
 
 function isPrivateHost(hostname: string): boolean {
   const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
@@ -147,26 +155,28 @@ function isPrivateHost(hostname: string): boolean {
   return /^(169\.254|0\.|100\.64|192\.0\.0|192\.0\.2|198\.18|198\.51\.100|203\.0\.113)\./.test(h)
 }
 
-function assertSafeResultUrl(raw: string, allowedHosts?: ReadonlySet<string>): URL {
+/** 结果地址 SSRF 防护：拒绝内网/本机；配置白名单时只放行白名单主机 */
+export function assertSafeResultUrl(raw: string, allowedHosts?: ReadonlySet<string>): URL {
   let url: URL
   try {
     url = new URL(raw)
   } catch {
-    throw new Error(`图生 3D 结果地址不是合法 URL：${raw.slice(0, 160)}`)
+    throw new Error(`生成结果地址不是合法 URL：${raw.slice(0, 160)}`)
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new Error(`图生 3D 结果地址协议不允许：${url.protocol}`)
+    throw new Error(`生成结果地址协议不允许：${url.protocol}`)
   }
   if (allowedHosts && !allowedHosts.has(url.hostname.toLowerCase())) {
-    throw new Error(`图生 3D 结果主机不在白名单：${url.hostname}`)
+    throw new Error(`生成结果主机不在白名单：${url.hostname}`)
   }
   if (!allowedHosts && isPrivateHost(url.hostname)) {
-    throw new Error(`图生 3D 结果地址指向内网或本机，已拒绝：${url.hostname}`)
+    throw new Error(`生成结果地址指向内网或本机，已拒绝：${url.hostname}`)
   }
   return url
 }
 
-async function readLimitedBuffer(res: Response, maxBytes: number): Promise<Buffer> {
+/** 流式限量读取：超限即 cancel，避免 arrayBuffer 全量落内存 OOM */
+export async function readLimitedBuffer(res: Response, maxBytes: number): Promise<Buffer> {
   const declared = Number(res.headers.get('content-length') ?? 0)
   if (Number.isFinite(declared) && declared > maxBytes) {
     throw new Error(`网格文件超过大小上限 ${Math.round(maxBytes / 1024 / 1024)}MB（声明 ${declared} bytes）`)
@@ -225,6 +235,8 @@ export async function runMeshGeneration(params: {
     'Content-Type': 'application/json',
     ...(params.apiKey ? { Authorization: `Bearer ${params.apiKey}` } : {})
   }
+  // 单请求超时（signal 可能缺省：用 never-abort 的占位信号兜底）
+  const parentSignal = signal ?? new AbortController().signal
 
   const submitResp = await fetchFn(joinMeshUrl(params.baseUrl, proto.submitPath), {
     method: 'POST',
@@ -232,7 +244,7 @@ export async function runMeshGeneration(params: {
     body: JSON.stringify(
       buildMeshSubmitBody({ proto, imageDataUrl: params.imageDataUrl, prompt: params.prompt })
     ),
-    signal
+    signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS)
   })
   if (!submitResp.ok) {
     const text = (await submitResp.text().catch(() => '')).slice(0, 220)
@@ -256,7 +268,7 @@ export async function runMeshGeneration(params: {
     const pollResp = await fetchFn(buildMeshPollUrl(params.baseUrl, proto, taskId), {
       method: 'GET',
       headers: params.apiKey ? { Authorization: `Bearer ${params.apiKey}` } : {},
-      signal
+      signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS)
     })
     if (!pollResp.ok) {
       const text = (await pollResp.text().catch(() => '')).slice(0, 220)
@@ -267,7 +279,10 @@ export async function runMeshGeneration(params: {
     if (state.state === 'failed') throw new Error(state.message)
     if (state.state === 'success') {
       assertSafeResultUrl(state.url, params.deps?.allowedHosts)
-      const dl = await fetchFn(state.url, { signal, redirect: 'error' })
+      const dl = await fetchFn(state.url, {
+        signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS),
+        redirect: 'error'
+      })
       if (!dl.ok) throw new Error(`下载生成的网格失败：HTTP ${dl.status}`)
       const maxBytes = params.deps?.maxDownloadBytes ?? DEFAULT_MAX_MESH_DOWNLOAD_BYTES
       const buf = await readLimitedBuffer(dl, maxBytes)
@@ -275,5 +290,3 @@ export async function runMeshGeneration(params: {
     }
   }
 }
-
-export { assertSafeResultUrl }

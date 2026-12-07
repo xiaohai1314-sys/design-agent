@@ -199,7 +199,11 @@ export async function prepareTurnContext(
     if (mcpBundle && mcpBundle.failedServers.length > 0) {
       extraMcpBundle = await params.connectMcp(mcpBundle.failedServers, params.mcpImageDir)
       mcpBundle.tools.push(...(extraMcpBundle?.tools ?? []))
-      mcpBundle.serverPrompts = extraMcpBundle?.serverPrompts ?? []
+      // 只合并新连上 server 的提示词：直接覆盖会把本次重连失败 server 之前
+      // 已成功连接的 serverPrompts 全部丢掉
+      if (extraMcpBundle?.serverPrompts?.length) {
+        mcpBundle.serverPrompts = [...(mcpBundle.serverPrompts ?? []), ...extraMcpBundle.serverPrompts]
+      }
     }
   }
 
@@ -216,8 +220,12 @@ export async function prepareTurnContext(
           ? pendingSuspension.args.fallbackPrompt
           : ''
       if (fallbackPrompt) {
-        const promptWithMcp = mcpBundle?.serverPrompts
-          ? `${fallbackPrompt}\n\n${mcpBundle.serverPrompts}`
+        // serverPrompts 是 string[]，模板插值会逗号拼接成一行；必须显式 join 分段
+        const mcpPromptText = mcpBundle?.serverPrompts?.length
+          ? mcpBundle.serverPrompts.join('\n\n')
+          : ''
+        const promptWithMcp = mcpPromptText
+          ? `${fallbackPrompt}\n\n${mcpPromptText}`
           : fallbackPrompt
         history.push(new HumanMessage(promptWithMcp))
       }

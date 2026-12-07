@@ -187,34 +187,57 @@ export async function distillProjectMemory(params: {
     const shortConv = params.conversationId.slice(0, 8)
 
     // 更新 project_decisions.md（对齐原版 @design-agent/agent-shared/src/memory.ts 结构）
+    // 按节插入：确认决策必须落在「## 已确认」节内，否决落在「## 当前不默认采用」节内。
+    // 不能整体追加到文件末尾——文件已有否决节时，追加会把新确认决策写进否决标题之下，
+    // 注入系统提示词后 AI 会反向执行用户决策。
     const existingDec = existsSync(decisionsPath) ? readFileSync(decisionsPath, 'utf8') : ''
     const existingLines = new Set(existingDec.split(/\r?\n/).map((l) => l.trim()))
 
-    const newLines: string[] = []
-    if (!existingDec) {
-      newLines.push('# 项目关键决策记录（project_decisions.md）', '')
-      newLines.push('## 已确认')
-    }
+    const confirmedNew: string[] = []
     for (const c of confirmed) {
       const line = `- ${c.trim()} · 来源:会话${shortConv} · ${today}`
-      if (!existingLines.has(line)) newLines.push(line)
+      if (!existingLines.has(line)) confirmedNew.push(line)
     }
+    const rejectedNew: string[] = []
     if (rejected.length > 0) {
-      if (!existingDec.includes('## 当前不默认采用')) {
-        newLines.push('', '## 当前不默认采用')
-      }
       for (const r of rejected) {
         const line = `- [不默认采用] ${r.trim()} · 来源:会话${shortConv} · ${today}`
-        if (!existingLines.has(line)) newLines.push(line)
+        if (!existingLines.has(line)) rejectedNew.push(line)
       }
     }
 
-    if (newLines.length > 0) {
-      writeFileSync(
-        decisionsPath,
-        existingDec ? `${existingDec.trimEnd()}\n${newLines.join('\n')}\n` : `${newLines.join('\n')}\n`,
-        'utf8'
-      )
+    if (confirmedNew.length > 0 || rejectedNew.length > 0) {
+      const lines = existingDec ? existingDec.replace(/\r?\n$/, '').split(/\r?\n/) : []
+      if (lines.length === 0) {
+        lines.push('# 项目关键决策记录（project_decisions.md）', '', '## 已确认')
+      }
+
+      const findSection = (title: string): number =>
+        lines.findIndex((l) => l.trim() === title)
+
+      // 确认行插入「## 已确认」节：没有该节就在文件末尾追加；有则插到节末（下一节标题之前）
+      if (confirmedNew.length > 0) {
+        const idx = findSection('## 已确认')
+        if (idx === -1) {
+          lines.push('', '## 已确认', ...confirmedNew)
+        } else {
+          let end = idx + 1
+          while (end < lines.length && !lines[end].startsWith('## ')) end += 1
+          lines.splice(end, 0, ...confirmedNew)
+        }
+      }
+
+      // 否决行插入「## 当前不默认采用」节：没有该节就在文件末尾追加节标题
+      if (rejectedNew.length > 0) {
+        const idx = findSection('## 当前不默认采用')
+        if (idx === -1) {
+          lines.push('', '## 当前不默认采用', ...rejectedNew)
+        } else {
+          lines.push(...rejectedNew)
+        }
+      }
+
+      writeFileSync(decisionsPath, `${lines.join('\n')}\n`, 'utf8')
     }
 
     // 确保 memory.md 索引存在（对齐 initialMemoryMd()）

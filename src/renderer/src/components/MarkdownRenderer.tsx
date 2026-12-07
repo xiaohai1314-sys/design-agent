@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
-import { Check, Copy } from 'lucide-react'
+import { BookOpen, Check, Copy } from 'lucide-react'
 import { ErrorBoundary } from './ErrorBoundary'
 
 // mermaid 单独成 chunk，只有出现 mermaid 代码块时才加载
@@ -68,7 +68,20 @@ const CodeBlockWithCopy: React.FC<{ className?: string; children: React.ReactNod
   )
 }
 
-export const MarkdownRenderer: React.FC<{ content: string }> = ({ content }) => {
+export const MarkdownRenderer: React.FC<{
+  content: string
+  /** 点击正文中的规范引用芯片（<source>cite</source>）时回调，打开 RegulationReaderModal */
+  onOpenCitation?: (cite: string) => void
+}> = ({ content, onOpenCitation }) => {
+  // 规范引用 <source>GB50763-2012-3.9.3</source>：后端要求句末标注，前端先转成
+  // regulation://cite/ 链接，否则 react-markdown 把 HTML 原样当文本裸显；
+  // 用链接而不是占位符能保留引用在段落内的原位。
+  const prepared = onOpenCitation
+    ? content.replace(/<source>([^<]+)<\/source>/g, (_m, cite: string) => {
+        return `[${encodeURIComponent(cite.trim())}](regulation://cite/${encodeURIComponent(cite.trim())})`
+      })
+    : content
+
   return (
     <ErrorBoundary name="Markdown 渲染">
       <ReactMarkdown
@@ -77,10 +90,27 @@ export const MarkdownRenderer: React.FC<{ content: string }> = ({ content }) => 
         components={{
           code: ({ className, children }) => (
             <CodeBlockWithCopy className={className}>{children}</CodeBlockWithCopy>
-          )
+          ),
+          a: ({ href, children }) => {
+            if (href?.startsWith('regulation://cite/') && onOpenCitation) {
+              const cite = decodeURIComponent(href.slice('regulation://cite/'.length))
+              return (
+                <button
+                  type="button"
+                  onClick={() => onOpenCitation(cite)}
+                  title={`查看规范原文 ${cite}`}
+                  className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 text-xs font-mono align-middle cursor-pointer"
+                >
+                  <BookOpen className="w-3 h-3" />
+                  <span>{cite}</span>
+                </button>
+              )
+            }
+            return <a href={href}>{children}</a>
+          }
         }}
       >
-        {content}
+        {prepared}
       </ReactMarkdown>
     </ErrorBoundary>
   )

@@ -11,7 +11,11 @@
  */
 import type { DepthEstimationProtocol } from '../../shared/modelingTypes'
 import { getByPath } from './videoChannelExec'
-import { assertSafeResultUrl } from './meshChannelExec'
+import { assertSafeResultUrl, readLimitedBuffer } from './meshChannelExec'
+import { withRequestTimeout } from './imageChannelExec'
+
+const DEPTH_REQUEST_TIMEOUT_MS = 60_000
+const DEFAULT_MAX_DEPTH_DOWNLOAD_BYTES = 64 * 1024 * 1024
 
 export interface ResolvedDepthProtocol {
   model: string
@@ -100,7 +104,7 @@ export async function runDepthEstimation(
       ...(params.apiKey ? { Authorization: `Bearer ${params.apiKey}` } : {})
     },
     body: JSON.stringify(buildDepthSubmitBody({ proto: params.proto, imageDataUrl: params.imageDataUrl })),
-    signal: params.signal
+    signal: withRequestTimeout(params.signal ?? new AbortController().signal, DEPTH_REQUEST_TIMEOUT_MS)
   })
   if (!res.ok) {
     throw new Error(`深度服务返回 ${res.status}：${await readErrorText(res)}`)
@@ -118,9 +122,12 @@ export async function runDepthEstimation(
   const parsed = parseDepthResult(json, params.proto)
   if (parsed.kind === 'url') {
     assertSafeResultUrl(parsed.url)
-    const imgRes = await fetchImpl(parsed.url, { signal: params.signal, redirect: 'error' })
+    const imgRes = await fetchImpl(parsed.url, {
+      signal: withRequestTimeout(params.signal ?? new AbortController().signal, DEPTH_REQUEST_TIMEOUT_MS),
+      redirect: 'error'
+    })
     if (!imgRes.ok) throw new Error(`深度图下载失败（${imgRes.status}）`)
-    return new Uint8Array(await imgRes.arrayBuffer())
+    return new Uint8Array(await readLimitedBuffer(imgRes, DEFAULT_MAX_DEPTH_DOWNLOAD_BYTES))
   }
   if (parsed.kind === 'base64') {
     return new Uint8Array(Buffer.from(parsed.base64, 'base64'))

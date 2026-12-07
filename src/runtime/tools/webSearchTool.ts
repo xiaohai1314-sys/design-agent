@@ -16,6 +16,13 @@ function stripHtmlTags(s: string): string {
     .trim()
 }
 
+// 单请求超时：组合整轮取消信号与 15s 自拍超时（国内直连 DDG 丢包时不能让整轮智能体挂死）
+const WEB_SEARCH_FETCH_TIMEOUT_MS = 15_000
+
+function withSearchTimeout(signal: AbortSignal): AbortSignal {
+  return AbortSignal.any([signal, AbortSignal.timeout(WEB_SEARCH_FETCH_TIMEOUT_MS)])
+}
+
 async function searchDuckDuckGo(query: string, signal: AbortSignal): Promise<WebSearchResultItem[]> {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`
   const resp = await fetch(url, {
@@ -23,7 +30,7 @@ async function searchDuckDuckGo(query: string, signal: AbortSignal): Promise<Web
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
     },
-    signal
+    signal: withSearchTimeout(signal)
   })
   if (!resp.ok) throw new Error(`DuckDuckGo 返回 HTTP ${resp.status}`)
   const html = await resp.text()
@@ -34,7 +41,13 @@ async function searchDuckDuckGo(query: string, signal: AbortSignal): Promise<Web
   while ((m = blockRe.exec(html)) !== null && results.length < 6) {
     let rawUrl = m[1] ?? ''
     const uddg = /[?&]uddg=([^&]+)/.exec(rawUrl)
-    if (uddg) rawUrl = decodeURIComponent(uddg[1])
+    if (uddg) {
+      try {
+        rawUrl = decodeURIComponent(uddg[1])
+      } catch {
+        // uddg 含未转义 % 序列时 URIError：保留原始编码 URL
+      }
+    }
     const title = stripHtmlTags(m[2] ?? '')
     const snippet = stripHtmlTags(m[3] ?? '')
     if (title && rawUrl.startsWith('http')) {
@@ -53,7 +66,7 @@ async function searchTavily(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ api_key: apiKey, query, max_results: 6, include_answer: false }),
-    signal
+    signal: withSearchTimeout(signal)
   })
   if (!resp.ok) throw new Error(`Tavily API 返回 HTTP ${resp.status}`)
   const data = (await resp.json()) as {
@@ -78,16 +91,17 @@ async function searchBocha(
       Authorization: `Bearer ${apiKey}`
     },
     body: JSON.stringify({ query, summary: true, count: 6 }),
-    signal
+    signal: withSearchTimeout(signal)
   })
   if (!resp.ok) throw new Error(`博查 API 返回 HTTP ${resp.status}`)
   const data = (await resp.json()) as {
-    data?: { webPages?: { value?: Array<{ name?: string; url?: string; snippet?: string }> } }
+    data?: { webPages?: { value?: Array<{ name?: string; url?: string; snippet?: string; summary?: string }> } }
   }
   return (data.data?.webPages?.value ?? []).slice(0, 6).map((r) => ({
     title: r.name ?? r.url ?? '搜索结果',
     url: r.url ?? '',
-    snippet: (r.snippet ?? '').slice(0, 360)
+    // Bocha 传了 summary:true 会返回更长摘要（~600字），snippet 仅 100 字左右：优先取 summary
+    snippet: (r.summary || r.snippet || '').slice(0, 800)
   }))
 }
 

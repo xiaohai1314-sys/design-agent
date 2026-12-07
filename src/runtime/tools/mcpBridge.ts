@@ -40,6 +40,8 @@ interface PooledMcpEntry {
 }
 
 const DEFAULT_MCP_POOL_IDLE_TTL_MS = 5 * 60 * 1000
+// MCP 工具调用超时：长任务（建模/渲染）可 resetTimeoutOnProgress 续期，静默挂死则 10 分钟截断
+const MCP_TOOL_CALL_TIMEOUT_MS = 10 * 60 * 1000
 let mcpPoolIdleTtlMs = DEFAULT_MCP_POOL_IDLE_TTL_MS
 
 const mcpPool = new Map<string, PooledMcpEntry>()
@@ -478,17 +480,24 @@ export async function connectMcpServers(
               const callId = resolveToolCallId(runManager, config)
               await requireApproval(fullToolName, args as Record<string, unknown>, callId)
               let result: Awaited<ReturnType<Client['callTool']>>
-              try {
-                result = await entry.client.callTool({
-                  name: mcpTool.name,
-                  arguments: args as Record<string, unknown>
-                })
-              } catch (callErr) {
+              // 透传回合取消信号 + 自定义超时（SDK 默认仅 60s 兜底，无法通过「停止」中断长任务）
+              const runSignal = runManager?.signal ?? undefined
+              const callSignal = runSignal instanceof AbortSignal ? runSignal : undefined
+              const timeoutMs = MCP_TOOL_CALL_TIMEOUT_MS
+              result = await entry.client.callTool(
+                { name: mcpTool.name, arguments: args as Record<string, unknown> },
+                undefined,
+                {
+                  signal: callSignal,
+                  timeout: timeoutMs,
+                  resetTimeoutOnProgress: true
+                }
+              ).catch((callErr) => {
                 if (entry.dead || isTransportBrokenError(callErr)) {
-                  await destroyPooledEntry(entry)
+                  void destroyPooledEntry(entry)
                 }
                 throw callErr
-              }
+              })
               const contentArr = Array.isArray(result.content) ? result.content : []
               const texts = contentArr
                 .map((c: any) => {

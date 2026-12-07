@@ -67,7 +67,10 @@ export function createVideoTools(params: {
         const buf = readFileSync(firstFramePath)
         firstFrameDataUrl = `data:${mimeForExt(firstFramePath)};base64,${buf.toString('base64')}`
       }
-      const safeName = (video_name || `video_${Date.now()}`).replace(/[<>:"/\\|?*]/g, '_')
+      // 用户可能连扩展名一起传（video_name: 'a.mp4'）：先剥掉再拼，避免 a.mp4.mp4
+      const safeName = (video_name || `video_${Date.now()}`)
+        .replace(/\.(mp4|webm|mov|m4v)$/i, '')
+        .replace(/[<>:"/\\|?*]/g, '_')
       const outPath = join(params.rootDir, 'renders', `${safeName}.mp4`)
       await params.requireApproval(
         TOOL_NAMES.GENERATE_VIDEO,

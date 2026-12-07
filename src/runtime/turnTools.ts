@@ -88,7 +88,11 @@ export function createTurnTools(params: TurnToolsParams): {
     ? [(params.pptSelection as { documentPath: string }).documentPath]
     : []
   const allowedReadPaths = [...params.filelistPaths, ...params.conversationRefPaths]
-  const readOnlyRoots = [skillsRoot, resolvePresetsRoot(undefined, skillsRoot)].filter(Boolean)
+  // 灵感库目录必须可读：AI 搜出灵感图后要能 read_file 看图 / 垫图，
+  // 否则 search_inspiration 命中的路径全部被路径鉴权拦截（闭环断裂）
+  const inspirationRoot = params.inspirationFolder
+  const readOnlyRoots = [skillsRoot, resolvePresetsRoot(undefined, skillsRoot), inspirationRoot]
+    .filter(Boolean)
 
   const baseTools = createWorkspaceTools({
     rootDir,

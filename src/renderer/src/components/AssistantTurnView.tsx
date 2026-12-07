@@ -580,6 +580,13 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
           onClose={() => setReaderChunk(null)}
         />
       )}
+      {bodyCite && (
+        <RegulationReaderModal
+          cite={bodyCite}
+          fallback={null}
+          onClose={() => setBodyCite(null)}
+        />
+      )}
     </div>
   )
 }
@@ -757,6 +764,8 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
   const [feedback, setFeedback] = useState<'up' | 'down' | null>(() => readTurnFeedback(turn.id))
   const [copiedRef, setCopiedRef] = useState(false)
   const [nowTs, setNowTs] = useState(() => Date.now())
+  // 正文 <source>cite</source> 引用芯片点开的规范原文阅读器
+  const [bodyCite, setBodyCite] = useState<string | null>(null)
 
   const toggleFeedback = (next: 'up' | 'down'): void => {
     const value = feedback === next ? null : next
@@ -894,7 +903,7 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
       {/* 主回答内容（直接铺在白底，无边框/黑色头像框） */}
       {turn.content ? (
         <div className="design-agent-markdown text-[15px] leading-[1.7] text-ink">
-          <MarkdownRenderer content={turn.content} />
+          <MarkdownRenderer content={turn.content} onOpenCitation={setBodyCite} />
         </div>
       ) : isStreaming && !hasProcess ? (
         <div className="inline-flex items-center gap-2 text-[13px] text-subtle-ink">

@@ -1,6 +1,7 @@
 import type { ImageGenChannel } from '@shared/protocol'
 import type { ImageVideoProtocol } from '@shared/videoTypes'
-import { normalizeOpenAiBaseUrl } from './imageChannelExec'
+import { normalizeOpenAiBaseUrl, withRequestTimeout } from './imageChannelExec'
+import { assertSafeResultUrl, readLimitedBuffer } from './meshChannelExec'
 
 /**
  * 视频渠道执行（功能三）：异步任务型接口「提交 → 轮询 → 取回文件」。
@@ -77,6 +78,13 @@ export function buildPollUrl(baseUrl: string, proto: ResolvedVideoProtocol, task
   return `${baseUrl}${path.startsWith('/') ? '' : '/'}${path}`
 }
 
+/** 提交端点拼接：绝对 URL 直接用，相对路径补斜杠（与 buildPollUrl 同口径） */
+function buildSubmitUrl(baseUrl: string, proto: ResolvedVideoProtocol): string {
+  if (/^https?:\/\//i.test(proto.submitPath)) return proto.submitPath
+  const base = baseUrl.replace(/\/+$/, '')
+  return base + (proto.submitPath.startsWith('/') ? proto.submitPath : `/${proto.submitPath}`)
+}
+
 export function parseVideoTaskId(json: unknown, proto: ResolvedVideoProtocol): string | null {
   const v = getByPath(json, proto.taskIdField)
   if (typeof v === 'string' && v.trim()) return v.trim()
@@ -101,11 +109,21 @@ const PENDING_STATUSES = new Set([
   ''
 ])
 const SUCCESS_STATUSES = new Set(['succeeded', 'success', 'completed', 'complete', 'done'])
-const FAILED_STATUSES = new Set(['failed', 'error', 'cancelled', 'canceled', 'rejected'])
+const FAILED_STATUSES = new Set(['failed', 'failure', 'error', 'cancelled', 'canceled', 'expired', 'timeout', 'rejected'])
+const DEFAULT_MAX_VIDEO_DOWNLOAD_BYTES = 512 * 1024 * 1024
+// 单请求超时（提交/轮询/下载各自独立计时，总时长仍由 timeoutMs 控制）
+const VIDEO_REQUEST_TIMEOUT_MS = 60_000
 
 export function parseVideoPoll(json: unknown, proto: ResolvedVideoProtocol): VideoTaskState {
   const rawStatus = getByPath(json, proto.statusField)
-  const status = typeof rawStatus === 'string' ? rawStatus.trim().toLowerCase() : ''
+  // 数字状态码与布尔：常见于国内厂商，字符串化后映射
+  const status = typeof rawStatus === 'string'
+    ? rawStatus.trim().toLowerCase()
+    : typeof rawStatus === 'number'
+      ? String(rawStatus)
+      : typeof rawStatus === 'boolean'
+        ? (rawStatus ? 'succeeded' : 'pending')
+        : ''
   if (FAILED_STATUSES.has(status)) {
     const errMsg =
       (typeof getByPath(json, 'error.message') === 'string' &&
@@ -173,13 +191,13 @@ export async function runVideoGeneration(params: {
     Authorization: `Bearer ${channel.apiKey}`
   }
 
-  const submitResp = await fetchFn(`${baseUrl}${proto.submitPath}`, {
+  const submitResp = await fetchFn(buildSubmitUrl(baseUrl, proto), {
     method: 'POST',
     headers,
     body: JSON.stringify(
       buildVideoSubmitBody({ proto, prompt, firstFrameDataUrl: params.firstFrameDataUrl })
     ),
-    signal
+    signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS)
   })
   if (!submitResp.ok) {
     const text = (await submitResp.text().catch(() => '')).slice(0, 220)
@@ -203,7 +221,7 @@ export async function runVideoGeneration(params: {
     const pollResp = await fetchFn(buildPollUrl(baseUrl, proto, taskId), {
       method: 'GET',
       headers: { Authorization: `Bearer ${channel.apiKey}` },
-      signal
+      signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS)
     })
     if (!pollResp.ok) {
       const text = (await pollResp.text().catch(() => '')).slice(0, 220)
@@ -213,9 +231,15 @@ export async function runVideoGeneration(params: {
     const state = parseVideoPoll(pollJson, proto)
     if (state.state === 'failed') throw new Error(state.message)
     if (state.state === 'success') {
-      const dl = await fetchFn(state.url, { signal })
+      // SSRF 防护 + 禁重定向 + 大小上限 + 单请求超时：与 mesh/depth 渠道同一套防护
+      assertSafeResultUrl(state.url)
+      const dl = await fetchFn(state.url, {
+        signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS),
+        redirect: 'error'
+      })
       if (!dl.ok) throw new Error(`下载生成的视频失败：HTTP ${dl.status}`)
-      return { buf: Buffer.from(await dl.arrayBuffer()), model: proto.model }
+      const buf = await readLimitedBuffer(dl, DEFAULT_MAX_VIDEO_DOWNLOAD_BYTES)
+      return { buf, model: proto.model }
     }
   }
 }
