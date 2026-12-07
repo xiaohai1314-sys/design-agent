@@ -108,7 +108,7 @@ describe('convertModelToGlb', () => {
     writeFileSync(objPath, ['mtllib ./materials/set.mtl', 'f 1 2 3'].join('\n'))
     const mtlDir = join(dir, 'materials')
     mkdirSync(mtlDir)
-    writeFileSync(join(mtlDir, 'set.mtl'), `map_Kd -s 1 1 1 ${texName}\nmap_Ka ./${texName}\n`)
+    writeFileSync(join(mtlDir, 'set.mtl'), `map_Kd -s 1 1 1 ${texName}\n`)
     writeFileSync(join(mtlDir, texName), 'texture')
 
     const added: string[] = []

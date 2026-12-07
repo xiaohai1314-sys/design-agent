@@ -11,7 +11,7 @@ function textureNameFromMtlArgs(args: string): string {
   while (i < parts.length && parts[i].startsWith('-')) {
     const opt = parts[i++].toLowerCase()
     if (['-s', '-o', '-t'].includes(opt)) {
-      i += Math.min(parts.length - i, Number(opt.slice(1)) || 1)
+      i += Math.min(parts.length - i, 3)
     } else if (['-bm', '-mm', '-blendu', '-blendv'].includes(opt)) {
       i += 1
     } else if (['-clamp', '-cc'].includes(opt)) {

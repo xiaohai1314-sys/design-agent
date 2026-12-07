@@ -557,6 +557,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   const handleDownloadClipModel = async (): Promise<void> => {
     const dir = draft?.inspiration?.clipModelDir?.trim()
     if (!dir || clipDownloading) return
+    const seq = ++downloadSeqRef.current
     cancelClipDownloadRequested.current = false
     setClipDownloading(true)
     setClipDownloadPct(0)
@@ -570,18 +571,21 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
         mirror: draft?.inspiration?.clipMirror,
         customUrl: draft?.inspiration?.clipMirrorUrl
       })
+      if (downloadSeqRef.current !== seq) return
       setClipStatus(status)
     } catch (err) {
+      if (downloadSeqRef.current !== seq) return
       const msg = err instanceof Error ? err.message : String(err)
       if (!cancelClipDownloadRequested.current && !/取消/.test(msg)) setClipError(msg)
     } finally {
       off()
-      setClipDownloading(false)
+      if (downloadSeqRef.current === seq) setClipDownloading(false)
     }
   }
 
   const handleCancelClipDownload = async (): Promise<void> => {
     cancelClipDownloadRequested.current = true
+    downloadSeqRef.current += 1
     await window.designAgent.models.cancelClipModelDownload().catch(() => undefined)
     setClipDownloading(false)
     setClipError(null)
