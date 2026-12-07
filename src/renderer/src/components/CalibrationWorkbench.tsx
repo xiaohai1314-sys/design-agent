@@ -454,11 +454,14 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
         floor_offsets: {},
         opening_overrides: []
       }
+      const ignoredHeights: string[] = []
       for (const fl of report.floors) {
         const lk = String(fl.level)
         const nh = Number(draftHeights[lk])
-        if (Number.isFinite(nh) && nh >= 1800 && Math.abs(nh - fl.height) > 0.5) {
-          decisions.floor_heights![lk] = nh
+        // 夹层/设备层可能低于 1800mm：只拒绝明显填错的 <1000mm，并明确提示
+        if (Number.isFinite(nh)) {
+          if (nh < 1000) ignoredHeights.push(`${fl.name}（${nh}mm）`)
+          else if (Math.abs(nh - fl.height) > 0.5) decisions.floor_heights![lk] = nh
         }
         const [dxS, dyS] = draftOffsets[lk] ?? ['0', '0']
         const dx = Number(dxS) || 0
@@ -467,7 +470,9 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
           decisions.floor_offsets![lk] = [dx, dy]
         }
       }
-      if (draftParapet.trim() !== '' && Number.isFinite(Number(draftParapet))) {
+      if (ignoredHeights.length > 0) {
+        flashToast(`层高小于 1000mm 已忽略：${ignoredHeights.join('、')}，请确认是否填错`)
+      }      if (draftParapet.trim() !== '' && Number.isFinite(Number(draftParapet))) {
         decisions.parapet_height = Number(draftParapet)
       }
       if (draftGroundElev.trim() !== '' && Number.isFinite(Number(draftGroundElev))) {
@@ -592,7 +597,6 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
     report, buildResult, activeReviewFloor,
     onSendToModeling, onSendToCanvas, onSendToStructureRender
   })
-
   const stepCommon: CalibrationStepProps = {
     rootDir,
     busyText,

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Box, Clapperboard, Play, Sparkles } from 'lucide-react'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import { TemplatePickerButton, useTemplateChannelBinding } from '../PromptTemplatePicker'
@@ -107,6 +107,14 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   // 外部页面（校准台等）送入的资产：自动在视口中心落成节点并清空待处理标记
   const pendingCanvasAsset = useWorkspaceStore((s) => s.pendingCanvasAsset)
   const setPendingCanvasAsset = useWorkspaceStore((s) => s.setPendingCanvasAsset)
+  const startTimerRef = useRef<number | null>(null)
+  // 卸载时清掉「节点任务未启动」的 120s 定时器
+  useEffect(
+    () => () => {
+      if (startTimerRef.current) window.clearTimeout(startTimerRef.current)
+    },
+    []
+  )
   useEffect(() => {
     if (!pendingCanvasAsset) return
     const center = placeCenter()
@@ -230,7 +238,9 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       applyGraph([...all, placeholder], [...edgesRef.current, ...tempEdges])
       setSelection(new Set([placeholderId]))
 
-      window.setTimeout(() => {
+      if (startTimerRef.current) window.clearTimeout(startTimerRef.current)
+      startTimerRef.current = window.setTimeout(() => {
+        startTimerRef.current = null
         const job = pendingAiJobRef.current
         if (!job || job.placeholderId !== placeholderId || job.sawRunning) return
         if (job.recipeId) markRecipeFailed(job.recipeId)

@@ -846,19 +846,36 @@ const ToolCallItem: React.FC<{
 interface DeliverableCardProps {
   item: Deliverable
   onPreview: (path: string, title: string) => void
+  /** 这张图当时的生图提示词（来自本轮 generate_image toolData） */
+  imagePrompt?: string
+  /** 把一段文本回填到输入区（再来一张 / 局部修改） */
+  onReusePrompt?: (text: string) => void
 }
 
-const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) => {
+const DeliverableCard: React.FC<DeliverableCardProps> = ({
+  item,
+  onPreview,
+  imagePrompt,
+  onReusePrompt
+}) => {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [promptOpen, setPromptOpen] = useState(false)
   const [copiedImg, setCopiedImg] = useState(false)
   const { base, ext } = splitFileName(item.title)
   const metaText = [extBadge(item.title), formatSize(item.size)].filter(Boolean).join(' · ')
 
+  const sendToCanvas = (): void => {
+    const store = useWorkspaceStore.getState()
+    store.setPendingCanvasAsset({ path: item.path, name: item.title, kind: 'image' })
+    store.setActiveView('canvas')
+  }
+
   return (
-    <div
-      onClick={() => onPreview(item.path, item.title)}
-      className="relative group flex items-center gap-2.5 rounded-xl bg-surface-muted hover:bg-surface-hover p-3 transition-colors cursor-pointer min-w-0"
-    >
+    <div className="min-w-0">
+      <div
+        onClick={() => onPreview(item.path, item.title)}
+        className="relative group flex items-center gap-2.5 rounded-xl bg-surface-muted hover:bg-surface-hover p-3 transition-colors cursor-pointer min-w-0"
+      >
       {item.kind === 'image' ? (
         <ImageThumbPreview path={item.path} title={item.title} />
       ) : (
@@ -940,6 +957,58 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) =>
                   {copiedImg ? '已复制图片' : '复制图片'}
                 </button>
               )}
+              {item.kind === 'image' && (
+                <>
+                  {imagePrompt && onReusePrompt && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onReusePrompt(imagePrompt)
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                    >
+                      再来一张
+                    </button>
+                  )}
+                  {imagePrompt && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        setPromptOpen((v) => !v)
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                    >
+                      {promptOpen ? '收起提示词' : '查看提示词'}
+                    </button>
+                  )}
+                  {onReusePrompt && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onReusePrompt(
+                          `请对这张图做局部修改，先调用 ask_image_edit 让我圈出要改的区域：${item.path}`
+                        )
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                    >
+                      局部修改
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      sendToCanvas()
+                    }}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                  >
+                    发送到画布
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -954,6 +1023,13 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({ item, onPreview }) =>
           </>
         )}
       </div>
+      </div>
+      {promptOpen && imagePrompt && (
+        <div className="mt-1.5 rounded-lg border border-line bg-surface p-2 text-xs text-muted-ink whitespace-pre-wrap">
+          <div className="mb-1 font-medium text-secondary-ink">当时的生图提示词</div>
+          {imagePrompt}
+        </div>
+      )}
     </div>
   )
 }
@@ -1062,6 +1138,14 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
 
   const imageDeliverables = (turn.deliverables ?? []).filter((d) => d.kind === 'image')
   const docDeliverables = (turn.deliverables ?? []).filter((d) => d.kind !== 'image')
+  // 交付图卡快捷操作：按路径找回当时的生图提示词
+  const promptByPath = new Map<string, string>()
+  for (const tc of turn.toolCalls ?? []) {
+    const td = tc.toolData as { kind?: string; imagePath?: string; prompt?: string } | undefined
+    if (td?.kind === 'generate_image' && td.imagePath && td.prompt) {
+      promptByPath.set(td.imagePath.replace(/\\/g, '/'), td.prompt)
+    }
+  }
 
   const copyTurnRef = async (): Promise<void> => {
     const firstLine = turn.content.trim().split(/\r?\n/)[0] ?? ''
@@ -1194,7 +1278,13 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
               )}
             >
               {imageDeliverables.map((item, idx) => (
-                <DeliverableCard key={`img-${idx}`} item={item} onPreview={onPreviewDeliverable} />
+                <DeliverableCard
+                  key={`img-${idx}`}
+                  item={item}
+                  onPreview={onPreviewDeliverable}
+                  imagePrompt={promptByPath.get(item.path.replace(/\\/g, '/'))}
+                  onReusePrompt={onPickSuggestion}
+                />
               ))}
             </div>
           )}

@@ -273,6 +273,14 @@ const LocalEditEditor: React.FC<{
   const overlayRef = useRef<HTMLCanvasElement>(null)
   const draftStrokeRef = useRef<BrushStroke | null>(null)
   const dragStartRef = useRef<{ x: number; y: number } | null>(null)
+  const startTimerRef = useRef<number | null>(null)
+  // 卸载时清掉「局部修改任务未启动」的 120s 定时器，避免卸载后仍回调 setState
+  useEffect(
+    () => () => {
+      if (startTimerRef.current) window.clearTimeout(startTimerRef.current)
+    },
+    []
+  )
 
   const { strategy, reason } = prediction
 
@@ -502,7 +510,9 @@ const LocalEditEditor: React.FC<{
           { id: newEdgeId(), from: node.id, to: placeholderId, kind: 'ai', label: '局部修改' }
         ]
       )
-      window.setTimeout(() => {
+      if (startTimerRef.current) window.clearTimeout(startTimerRef.current)
+      startTimerRef.current = window.setTimeout(() => {
+        startTimerRef.current = null
         const job = deps.pendingAiJobRef.current
         if (!job || job.placeholderId !== placeholderId || job.sawRunning) return
         deps.pendingAiJobRef.current = null

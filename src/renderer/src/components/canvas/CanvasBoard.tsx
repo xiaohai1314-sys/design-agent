@@ -138,6 +138,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const [searchOpen, setSearchOpen] = useState(false)
   const [flashNodeId, setFlashNodeId] = useState<string | null>(null)
   const flashTimerRef = useRef(0)
+  const aiStartTimerRef = useRef<number | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [spaceDown, setSpaceDown] = useState(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
@@ -338,13 +339,13 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     return () => window.clearTimeout(timer)
   }, [storageKey, nodes, edges, view, flushPersist])
 
-  // 组件卸载（返回对话/切视图）时立刻冲洗未落盘的改动
+  // 组件卸载（返回对话/切视图）时立刻冲洗未落盘的改动，并清掉 AI 启动超时定时器
   useEffect(() => {
     return () => {
       if (persistence.isDirty()) flushPersist()
+      if (aiStartTimerRef.current) window.clearTimeout(aiStartTimerRef.current)
     }
   }, [flushPersist])
-
   useEffect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => setNotice(null), 3200)
@@ -1168,8 +1169,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
 
       applyGraph([...nodesRef.current, placeholder], [...edgesRef.current, ...tempEdges])
       setSelection(new Set([placeholderId]))
-
-      window.setTimeout(() => {
+      aiStartTimerRef.current = window.setTimeout(() => {
         const job = pendingAiJobRef.current
         if (!job || job.placeholderId !== placeholderId || job.sawRunning) return
         pendingAiJobRef.current = null

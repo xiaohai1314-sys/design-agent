@@ -84,8 +84,8 @@ export const CalibrationHeader: React.FC<
         </div>
       </div>
 
-      {/* 4 步进度条 */}
-      <nav className="hidden lg:flex items-center gap-1 bg-surface-hover/90 p-1 rounded-xl">
+      {/* 4 步进度条：窄窗保留可点击的数字步骤，不直接隐藏 */}
+      <nav className="flex items-center gap-1 bg-surface-hover/90 p-1 rounded-xl overflow-x-auto">
         {STEPS.map((s) => {
           const enabled =
             s.id === 1 ||
@@ -102,8 +102,9 @@ export const CalibrationHeader: React.FC<
                 if (s.id === 2) goToStep2()
                 else setStep(s.id)
               }}
+              title={s.title}
               className={clsx(
-                'px-3 py-1.5 rounded-lg text-xs transition-all flex items-center gap-1.5',
+                'px-2.5 py-1.5 rounded-lg text-xs transition-all flex items-center gap-1.5 shrink-0',
                 active
                   ? 'bg-surface text-brand font-semibold shadow-2xs'
                   : enabled
@@ -112,7 +113,8 @@ export const CalibrationHeader: React.FC<
               )}
             >
               {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />}
-              <span>{s.title}</span>
+              <span className="hidden md:inline">{s.title}</span>
+              <span className="md:hidden">{s.id}</span>
             </button>
           )
         })}
