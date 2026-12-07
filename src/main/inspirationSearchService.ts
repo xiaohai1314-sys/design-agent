@@ -25,7 +25,11 @@ export async function searchLocalInspiration(params: {
   kind?: 'recipe' | 'asset'
   limit?: number
 }): Promise<LocalInspirationSearchResult> {
-  const folder = params.folder?.trim() ?? ''
+  const folder = typeof params.folder === 'string' ? params.folder.trim() : ''
+  const q = typeof params.query === 'string' ? params.query.trim().slice(0, 500) : ''
+  const limit = Number.isFinite(params.limit)
+    ? Math.max(1, Math.min(60, Math.floor(params.limit!)))
+    : 24
   if (!folder) {
     return {
       ok: false,
@@ -48,8 +52,6 @@ export async function searchLocalInspiration(params: {
       error: '目录内尚无可用灵感索引（inspiration-index.json），请先在设置页点击「重建索引」'
     }
   }
-  const limit = Math.min(Math.max(params.limit ?? 24, 1), 60)
-  const q = params.query.trim()
   const filtered = params.kind ? records.filter((r) => r.kind === params.kind) : records
   if (!q) {
     return {

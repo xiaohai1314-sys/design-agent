@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import type { ModelPreviewResult } from '@shared/ipc'
 import { isPathWithinRoot } from '@shared/workspacePaths'
@@ -10,26 +10,22 @@ import {
   flattenXformRowMajor,
   mul4
 } from './rhinoTransform'
-
 /**
  * 三维模型 → GLB 转换（纯函数，无 Electron 依赖）。
  *
  * 运行在 compute worker 里：assimp / rhino3dm / openskp 的网格提取与 GLB 打包都是
  * 秒级 CPU 工作，放在主进程会让窗口事件与 IPC 一起卡住。
  */
-
 const GL_ARRAY_BUFFER = 34962
 const GL_ELEMENT_ARRAY_BUFFER = 34963
 const GL_FLOAT = 5126
 const GL_UNSIGNED_INT = 5125
 
 const pad4 = (n: number): number => (4 - (n % 4)) % 4
-
 function srgbToLinear(v: number): number {
   const x = Math.min(Math.max(v, 0), 255) / 255
   return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
 }
-
 function computeBounds(pos: Float32Array): { min: [number, number, number]; max: [number, number, number] } {
   const min: [number, number, number] = [Infinity, Infinity, Infinity]
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
@@ -42,7 +38,6 @@ function computeBounds(pos: Float32Array): { min: [number, number, number]; max:
   }
   return { min, max }
 }
-
 interface RawMeshInput {
   positions: Float32Array
   normals?: Float32Array
@@ -51,14 +46,12 @@ interface RawMeshInput {
   name?: string
   extras?: Record<string, unknown>
 }
-
 interface RawMatInput {
   name?: string
   baseColor: [number, number, number, number]
   metallic?: number
   roughness?: number
 }
-
 function packGlb(jsonObj: Record<string, unknown>, binBuf: Uint8Array): Uint8Array {
   const jsonBytes = new TextEncoder().encode(JSON.stringify(jsonObj))
   const jsonLen = jsonBytes.byteLength + pad4(jsonBytes.byteLength)
@@ -82,7 +75,6 @@ function packGlb(jsonObj: Record<string, unknown>, binBuf: Uint8Array): Uint8Arr
   }
   return out
 }
-
 function unpackGlb(glb: Uint8Array): { json: Record<string, any>; bin: Uint8Array } {
   const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength)
   if (glb.byteLength < 20 || dv.getUint32(0, true) !== 0x46546c67) {
@@ -97,7 +89,6 @@ function unpackGlb(glb: Uint8Array): { json: Record<string, any>; bin: Uint8Arra
       : new Uint8Array()
   return { json, bin }
 }
-
 function buildGlbFromMeshes(meshesIn: RawMeshInput[], materialsIn: RawMatInput[]): Uint8Array {
   const chunks: Uint8Array[] = []
   const bufferViews: Array<Record<string, unknown>> = []
@@ -277,25 +268,44 @@ export function planModelCacheEviction(
   return doomed
 }
 
-function writeModelCacheAndEvict(cacheDir: string, targetPath: string, data: Uint8Array): void {
-  writeFileSync(targetPath, data)
-  try {
-    const files = readdirSync(cacheDir)
-      .filter((n) => n.endsWith('.glb'))
-      .map((name) => {
-        try {
-          const st = statSync(join(cacheDir, name))
-          return { name, size: st.size, mtimeMs: st.mtimeMs }
-        } catch {
-          return null
+const writeModelCacheAndEvict = createCacheWriteHelper()
+
+function createCacheWriteHelper(): (
+  cacheDir: string,
+  targetPath: string,
+  data: Uint8Array
+) => void {
+  return (cacheDir, targetPath, data) => {
+    const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`
+    writeFileSync(tmpPath, data)
+    renameSync(tmpPath, targetPath)
+    try {
+        const files = readdirSync(cacheDir)
+          .filter((n) => n.endsWith('.glb'))
+          .map((name) => {
+            try {
+              const st = statSync(join(cacheDir, name))
+              return { name, size: st.size, mtimeMs: st.mtimeMs }
+            } catch {
+              return null
+            }
+          })
+          .filter((x): x is { name: string; size: number; mtimeMs: number } => x !== null)
+        for (const name of planModelCacheEviction(
+          files,
+          MODEL_CACHE_MAX_BYTES,
+          MODEL_CACHE_TARGET_BYTES,
+          basename(targetPath)
+        )) {
+          try {
+            rmSync(join(cacheDir, name), { force: true })
+          } catch {
+            // 文件被占用时跳过，下次清理再试
+          }
         }
-      })
-      .filter((x): x is { name: string; size: number; mtimeMs: number } => x !== null)
-    for (const name of planModelCacheEviction(files, MODEL_CACHE_MAX_BYTES, MODEL_CACHE_TARGET_BYTES, basename(targetPath))) {
-      rmSync(join(cacheDir, name), { force: true })
-    }
-  } catch {
-    // 清理失败不影响主转换结果
+      } catch {
+        // 清理失败不影响主转换结果
+      }
   }
 }
 
@@ -679,7 +689,6 @@ export async function convertModelToGlb(
         }
       }
     }
-
     if (ASSIMP_EXTS.has(ext) || ext === 'gltf') {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const assimpInit = require('assimpjs')
@@ -755,7 +764,6 @@ export async function convertModelToGlb(
       writeModelCacheAndEvict(cacheDir, cachedGlbPath, glbContent)
       return { ok: true, glbPath: cachedGlbPath, ...withBase64(glbContent), detail: 'assimpjs' }
     }
-
     if (ext === 'blend') {
       const blenderExe = findLocalBlenderExe()
       if (!blenderExe) {
@@ -781,7 +789,6 @@ export async function convertModelToGlb(
         detail: 'blender-cli'
       }
     }
-
     return { ok: false, error: `暂不支持直接三维预览 .${ext} 格式` }
   } catch (err) {
     return {

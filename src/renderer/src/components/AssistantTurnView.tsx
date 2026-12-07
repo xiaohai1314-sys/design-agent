@@ -775,7 +775,7 @@ const ToolCallItem: React.FC<{
                   <div className="text-amber-700">
                     参考资产：已锁定为不可交付层，请照毛坯重建干净模型。
                   </div>
-                  {onPreviewDeliverable && (
+                  {onPreviewDeliverable && modelingData.meshPath && (
                     <button
                       type="button"
                       onClick={() =>

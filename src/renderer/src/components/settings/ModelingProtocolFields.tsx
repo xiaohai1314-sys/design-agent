@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { LoaderCircle, Play } from 'lucide-react'
 import { getMeshVendorMeta, MESH_VENDOR_PRESET_OPTIONS } from '@shared/modelingPresets'
 import type { DepthEstimationProtocol, MeshGenProtocol, MeshVendorPreset } from '@shared/modelingTypes'
@@ -69,18 +69,29 @@ export const MeshGenProtocolFields: React.FC<{
   const meta = getMeshVendorMeta(meshGen.preset)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<ImageChannelTestResult | null>(null)
+  const reqSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+  useEffect(() => () => { mountedRef.current = false }, [])
+  useEffect(() => {
+    reqSeqRef.current += 1
+    setTestResult(null)
+  }, [channel.id, meshGen.enabled, meshGen.preset])
   const patch = (p: Partial<MeshGenProtocol>): void => {
+    reqSeqRef.current += 1
     setTestResult(null)
     onUpdateChannel(channel.id, { meshGen: { ...meshGen, ...p } })
   }
 
   const runTest = async (): Promise<void> => {
+    const seq = ++reqSeqRef.current
     setTesting(true)
     setTestResult(null)
     try {
       const res = await window.designAgent.models.testImageChannel(channel, 'mesh')
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       setTestResult(res)
     } catch (err) {
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       setTestResult({
         ok: false,
         level: 'mesh',
@@ -88,7 +99,7 @@ export const MeshGenProtocolFields: React.FC<{
         error: err instanceof Error ? err.message : String(err)
       })
     } finally {
-      setTesting(false)
+      if (mountedRef.current && seq === reqSeqRef.current) setTesting(false)
     }
   }
 

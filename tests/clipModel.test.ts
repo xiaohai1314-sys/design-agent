@@ -42,7 +42,7 @@ describe('clipModel 常量表', () => {
     expect(mirrored).not.toContain('huggingface.co')
   })
 
-  it('resolveClipMirrorBase 正确解析内置镜像与自定义前缀', () => {
+  it('resolveClipMirrorBase 正确解析内置镜像、自定义前缀并拒绝非 https', () => {
     expect(resolveClipMirrorBase('huggingface')).toBeUndefined()
     expect(resolveClipMirrorBase('hf-mirror')).toBe(CLIP_HF_MIRROR_BASE)
     expect(resolveClipMirrorBase('custom', 'https://my-mirror.local/')).toBe(
@@ -51,5 +51,7 @@ describe('clipModel 常量表', () => {
     expect(resolveClipMirrorBase('custom', 'https://my-mirror.local/repo/resolve/main/')).toBe(
       'https://my-mirror.local/repo/resolve/main'
     )
+    expect(() => resolveClipMirrorBase('custom', 'http://example.com')).toThrow(/https/)
+    expect(() => resolveClipMirrorBase('custom', 'file:///etc/passwd')).toThrow(/https/)
   })
 })

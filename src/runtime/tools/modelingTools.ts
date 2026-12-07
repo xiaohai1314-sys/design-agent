@@ -14,11 +14,12 @@ import type {
   ImageCompareToolData
 } from '@shared/modelingTypes'
 import type { ImageGenChannel, ImageGenConfig } from '@shared/protocol'
+import { getMeshVendorMeta } from '@shared/modelingPresets'
 import { resolveToolCallId } from './callId'
 import { resolveDepthProtocol, runDepthEstimation } from './depthChannelExec'
 import { mimeForExt } from './imageChannelExec'
 import { imagePathWithMagicExt } from './imageMagic'
-import { meshExtFromUrl, resolveMeshGenProtocol, runMeshGeneration } from './meshChannelExec'
+import { meshExtFromUrl, meshMagicExt, resolveMeshGenProtocol, runMeshGeneration } from './meshChannelExec'
 import { composeOverlayPng, composeSideBySidePng } from './imageOverlay'
 import { TOOL_NAMES } from './toolNames'
 import type { ApprovalGate } from './workspaceTools'
@@ -114,8 +115,18 @@ export function createModelingTools(params: {
   const configuredChannels = params.imageGenConfig?.enabled
     ? normalizeImageGenConfig(params.imageGenConfig).channels ?? []
     : []
-  const isLocalServiceUrl = (url: string): boolean =>
-    /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(url.trim())
+  const isLocalServiceUrl = (url: string): boolean => {
+    try {
+      const parsed = new URL(url.trim())
+      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+      return (
+        parsed.protocol === 'http:' &&
+        (host === '127.0.0.1' || host === 'localhost' || host === '::1')
+      )
+    } catch {
+      return false
+    }
+  }
   const canCallChannel = (c: ImageGenChannel, hasPresetDefaultBase = false): boolean =>
     Boolean(c.apiKey.trim()) ||
     c.protocol === 'controlnet' ||
@@ -195,7 +206,9 @@ export function createModelingTools(params: {
       (entry): entry is { channel: (typeof entry)['channel']; proto: NonNullable<(typeof entry)['proto']> } =>
         channelMeshGenEnabled(entry.channel) &&
         entry.proto !== null &&
-        (Boolean(entry.channel.apiKey.trim()) || isLocalServiceUrl(entry.channel.baseUrl))
+        (Boolean(entry.channel.apiKey.trim()) ||
+          isLocalServiceUrl(entry.channel.baseUrl) ||
+          Boolean(getMeshVendorMeta(entry.proto.preset)?.defaultBaseUrl))
     )
   if (meshChannels.length > 0) {
     const meshTool = new DynamicStructuredTool({
@@ -236,11 +249,15 @@ export function createModelingTools(params: {
               prompt,
               signal: params.signal
             })
+            const magicExt = meshMagicExt(result.buf)
+            if (!magicExt) {
+              throw new Error('下载内容不是有效的网格文件（可能是 HTML 错误页或压缩包）')
+            }
             const outPath = join(
               params.rootDir,
               'models',
               'drafts',
-              `${safeName}.${meshExtFromUrl(result.resultUrl)}`
+              `${safeName}.${magicExt}`
             )
             mkdirSync(dirname(outPath), { recursive: true })
             writeFileSync(outPath, result.buf)

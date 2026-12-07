@@ -36,9 +36,7 @@ import {
   registerRecipe
 } from '../../imageRecipeTracker'
 import { useRecipeChannelSwitch } from '../ImageRecipeHistory'
-
 /** 画布可执行节点（generate / videoGen / agent）：组装任务并走 onRunAiPrompt 落回画布。 */
-
 /** 画布 AI 任务的登记结构（CanvasBoard 的 ref 与收尾 hook 共用，唯一定义在此） */
 export interface CanvasPendingAiJob {
   placeholderId: string
@@ -59,16 +57,13 @@ export interface CanvasPendingAiJob {
   /** 源生图节点是否开启全景模式：结果图自动继承 panorama: true */
   panorama?: boolean
 }
-
 export type CanvasJobFinishedPayload = {
   ok: boolean
   createdNodes: CanvasNode[]
   sourceIds: string[]
 }
-
 /** 节点任务迟迟没有进入 running 时移除占位卡（与 CanvasBoard AI 栏同一口径） */
 const NODE_RUN_START_TIMEOUT_MS = 120_000
-
 export interface CanvasNodeRunDeps {
   onRunAiPrompt?: (
     prompt: string,
@@ -95,7 +90,6 @@ export interface CanvasNodeRunDeps {
   onJobFinishedRef?: React.MutableRefObject<((res: CanvasJobFinishedPayload) => void) | null>
   onClearBoardStartTimer?: () => void
 }
-
 export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   runActionNode: (node: CanvasNode) => Promise<boolean>
   addActionNode: (type: 'generate' | 'agent' | 'videoGen') => void
@@ -124,13 +118,11 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     onJobFinishedRef,
     onClearBoardStartTimer
   } = deps
-
   // 用 ref 持有最新 deliverables，避免拓扑串联异步步骤捕获点击时的旧快照
   const deliverablesRef = useRef(deliverables)
   deliverablesRef.current = deliverables
   const workflowQueueRef = useRef<string[]>([])
   const workflowTotalRef = useRef(0)
-
   // 外部页面（校准台等）送入的资产：仅在画布可见且异步 load 落地后原子消费（立即置 null 防 StrictMode 双写）
   const hasPendingAsset = useWorkspaceStore((s) => Boolean(s.pendingCanvasAsset))
   const startTimerRef = useRef<number | null>(null)
@@ -167,14 +159,12 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     placeCenter,
     setSelection
   ])
-
   const updateNodeData = useCallback(
     (id: string, patch: Partial<CanvasNode>): void => {
       applyGraph(nodesRef.current.map((n) => (n.id === id ? { ...n, ...patch } : n)))
     },
     [applyGraph, nodesRef]
   )
-
   const addActionNode = useCallback(
     (type: 'generate' | 'agent' | 'videoGen'): void => {
       const center = placeCenter()
@@ -187,7 +177,6 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     },
     [applyGraph, nodesRef, placeCenter, pushHistory, setSelection]
   )
-
   const runActionNode = useCallback(
     async (node: CanvasNode): Promise<boolean> => {
       if (!onRunAiPrompt) {
@@ -203,7 +192,6 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       const refIds = incomingSourceNodes(all, edgesRef.current, node.id)
         .filter((n) => n.type === 'image' || Boolean(n.compare))
         .map((n) => n.id)
-
       let text: string
       if (node.type === 'generate') {
         if (!(node.prompt ?? '').trim()) {
@@ -226,7 +214,6 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       } else {
         return false
       }
-
       const sourceIds = [node.id, ...refIds]
       const placeholderId = newNodeId()
       const placeholder: CanvasNode = {
@@ -250,7 +237,6 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
         kind: 'ai',
         label: '生成中'
       }))
-
       pendingAiJobRef.current = {
         placeholderId,
         sourceIds,
@@ -262,13 +248,14 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       }
       applyGraph([...all, placeholder], [...edgesRef.current, ...tempEdges])
       setSelection(new Set([placeholderId]))
-
       if (startTimerRef.current) window.clearTimeout(startTimerRef.current)
       startTimerRef.current = window.setTimeout(() => {
         startTimerRef.current = null
         const job = pendingAiJobRef.current
         if (!job || job.placeholderId !== placeholderId || job.sawRunning) return
         if (job.recipeId) markRecipeFailed(job.recipeId)
+        workflowQueueRef.current = []
+        workflowTotalRef.current = 0
         pendingAiJobRef.current = null
         applyGraph(
           nodesRef.current.filter((n) => n.id !== placeholderId),
@@ -276,8 +263,20 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
         )
         setNotice('AI 任务没有启动，已移除占位卡；请回到对话检查模型或登录状态')
       }, NODE_RUN_START_TIMEOUT_MS)
-
-      const res = await onRunAiPrompt(text, refs)
+      let res: { ok: boolean; error?: string }
+      try {
+        res = await onRunAiPrompt(text, refs)
+      } catch (err) {
+        pendingAiJobRef.current = null
+        applyGraph(
+          nodesRef.current.filter((n) => n.id !== placeholderId),
+          edgesRef.current.filter((e) => e.to !== placeholderId && e.from !== placeholderId)
+        )
+        workflowQueueRef.current = []
+        workflowTotalRef.current = 0
+        setNotice(`AI 任务启动失败：${err instanceof Error ? err.message : String(err)}`)
+        return false
+      }
       if (!res.ok) {
         pendingAiJobRef.current = null
         applyGraph(
@@ -324,7 +323,6 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       setSelection
     ]
   )
-
   const switchChannel = useRecipeChannelSwitch()
   // 回合终态回调：成功则把新落位图片接入下游并推进队列；失败/中止立即清空队列
   if (onJobFinishedRef) {
@@ -371,7 +369,6 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       }
     }
   }
-
   const runSelectedWorkflow = useCallback((): void => {
     if (
       workflowQueueRef.current.length > 0 ||
@@ -409,7 +406,6 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       workflowTotalRef.current = 0
     }
   }, [nodesRef, edgesRef, selectionRef, runActionNode, applyGraph, setNotice])
-
   const stopGeneratingNode = useCallback(
     (placeholderId: string): void => {
       const job = pendingAiJobRef.current
@@ -471,7 +467,6 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     },
     [applyGraph, edgesRef, nodesRef, placeCenter, pushHistory, setSelection, switchChannel]
   )
-
   return {
     runActionNode,
     addActionNode,
@@ -481,7 +476,6 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     stopGeneratingNode
   }
 }
-
 /** generate / agent 节点卡片：头部（类型+标题）+ 文本域 + 底部（参考图计数 + 运行按钮） */
 export const CanvasActionNodeCard: React.FC<{
   node: CanvasNode
@@ -632,8 +626,7 @@ export const CanvasActionNodeCard: React.FC<{
     </div>
   )
 }
-
-/** 画布 AI 任务收尾 effect（自 CanvasBoard 外移以守 1700 行冻结线） */
+/** 画布 AI 任务收尾 effect：有新交付就落位连线，纯文字回合转便签；超时补检防任务锁残留。 */
 export function usePendingAiJob(deps: {
   pendingAiJobRef: React.MutableRefObject<CanvasPendingAiJob | null>
   running: boolean
@@ -647,16 +640,17 @@ export function usePendingAiJob(deps: {
   setNotice: (v: string | null) => void
   onFinished?: (res: CanvasJobFinishedPayload) => void
 }): void {
-  const { pendingAiJobRef, running, deliverables, activeTaskId, nodesRef, edgesRef, applyGraph, pushHistory, setSelection, setNotice, onFinished } = deps
+  const {
+    pendingAiJobRef, running, deliverables, activeTaskId, nodesRef, edgesRef,
+    applyGraph, pushHistory, setSelection, setNotice, onFinished
+  } = deps
   const [jobTick, setJobTick] = useState(0)
-
   useEffect(() => {
     const job = pendingAiJobRef.current
     if (!job) return
     if (running) {
       job.sawRunning = true
     }
-
     const freshDeliverables = deliverables.filter((d) => !job.baselinePaths.has(d.path))
     if (freshDeliverables.length > 0 && (!running || freshDeliverables.some((d) => isImagePath(d.path)))) {
       const placeholder = nodesRef.current.find((n) => n.id === job.placeholderId)
@@ -664,7 +658,6 @@ export function usePendingAiJob(deps: {
       const anchorY = job.anchorY ?? placeholder?.y ?? 120
       const withoutPlaceholder = nodesRef.current.filter((n) => n.id !== job.placeholderId)
       const startZ = nextZ(withoutPlaceholder)
-
       const created: CanvasNode[] = freshDeliverables.map((item, idx) => {
         const node = createNodeFromPath(
           item.path,
@@ -690,7 +683,6 @@ export function usePendingAiJob(deps: {
       // 占位卡已移除时，下一批交付从本批末尾继续往下排
       job.anchorX = anchorX
       job.anchorY = anchorY + created.length * 244
-
       const remainingEdges = edgesRef.current.filter((e) => e.to !== job.placeholderId)
       const label = job.prompt.length > 10 ? `${job.prompt.slice(0, 10)}…` : job.prompt
       const newEdges: CanvasEdge[] = []
@@ -705,7 +697,6 @@ export function usePendingAiJob(deps: {
           })
         }
       }
-
       pushHistory()
       applyGraph([...withoutPlaceholder, ...created], [...remainingEdges, ...newEdges])
       setSelection(new Set(created.map((n) => n.id)))
@@ -718,7 +709,6 @@ export function usePendingAiJob(deps: {
       }
       return
     }
-
     // 纯文字回合：占位卡转石墨青结论便签（含 800ms 防抖窗口内快速结束的补检）
     if (!running && job.sawRunning) {
       const remain = 800 - (Date.now() - job.startedAt)

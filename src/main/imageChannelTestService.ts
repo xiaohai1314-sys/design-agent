@@ -12,12 +12,14 @@ import {
   resolveMeshGenProtocol
 } from '../runtime/tools/meshChannelExec'
 import {
-  buildSubmitUrl as buildVideoSubmitUrl,
+  buildPollUrl as buildVideoPollUrl,
   buildVideoHeaders,
   resolveVideoBaseUrl,
   resolveVideoProtocol
 } from '../runtime/tools/videoChannelExec'
 import { getVideoVendorMeta } from '@shared/videoPresets'
+import { assertSafeResultUrl } from '../runtime/tools/resultDownloadGuard'
+import { isMaskedKey } from './security'
 
 /**
  * 生图渠道连通性测试（设置页渠道卡片「测试」/「真实出图测试」按钮的后端）。
@@ -32,6 +34,7 @@ import { getVideoVendorMeta } from '@shared/videoPresets'
  *   （runtime/tools/imageChannelExec.runImageOnChannel）真出一张图，验全链。
  *   绝不自动调用（不在保存/启动时跑），避免无谓消耗出图额度。
  */
+
 
 const PROBE_TIMEOUT_MS = 15000
 const GENERATE_TEST_TIMEOUT_MS = 180000
@@ -248,38 +251,68 @@ async function probeVideoOrMeshProtocol(
     let targetUrl: string
     let summary: string
     let headers: Record<string, string> = {}
+    let protoMethod = 'GET'
     if (level === 'video') {
       const proto = resolveVideoProtocol(channel)
       if (!proto) return done({ ok: false, error: '尚未启用视频协议' })
       if (!proto.model) return done({ ok: false, error: '未配置视频模型名' })
       const baseUrl = resolveVideoBaseUrl(channel, proto)
-      targetUrl = buildVideoSubmitUrl(baseUrl, proto)
+      targetUrl = buildVideoPollUrl(baseUrl, proto, 'probe-check')
       const meta = getVideoVendorMeta(proto.preset)
       headers = buildVideoHeaders(channel, meta).pollHeaders
-      summary = `提交端点：${targetUrl}，模型：${proto.model}`
+      summary = `轮询端点：${targetUrl}，模型：${proto.model}`
     } else {
       const proto = resolveMeshGenProtocol(channel.meshGen, channel.model)
       if (!proto) return done({ ok: false, error: '尚未启用图生 3D 协议' })
       const baseUrl = resolveMeshBaseUrl(channel.baseUrl, proto)
       targetUrl = buildMeshPollUrl(baseUrl, proto, 'probe-check')
+      protoMethod = proto.pollMethod ?? 'GET'
       headers = channel.apiKey.trim() ? { Authorization: `Bearer ${channel.apiKey.trim()}` } : {}
       summary = `轮询端点：${targetUrl}${proto.preset ? `（预设 ${proto.preset}）` : ''}`
     }
-    if (!channel.apiKey.trim() && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(targetUrl)) {
+    if (isMaskedKey(channel.apiKey)) {
+      return done({ ok: false, error: '当前为脱敏占位 Key，请重新输入真实 Key 后再测试' })
+    }
+    let isLocalTarget = false
+    try {
+      const parsed = new URL(targetUrl)
+      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+      isLocalTarget =
+        parsed.protocol === 'http:' &&
+        (host === '127.0.0.1' || host === 'localhost' || host === '::1')
+      if (!isLocalTarget) assertSafeResultUrl(targetUrl)
+    } catch (err) {
+      return done({ ok: false, error: `探活地址不安全：${err instanceof Error ? err.message : String(err)}` })
+    }
+    if (!channel.apiKey.trim() && !isLocalTarget) {
       return done({ ok: false, error: '未填写 API Key，无法测试云端服务' })
     }
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
     try {
       const resp = await fetch(targetUrl, {
-        method: 'GET',
+        method: level === 'mesh' && protoMethod === 'POST' ? 'POST' : 'GET',
         headers,
-        signal: controller.signal
+        signal: controller.signal,
+        redirect: 'error'
       })
       if (resp.status === 401 || resp.status === 403) {
         return done({
           ok: false,
           error: `鉴权失败（HTTP ${resp.status}），请核对 API Key 或鉴权方式（${summary}）`
+        })
+      }
+      if (resp.status >= 500) {
+        return done({
+          ok: false,
+          error: `服务端错误（HTTP ${resp.status}）：${summary}；如确认端点正确可稍后重试`
+        })
+      }
+      if (resp.status === 404 || resp.status === 405) {
+        return done({
+          ok: false,
+          warning: `端点未就绪或 HTTP 方法不匹配（HTTP ${resp.status}）：${summary}`,
+          detail: `探活返回 HTTP ${resp.status}，请核对协议端点配置`
         })
       }
       return done({

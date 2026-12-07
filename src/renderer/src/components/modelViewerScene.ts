@@ -13,10 +13,11 @@ export const MODEL_VIEW_PRESETS: Array<{ id: ModelViewPreset; label: string }> =
   { id: 'top', label: '顶' }
 ]
 
-/** 释放场景里所有几何/材质/纹理，避免切换模型时显存泄漏 */
+/** 释放场景里所有几何/材质/纹理，避免切换模型时显存泄漏（Sprite 的共享几何不释放） */
 export function disposeSceneResources(root: THREE.Object3D): void {
   root.traverse((obj) => {
-    const node = obj as THREE.Mesh & THREE.Line & THREE.Points & THREE.Sprite
+    if ((obj as THREE.Sprite).isSprite) return
+    const node = obj as THREE.Mesh & THREE.Line & THREE.Points
     node.geometry?.dispose?.()
     const material = node.material
     const materials = Array.isArray(material) ? material : material ? [material] : []
@@ -37,13 +38,16 @@ export function clearSceneGroup(group: THREE.Object3D): void {
 }
 
 /** 生成 IBL 室内环境贴图（金属/玻璃材质真实反射），返回贴图供卸载时 dispose */
-export function createStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+export function createStudioEnvironment(
+  renderer: THREE.WebGLRenderer
+): { texture: THREE.Texture; dispose: () => void } {
   const pmrem = new THREE.PMREMGenerator(renderer)
   const room = new RoomEnvironment()
   const target = pmrem.fromScene(room, 0.04)
   disposeSceneResources(room)
+  ;(room as { dispose?: () => void }).dispose?.()
   pmrem.dispose()
-  return target.texture
+  return { texture: target.texture, dispose: () => target.dispose() }
 }
 
 /** 创建批注序号牌 Sprite（#1 / #2 …） */
@@ -79,10 +83,12 @@ export function makeAnnotationBadgeSprite(
   return sprite
 }
 
-export function formatMeasureDistance(raw: number, unit: MeasureUnit): string {
-  if (unit === 'mm') return `${raw.toFixed(0)} mm（≈${(raw / 1000).toFixed(3)} m）`
-  if (unit === 'm') return `${raw.toFixed(3)} m`
-  return raw >= 100 ? `${raw.toFixed(0)} mm（≈${(raw / 1000).toFixed(3)} m）` : `${raw.toFixed(3)} m`
+export function formatMeasureDistance(rawMeters: number, unit: MeasureUnit): string {
+  if (unit === 'mm') return `${(rawMeters * 1000).toFixed(0)} mm（≈${rawMeters.toFixed(3)} m）`
+  if (unit === 'm') return `${rawMeters.toFixed(3)} m`
+  return rawMeters >= 100
+    ? `${(rawMeters * 1000).toFixed(0)} mm（≈${rawMeters.toFixed(3)} m）`
+    : `${rawMeters.toFixed(3)} m`
 }
 
 export function computePresetCameraOffset(preset: ModelViewPreset, dist: number): [number, number, number] {

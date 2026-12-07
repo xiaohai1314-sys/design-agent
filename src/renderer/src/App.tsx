@@ -34,7 +34,6 @@ import { LocalLibraryView } from './components/LocalLibraryView'
 import { ProjectListView } from './components/ProjectListView'
 import { QUICK_CHIPS } from './quickChips'
 import { useQueuedSend } from './hooks/useQueuedSend'
-
 // 重型面板按需加载：首屏只保留聊天壳，画布/校准台/平面审核进入时再拉取对应 chunk
 const PlanReviewModal = React.lazy(() => import('./components/PlanReviewModal').then((m) => ({ default: m.PlanReviewModal })))
 const CalibrationWorkbench = React.lazy(() => import('./components/CalibrationWorkbench').then((m) => ({ default: m.CalibrationWorkbench })))
@@ -182,7 +181,6 @@ export const App: React.FC = () => {
   }, [init])
 
   const activeTask = tasks.find((t) => t.id === activeTaskId) ?? null
-
   const configuredProfiles = (modelSettings?.profiles ?? []).filter((p) =>
     Boolean(p.apiKey?.trim())
   )
@@ -296,12 +294,13 @@ export const App: React.FC = () => {
     await window.designAgent.shell.openPath(project.folderPath)
   }
 
-  const appendAttachedFiles = (items: AgentAttachment[]): void => {
+  const appendAttachedFiles = (items: AgentAttachment[], autoPreview = true): void => {
     if (items.length === 0) return
     setAttachments((prev) => {
       const existing = new Set(prev.map((p) => p.path))
       return [...prev, ...items.filter((p) => !existing.has(p.path))]
     })
+    if (!autoPreview) return
     const firstPreviewable = items.find((p) =>
       /\.(dwg|dxf|skp|3dm|glb|gltf|obj|fbx|stl|ply|dae|3ds|blend|max|pdf|xlsx|xls|docx|pptx|png|jpg|jpeg|webp)$/i.test(p.name)
     )
@@ -445,7 +444,6 @@ export const App: React.FC = () => {
   }
 
   const refableTasks = tasks.filter((t) => t.id !== activeTaskId && t.transcriptPath)
-
   if (!initialized) {
     return (
       <div className="h-screen w-screen flex items-center justify-center text-xs text-subtle-ink">
@@ -455,7 +453,6 @@ export const App: React.FC = () => {
   }
 
   const enabledConnectors = mcpConnectors.filter((c) => c.enabled)
-
   const replacesComposer = Boolean(pendingAskUser || pendingImageEdit || pendingPlanReview)
   const isHomeEmpty = turnCount === 0 && !replacesComposer && !pendingInterrupt
   const showTodoBar =
@@ -808,7 +805,7 @@ export const App: React.FC = () => {
           onRefreshSkills={refreshSkills}
           onSelectPreview={openFilePreview}
           onAttachAnnotations={attachAnnotationRef}
-          onAttachFileToChat={(att) => appendAttachedFiles([att])}
+          onAttachFileToChat={(att) => appendAttachedFiles([att], false)}
           onSendTextToChat={(text) => {
             setComposerMode('modeling')
             setInputText(text)
@@ -885,7 +882,6 @@ export const App: React.FC = () => {
       )}
 
       <McpToastPortal />
-
       <ModelSettingsModal
         open={settingsModalOpen}
         initialTab={settingsInitialTab}

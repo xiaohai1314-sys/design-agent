@@ -578,6 +578,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
 
   const handleCancelClipDownload = async (): Promise<void> => {
     await window.designAgent.models.cancelClipModelDownload().catch(() => undefined)
+    setClipDownloading(false)
+    setClipError(null)
   }
 
   const handleRebuildInspirationIndex = async (): Promise<void> => {

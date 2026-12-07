@@ -15,6 +15,7 @@ import { cosine, decodeVector, isClipModelReady } from './clipVectors'
 import {
   INSPIRATION_INDEX_FILES,
   loadInspirationIndex,
+  resolveSafeInspirationPath,
   scoreInspirationRecord,
   toInspirationHit,
   tokenizeInspirationQuery
@@ -92,10 +93,15 @@ export function createSearchInspirationTool(params: {
             queryVec = null
           }
           if (image_path) {
-            const candidates = isAbsolute(image_path)
-              ? [image_path]
-              : [resolve(image_path), resolve(folder, image_path)]
-            const imgFile = candidates.find((p) => existsSync(p))
+            const cleaned = typeof image_path === 'string' ? image_path.trim() : ''
+            const candidates = cleaned
+              ? isAbsolute(cleaned)
+                ? [cleaned]
+                : [resolve(cleaned), resolve(folder, cleaned)]
+              : []
+            const imgFile = candidates.find(
+              (p) => existsSync(p) && Boolean(resolveSafeInspirationPath(folder, p))
+            )
             if (imgFile) {
               try {
                 imageVec = await engine.embedImage(readFileSync(imgFile))

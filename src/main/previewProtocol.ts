@@ -81,17 +81,25 @@ export function installPreviewProtocol(assertAuthorizedReadPath: (p: string) => 
       const mime = PREVIEW_MIMES[extname(authorized).toLowerCase()] ?? 'application/octet-stream'
       const origin = request.headers.get('origin')
       const baseHeaders = buildPreviewHeaders(mime, origin)
-      if (request.method === 'OPTIONS' && baseHeaders['access-control-allow-origin']) {
+      if (request.method === 'OPTIONS') {
         return new Response(null, {
           status: 204,
           headers: {
             ...baseHeaders,
-            'access-control-allow-methods': 'GET, HEAD, OPTIONS',
-            'access-control-allow-headers': 'Range, Content-Type'
+            ...(baseHeaders['access-control-allow-origin']
+              ? {
+                  'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+                  'access-control-allow-headers': 'Range, Content-Type'
+                }
+              : {})
           }
         })
       }
-      const range = parseByteRange(request.headers.get('range'), size)
+      const streamHeaders = { ...baseHeaders, 'content-type': mime, 'content-length': String(size) }
+      if (request.method === 'HEAD') {
+        return new Response(null, { status: 200, headers: streamHeaders })
+      }
+      const range = request.method === 'HEAD' ? null : parseByteRange(request.headers.get('range'), size)
       if (range) {
         const stream = Readable.toWeb(
           createReadStream(authorized, { start: range.start, end: range.end })

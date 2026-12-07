@@ -84,6 +84,18 @@ export function resolveClipMirrorBase(
   if (mirror === 'custom') {
     const raw = customUrl?.trim().replace(/\/+$/, '')
     if (!raw) return undefined
+    let url: URL
+    try {
+      url = new URL(raw)
+    } catch {
+      throw new Error('自定义镜像地址不是合法 URL')
+    }
+    if (url.protocol !== 'https:') {
+      throw new Error('自定义镜像仅允许 https: 协议')
+    }
+    if (url.username || url.password || url.hash) {
+      throw new Error('自定义镜像地址不允许包含用户名、密码或片段')
+    }
     return /\/resolve\//i.test(raw) ? raw : `${raw}/Xenova/chinese-clip-vit-base-patch16/resolve/main`
   }
   return undefined

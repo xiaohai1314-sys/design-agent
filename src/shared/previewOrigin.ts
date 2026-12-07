@@ -76,7 +76,9 @@ export function buildPreviewHeaders(
   ) {
     headers['access-control-allow-origin'] = requestOrigin
     headers['vary'] = 'Origin'
+    headers['cache-control'] = 'private'
   }
+  if (/^model\/gltf/i.test(mime)) headers['vary'] = 'Origin'
   return headers
 }
 

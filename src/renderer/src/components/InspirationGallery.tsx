@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, Image as ImageIcon, LayoutGrid, LoaderCircle, Search, Sparkles } from 'lucide-react'
 import clsx from 'clsx'
 import type { AgentAttachment, InspirationHit } from '@shared/protocol'
@@ -7,8 +7,14 @@ import { Button } from './ui/Button'
 import { Badge } from './ui/Badge'
 import { EmptyState } from './ui/EmptyState'
 
-function isImageFile(p?: string): p is string {
+function isInspirationImagePath(p?: string): p is string {
   return Boolean(p && /\.(png|jpe?g|webp|gif|bmp)$/i.test(p))
+}
+
+function firstMaterialImage(h: InspirationHit): string | undefined {
+  if (!h.channels) return undefined
+  for (const p of Object.values(h.channels)) if (isInspirationImagePath(p)) return p
+  return undefined
 }
 
 export const InspirationThumb: React.FC<{
@@ -61,8 +67,14 @@ export const InspirationGallery: React.FC<{
   const [vectorUsed, setVectorUsed] = useState(false)
   const [total, setTotal] = useState(0)
   const [hits, setHits] = useState<InspirationHit[]>([])
+  const requestIdRef = useRef(0)
+  const mountedRef = useRef(true)
+  useEffect(() => () => {
+    mountedRef.current = false
+  }, [])
 
   const runSearch = useCallback(async (q: string, k: 'all' | 'recipe' | 'asset') => {
+    const requestId = ++requestIdRef.current
     setLoading(true)
     setError(null)
     try {
@@ -71,6 +83,7 @@ export const InspirationGallery: React.FC<{
         kind: k === 'all' ? undefined : k,
         limit: 24
       })
+      if (!mountedRef.current || requestId !== requestIdRef.current) return
       if (!res.ok) {
         setError(res.error ?? '检索失败')
         setHits([])
@@ -82,14 +95,17 @@ export const InspirationGallery: React.FC<{
         setVectorUsed(res.vectorUsed)
       }
     } catch (err) {
+      if (!mountedRef.current || requestId !== requestIdRef.current) return
       setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setLoading(false)
+      if (mountedRef.current && requestId === requestIdRef.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    void runSearch('', kind)
+    void runSearch(query, kind)
+    // 切换分类时保留当前 query，不做清空
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind, runSearch])
 
   const sendToCanvas = (path: string, name: string): void => {
@@ -160,7 +176,13 @@ export const InspirationGallery: React.FC<{
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {hits.map((h) => {
-            const imgPath = isImageFile(h.filePath) ? h.filePath : undefined
+            const imgPath = isInspirationImagePath(h.filePath)
+              ? h.filePath
+              : firstMaterialImage(h)
+            const attachPath =
+              isInspirationImagePath(h.filePath) || isInspirationImagePath(firstMaterialImage(h))
+              ? imgPath
+              : undefined
             return (
               <div key={h.id} className="rounded-card da-card-surface p-3.5 flex flex-col gap-2.5 min-w-0">
                 {imgPath ? (
@@ -188,22 +210,24 @@ export const InspirationGallery: React.FC<{
                   <div className="flex items-center gap-1.5 pt-2 mt-auto border-t border-line/70 flex-wrap">
                     <Button variant="secondary" size="xs" onClick={() => onPreview(h.filePath!, h.title)}>
                       <Eye className="w-3 h-3" />
-                      <span>预览</span>
+                      <span>{imgPath ? '预览' : '打开目录'}</span>
                     </Button>
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      onClick={() =>
-                        onAttachToNewTask({
-                          path: h.filePath!,
-                          name: h.title,
-                          kind: imgPath ? 'image' : 'file'
-                        })
-                      }
-                    >
-                      <Sparkles className="w-3 h-3" />
-                      <span>设为参考</span>
-                    </Button>
+                    {attachPath && (
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() =>
+                          onAttachToNewTask({
+                            path: attachPath,
+                            name: h.title,
+                            kind: 'image'
+                          })
+                        }
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>设为参考</span>
+                      </Button>
+                    )}
                     {imgPath && (
                       <Button variant="secondary" size="xs" onClick={() => sendToCanvas(imgPath, h.title)}>
                         <LayoutGrid className="w-3 h-3" />

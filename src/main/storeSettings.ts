@@ -206,7 +206,16 @@ export class SettingsDomain {
       vision: saved.vision ?? defaultVision,
       inspiration: {
         folderPath: saved.inspiration?.folderPath ?? defaultInspiration.folderPath,
-        clipModelDir: saved.inspiration?.clipModelDir ?? defaultInspiration.clipModelDir
+        clipModelDir: saved.inspiration?.clipModelDir ?? defaultInspiration.clipModelDir,
+        clipMirror:
+          saved.inspiration?.clipMirror === 'hf-mirror' ||
+          saved.inspiration?.clipMirror === 'custom'
+            ? saved.inspiration.clipMirror
+            : 'huggingface',
+        clipMirrorUrl:
+          typeof saved.inspiration?.clipMirrorUrl === 'string'
+            ? saved.inspiration.clipMirrorUrl
+            : undefined
       },
       webSearch: saved.webSearch ?? defaultWebSearch
     }

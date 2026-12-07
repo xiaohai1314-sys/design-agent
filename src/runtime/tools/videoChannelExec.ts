@@ -216,7 +216,16 @@ function encodeTaskIdValue(taskId: string, mode: 'full' | 'segment'): string {
 }
 
 function joinEndpoint(baseUrl: string, pathOrUrl: string): string {
-  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl
+  // 配置里的端点默认只允许相对路径；绝对 URL 必须与渠道 baseUrl 同源，
+  // 防止用户把 submitPath 改成第三方地址后真实 API Key 被写进其 Header。
+  if (/^https?:\/\//i.test(pathOrUrl)) {
+    const target = new URL(pathOrUrl)
+    const base = new URL(baseUrl)
+    if (target.origin !== base.origin) {
+      throw new Error(`端点地址与渠道 baseUrl 不同源，已拒绝：${pathOrUrl.slice(0, 120)}`)
+    }
+    return target.toString()
+  }
   const base = baseUrl.replace(/\/+$/, '')
   return `${base}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`
 }
@@ -338,6 +347,10 @@ export function parseVideoPoll(
             ? 'succeeded'
             : 'pending'
           : ''
+  const failure = getByPath(json, 'error.message')
+  if (typeof failure === 'string' && failure.trim()) {
+    return { state: 'failed', message: failure.trim() }
+  }
   if (FAILED_STATUSES.has(status)) {
     const errMsg =
       (typeof getByPath(json, 'error.message') === 'string' &&
@@ -378,15 +391,15 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
       reject(new Error('操作已取消'))
       return
     }
-    const t = setTimeout(resolve, ms)
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(t)
-        reject(new Error('操作已取消'))
-      },
-      { once: true }
-    )
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(new Error('操作已取消'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
   })
 
 export interface VideoProgressEvent {
@@ -435,7 +448,8 @@ export async function runVideoGeneration(params: {
         resolution: params.resolution
       })
     ),
-    signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS)
+    signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS),
+    redirect: 'error'
   })
   if (!submitResp.ok) {
     const text = (await submitResp.text().catch(() => '')).slice(0, 220)
@@ -463,7 +477,8 @@ export async function runVideoGeneration(params: {
     const pollResp = await fetchFn(pollUrl, {
       method: 'GET',
       headers: pollHeaders,
-      signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS)
+      signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS),
+      redirect: 'error'
     })
     if (!pollResp.ok) {
       const text = (await pollResp.text().catch(() => '')).slice(0, 220)

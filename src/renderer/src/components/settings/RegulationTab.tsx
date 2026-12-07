@@ -513,7 +513,9 @@ export function RegulationTab({
                   onClick={() => setErrorsExpanded((v) => !v)}
                   className="text-xs underline cursor-pointer"
                 >
-                  {errorsExpanded ? '收起错误详情' : `展开前 ${rebuildResult.errors.length} 条错误详情`}
+                  {errorsExpanded
+                    ? '收起错误详情'
+                    : `展开前 ${Math.min(rebuildResult.errors.length, 20)} 条错误详情 / 共 ${rebuildResult.errorCount} 条`}
                 </button>
                 {errorsExpanded && (
                   <ul className="mt-1 space-y-0.5 text-xs font-mono max-h-36 overflow-y-auto">

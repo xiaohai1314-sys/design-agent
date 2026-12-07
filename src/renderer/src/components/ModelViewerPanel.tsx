@@ -65,7 +65,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
 }) => {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [modelSource, setModelSource] = useState<{ url?: string; base64?: string } | null>(null)
+  const [modelSource, setModelSource] = useState<{ url: string } | null>(null)
 
   const [wireframe, setWireframe] = useState(false)
   const [showGrid, setShowGrid] = useState(true)
@@ -101,7 +101,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
 
   const mountRef = useRef<HTMLDivElement | null>(null)
   const sceneRef = useRef<THREE.Scene | null>(null)
-  const envTexRef = useRef<THREE.Texture | null>(null)
+  const envTexRef = useRef<{ texture: THREE.Texture; dispose: () => void } | null>(null)
   const sceneObjectsMapRef = useRef<Map<string, THREE.Object3D>>(new Map())
   const gridRef = useRef<THREE.GridHelper | null>(null)
   const resetCamRef = useRef<((preset?: ModelViewPreset) => void) | null>(null)
@@ -130,6 +130,12 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     setMeasurePts([])
     setWireframe(false)
     setClipEnabled(false)
+    setShowGrid(true)
+    setIblEnabled(true)
+    setOrthoMode(false)
+    setMeasureUnit('auto')
+    setAnnotateMode(false)
+    setMeasureMode(false)
     setSelectedUuid(null)
     setTreeNodes([])
     setStats(null)
@@ -138,13 +144,10 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       .prepare(filePath)
       .then((res) => {
         if (cancelled) return
-        if (!res.ok || (!res.glbPath && !res.glbBase64)) {
+        if (!res.ok || !res.glbPath) {
           setError(res.error || '无法生成三维预览')
         } else {
-          setModelSource({
-            ...(res.glbPath ? { url: previewUrlFor(res.glbPath) } : {}),
-            ...(res.glbBase64 ? { base64: res.glbBase64 } : {})
-          })
+          if (res.glbPath) setModelSource({ url: previewUrlFor(res.glbPath) })
         }
         setLoading(false)
       })
@@ -184,9 +187,9 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     container.innerHTML = ''
     container.appendChild(renderer.domElement)
 
-    const envTex = createStudioEnvironment(renderer)
-    envTexRef.current = envTex
-    scene.environment = iblEnabledRef.current ? envTex : null
+    const env = createStudioEnvironment(renderer)
+    envTexRef.current = env
+    scene.environment = iblEnabledRef.current ? env.texture : null
 
     const controls = new OrbitControls(activeCam as THREE.Camera, renderer.domElement)
     controls.enableDamping = true
@@ -213,7 +216,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
 
     const syncOrthoFrustum = (camPos: THREE.Vector3, target: THREE.Vector3): void => {
       const dist = Math.max(0.1, camPos.distanceTo(target))
-      const halfH = dist * Math.tan(THREE.MathUtils.degToRad(perspCam.fov / 2))
+      const halfH = dist * Math.tan(THREE.MathUtils.degToRad(perspCam.fov / 2)) * orthoCam.zoom
       const w = Math.max(1, container.clientWidth)
       const h = Math.max(1, container.clientHeight)
       const asp = w / h
@@ -223,6 +226,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       orthoCam.bottom = -halfH
       orthoCam.near = perspCam.near
       orthoCam.far = perspCam.far
+      orthoCam.zoom = 1
       orthoCam.position.copy(camPos)
       orthoCam.lookAt(target)
       orthoCam.updateProjectionMatrix()
@@ -338,27 +342,19 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       })
     }
 
-    const parseBase64 = (b64: string): void => {
-      const binaryStr = atob(b64)
-      const bytes = new Uint8Array(binaryStr.length)
-      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i)
-      loader.parse(bytes.buffer, '', onLoaded, onLoadError)
-    }
     const onLoadError = (err: unknown): void => {
       if (disposed) return
-      setError(`GLB 渲染解析失败：${err instanceof Error ? err.message : String(err)}`)
+      const msg = err instanceof Error
+        ? err.message
+        : typeof err === 'string'
+          ? err
+          : (err as { message?: string; type?: string })?.message ||
+            (err as { type?: string })?.type ||
+            '未知加载错误'
+      setError(`GLB 渲染解析失败：${msg}`)
     }
     if (modelSource.url) {
-      loader.load(modelSource.url, onLoaded, undefined, (err) => {
-        if (disposed) return
-        if (modelSource.base64) {
-          parseBase64(modelSource.base64)
-          return
-        }
-        onLoadError(err)
-      })
-    } else if (modelSource.base64) {
-      parseBase64(modelSource.base64)
+      loader.load(modelSource.url, onLoaded, undefined, onLoadError)
     } else {
       onLoadError(new Error('模型预览缺少可用的 GLB 来源'))
     }
@@ -441,7 +437,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
       disposed = true
       scene.environment = null
-      envTex.dispose()
+      env.dispose()
       envTexRef.current = null
       sceneRef.current = null
       disposeSceneResources(scene)
@@ -453,7 +449,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   // IBL 环境光开关
   useEffect(() => {
     if (sceneRef.current) {
-      sceneRef.current.environment = iblEnabled ? envTexRef.current : null
+      sceneRef.current.environment = iblEnabled ? envTexRef.current?.texture ?? null : null
       renderDirtyRef.current = true
     }
   }, [iblEnabled])
@@ -873,24 +869,30 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
                       onClick={() => setSelectedUuid(n.uuid)}
                       className={clsx(
                         'group flex items-center gap-1.5 px-1.5 py-1 rounded text-[11px] cursor-pointer',
-                        selectedUuid === n.uuid ? 'bg-teal-900/60 text-teal-200' : 'text-zinc-200 hover:bg-zinc-800'
+                        selectedUuid === n.uuid
+                          ? 'bg-teal-900/60 text-teal-200'
+                          : 'text-zinc-200 hover:bg-zinc-800'
                       )}
                     >
-                      <label className="flex items-center gap-1.5 flex-1 min-w-0 cursor-pointer" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={n.visible}
-                          onChange={(e) => {
-                            const obj = sceneObjectsMapRef.current.get(n.uuid)
-                            if (obj) obj.visible = e.target.checked
-                            renderDirtyRef.current = true
-                            setTreeNodes((prev) => prev.map((x) => (x.uuid === n.uuid ? { ...x, visible: e.target.checked } : x)))
-                          }}
-                        />
-                        <span className="truncate flex-1" onDoubleClick={() => focusObjRef.current?.(n.uuid)}>
-                          {n.name}
-                        </span>
-                      </label>
+                      <input
+                        type="checkbox"
+                        checked={n.visible}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                          const obj = sceneObjectsMapRef.current.get(n.uuid)
+                          if (obj) obj.visible = e.target.checked
+                          renderDirtyRef.current = true
+                          setTreeNodes((prev) =>
+                            prev.map((x) => (x.uuid === n.uuid ? { ...x, visible: e.target.checked } : x))
+                          )
+                        }}
+                      />
+                      <span
+                        className="truncate flex-1"
+                        onDoubleClick={() => focusObjRef.current?.(n.uuid)}
+                      >
+                        {n.name}
+                      </span>
                       <button
                         type="button"
                         title="单独显示并聚焦"

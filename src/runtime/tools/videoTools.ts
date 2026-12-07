@@ -21,7 +21,7 @@ interface PersistedVideoTask {
   model: string
   pollUrl: string
   prompt: string
-  status: 'pending' | 'succeeded' | 'failed'
+  status: 'pending' | 'succeeded' | 'failed' | 'interrupted'
   createdAt: string
   updatedAt: string
   videoPath?: string
@@ -209,6 +209,8 @@ export function createVideoTools(params: {
           return `视频已生成并保存至：${outPath.replace(/\\/g, '/')}（${buf.byteLength} bytes，出视频渠道：${channel.name} / ${model}）。如需作为最终成果展示给用户，请调用 deliver 工具交付该路径。`
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
+          const cancelled = params.signal.aborted
+          const timeout = /轮询超时/.test(msg)
           if (activeTaskId) {
             upsertVideoTaskLedger(params.rootDir, {
               taskId: activeTaskId,
@@ -217,13 +219,14 @@ export function createVideoTools(params: {
               model: proto?.model || channel.model,
               pollUrl: activePollUrl,
               prompt: prompt.slice(0, 300),
-              status: 'failed',
+              // 远端任务可能仍在运行：本地取消/超时不能谎报 failed
+              status: cancelled || timeout ? 'interrupted' : 'failed',
               createdAt,
               updatedAt: new Date().toISOString(),
               error: msg.slice(0, 200)
             })
           }
-          if (params.signal.aborted) throw err
+          if (cancelled) throw err
           failures.push(`${channel.name}：${msg}`)
         }
       }

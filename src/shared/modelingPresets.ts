@@ -43,8 +43,8 @@ export const MESH_VENDOR_PRESETS_META: Record<
   },
   hunyuan3d: {
     value: 'hunyuan3d',
-    label: '腾讯混元 3D（兼容中转）',
-    defaultBaseUrl: 'https://hunyuan.tencentcloudapi.com',
+    label: '腾讯混元 3D（兼容中转，必须填写中转 Base URL）',
+    defaultBaseUrl: '',
     submitPath: '/SubmitHunyuanTo3DJob',
     pollPath: '/QueryHunyuanTo3DJob',
     pollMethod: 'POST',

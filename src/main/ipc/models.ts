@@ -31,6 +31,7 @@ import { runWebSearch } from '@shared/webSearch'
 import type { MainIpcDeps } from './types'
 import { assertRequestedFoldersApproved } from './settingsFolderGuard'
 import { keyBackfillAllowed } from './keyBackfill'
+import { effectiveImageChannelBaseUrl } from '@shared/effectiveChannelBase'
 
 /** 模型配置域：设置读写 / 测活 / 拉取模型列表 / CLIP 模型 / 灵感库向量索引重建 / CC Switch */
 export function registerModelsIpc(deps: MainIpcDeps): void {
@@ -71,7 +72,11 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
       const curChannels = new Map((curImg?.channels ?? []).map((c) => [c.id, c]))
       for (const ch of next.imageGen.channels ?? []) {
         const cur = curChannels.get(ch.id)
-        if (cur && !sameOrigin(ch.baseUrl, cur.baseUrl) && isPlaceholder(ch.apiKey)) {
+        if (
+          cur &&
+          !sameOrigin(effectiveImageChannelBaseUrl(ch), effectiveImageChannelBaseUrl(cur)) &&
+          isPlaceholder(ch.apiKey)
+        ) {
           changed.add(`channel:${ch.id}`)
         }
       }
@@ -180,9 +185,14 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
     async (_e, channel: ImageGenChannel, level: ImageChannelTestLevel) => {
       const imageGen = store.getModelSettings().imageGen
       const savedChannel = imageGen.channels?.find((c) => c.id === channel.id) ?? imageGen
-      let target = sameOrigin(channel.baseUrl, savedChannel.baseUrl)
+      let target = sameOrigin(
+        effectiveImageChannelBaseUrl(channel),
+        effectiveImageChannelBaseUrl(savedChannel)
+      )
         ? restoreSecrets(channel, savedChannel)
         : channel
+      // 同源回填后仍可能是脱敏占位：绝不能把掩码当真实 Key 发给服务端
+      if (isMaskedKey(target.apiKey)) target = { ...target, apiKey: '' }
       // CC Switch 导入、保存前测试：Key 只存在于 ccUid 对应的 CC Switch 记录里，
       // 不回填则探活必败（与 LLM 测试连接的 restoreTestProfile 同口径）。
       // 必须校验同源：用户把 baseUrl 改成别的域名再点测试时，不能把真实 Key 带过去
@@ -194,8 +204,8 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
         const candidateBaseUrl = (await findCcSwitchCandidate(deps.pythonExe, channel.ccUid))?.baseUrl
         if (
           keyBackfillAllowed({
-            requestedBaseUrl: channel.baseUrl,
-            savedBaseUrl: savedChannel.baseUrl,
+            requestedBaseUrl: effectiveImageChannelBaseUrl(channel),
+            savedBaseUrl: effectiveImageChannelBaseUrl(savedChannel),
             candidateBaseUrl
           })
         ) {
@@ -225,10 +235,18 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
       if (payload.source === 'image') {
         const img = savedSettings.imageGen
         const ch = payload.id ? img.channels?.find((c) => c.id === payload.id) : undefined
-        if ((!apiKey || isMaskedKey(apiKey)) && ch?.apiKey && sameOrigin(payload.baseUrl, ch.baseUrl)) {
+        if (
+          (!apiKey || isMaskedKey(apiKey)) &&
+          ch?.apiKey &&
+          sameOrigin(effectiveImageChannelBaseUrl({ ...ch, ...payload }), effectiveImageChannelBaseUrl(ch))
+        ) {
           apiKey = ch.apiKey
         }
-        if ((!apiKey || isMaskedKey(apiKey)) && img.apiKey && sameOrigin(payload.baseUrl, img.baseUrl)) {
+        if (
+          (!apiKey || isMaskedKey(apiKey)) &&
+          img.apiKey &&
+          sameOrigin(effectiveImageChannelBaseUrl({ ...ch, ...payload }), effectiveImageChannelBaseUrl(img))
+        ) {
           apiKey = img.apiKey
         }
       } else {
@@ -301,14 +319,17 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
   }))
   ipcMain.handle(
     IPC_CHANNELS.ModelsSearchInspiration,
-    (_e, payload: { query?: string; kind?: 'recipe' | 'asset'; limit?: number } = {}) => {
+    (_e, payload: { query?: string; kind?: 'recipe' | 'asset'; limit?: number } | null) => {
       const insp = store.getModelSettings().inspiration
+      const raw = payload && typeof payload === 'object' ? payload : {}
+      const query = typeof raw.query === 'string' ? raw.query.slice(0, 500) : ''
+      const limit = Number.isFinite(raw.limit) ? Math.max(1, Math.min(60, Math.floor(raw.limit!))) : 24
       return searchLocalInspiration({
         folder: insp?.folderPath,
         clipModelDir: insp?.clipModelDir,
-        query: payload.query ?? '',
-        kind: payload.kind,
-        limit: payload.limit
+        query,
+        kind: raw.kind === 'recipe' || raw.kind === 'asset' ? raw.kind : undefined,
+        limit
       })
     }
   )

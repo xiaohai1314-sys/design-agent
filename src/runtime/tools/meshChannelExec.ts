@@ -110,8 +110,11 @@ export function resolveMeshBaseUrl(baseUrl: string, proto: ResolvedMeshGenProtoc
   const trimmed = baseUrl.trim()
   if (trimmed) return trimmed.replace(/\/+$/, '')
   const meta = getMeshVendorMeta(proto.preset)
-  if (meta?.defaultBaseUrl) return meta.defaultBaseUrl
-  throw new Error('图生 3D 渠道未配置 baseUrl')
+  const chosen = trimmed || meta?.defaultBaseUrl || ''
+  if (!chosen) {
+    throw new Error(`图生 3D 渠道「${proto.preset ?? '自定义'}」未配置 baseUrl（混元 3D 兼容中转必须填写中转地址）`)
+  }
+  return chosen.replace(/\/+$/, '')
 }
 
 export function buildMeshPollUrl(
@@ -197,8 +200,10 @@ export function parseMeshPoll(json: unknown, proto: ResolvedMeshGenProtocol): Me
     return { state: 'failed', message: `任务已完成但结果字段 ${proto.resultField} 未取到网格地址` }
   }
   if (status && PENDING_STATUSES.has(status)) return { state: 'pending', rawStatus: status }
-  const url = getByPath(json, proto.resultField)
-  if (typeof url === 'string' && url.trim()) return { state: 'success', url: url.trim() }
+  if (!status) {
+    const url = getByPath(json, proto.resultField)
+    if (typeof url === 'string' && url.trim()) return { state: 'success', url: url.trim() }
+  }
   return { state: 'pending', rawStatus: status }
 }
 
@@ -210,8 +215,26 @@ export function meshExtFromUrl(url: string): string {
   return ext && ['glb', 'gltf', 'obj', 'fbx', 'stl'].includes(ext) ? ext : 'glb'
 }
 
+/** 下载内容的魔数校验：拒绝把 HTML/ZIP/JSON 错存成 .glb */
+export function meshMagicExt(buf: Buffer): 'glb' | 'gltf' | 'obj' | 'fbx' | 'stl' | null {
+  if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'glTF') return 'glb'
+  if (buf.length >= 4 && buf.toString('utf8', 0, 1) === '{') return 'gltf'
+  const text = buf.toString('utf8', 0, Math.min(buf.length, 4096))
+  if (/^\s*(v |vt |vn |f |o |g |mtllib |usemtl )/m.test(text)) return 'obj'
+  if (buf.length >= 23 && buf.toString('latin1', 0, 23).includes('Kaydara FBX Binary')) return 'fbx'
+  if (/^\s*solid\s/m.test(text)) return 'stl'
+  return null
+}
+
 function joinMeshUrl(baseUrl: string, path: string): string {
-  if (/^https?:\/\//i.test(path)) return path
+  if (/^https?:\/\//i.test(path)) {
+    const target = new URL(path)
+    const base = new URL(baseUrl)
+    if (target.origin !== base.origin) {
+      throw new Error(`图生 3D 端点与渠道 baseUrl 不同源，已拒绝：${path.slice(0, 120)}`)
+    }
+    return target.toString()
+  }
   const base = baseUrl.replace(/\/+$/, '')
   return base + (path.startsWith('/') ? path : `/${path}`)
 }
@@ -234,15 +257,15 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
       reject(new Error('操作已取消'))
       return
     }
-    const t = setTimeout(resolve, ms)
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(t)
-        reject(new Error('操作已取消'))
-      },
-      { once: true }
-    )
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(new Error('操作已取消'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
   })
 
 async function uploadTripoImage(
@@ -260,7 +283,8 @@ async function uploadTripoImage(
     method: 'POST',
     headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
     body: form,
-    signal: withRequestTimeout(signal, MESH_REQUEST_TIMEOUT_MS)
+    signal: withRequestTimeout(signal, MESH_REQUEST_TIMEOUT_MS),
+    redirect: 'error'
   })
   if (!resp.ok) {
     const text = (await resp.text().catch(() => '')).slice(0, 220)
@@ -286,12 +310,12 @@ export async function runMeshGeneration(params: {
 }): Promise<{ buf: Buffer; model: string; resultUrl: string }> {
   const { signal } = params
   let { proto } = params
-  // Meshy 文生 3D 需切到 /openapi/v1/text-to-3d（若用户仍留默认 image-to-3d）
+  // Meshy 文生 3D 需切到 /openapi/v2/text-to-3d
   if (proto.preset === 'meshy' && !params.imageDataUrl && params.prompt) {
     proto = {
       ...proto,
-      submitPath: proto.submitPath.replace('/image-to-3d', '/text-to-3d'),
-      pollPath: proto.pollPath.replace('/image-to-3d', '/text-to-3d')
+      submitPath: proto.submitPath.replace('/openapi/v1/image-to-3d', '/openapi/v2/text-to-3d'),
+      pollPath: proto.pollPath.replace('/openapi/v1/image-to-3d', '/openapi/v2/text-to-3d')
     }
   }
   const baseUrl = resolveMeshBaseUrl(params.baseUrl, proto)
@@ -319,7 +343,8 @@ export async function runMeshGeneration(params: {
         tripoFileToken
       })
     ),
-    signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS)
+    signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS),
+    redirect: 'error'
   })
   if (!submitResp.ok) {
     const text = (await submitResp.text().catch(() => '')).slice(0, 220)
@@ -346,12 +371,14 @@ export async function runMeshGeneration(params: {
             method: 'POST',
             headers,
             body: JSON.stringify({ JobId: taskId }),
-            signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS)
+            signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS),
+            redirect: 'error'
           })
         : await fetchFn(buildMeshPollUrl(baseUrl, proto, taskId), {
             method: 'GET',
             headers: authHeader,
-            signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS)
+            signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS),
+            redirect: 'error'
           })
     if (!pollResp.ok) {
       const text = (await pollResp.text().catch(() => '')).slice(0, 220)

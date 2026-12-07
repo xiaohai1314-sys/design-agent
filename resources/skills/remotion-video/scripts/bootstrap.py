@@ -1,5 +1,5 @@
 """Remotion lazy bootstrap. Python standard library only; no global installs."""
-import argparse, hashlib, json, os, shutil, subprocess, sys, tempfile, urllib.request, zipfile
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.request, zipfile
 from pathlib import Path
 from datetime import datetime
 VERSION = '4.0.539'
@@ -104,18 +104,29 @@ def main():
             if a.background:
                 log_dir=project/'out';log_dir.mkdir(parents=True,exist_ok=True)
                 log_file=log_dir/'studio.log'
-                fp=open(log_file,'ab')
-                proc=subprocess.Popen(cmd,cwd=project,env=env,stdout=fp,stderr=fp,start_new_session=True)
+                popen_kwargs={'cwd':project,'env':env,'stdout':log_file.open('ab'),'stderr':subprocess.STDOUT,'stdin':subprocess.DEVNULL}
+                if os.name=='nt':
+                    popen_kwargs['creationflags']=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+                else:
+                    popen_kwargs['start_new_session']=True
+                with popen_kwargs['stdout'] as log_handle:
+                    popen_kwargs['stdout']=log_handle
+                    proc=subprocess.Popen(cmd,**popen_kwargs)
                 print('PREVIEW_PID',proc.pid,flush=True)
                 print('PREVIEW_LOG',log_file,flush=True)
                 return
         elif a.action=='render':
+            if not re.fullmatch(r'[A-Za-z0-9_\-]+', a.composition):
+                raise RuntimeError('Composition id contains unsafe characters')
             output=a.output.strip() or ('out/'+a.composition+'-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'.mp4')
-            cmd+=['render',a.composition,output]
+            out_path=(project/output).resolve()
+            if not out_path.is_relative_to(project.resolve()):
+                raise RuntimeError('Render output must stay inside the project directory')
+            cmd+=['render',a.composition,str(out_path)]
             if a.browser:
                 if not a.browser.is_file():raise RuntimeError('Browser executable does not exist')
                 cmd+=['--browser-executable='+str(a.browser.resolve())]
-            print('OUTPUT',project/output,flush=True)
+            print('OUTPUT',out_path,flush=True)
         else:
             output='out/verification-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.mp4'
             cmd+=['render',a.composition,output,'--frames=0-29','--scale=0.5','--concurrency=2']

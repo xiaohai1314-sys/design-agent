@@ -1,8 +1,16 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import type { InspirationHit, InspirationIndexRecord } from '@shared/protocol'
+import { isPathWithinRoot } from '@shared/workspacePaths'
 
 export const INSPIRATION_INDEX_FILES = ['inspiration-index.json', 'inspiration-index-v2.json']
+
+export function resolveSafeInspirationPath(folder: string, relative: unknown): string | null {
+  if (typeof relative !== 'string' || !relative.trim()) return null
+  const raw = relative.trim().replace(/\\/g, '/')
+  const abs = isAbsolute(raw) ? resolve(raw) : resolve(folder, raw)
+  return isPathWithinRoot(folder, abs) ? abs : null
+}
 
 interface LoadedIndex {
   file: string
@@ -110,15 +118,15 @@ export function toInspirationHit(
 ): InspirationHit {
   let filePath: string | undefined
   if (rec.localPath) {
-    const abs = resolve(folder, rec.localPath)
-    if (existsSync(abs)) filePath = abs
+    const abs = resolveSafeInspirationPath(folder, rec.localPath)
+    if (abs && existsSync(abs)) filePath = abs
   }
   let channels: Record<string, string> | undefined
   if (rec.channels && filePath) {
     const resolved: Record<string, string> = {}
     for (const [name, relPath] of Object.entries(rec.channels)) {
-      const abs = resolve(filePath, relPath)
-      if (existsSync(abs)) resolved[name] = abs
+      const abs = resolveSafeInspirationPath(filePath, relPath)
+      if (abs && existsSync(abs)) resolved[name] = abs
     }
     if (Object.keys(resolved).length > 0) channels = resolved
   }
