@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import type { CadPreviewResult } from '@shared/ipc'
 import { decodeDxfBuffer, parseDxfPreview } from './cadParse'
@@ -26,15 +26,26 @@ export class CadPreviewService {
    * DXF 以 EOF 段结尾（AcDbEntity 规范），残文件没有——校验尾部再命中。
    */
   private isValidDxfCache(path: string): boolean {
+    let fd: number | null = null
     try {
       const st = statSync(path)
       if (st.size <= 128) return false
-      // 只读尾部 64 字节判断 EOF（避免整读大文件）
-      const fd = readFileSync(path)
-      const tail = fd.subarray(Math.max(0, fd.length - 64)).toString('latin1')
-      return /\bEOF\b\s*$/.test(tail)
+      // 只读尾部 64 字节判断 EOF（不能整读：DWG 转换出的 DXF 动辄几百 MB）
+      fd = openSync(path, 'r')
+      const len = Math.min(64, st.size)
+      const buf = Buffer.alloc(len)
+      readSync(fd, buf, 0, len, st.size - len)
+      return /\bEOF\b\s*$/.test(buf.toString('latin1'))
     } catch {
       return false
+    } finally {
+      if (fd !== null) {
+        try {
+          closeSync(fd)
+        } catch {
+          // ignore
+        }
+      }
     }
   }
 

@@ -74,7 +74,8 @@ export function createPlanTools(params: {
     } catch (error) {
       const failure = error as { code?: number | string; stdout?: string; stderr?: string; message?: string }
       const text = [failure.stdout ?? '', failure.stderr ?? ''].filter(Boolean).join('\n').trim()
-      return { code: typeof failure.code === 'number' ? failure.code : 1, text: text || failure.message || '执行失败' }
+      // 非数字退出码（ENOENT/ETIMEDOUT 等）不能伪装成 1：1 在部分工具里是「有结果但不满足」的合法码
+      return { code: typeof failure.code === 'number' ? failure.code : -1, text: text || failure.message || '执行失败' }
     }
   }
 
@@ -163,14 +164,31 @@ export function createPlanTools(params: {
     }
   }
 
-  function render(result: RunResult, outPath: string, data: unknown): string {
+  function mtimeOf(path: string): number {
+    try {
+      return statSync(path).mtimeMs
+    } catch {
+      return 0
+    }
+  }
+
+  function render(
+    result: RunResult,
+    outPath: string,
+    data: unknown,
+    opts?: { allowedNonZeroCodes?: number[]; beforeMtimeMs?: number }
+  ): string {
     // 退出码 1/2 不是执行失败：plan_codecheck / plan_furnish 发现不满足项时正常写完
-    // 结果文件再以 1 退出（2 = 规则库不覆盖），结果必须照常展示，否则模型连文件在哪都看不到
+    // 结果文件再以非 0 退出，结果必须照常展示。但只对白名单工具、且必须是本次新写入
+    // 的产物（mtime 更新过）才放行——否则脚本崩溃时旧文件会被误报为「输出文件」
     const hasOutput = existsSync(outPath)
-    const parts =
-      result.code === 0 || (result.code === 1 && hasOutput)
-        ? [result.text, `输出文件：${outPath}`]
-        : [result.text, `（脚本退出码 ${result.code}，没有生成结果）`]
+    const fresh = hasOutput && (opts?.beforeMtimeMs === undefined || mtimeOf(outPath) > opts.beforeMtimeMs)
+    const codeOk =
+      result.code === 0 ||
+      (opts?.allowedNonZeroCodes?.includes(result.code) === true && fresh)
+    const parts = codeOk
+      ? [result.text, `输出文件：${outPath}`]
+      : [result.text, `（脚本退出码 ${result.code}，没有生成结果）`]
     if (data) parts.push(JSON.stringify(data, null, 1))
     return parts.filter(Boolean).join('\n\n')
   }
@@ -291,9 +309,12 @@ export function createPlanTools(params: {
       if (building_type) args.push('--building-type', building_type)
       if (ceiling_height) args.push('--ceiling-height', String(ceiling_height))
       if (rules) args.push('--rules', inside(rules, 'rules', true))
+      const outPath = target.replace(/\.plan\.json$|\.json$/, '.codecheck.md')
+      const before = mtimeOf(outPath)
       const result = await run('plan_codecheck.py', args)
       const report = loadJsonForDigest(target.replace(/\.plan\.json$|\.json$/, '.codecheck.json'))
-      return render(result, target.replace(/\.plan\.json$|\.json$/, '.codecheck.md'), report)
+      // 退出码 1=有不满足项、2=规则库不覆盖：都算正常产出，但必须是本次新写的报告
+      return render(result, outPath, report, { allowedNonZeroCodes: [1, 2], beforeMtimeMs: before })
     }
   })
 
@@ -365,8 +386,13 @@ export function createPlanTools(params: {
       const args = ['--plan', target, '--furniture', inside(furniture, 'furniture', true), '--out', outPath]
       if (min_passage) args.push('--min-passage', String(min_passage))
       if (tol) args.push('--tol', String(tol))
+      const before = mtimeOf(outPath)
       const result = await run('plan_furnish.py', args)
-      return render(result, outPath, loadJsonForDigest(outPath.replace(/\.dxf$/i, '.json')))
+      // 退出码 1=有不满足项但清单照常写出：只放行本次新写的产物
+      return render(result, outPath, loadJsonForDigest(outPath.replace(/\.dxf$/i, '.json')), {
+        allowedNonZeroCodes: [1],
+        beforeMtimeMs: before
+      })
     }
   })
 
