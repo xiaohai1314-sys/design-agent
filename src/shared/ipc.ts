@@ -700,6 +700,8 @@ export interface CadPreviewResult {
 export interface ModelPreviewResult {
   ok: boolean
   error?: string
+  /** 转换后的 GLB 路径：渲染端优先用 agent-preview:// 直载，避免大文件 Base64 峰值内存 */
+  glbPath?: string
   glbBase64?: string
   detail?: string
 }

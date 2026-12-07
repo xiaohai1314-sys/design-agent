@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { previewUrlFor } from '@shared/previewOrigin'
 import { clearSceneGroup, disposeSceneResources } from './modelViewerScene'
 import {
   Box,
@@ -46,7 +47,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
 }) => {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [glbBase64, setGlbBase64] = useState<string | null>(null)
+  const [modelSource, setModelSource] = useState<{ url?: string; base64?: string } | null>(null)
 
   const [wireframe, setWireframe] = useState(false)
   const [showGrid, setShowGrid] = useState(true)
@@ -94,7 +95,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     let cancelled = false
     setLoading(true)
     setError(null)
-    setGlbBase64(null)
+    setModelSource(null)
     setAnnotations([])
     setPendingPin(null)
 
@@ -102,10 +103,14 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       .prepare(filePath)
       .then((res) => {
         if (cancelled) return
-        if (!res.ok || !res.glbBase64) {
+        if (!res.ok || (!res.glbPath && !res.glbBase64)) {
           setError(res.error || '无法生成三维预览')
         } else {
-          setGlbBase64(res.glbBase64)
+          // 优先 agent-preview:// 直载：100MB 级 GLB 不再走 Base64 IPC + 主线程 atob
+          setModelSource({
+            ...(res.glbPath ? { url: previewUrlFor(res.glbPath) } : {}),
+            ...(res.glbBase64 ? { base64: res.glbBase64 } : {})
+          })
         }
         setLoading(false)
       })
@@ -123,7 +128,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
 
   useEffect(() => {
     const container = mountRef.current
-    if (!container || !glbBase64) return
+    if (!container || !modelSource) return
     let disposed = false
 
     const scene = new THREE.Scene()
@@ -164,18 +169,10 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     scene.add(measureGroup)
     measureGroupRef.current = measureGroup
 
-    // Base64 -> ArrayBuffer
-    const binaryStr = atob(glbBase64)
-    const bytes = new Uint8Array(binaryStr.length)
-    for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i)
-
     const loader = new GLTFLoader()
     let modelRoot: THREE.Group | null = null
 
-    loader.parse(
-      bytes.buffer,
-      '',
-      (gltf) => {
+    const onLoaded = (gltf: { scene: THREE.Group }) => {
         // 异步回调完成时面板可能已卸载或已切换到另一个模型：直接丢弃，
         // 否则几何/纹理被塞进已 dispose 的场景，GPU 资源永久泄漏
         if (disposed) {
@@ -262,12 +259,21 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
             Number(size.z.toFixed(2))
           ]
         })
-      },
-      (err) => {
-        if (disposed) return
-        setError(`GLB 渲染解析失败：${err instanceof Error ? err.message : String(err)}`)
-      }
-    )
+    }
+    const onLoadError = (err: unknown): void => {
+      if (disposed) return
+      setError(`GLB 渲染解析失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+    if (modelSource.url) {
+      loader.load(modelSource.url, onLoaded, undefined, onLoadError)
+    } else if (modelSource.base64) {
+      const binaryStr = atob(modelSource.base64)
+      const bytes = new Uint8Array(binaryStr.length)
+      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i)
+      loader.parse(bytes.buffer, '', onLoaded, onLoadError)
+    } else {
+      onLoadError(new Error('模型预览缺少可用的 GLB 来源'))
+    }
 
     // Raycaster 打点批注拾取
     const raycaster = new THREE.Raycaster()
@@ -355,7 +361,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       controls.dispose()
       renderer.dispose()
     }
-  }, [glbBase64])
+  }, [modelSource])
 
   // 同步线框开关
   useEffect(() => {
@@ -398,7 +404,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     const worldPos = c + clipOffset * (s * 0.55)
     plane.set(normal, -sign * worldPos)
     renderDirtyRef.current = true
-  }, [clipEnabled, clipAxis, clipFlip, clipOffset, glbBase64])
+  }, [clipEnabled, clipAxis, clipFlip, clipOffset, modelSource])
 
   // 同步三维两点测距线段
   useEffect(() => {
@@ -428,7 +434,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   useEffect(() => {
     setAnnotations([])
     setPendingPin(null)
-  }, [glbBase64])
+  }, [modelSource])
 
   useEffect(() => {
     const group = markersGroupRef.current

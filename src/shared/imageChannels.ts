@@ -41,13 +41,18 @@ export function sanitizeVideoProtocol(
     typeof v[k] === 'string' && (v[k] as string).trim() ? (v[k] as string).trim() : undefined
   const out: import('./videoTypes').ImageVideoProtocol = {
     enabled: v.enabled === true,
+    preset: str('preset') as import('./videoTypes').VideoVendorPreset | undefined,
     model: str('model'),
     submitPath: str('submitPath'),
     pollPath: str('pollPath'),
     taskIdField: str('taskIdField'),
     statusField: str('statusField'),
     resultField: str('resultField'),
-    firstFrameField: str('firstFrameField')
+    firstFrameField: str('firstFrameField'),
+    lastFrameField: str('lastFrameField'),
+    durationField: str('durationField'),
+    ratioField: str('ratioField'),
+    resolutionField: str('resolutionField')
   }
   return out
 }

@@ -162,6 +162,7 @@ export function createModelingTools(params: {
             })
             return `深度图已生成：${outPath.replace(/\\/g, '/')}（渠道 ${channel.name}，模型 ${proto.model || '渠道默认'}）。请把它连同原图与定标结果一起写进 evidence_pack.json 依据包；深度只作相对远近参考，进深尺寸仍以定标估计 + 用户给定为准。`
           } catch (err) {
+            if (params.signal?.aborted) throw err
             errors.push(`${channel.name}：${err instanceof Error ? err.message : String(err)}`)
           }
         }
@@ -235,6 +236,7 @@ export function createModelingTools(params: {
             })
             return `网格毛坯已取回：${outPath.replace(/\\/g, '/')}（渠道 ${channel.name}，模型 ${result.model || '渠道默认'}）。纪律：先跑毛坯配准脚本（register_mesh_draft.py：PCA 姿态归正 + min_z 落地 + 按 knownDimensions 锁尺度 + 可选轮廓 IoU 硬校验），再把配准后的毛坯放进锁定参考层（Blender 集合锁定 / SU 图层锁定），照毛坯重建干净模型，再走 visual-acceptance 闭环 + 尺寸断言；毛坯本身不进交付物、不出图。`
           } catch (err) {
+            if (params.signal?.aborted) throw err
             errors.push(`${channel.name}：${err instanceof Error ? err.message : String(err)}`)
           }
         }

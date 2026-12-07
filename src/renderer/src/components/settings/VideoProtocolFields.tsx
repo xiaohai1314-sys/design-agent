@@ -1,6 +1,17 @@
 import React from 'react'
 import type { ImageGenChannel } from '@shared/protocol'
-import type { ImageVideoProtocol } from '@shared/videoTypes'
+import type { ImageVideoProtocol, VideoVendorPreset } from '@shared/videoTypes'
+
+const PRESETS: Array<{ value: VideoVendorPreset; label: string }> = [
+  { value: 'custom', label: '自定义（按下方字段配置）' },
+  { value: 'kling', label: '可灵 Kling（image2video）' },
+  { value: 'seedance', label: '即梦 / Seedance（方舟）' },
+  { value: 'runway', label: 'Runway（image_to_video）' },
+  { value: 'veo', label: 'Google Veo（predictLongRunning）' },
+  { value: 'sora', label: 'OpenAI Sora' },
+  { value: 'wan', label: '通义万相 Wan（异步）' },
+  { value: 'vidu', label: 'Vidu（Token 鉴权）' }
+]
 
 /**
  * 渠道视频协议字段组（功能三）：在生图设置里给单个渠道配置异步视频任务协议。
@@ -50,6 +61,18 @@ export const VideoProtocolFields: React.FC<{
       </div>
       {video.enabled && (
         <div className="grid grid-cols-2 gap-3">
+          <label className="block col-span-2">
+            <span className="block text-xs text-subtle-ink mb-1">厂商预设（自动填端点/字段/鉴权，下面显式字段优先）</span>
+            <select
+              value={video.preset ?? 'custom'}
+              onChange={(e) => patch({ preset: e.target.value as VideoVendorPreset })}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface outline-none focus:border-brand text-sm"
+            >
+              {PRESETS.map((p) => (
+                <option key={p.value} value={p.value}>{p.label}</option>
+              ))}
+            </select>
+          </label>
           {textField('视频模型（留空用渠道模型）', 'model', '如 kling-v1 / veo-3 / sora-2')}
           {textField('首帧图字段名', 'firstFrameField', 'image')}
           {textField('提交端点', 'submitPath', '/videos')}
@@ -57,6 +80,10 @@ export const VideoProtocolFields: React.FC<{
           {textField('任务 ID 字段路径', 'taskIdField', 'id（可写 data.id）')}
           {textField('状态字段路径', 'statusField', 'status')}
           {textField('结果视频 URL 字段路径', 'resultField', 'video_url（可写 data.video_url）')}
+          {textField('尾帧图字段名', 'lastFrameField', '留空则请求体不携带')}
+          {textField('时长字段名', 'durationField', '如 duration / duration_seconds')}
+          {textField('画幅比例字段名', 'ratioField', '如 ratio / aspect_ratio')}
+          {textField('分辨率字段名', 'resolutionField', '如 resolution / size')}
         </div>
       )}
     </div>

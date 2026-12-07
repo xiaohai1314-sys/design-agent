@@ -1,5 +1,5 @@
 import type { ImageGenChannel } from '@shared/protocol'
-import type { ImageVideoProtocol } from '@shared/videoTypes'
+import type { ImageVideoProtocol, VideoVendorPreset } from '@shared/videoTypes'
 import { normalizeOpenAiBaseUrl, withRequestTimeout } from './imageChannelExec'
 import { assertSafeResultUrlForChannel, readLimitedBuffer } from './resultDownloadGuard'
 
@@ -11,6 +11,99 @@ import { assertSafeResultUrlForChannel, readLimitedBuffer } from './resultDownlo
  * 真实渠道未实测：各家视频接口字段差异大，配错字段路径时报错会带回原始响应摘要。
  */
 
+/**
+ * 主流厂商预设：只描述各家差异最大的端点/字段/鉴权口径，显式配置仍优先。
+ * 不内置任何 API Key 或模型权重；用户填 baseUrl + Key 即可。
+ */
+interface VideoVendorSpec {
+  submitPath: string
+  pollPath: string
+  taskIdField: string
+  statusField: string
+  resultField: string
+  firstFrameField: string
+  authHeader: (apiKey: string) => Record<string, string>
+  /** 提交前把 baseUrl 归一化的方式：openai 追加 /v1；other 原样（厂商路径自带版本） */
+  baseStyle: 'openai' | 'raw'
+}
+
+const VIDEO_VENDOR_PRESETS: Record<Exclude<VideoVendorPreset, 'custom' | undefined>, VideoVendorSpec> = {
+  kling: {
+    submitPath: '/v1/videos/image2video',
+    pollPath: '/v1/videos/image2video/{taskId}',
+    taskIdField: 'data.task_id',
+    statusField: 'data.task_status',
+    resultField: 'data.task_result.videos.0.url',
+    firstFrameField: 'image',
+    authHeader: (k) => ({ Authorization: `Bearer ${k}` }),
+    baseStyle: 'raw'
+  },
+  seedance: {
+    submitPath: '/api/v3/contents/generations/tasks',
+    pollPath: '/api/v3/contents/generations/tasks/{taskId}',
+    taskIdField: 'id',
+    statusField: 'status',
+    resultField: 'content.video_url',
+    firstFrameField: 'content.0.image_url.url',
+    authHeader: (k) => ({ Authorization: `Bearer ${k}` }),
+    baseStyle: 'raw'
+  },
+  runway: {
+    submitPath: '/v1/image_to_video',
+    pollPath: '/v1/image_to_video/{taskId}',
+    taskIdField: 'id',
+    statusField: 'status',
+    resultField: 'output.0',
+    firstFrameField: 'promptImage',
+    authHeader: (k) => ({ Authorization: `Bearer ${k}`, 'X-Runway-Version': '2024-11-06' }),
+    baseStyle: 'raw'
+  },
+  veo: {
+    submitPath: '/v1beta/models/veo-3:predictLongRunning',
+    pollPath: '/v1beta/{taskId}',
+    taskIdField: 'name',
+    statusField: 'done',
+    resultField: 'response.generateVideoResponse.generatedSamples.0.uri',
+    firstFrameField: 'instances.0.image',
+    authHeader: (k) => ({ 'x-goog-api-key': k }),
+    baseStyle: 'raw'
+  },
+  sora: {
+    submitPath: '/v1/videos',
+    pollPath: '/v1/videos/{taskId}',
+    taskIdField: 'id',
+    statusField: 'status',
+    resultField: 'id',
+    firstFrameField: 'input_reference',
+    authHeader: (k) => ({ Authorization: `Bearer ${k}` }),
+    baseStyle: 'openai'
+  },
+  wan: {
+    submitPath: '/api/v1/services/aigc/video-generation/video-synthesis',
+    pollPath: '/api/v1/services/aigc/video-generation/video-synthesis/{taskId}',
+    taskIdField: 'output.task_id',
+    statusField: 'output.task_status',
+    resultField: 'output.video_url',
+    firstFrameField: 'input.img_url',
+    authHeader: (k) => ({ Authorization: `Bearer ${k}`, 'X-DashScope-Async': 'enable' }),
+    baseStyle: 'raw'
+  },
+  vidu: {
+    submitPath: '/v1/video-generation',
+    pollPath: '/v1/video-generation/{taskId}',
+    taskIdField: 'task_id',
+    statusField: 'state',
+    resultField: 'creations.0.url',
+    firstFrameField: 'images.0',
+    authHeader: (k) => ({ Token: k }),
+    baseStyle: 'raw'
+  }
+}
+
+export function videoVendorSpec(preset: VideoVendorPreset | undefined): VideoVendorSpec | null {
+  return preset && preset !== 'custom' ? VIDEO_VENDOR_PRESETS[preset] ?? null : null
+}
+
 export interface ResolvedVideoProtocol {
   model: string
   submitPath: string
@@ -19,6 +112,12 @@ export interface ResolvedVideoProtocol {
   statusField: string
   resultField: string
   firstFrameField: string
+  lastFrameField?: string
+  durationField?: string
+  ratioField?: string
+  resolutionField?: string
+  preset?: VideoVendorPreset
+  baseStyle: 'openai' | 'raw'
 }
 
 export function resolveVideoProtocol(
@@ -26,14 +125,59 @@ export function resolveVideoProtocol(
 ): ResolvedVideoProtocol | null {
   const v: ImageVideoProtocol | undefined = channel.video
   if (!v?.enabled) return null
+  const spec = videoVendorSpec(v.preset)
   return {
     model: (v.model || channel.model || '').trim(),
-    submitPath: v.submitPath?.trim() || '/videos',
-    pollPath: v.pollPath?.trim() || '/videos/{taskId}',
-    taskIdField: v.taskIdField?.trim() || 'id',
-    statusField: v.statusField?.trim() || 'status',
-    resultField: v.resultField?.trim() || 'video_url',
-    firstFrameField: v.firstFrameField?.trim() || 'image'
+    submitPath: v.submitPath?.trim() || spec?.submitPath || '/videos',
+    pollPath: v.pollPath?.trim() || spec?.pollPath || '/videos/{taskId}',
+    taskIdField: v.taskIdField?.trim() || spec?.taskIdField || 'id',
+    statusField: v.statusField?.trim() || spec?.statusField || 'status',
+    resultField: v.resultField?.trim() || spec?.resultField || 'video_url',
+    firstFrameField: v.firstFrameField?.trim() || spec?.firstFrameField || 'image',
+    lastFrameField: v.lastFrameField?.trim() || undefined,
+    durationField: v.durationField?.trim() || undefined,
+    ratioField: v.ratioField?.trim() || undefined,
+    resolutionField: v.resolutionField?.trim() || undefined,
+    preset: v.preset,
+    baseStyle: spec?.baseStyle ?? 'openai'
+  }
+}
+
+/** 按点号路径写值（数组下标用数字段），供厂商预设的嵌套请求体字段使用 */
+export function setByPath(obj: Record<string, unknown>, path: string, value: unknown): void {
+  const segs = path.split('.').filter(Boolean)
+  if (segs.length === 0) return
+  let holder: Record<string, unknown> | unknown[] = obj
+  for (let i = 0; i < segs.length - 1; i++) {
+    const seg = segs[i]
+    const nextSeg = segs[i + 1]
+    if (Array.isArray(holder)) {
+      const idx = Number(seg)
+      const existing = holder[idx]
+      if (existing && typeof existing === 'object') {
+        holder = existing as Record<string, unknown> | unknown[]
+      } else {
+        const created: unknown = /^\d+$/.test(nextSeg) ? [] : {}
+        holder[idx] = created
+        holder = created as Record<string, unknown> | unknown[]
+      }
+    } else {
+      const existing = holder[seg]
+      if (existing && typeof existing === 'object') {
+        holder = existing as Record<string, unknown> | unknown[]
+      } else {
+        const created: unknown = /^\d+$/.test(nextSeg) ? [] : {}
+        holder[seg] = created
+        holder = created as Record<string, unknown> | unknown[]
+      }
+    }
+  }
+  const last = segs[segs.length - 1]
+  if (Array.isArray(holder)) {
+    const idx = Number(last)
+    if (Number.isInteger(idx) && idx >= 0) holder[idx] = value
+  } else {
+    holder[last] = value
   }
 }
 
@@ -60,14 +204,32 @@ export function buildVideoSubmitBody(input: {
   proto: ResolvedVideoProtocol
   prompt: string
   firstFrameDataUrl?: string
+  lastFrameDataUrl?: string
+  duration?: number
+  ratio?: string
+  resolution?: string
 }): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: input.proto.model,
     prompt: input.prompt
   }
   if (input.firstFrameDataUrl) {
-    body[input.proto.firstFrameField] = input.firstFrameDataUrl
+    if (input.proto.firstFrameField.includes('.')) {
+      setByPath(body, input.proto.firstFrameField, input.firstFrameDataUrl)
+    } else {
+      body[input.proto.firstFrameField] = input.firstFrameDataUrl
+    }
   }
+  if (input.lastFrameDataUrl && input.proto.lastFrameField) {
+    if (input.proto.lastFrameField.includes('.')) {
+      setByPath(body, input.proto.lastFrameField, input.lastFrameDataUrl)
+    } else {
+      body[input.proto.lastFrameField] = input.lastFrameDataUrl
+    }
+  }
+  if (input.duration && input.proto.durationField) body[input.proto.durationField] = input.duration
+  if (input.ratio && input.proto.ratioField) body[input.proto.ratioField] = input.ratio
+  if (input.resolution && input.proto.resolutionField) body[input.proto.resolutionField] = input.resolution
   return body
 }
 
@@ -176,6 +338,10 @@ export async function runVideoGeneration(params: {
   channel: ImageGenChannel
   prompt: string
   firstFrameDataUrl?: string
+  lastFrameDataUrl?: string
+  duration?: number
+  ratio?: string
+  resolution?: string
   signal: AbortSignal
   deps?: VideoRunDeps
 }): Promise<{ buf: Buffer; model: string }> {
@@ -187,17 +353,28 @@ export async function runVideoGeneration(params: {
   const sleep = params.deps?.sleep ?? defaultSleep
   const pollIntervalMs = params.deps?.pollIntervalMs ?? 5000
   const timeoutMs = params.deps?.timeoutMs ?? 600_000
-  const baseUrl = normalizeOpenAiBaseUrl(channel.baseUrl)
+  // 预设渠道路径自带版本段，不能强制追加 /v1（否则 .../v1/v1/videos）
+  const baseUrl =
+    proto.baseStyle === 'raw' ? channel.baseUrl.trim() || 'https://api.klingai.com' : normalizeOpenAiBaseUrl(channel.baseUrl)
+  const spec = videoVendorSpec(proto.preset)
   const headers = {
     'Content-Type': 'application/json',
-    Authorization: `Bearer ${channel.apiKey}`
+    ...(spec ? spec.authHeader(channel.apiKey) : { Authorization: `Bearer ${channel.apiKey}` })
   }
 
   const submitResp = await fetchFn(buildSubmitUrl(baseUrl, proto), {
     method: 'POST',
     headers,
     body: JSON.stringify(
-      buildVideoSubmitBody({ proto, prompt, firstFrameDataUrl: params.firstFrameDataUrl })
+      buildVideoSubmitBody({
+        proto,
+        prompt,
+        firstFrameDataUrl: params.firstFrameDataUrl,
+        lastFrameDataUrl: params.lastFrameDataUrl,
+        duration: params.duration,
+        ratio: params.ratio,
+        resolution: params.resolution
+      })
     ),
     signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS)
   })
@@ -222,7 +399,7 @@ export async function runVideoGeneration(params: {
     await sleep(pollIntervalMs, signal)
     const pollResp = await fetchFn(buildPollUrl(baseUrl, proto, taskId), {
       method: 'GET',
-      headers: { Authorization: `Bearer ${channel.apiKey}` },
+      headers,
       signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS)
     })
     if (!pollResp.ok) {

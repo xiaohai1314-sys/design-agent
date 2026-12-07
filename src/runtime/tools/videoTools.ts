@@ -65,9 +65,17 @@ export function createVideoTools(params: {
         .string()
         .optional()
         .describe('可选：首帧图本机路径（图生视频）；不传则为文生视频'),
+      last_frame_image_path: z.string().optional().describe('可选：尾帧图本机路径（支持的厂商才生效）'),
+      duration_seconds: z.number().int().min(1).max(60).optional().describe('可选：视频时长（秒）'),
+      ratio: z.string().optional().describe('可选：画幅比例，如 16:9、9:16、1:1'),
+      resolution: z.string().optional().describe('可选：分辨率，如 1080p / 720p'),
       video_name: z.string().optional().describe('输出视频文件名（不含扩展名）')
     }),
-    func: async ({ prompt, first_frame_image_path, video_name }, runManager, config) => {
+    func: async (
+      { prompt, first_frame_image_path, last_frame_image_path, duration_seconds, ratio, resolution, video_name },
+      runManager,
+      config
+    ) => {
       const callId = resolveToolCallId(runManager, config)
       let firstFramePath: string | undefined
       let firstFrameDataUrl: string | undefined
@@ -78,6 +86,12 @@ export function createVideoTools(params: {
         }
         const buf = readFileSync(firstFramePath)
         firstFrameDataUrl = `data:${mimeForExt(firstFramePath)};base64,${buf.toString('base64')}`
+      }
+      let lastFrameDataUrl: string | undefined
+      if (last_frame_image_path) {
+        const p = resolveVideoLocalFile(params.rootDir, last_frame_image_path, params.allowedReadPaths)
+        if (!existsSync(p)) throw new Error(`尾帧图不存在：${p}`)
+        lastFrameDataUrl = `data:${mimeForExt(p)};base64,${readFileSync(p).toString('base64')}`
       }
       // 用户可能连扩展名一起传（video_name: 'a.mp4'）：先剥掉再拼，避免 a.mp4.mp4
       const safeName = (video_name || `video_${Date.now()}`)
@@ -95,6 +109,10 @@ export function createVideoTools(params: {
             channel,
             prompt,
             firstFrameDataUrl,
+            lastFrameDataUrl,
+            duration: duration_seconds,
+            ratio,
+            resolution,
             signal: params.signal
           })
           // 校验文件魔数：结果地址返回 HTML 错误页时不能当 .mp4 存下来

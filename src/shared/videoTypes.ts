@@ -9,9 +9,21 @@
  * 相对路径基于渠道 baseUrl（与生图同一归一化口径）；pollPath 里的 {taskId} 会被替换。
  * 字段路径用点号（如 data.id、result.video_url）。默认值见 runtime/tools/videoChannelExec.ts。
  */
+export type VideoVendorPreset =
+  | 'custom'
+  | 'kling'
+  | 'seedance'
+  | 'runway'
+  | 'veo'
+  | 'sora'
+  | 'wan'
+  | 'vidu'
+
 export interface ImageVideoProtocol {
   /** 是否启用该渠道的视频任务（未启用不进视频降级链） */
   enabled?: boolean
+  /** 主流厂商预设：自动填端点/字段/鉴权口径；下面显式字段仍可覆盖 */
+  preset?: VideoVendorPreset
   /** 视频模型名（缺省回落渠道的 model） */
   model?: string
   /** 提交端点（默认 /videos） */
@@ -26,6 +38,14 @@ export interface ImageVideoProtocol {
   resultField?: string
   /** 提交请求体里首帧图字段名（默认 image）；传 data URL */
   firstFrameField?: string
+  /** 尾帧图字段名（部分厂商支持；传 data URL） */
+  lastFrameField?: string
+  /** 请求体里时长字段名（如 duration / duration_seconds） */
+  durationField?: string
+  /** 请求体里画幅比例字段名（如 ratio / aspect_ratio） */
+  ratioField?: string
+  /** 请求体里分辨率字段名（如 resolution / size） */
+  resolutionField?: string
 }
 
 export interface GenerateVideoToolData {
