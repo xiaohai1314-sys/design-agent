@@ -50,6 +50,8 @@ import type {
   RegulationToolData,
   WebSearchToolData
 } from '@shared/protocol'
+import type { GenerateVideoToolData } from '@shared/videoTypes'
+import { previewUrlFor } from '@shared/previewOrigin'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { RegulationReaderModal } from './RegulationReaderModal'
 import { useWindowPresence } from '../hooks/useWindowPresence'
@@ -206,6 +208,13 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
       ? (tc.toolData as InspirationToolData)
       : null
 
+  const videoData =
+    tc.toolData &&
+    typeof tc.toolData === 'object' &&
+    (tc.toolData as { kind?: string }).kind === 'generate_video'
+      ? (tc.toolData as GenerateVideoToolData)
+      : null
+
   const pptWbData =
     tc.toolData &&
     typeof tc.toolData === 'object' &&
@@ -310,6 +319,10 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                   : modelingData.kind === 'dimension_correction'
                     ? `尺寸修正 · ${modelingData.correctionCount} 项`
                     : '网格毛坯 · 参考层不可交付'}
+          </span>
+        ) : videoData ? (
+          <span className="text-subtle-ink truncate flex-1">
+            视频已生成 · {videoData.model || videoData.channelName || '视频渠道'}
           </span>
         ) : imgEditData ? (
           <span className="text-subtle-ink truncate flex-1">
@@ -447,6 +460,19 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                   <div className="text-xs text-subtle-ink">来源：{h.source}</div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {videoData && (
+            <div className="space-y-1.5">
+              <div className="font-medium text-brand">生成的视频：</div>
+              <video
+                key={videoData.videoPath}
+                controls
+                src={previewUrlFor(videoData.videoPath)}
+                className="w-full max-h-[360px] rounded-lg bg-black"
+              />
+              <div className="text-xs text-subtle-ink font-mono truncate">{videoData.videoPath}</div>
             </div>
           )}
 

@@ -202,6 +202,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   const isDocxTarget = targetExt === 'docx'
   const isPptxTarget = targetExt === 'pptx'
   const isHtmlTarget = targetExt === 'html' || targetExt === 'htm'
+  const isVideoTarget = ['mp4', 'webm', 'mov', 'm4v'].includes(targetExt)
 
   useEffect(() => {
     if (!previewTarget) {
@@ -245,6 +246,12 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
       setPreviewState({ loading: false, kind: 'html' })
       return
     }
+    if (isVideoTarget) {
+      // 视频走 <video> + agent-preview:// Range 流式，不整读内容
+      setEditingTextMode(false)
+      setPreviewState({ loading: false })
+      return
+    }
     let cancelled = false
     setEditingTextMode(false)
     setPreviewState({ loading: true })
@@ -283,7 +290,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
     isSheetTarget,
     isDocxTarget,
     isPptxTarget,
-    isHtmlTarget
+    isHtmlTarget,
+    isVideoTarget
   ])
 
   const goParentDir = (): void => {
@@ -700,6 +708,14 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                         src={previewState.content}
                         alt={previewTarget.title}
                         className="max-w-full h-auto rounded-lg mx-auto shadow-xs"
+                      />
+                    ) : isVideoTarget ? (
+                      // .mp4/.webm 等：agent-preview:// 支持 Range/206 流式，可拖进度
+                      <video
+                        key={previewTarget.path}
+                        controls
+                        src={previewUrlFor(previewTarget.path)}
+                        className="w-full max-h-[70vh] rounded-lg bg-black"
                       />
                     ) : previewState.kind === 'text' && previewState.content !== undefined ? (
                       editingTextMode ? (
