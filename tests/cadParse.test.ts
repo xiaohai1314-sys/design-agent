@@ -973,7 +973,9 @@ ENTITIES
 0
 HATCH
 8
-0
+HATCH_LAYER
+62
+1
 10
 0
 20
@@ -1025,6 +1027,8 @@ EOF
     expect(res.entityTotal).toBe(1)
     const pl = res.entities?.[0]
     if (pl?.kind !== 'polyline') return
+    expect(pl.layer).toBe('HATCH_LAYER')
+    expect(pl.color).toBeTruthy()
     // 3 个顶点，第一段 bulge=1 离散成 16 点弧段（含端点），其余两段各 1 点
     expect(pl.pts.length).toBe(19)
     expect(pl.pts[0]).toEqual([0, 0])

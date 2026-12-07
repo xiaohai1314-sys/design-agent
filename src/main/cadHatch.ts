@@ -53,9 +53,12 @@ export function parseHatchBoundary(
   startIdx: number,
   layer: string,
   color: string | undefined,
-  entities: CadEntity[]
+  entities: CadEntity[],
+  aciToHex?: (aci: number) => string
 ): number {
   const paths: Array<Array<[number, number]>> = []
+  let hatchLayer = layer
+  let hatchColor: string | undefined = color
   let cur: Array<[number, number]> | null = null
   let bulges: Map<number, number> | null = null
   let vtxIdx = -1
@@ -136,7 +139,12 @@ export function parseHatchBoundary(
   let i = startIdx
   while (i < pairs.length && pairs[i].code !== 0) {
     const { code, value } = pairs[i++]
-    if (code === 92) {
+    if (code === 8) {
+      hatchLayer = value
+    } else if (code === 62 && aciToHex) {
+      const aci = parseInt(value, 10)
+      if (Number.isFinite(aci)) hatchColor = aciToHex(aci)
+    } else if (code === 92) {
       finalizePath()
       pathType = parseInt(value, 10) || 0
       isPolylinePath = (pathType & 2) !== 0
@@ -186,7 +194,7 @@ export function parseHatchBoundary(
   }
   finalizePath()
   for (const pts of paths) {
-    entities.push({ kind: 'polyline', layer, color, closed: true, pts })
+    entities.push({ kind: 'polyline', layer: hatchLayer, color: hatchColor, closed: true, pts })
   }
   return i
 }

@@ -341,7 +341,7 @@ function parseEntityList(
         entities.push({ kind: 'polyline', layer, color: colorCode ? aciToHex(colorCode) : undefined, closed: false, pts })
       }
     } else if (type === 'HATCH') {
-      i = parseHatchBoundary(pairs, i, layer, colorCode ? aciToHex(colorCode) : undefined, entities)
+      i = parseHatchBoundary(pairs, i, layer, colorCode ? aciToHex(colorCode) : undefined, entities, aciToHex)
     } else if (type === 'DIMENSION') {
       let block = ''
       let x = 0, y = 0
