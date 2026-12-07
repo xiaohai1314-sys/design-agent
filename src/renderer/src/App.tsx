@@ -800,6 +800,10 @@ export const App: React.FC = () => {
           onSelectPreview={openFilePreview}
           onAttachAnnotations={attachAnnotationRef}
           onAttachFileToChat={(att) => appendAttachedFiles([att])}
+          onSendTextToChat={(text) => {
+            setComposerMode('modeling')
+            setInputText(text)
+          }}
           onChangePptSelection={setPptSelection}
           onResolvePptProposal={resolvePptProposal}
           onClose={() => setWorkbenchOpen(false)}

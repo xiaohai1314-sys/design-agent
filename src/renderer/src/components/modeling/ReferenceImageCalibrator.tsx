@@ -43,10 +43,14 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
   const [lines, setLines] = useState<Partial<CalibLines>>({})
   const [activeRole, setActiveRole] = useState<CalibRole>('x1')
   const [knownMm, setKnownMm] = useState('')
+  // 可选竖线参考（门窗边/墙角）：≥2 条才做竖向汇聚（俯仰拍）检测
+  const [verticals, setVerticals] = useState<Line[]>([])
+  const [verticalMode, setVerticalMode] = useState(false)
   const [drag, setDrag] = useState<
     | { kind: 'pan'; sx: number; sy: number }
     | { kind: 'endpoint'; role: CalibRole; end: 'a' | 'b' }
     | { kind: 'line-body'; role: CalibRole; grabImg: Pt; origLine: Line }
+    | { kind: 'vertical'; index: number }
     | null
   >(null)
   // 空格按住平移（ref 避免 keydown/keyup 触发重渲染）
@@ -59,13 +63,22 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
     window.addEventListener('blur', clear)
     return () => window.removeEventListener('blur', clear)
   }, [])
+  // 挂载后自动聚焦容器：键盘删除/Esc 立即生效
+  useEffect(() => {
+    containerRef.current?.focus()
+  }, [])
   // lines 的镜像 ref：pointerup 回调读最新值而不把整个 lines 挂进依赖
   const linesRef = useRef(lines)
   linesRef.current = lines
 
   useEffect(() => {
+    // 输入框里敲空格（如毫米数中间）不能触发画布平移
+    const isTyping = (e: KeyboardEvent): boolean => {
+      const t = e.target as HTMLElement | null
+      return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+    }
     const down = (e: KeyboardEvent): void => {
-      if (e.code === 'Space') spaceHeldRef.current = true
+      if (e.code === 'Space' && !isTyping(e)) spaceHeldRef.current = true
     }
     const up = (e: KeyboardEvent): void => {
       if (e.code === 'Space') spaceHeldRef.current = false
@@ -93,8 +106,18 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
 
   const complete = linesComplete(lines)
   const check = useMemo(
-    () => (imageSize && complete ? liveCheck(lines as CalibLines, imageSize.w, imageSize.h) : null),
-    [imageSize, complete, lines]
+    () =>
+      imageSize && complete
+        ? liveCheck(
+            {
+              ...(lines as CalibLines),
+              verticalSegments: verticals.length >= 2 ? verticals : undefined
+            },
+            imageSize.w,
+            imageSize.h
+          )
+        : null,
+    [imageSize, complete, lines, verticals]
   )
 
   const toImage = useCallback(
@@ -107,17 +130,19 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
     [view]
   )
 
-  const onWheel = useCallback(
-    (e: React.WheelEvent) => {
+  // React 的 wheel 监听是被动监听，preventDefault 会报错；必须用原生非 passive 监听
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const onWheelNative = (e: WheelEvent): void => {
       e.preventDefault()
-      const el = containerRef.current
-      if (!el) return
       const rect = el.getBoundingClientRect()
       const anchor = { x: e.clientX - rect.left, y: e.clientY - rect.top }
       setView((v) => zoomAt(v, anchor, e.deltaY < 0 ? 1.15 : 1 / 1.15))
-    },
-    []
-  )
+    }
+    el.addEventListener('wheel', onWheelNative, { passive: false })
+    return () => el.removeEventListener('wheel', onWheelNative)
+  }, [])
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent) => {
@@ -128,6 +153,13 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
         return
       }
       const imgPt = toImage(e)
+      // 竖线参考模式：空白处直接开始画一条竖线（追加到 verticalSegments）
+      if (verticalMode) {
+        setVerticals((prev) => [...prev, { a: imgPt, b: imgPt }])
+        setDrag({ kind: 'vertical', index: verticals.length })
+        ;(e.target as Element).setPointerCapture?.(e.pointerId)
+        return
+      }
       // 优先命中已有线的端点/线身（屏幕距离阈值 8px）
       let hit: { role: CalibRole; kind: 'endpoint' | 'line-body'; end?: 'a' | 'b' } | null = null
       let bestDist = 8 / view.scale
@@ -180,7 +212,7 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
       setDrag({ kind: 'endpoint', role: activeRole, end: 'b' })
       ;(e.target as Element).setPointerCapture?.(e.pointerId)
     },
-    [lines, activeRole, toImage, view.scale]
+    [lines, activeRole, toImage, view.scale, verticalMode, verticals.length]
   )
 
   const onPointerMove = useCallback(
@@ -192,6 +224,12 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
         return
       }
       const imgPt = toImage(e)
+      if (drag.kind === 'vertical') {
+        setVerticals((prev) =>
+          prev.map((l, i) => (i === drag.index ? { ...l, b: imgPt } : l))
+        )
+        return
+      }
       if (drag.kind === 'endpoint') {
         setLines((prev) => {
           const l = prev[drag.role]
@@ -216,16 +254,28 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
   )
 
   const onPointerUp = useCallback(() => {
-    // 画完一条线自动跳到下一个未完成的角色（顶部读当前状态，不在 updater 里嵌套 setState）
+    if (drag?.kind === 'vertical') {
+      // 单击未拖出长度的竖线直接丢弃
+      setVerticals((prev) =>
+        prev.filter((l) => Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y) >= 0.5)
+      )
+      setDrag(null)
+      return
+    }
+    // 画完一条线自动跳到下一个未完成的角色（顶部读当前状态，不在 updater 里嵌套 setState）；
+    // 单击未拖出长度的线会留下 0 长度线段，一并清掉
     if (drag?.kind !== 'endpoint') {
       setDrag(null)
       return
     }
-    const next = CALIB_LINE_ORDER.find((r) => {
-      const l = linesRef.current[r]
-      return !l || Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y) < 1e-6
-    })
+    const cleaned: Partial<CalibLines> = { ...linesRef.current }
+    for (const r of CALIB_LINE_ORDER) {
+      const l = cleaned[r]
+      if (l && Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y) < 0.5) delete cleaned[r]
+    }
+    const next = CALIB_LINE_ORDER.find((r) => !cleaned[r])
     setDrag(null)
+    setLines(cleaned)
     if (next) setActiveRole(next)
   }, [drag])
 
@@ -264,7 +314,11 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
     if (!complete || !imageSize) return
     const mm = Number(knownMm)
     if (!(mm > 0)) return
-    onConfirm(lines as CalibLines, mm, imageSize)
+    onConfirm(
+      { ...(lines as CalibLines), verticalSegments: verticals.length > 0 ? verticals : undefined },
+      mm,
+      imageSize
+    )
   }
 
   return (
@@ -279,6 +333,25 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
           输入已知长度（毫米）后确认。滚轮缩放，按住空格或中键平移，Delete 删除选中线，Esc 取消。
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setVerticalMode((v) => !v)}
+            className={`rounded px-2 py-1 text-xs ${
+              verticalMode ? 'bg-fuchsia-600 text-white' : 'bg-zinc-700 text-zinc-100'
+            }`}
+            title="可选：在门窗边/墙角拖出竖线参考（≥2 条检测俯仰拍竖向汇聚）"
+          >
+            {verticalMode ? '竖线参考中' : '加竖线参考'}
+          </button>
+          {verticals.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setVerticals([])}
+              className="rounded bg-zinc-700 px-2 py-1 text-xs text-zinc-100"
+            >
+              清空竖线({verticals.length})
+            </button>
+          )}
           <input
             className="w-28 rounded border border-zinc-600 bg-zinc-900 px-2 py-1 text-zinc-100"
             placeholder="已知长度 mm"
@@ -301,9 +374,9 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
 
       <div
         ref={containerRef}
-        className="relative flex-1 overflow-hidden"
+        className="relative flex-1 overflow-hidden outline-none"
+        tabIndex={-1}
         style={{ cursor: drag ? 'grabbing' : 'crosshair' }}
-        onWheel={onWheel}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -346,6 +419,22 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
               </g>
             )
           })}
+          {verticals.map((l, i) => {
+            const s = screenLine(l)
+            return (
+              <line
+                key={`v-${i}`}
+                x1={s.a.x}
+                y1={s.a.y}
+                x2={s.b.x}
+                y2={s.b.y}
+                stroke="#e879f9"
+                strokeWidth={1.5}
+                strokeDasharray="4 3"
+                opacity={0.9}
+              />
+            )
+          })}
           {check?.vpX && (
             <circle
               cx={imageToScreen(check.vpX, view).x}
@@ -380,16 +469,27 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
           )}
         </svg>
 
-        <div className="pointer-events-none absolute left-3 top-3 space-y-1 rounded bg-black/60 p-2 text-xs text-zinc-200">
+        <div className="absolute left-3 top-3 space-y-1 rounded bg-black/60 p-2 text-xs text-zinc-200">
           {CALIB_LINE_ORDER.map((role) => (
-            <div key={role} className="flex items-center gap-1.5">
+            <button
+              key={role}
+              type="button"
+              onClick={() => {
+                setVerticalMode(false)
+                setActiveRole(role)
+              }}
+              className={`flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left ${
+                activeRole === role && !verticalMode ? 'bg-white/15' : ''
+              }`}
+              title="点击切换要绘制的线"
+            >
               <span
                 className="inline-block h-2 w-4 rounded"
                 style={{ background: roleColor[role], opacity: lines[role] ? 1 : 0.35 }}
               />
               {CALIB_LINE_LABELS[role]}
               {lines[role] ? ' ✓' : ''}
-            </div>
+            </button>
           ))}
         </div>
         {(check?.parallelWarning || check?.verticalWarning) && (

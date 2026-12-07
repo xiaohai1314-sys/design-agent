@@ -26,6 +26,7 @@ import { BeforeAfterDiffView } from './BeforeAfterDiffView'
 import { ErrorBoundary } from './ErrorBoundary'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { EmptyState, SkeletonLines } from './ui/EmptyState'
+import { buildPerspectiveCalibrationPrompt } from './modeling/calibrationPrompt'
 
 // 重型预览器按需加载：只有真正打开对应文件时才拉取 three/pdfjs/office 等 chunk
 const CadViewerPanel = React.lazy(() => import('./CadViewerPanel').then((m) => ({ default: m.CadViewerPanel })))
@@ -34,6 +35,10 @@ const PptWorkbenchPanel = React.lazy(() => import('./PptWorkbenchPanel').then((m
 const PdfPreviewPanel = React.lazy(() => import('./OfficePreviewPanels').then((m) => ({ default: m.PdfPreviewPanel })))
 const SheetPreviewPanel = React.lazy(() => import('./OfficePreviewPanels').then((m) => ({ default: m.SheetPreviewPanel })))
 const DocxPreviewPanel = React.lazy(() => import('./OfficePreviewPanels').then((m) => ({ default: m.DocxPreviewPanel })))
+// 参考图 4 线定标器：只在用户点「透视定标」时加载
+const ReferenceImageCalibrator = React.lazy(() =>
+  import('./modeling/ReferenceImageCalibrator').then((m) => ({ default: m.ReferenceImageCalibrator }))
+)
 
 const CAD_EXTS = new Set(['dwg', 'dxf'])
 const MODEL_3D_EXTS = new Set([
@@ -96,6 +101,8 @@ interface RightWorkbenchProps {
   onSelectPreview: (path: string, title: string) => void
   onAttachAnnotations: (ref: ModelAnnotationRef) => void
   onAttachFileToChat?: (att: AgentAttachment) => void
+  /** 把一段文本送进左侧对话输入框（透视定标等结构化交接用） */
+  onSendTextToChat?: (text: string) => void
   onChangePptSelection: (sel: PptWorkbenchSelection | null) => void
   onResolvePptProposal: (
     pptPath: string,
@@ -118,6 +125,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   onSelectPreview,
   onAttachAnnotations,
   onAttachFileToChat,
+  onSendTextToChat,
   onChangePptSelection,
   onResolvePptProposal,
   onClose
@@ -143,6 +151,11 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   }>({ loading: false })
   const [skillSync, setSkillSync] = useState<SkillSyncStateInfo | null>(null)
   const [skillSyncing, setSkillSyncing] = useState(false)
+  // 参考图 4 线透视定标（挂载点：图片预览栏）
+  const [calibratorOpen, setCalibratorOpen] = useState(false)
+  useEffect(() => {
+    setCalibratorOpen(false)
+  }, [previewTarget?.path])
 
   useEffect(() => {
     if (activeTab !== 'skills') return
@@ -588,6 +601,17 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                         <span>加入对话</span>
                       </button>
                     )}
+                    {previewState.kind === 'image' && previewState.content && onSendTextToChat && (
+                      <button
+                        type="button"
+                        onClick={() => setCalibratorOpen(true)}
+                        title="在参考图上拖 4 条结构线做透视定标，结果自动送进对话让 AI 调 calibrate_perspective"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer transition-colors"
+                      >
+                        <BrainCircuit className="w-3.5 h-3.5" />
+                        <span>透视定标</span>
+                      </button>
+                    )}
                     {previewState.kind === 'text' && (
                       <button
                         type="button"
@@ -917,6 +941,27 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
           </div>
         )}
       </div>
+
+      {calibratorOpen && previewTarget && previewState.kind === 'image' && previewState.content && (
+        <React.Suspense fallback={null}>
+          <ReferenceImageCalibrator
+            key={previewTarget.path}
+            imageUrl={previewState.content}
+            onCancel={() => setCalibratorOpen(false)}
+            onConfirm={(lines, knownMm, imageSize) => {
+              setCalibratorOpen(false)
+              onSendTextToChat?.(
+                buildPerspectiveCalibrationPrompt({
+                  imagePath: previewTarget.path,
+                  lines,
+                  knownMm,
+                  imageSize
+                })
+              )
+            }}
+          />
+        </React.Suspense>
+      )}
     </aside>
   )
 }
