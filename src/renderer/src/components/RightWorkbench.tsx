@@ -22,10 +22,12 @@ import clsx from 'clsx'
 import type { FileSnapshotEntry, SkillInfo, SkillSyncStateInfo, WorkspaceEntry } from '@shared/ipc'
 import type { AgentAttachment, Deliverable, ModelAnnotationRef, PptProposal, PptWorkbenchSelection } from '@shared/protocol'
 import { previewUrlFor } from '@shared/previewOrigin'
+import { looksLikePanorama } from '../panorama'
 import { BeforeAfterDiffView } from './BeforeAfterDiffView'
 import { ErrorBoundary } from './ErrorBoundary'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { EmptyState, SkeletonLines } from './ui/EmptyState'
+import { loadPanoramaDataUrl, PanoramaViewer } from './PanoramaViewer'
 import { buildPerspectiveCalibrationPrompt } from './modeling/calibrationPrompt'
 
 // 重型预览器按需加载：只有真正打开对应文件时才拉取 three/pdfjs/office 等 chunk
@@ -150,13 +152,21 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
     content?: string
     size?: number
     error?: string
+    naturalWidth?: number
+    naturalHeight?: number
   }>({ loading: false })
   const [skillSync, setSkillSync] = useState<SkillSyncStateInfo | null>(null)
   const [skillSyncing, setSkillSyncing] = useState(false)
   // 参考图 4 线透视定标（挂载点：图片预览栏）
   const [calibratorOpen, setCalibratorOpen] = useState(false)
+  const [panoramaOpen, setPanoramaOpen] = useState(false)
+  const [panoramaDataUrl, setPanoramaDataUrl] = useState<string | null>(null)
+  const [panoramaError, setPanoramaError] = useState<string | null>(null)
   useEffect(() => {
     setCalibratorOpen(false)
+    setPanoramaOpen(false)
+    setPanoramaDataUrl(null)
+    setPanoramaError(null)
     // 换文件时退出编辑态并清掉上一次的保存错误，避免把旧文件的错误提示带过来
     setEditingTextMode(false)
     setTextSaveError(null)
@@ -234,6 +244,21 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   const isPptxTarget = targetExt === 'pptx'
   const isHtmlTarget = targetExt === 'html' || targetExt === 'htm'
   const isVideoTarget = ['mp4', 'webm', 'mov', 'm4v'].includes(targetExt)
+  const isPanoramaTarget = previewState.kind === 'image' && looksLikePanorama({
+    naturalWidth: previewState.naturalWidth,
+    naturalHeight: previewState.naturalHeight
+  })
+  const openPanorama = async (): Promise<void> => {
+    if (!previewTarget) return
+    setPanoramaError(null)
+    try {
+      const dataUrl = await loadPanoramaDataUrl(previewTarget.path)
+      setPanoramaDataUrl(dataUrl)
+      setPanoramaOpen(true)
+    } catch (err) {
+      setPanoramaError(err instanceof Error ? err.message : String(err))
+    }
+  }
 
   useEffect(() => {
     if (!previewTarget) {
@@ -294,7 +319,9 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
             loading: false,
             kind: res.kind,
             content: res.content,
-            size: res.size
+            size: res.size,
+            naturalWidth: undefined,
+            naturalHeight: undefined
           })
           if (res.kind === 'text' && res.content !== undefined) {
             setEditedTextDraft(res.content)
@@ -616,6 +643,17 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                         <span>加入对话</span>
                       </button>
                     )}
+                    {previewState.kind === 'image' && previewState.content && isPanoramaTarget && (
+                      <button
+                        type="button"
+                        onClick={() => void openPanorama()}
+                        title="把 2:1 等距圆柱投影图放进可环视的全景查看器"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>全景预览</span>
+                      </button>
+                    )}
                     {previewState.kind === 'image' && previewState.content && onSendTextToChat && (
                       <button
                         type="button"
@@ -757,11 +795,25 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                         className="w-full h-full min-h-[380px] rounded-lg border border-line bg-surface"
                       />
                     ) : previewState.kind === 'image' && previewState.content ? (
-                      <img
-                        src={previewState.content}
-                        alt={previewTarget.title}
-                        className="max-w-full h-auto rounded-lg mx-auto shadow-xs"
-                      />
+                      <>
+                        {panoramaError && (
+                          <div className="text-xs text-rose-600 py-2 text-center">{panoramaError}</div>
+                        )}
+                        <img
+                          src={previewState.content}
+                          alt={previewTarget.title}
+                          onLoad={(e) => {
+                            const img = e.currentTarget
+                            if (!img.naturalWidth || !img.naturalHeight) return
+                            setPreviewState((s) => ({
+                              ...s,
+                              naturalWidth: img.naturalWidth,
+                              naturalHeight: img.naturalHeight
+                            }))
+                          }}
+                          className="max-w-full h-auto rounded-lg mx-auto shadow-xs"
+                        />
+                      </>
                     ) : isVideoTarget ? (
                       // .mp4/.webm 等：agent-preview:// 支持 Range/206 流式，可拖进度
                       <video
@@ -1022,6 +1074,14 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
           </div>
         )}
       </div>
+
+      {panoramaOpen && panoramaDataUrl && previewTarget && (
+        <PanoramaViewer
+          dataUrl={panoramaDataUrl}
+          title={previewTarget.title}
+          onClose={() => setPanoramaOpen(false)}
+        />
+      )}
 
       {calibratorOpen && previewTarget && previewState.kind === 'image' && previewState.content && (
         <React.Suspense fallback={null}>

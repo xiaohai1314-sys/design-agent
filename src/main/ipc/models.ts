@@ -151,18 +151,23 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
       !keyBackfillAllowed({
         requestedBaseUrl: profile.baseUrl,
         savedBaseUrl: savedSource?.baseUrl,
-        candidateBaseUrl
+        candidateBaseUrl,
+        requireCandidateOrigin: Boolean(profile.ccUid)
       })
     ) {
-      return profile
+      return { ...profile, ...(isMaskedKey(profile.apiKey) ? { apiKey: '' } : {}) }
     }
 
     let target = profile
     if (profile.ccUid && (!profile.apiKey || isMaskedKey(profile.apiKey))) {
+      if (!candidateBaseUrl || !sameOrigin(profile.baseUrl, candidateBaseUrl)) {
+        return { ...profile, apiKey: '' }
+      }
       const key = await deps.ccSwitch.resolveKey(profile.ccUid)
       if (key) target = { ...profile, apiKey: key }
     }
-    return savedSource ? restoreSecrets(target, savedSource) : target
+    const restored = savedSource ? restoreSecrets(target, savedSource) : target
+    return isMaskedKey(restored.apiKey) ? { ...restored, apiKey: '' } : restored
   }
   ipcMain.handle(
     IPC_CHANNELS.ModelsTestConnection,
@@ -181,7 +186,7 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
       const savedChannel =
         !channel.id || channel.id === 'primary'
           ? imageGen.channels?.[0] ?? imageGen
-          : imageGen.channels?.find((c) => c.id === channel.id) ?? imageGen
+          : imageGen.channels?.find((c) => c.id === channel.id)
       const targetBaseUrl = effectiveImageChannelBaseUrl(channel, level)
       const savedBaseUrl = effectiveImageChannelBaseUrl(savedChannel, level)
       let target =
@@ -203,13 +208,17 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
           keyBackfillAllowed({
             requestedBaseUrl: targetBaseUrl,
             savedBaseUrl,
-            candidateBaseUrl
-          })
+            candidateBaseUrl,
+            requireCandidateOrigin: true
+          }) &&
+          candidateBaseUrl &&
+          sameOrigin(targetBaseUrl, candidateBaseUrl)
         ) {
           const key = await resolveCcSwitchKey(deps.pythonExe, channel.ccUid)
           if (key) target = { ...target, apiKey: key }
         }
       }
+      if (isMaskedKey(target.apiKey)) target = { ...target, apiKey: '' }
       return testImageChannelConnection(target, level)
     }
   )
@@ -222,7 +231,7 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
         ccUid?: string
         baseUrl: string
         apiKey: string
-        protocol?: 'openai' | 'anthropic'
+        protocol?: 'openai' | 'anthropic' | ImageGenChannel['protocol']
         authStyle?: import('@shared/protocol').AnthropicAuthStyle
         source?: 'llm' | 'image'
       }
@@ -232,21 +241,39 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
       if (payload.source === 'image') {
         const img = savedSettings.imageGen
         const ch = payload.id ? img.channels?.find((c) => c.id === payload.id) : undefined
+        const imageChannelLike = {
+          ...(ch ?? {}),
+          baseUrl: payload.baseUrl,
+          protocol:
+            payload.protocol === 'auto' ||
+            payload.protocol === 'chat-first' ||
+            payload.protocol === 'images-first' ||
+            payload.protocol === 'ark' ||
+            payload.protocol === 'controlnet'
+              ? payload.protocol
+              : ch?.protocol
+        }
+        const effectivePayloadBase = effectiveImageChannelBaseUrl(imageChannelLike, 'probe')
         if (
           (!apiKey || isMaskedKey(apiKey)) &&
           ch?.apiKey &&
-          payload.baseUrl?.trim() &&
-          sameOrigin(payload.baseUrl, ch.baseUrl)
+          sameOrigin(effectivePayloadBase, effectiveImageChannelBaseUrl(ch, 'probe'))
         ) {
           apiKey = ch.apiKey
         }
         if (
           (!apiKey || isMaskedKey(apiKey)) &&
           img.apiKey &&
-          payload.baseUrl?.trim() &&
-          sameOrigin(payload.baseUrl, img.baseUrl)
+          sameOrigin(effectivePayloadBase, effectiveImageChannelBaseUrl(img, 'probe'))
         ) {
           apiKey = img.apiKey
+        }
+        if (payload.ccUid && (!apiKey || isMaskedKey(apiKey))) {
+          const candidate = await findCcSwitchCandidate(deps.pythonExe, payload.ccUid)
+          if (candidate?.apiKey && sameOrigin(effectivePayloadBase, candidate.baseUrl)) {
+            const key = await resolveCcSwitchKey(deps.pythonExe, payload.ccUid)
+            if (key) apiKey = key
+          }
         }
       } else {
         const savedProfile = payload.id
@@ -267,17 +294,21 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
           candidateBaseUrl
         })
         if (payload.ccUid && (!apiKey || isMaskedKey(apiKey)) && originOk) {
-          const key = await resolveCcSwitchKey(deps.pythonExe, payload.ccUid)
-          if (key) apiKey = key
+          const candidate = await findCcSwitchCandidate(deps.pythonExe, payload.ccUid)
+          if (candidate?.apiKey && sameOrigin(payload.baseUrl, candidate.baseUrl)) {
+            const key = await resolveCcSwitchKey(deps.pythonExe, payload.ccUid)
+            if (key) apiKey = key
+          }
         }
         if ((!apiKey || isMaskedKey(apiKey)) && savedOriginOk && savedProfile?.apiKey) {
           apiKey = savedProfile.apiKey
         }
       }
+      if (isMaskedKey(apiKey)) apiKey = ''
       return fetchChannelModels({
         baseUrl: payload.baseUrl,
         apiKey,
-        protocol: payload.protocol,
+        protocol: payload.protocol === 'openai' || payload.protocol === 'anthropic' ? payload.protocol : undefined,
         authStyle: payload.authStyle
       })
     }

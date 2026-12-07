@@ -417,8 +417,12 @@ export async function runMeshGeneration(params: {
     const state = parseMeshPoll(pollJson, proto)
     if (state.state === 'failed') throw new Error(state.message)
     if (state.state === 'success') {
-      assertSafeResultUrlForChannel(state.url, baseUrl, params.deps?.allowedHosts)
+      const dlUrl = assertSafeResultUrlForChannel(state.url, baseUrl, params.deps?.allowedHosts)
+      const dlHeaders: Record<string, string> = {}
+      // 与渠道同源的下载地址可带鉴权头；跨源 CDN 一律不带，避免泄露 Key
+      if (dlUrl.origin === new URL(baseUrl).origin) Object.assign(dlHeaders, authHeader)
       const dl = await fetchFn(state.url, {
+        headers: dlHeaders,
         signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS),
         redirect: 'error'
       })

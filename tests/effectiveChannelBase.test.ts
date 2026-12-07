@@ -36,6 +36,14 @@ describe('effectiveChannelBase', () => {
     }
     expect(effectiveImageChannelBaseUrl(channel, 'video')).toBe('https://api.klingai.com')
     expect(effectiveImageChannelBaseUrl(channel, 'mesh')).toBe('https://api.tripo3d.ai')
-    expect(effectiveImageChannelBaseUrl(channel, 'probe')).toBe('')
+    expect(effectiveImageChannelBaseUrl(channel, 'probe')).toBe('https://api.openai.com/v1')
+  })
+
+  it('生图协议默认源切换也判定为变化', () => {
+    const auto = { baseUrl: '', protocol: 'auto' as const }
+    const ark = { baseUrl: '', protocol: 'ark' as const }
+    expect(imageChannelSourceChanged(ark, auto)).toBe(true)
+    expect(imageChannelSourceChanged(auto, auto)).toBe(false)
+    expect(effectiveImageChannelBaseUrl({ baseUrl: '', protocol: 'controlnet' })).toBe('http://127.0.0.1:8188')
   })
 })

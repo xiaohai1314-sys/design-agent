@@ -178,12 +178,36 @@ export const MeshGenProtocolFields: React.FC<{
             </span>
             <select
               value={meshGen.preset ?? 'custom'}
-              onChange={(e) => patch({ preset: e.target.value as MeshVendorPreset })}
+              onChange={(e) => {
+                const preset = e.target.value as MeshVendorPreset
+                patch({
+                  preset,
+                  model: undefined,
+                  submitPath: undefined,
+                  pollPath: undefined,
+                  taskIdField: undefined,
+                  statusField: undefined,
+                  resultField: undefined,
+                  imageField: undefined,
+                  pollMethod: undefined
+                })
+              }}
               className="w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface outline-none focus:border-brand text-sm"
             >
               {MESH_VENDOR_PRESET_OPTIONS.map((p) => (
                 <option key={p.value} value={p.value}>{p.label}</option>
               ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="block text-xs text-subtle-ink mb-1">轮询方式（默认沿用预设）</span>
+            <select
+              value={meshGen.pollMethod ?? meta?.pollMethod ?? 'GET'}
+              onChange={(e) => patch({ pollMethod: e.target.value as 'GET' | 'POST' })}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface outline-none focus:border-brand text-sm"
+            >
+              <option value="GET">GET</option>
+              <option value="POST">POST</option>
             </select>
           </label>
           {textField('图生 3D 模型（留空用渠道模型）', 'model', '如 v2.5-20250123 / meshy-5')}

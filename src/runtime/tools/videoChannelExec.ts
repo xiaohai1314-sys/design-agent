@@ -227,7 +227,30 @@ function joinEndpoint(baseUrl: string, pathOrUrl: string): string {
     return target.toString()
   }
   const base = baseUrl.replace(/\/+$/, '')
-  return `${base}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`
+  let suffix = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`
+  const versionPrefixes = [
+    '/v2/openapi',
+    '/openapi/v2',
+    '/openapi/v1',
+    '/v1/openapi',
+    '/api/v1',
+    '/api/v2',
+    '/api/v3',
+    '/api/v4',
+    '/v1',
+    '/v2',
+    '/v3',
+    '/openapi'
+  ]
+  const baseTail = versionPrefixes.find((prefix) => base.toLowerCase().endsWith(prefix.toLowerCase()))
+  if (baseTail) {
+    const candidate = suffix
+    if (candidate.toLowerCase().startsWith(baseTail.toLowerCase())) {
+      const nextChar = candidate.slice(baseTail.length, baseTail.length + 1)
+      if (!nextChar || nextChar === '/') suffix = candidate.slice(baseTail.length) || '/'
+    }
+  }
+  return `${base}${suffix}`
 }
 
 export function resolveVideoBaseUrl(channel: ImageGenChannel, proto: ResolvedVideoProtocol): string {
@@ -252,7 +275,7 @@ export function buildVideoHeaders(
     meta?.authScheme === 'x-goog-api-key'
       ? { 'x-goog-api-key': channel.apiKey }
       : meta?.authScheme === 'token'
-        ? { Token: channel.apiKey }
+        ? { Authorization: `Token ${channel.apiKey}` }
         : { Authorization: `Bearer ${channel.apiKey}` }
   const common = { ...auth, ...(meta?.commonHeaders ?? {}) }
   return {
@@ -491,22 +514,36 @@ export async function runVideoGeneration(params: {
     }
     if (state.state === 'failed') throw new Error(state.message)
     if (state.state === 'success') {
-      assertSafeResultUrlForChannel(state.url, baseUrl)
-      // 仅对与渠道 baseUrl 同源的下载地址附带鉴权头（Sora /content、Veo files/:download），
-      // 防止把用户的 API Key 泄露给第三方对象存储 CDN
-      const dlHeaders: Record<string, string> = {}
-      try {
-        if (new URL(state.url).origin === new URL(baseUrl).origin) {
-          Object.assign(dlHeaders, authHeadersOnly)
+      let curUrl = state.url
+      let dl: Response | undefined
+      for (let redirectCount = 0; redirectCount <= 3; redirectCount++) {
+        assertSafeResultUrlForChannel(curUrl, baseUrl)
+        const sameOrigin = new URL(curUrl).origin === new URL(baseUrl).origin
+        const dlHeaders: Record<string, string> = sameOrigin ? { ...authHeadersOnly } : {}
+        dl = await fetchFn(curUrl, {
+          headers: dlHeaders,
+          signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS),
+          redirect: 'manual'
+        })
+        if (dl.status >= 300 && dl.status < 400) {
+          if (redirectCount === 3) throw new Error('视频下载地址重定向次数过多')
+          const location = dl.headers.get('location')
+          if (!location) throw new Error('视频下载地址返回重定向但缺少 Location')
+          let next: URL
+          try {
+            next = new URL(location, curUrl)
+          } catch {
+            throw new Error(`视频下载地址返回非法重定向地址：${location.slice(0, 120)}`)
+          }
+          if (next.protocol !== 'https:' && next.protocol !== 'http:') {
+            throw new Error(`视频下载重定向协议不允许：${next.protocol}`)
+          }
+          curUrl = next.toString()
+          continue
         }
-      } catch {
-        // ignore
+        break
       }
-      const dl = await fetchFn(state.url, {
-        headers: dlHeaders,
-        signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS),
-        redirect: 'error'
-      })
+      if (!dl) throw new Error('视频下载失败：未取得有效响应')
       if (!dl.ok) throw new Error(`下载生成的视频失败：HTTP ${dl.status}`)
       const buf = await readLimitedBuffer(dl, DEFAULT_MAX_VIDEO_DOWNLOAD_BYTES)
       return { buf, model: proto.model, taskId }

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { basename, dirname, extname, join, relative } from 'node:path'
+import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import type { Dirent } from 'node:fs'
 import type { InspirationIndexRecord } from '@shared/protocol'
 import { isPathWithinRoot } from '@shared/workspacePaths'
@@ -230,14 +230,16 @@ export function scanFolder(folder: string): ScanOutcome {
     if (!isPathWithinRoot(folder, abs)) return ''
     return relative(folder, abs).split('\\').join('/')
   }
+  const normClaim = (abs: string): string => resolve(abs).replace(/[\\/]+$/, '').toLowerCase()
   const claimPath = (abs: string): boolean => {
     if (!isPathWithinRoot(folder, abs)) {
       pushError(abs, '路径越界：索引只允许引用灵感库目录内的文件')
       return false
     }
-    claimed.add(abs)
+    claimed.add(normClaim(abs))
     return true
   }
+  const isClaimed = (abs: string): boolean => claimed.has(normClaim(abs))
   const pushError = (path: string, err: unknown) => {
     errors.push({ path, error: err instanceof Error ? err.message : String(err) })
   }
@@ -269,26 +271,33 @@ export function scanFolder(folder: string): ScanOutcome {
           ...(a.source_url ? { sourceUrl: a.source_url } : {})
         }
         let imgAbs: string | null = null
-        if (a.local_path && existsSync(join(folder, a.local_path))) {
-          const abs = join(folder, a.local_path)
-          if (claimPath(abs)) {
-            rec.localPath = rel(abs)
-            if (a.category === 'textures' && statSync(abs).isDirectory()) {
-              const info = inspectTextureSet(abs)
-              if (info) {
-                rec.channels = info.channels
-                if (info.resolutions.length > 0) rec.resolutions = info.resolutions
-                imgAbs = info.preview
-              } else {
-                const files = readdirSync(abs)
-                const preview =
-                  files.find(
-                    (f) =>
-                      /^(diffuse|color|albedo|basecolor)/i.test(f) &&
-                      IMAGE_EXTS.has(extname(f).toLowerCase())
-                  ) ?? files.find((f) => IMAGE_EXTS.has(extname(f).toLowerCase()))
-                if (preview) imgAbs = join(abs, preview)
+        if (a.local_path) {
+          const abs = resolve(folder, a.local_path)
+          if (isPathWithinRoot(folder, abs) && existsSync(abs) && statSync(abs).isDirectory()) {
+            if (claimPath(abs)) {
+              rec.localPath = rel(abs)
+              if (a.category === 'textures') {
+                const info = inspectTextureSet(abs)
+                if (info) {
+                  rec.channels = info.channels
+                  if (info.resolutions.length > 0) rec.resolutions = info.resolutions
+                  imgAbs = info.preview
+                } else {
+                  const files = readdirSync(abs)
+                  const preview =
+                    files.find(
+                      (f) =>
+                        /^(diffuse|color|albedo|basecolor)/i.test(f) &&
+                        IMAGE_EXTS.has(extname(f).toLowerCase())
+                    ) ?? files.find((f) => IMAGE_EXTS.has(extname(f).toLowerCase()))
+                  if (preview) imgAbs = join(abs, preview)
+                }
               }
+            }
+          } else if (isPathWithinRoot(folder, abs) && existsSync(abs) && statSync(abs).isFile()) {
+            if (claimPath(abs)) {
+              rec.localPath = rel(abs)
+              imgAbs = IMAGE_EXTS.has(extname(abs).toLowerCase()) ? abs : null
             }
           }
         }
@@ -371,7 +380,7 @@ export function scanFolder(folder: string): ScanOutcome {
       return
     }
     // 整棵子树是一套贴图时直接收下，不再逐文件入索引
-    if (dir !== folder && !claimed.has(dir)) {
+    if (dir !== folder && !isClaimed(dir)) {
       const info = inspectTextureSet(dir)
       if (info) {
         textureCandidates.push({ dirAbs: dir, info })
@@ -382,13 +391,13 @@ export function scanFolder(folder: string): ScanOutcome {
       const abs = join(dir, e.name)
       if (e.isDirectory()) {
         if (e.name.startsWith('.') || e.name === 'node_modules') continue
-        if (claimed.has(abs)) continue // 已被 catalog.json 认领，避免重复入索引
+        if (isClaimed(abs)) continue // 已被 catalog.json 认领，避免重复入索引
         if (datasetConsumed && abs === join(folder, 'imgs')) continue // 配方数据集的参考图目录已按数据集入索引
         walk(abs)
         continue
       }
       if (!e.isFile() || SKIP_NAMES.has(e.name)) continue
-      if (claimed.has(abs)) continue
+      if (isClaimed(abs)) continue
       const ext = extname(e.name).toLowerCase()
       const stem = basename(e.name, ext)
       const tags = new Set<string>()

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { convertModelToGlb, planModelCacheEviction } from '../src/main/modelConvert'
+import { addExternalResources } from '../src/main/modelExternalResources'
 
 const OBJ_TRIANGLE = ['v 0 0 0', 'v 1 0 0', 'v 0 1 0', 'f 1 2 3', ''].join('\n')
 
@@ -96,6 +97,27 @@ describe('convertModelToGlb', () => {
 
     expect(res.ok).toBe(false)
     expect(res.error).toContain('3ds Max')
+  })
+
+  it('外部资源：拒绝目录、保留含空格贴图名、按 mtl 所在目录解析', () => {
+    const dir = makeDir()
+    const objPath = join(dir, 'model.obj')
+    const texName = 'wood grain 2k.png'
+    writeFileSync(join(dir, 'sub'), 'not a file')
+    writeFileSync(objPath, ['mtllib ./materials/set.mtl', 'f 1 2 3'].join('\n'))
+    const mtlDir = join(dir, 'materials')
+    mkdirSync(mtlDir)
+    writeFileSync(join(mtlDir, 'set.mtl'), `map_Kd -s 1 1 1 ${texName}\nmap_Ka ./${texName}\n`)
+    writeFileSync(join(mtlDir, texName), 'texture')
+
+    const added: string[] = []
+    addExternalResources(
+      { AddFile: (name) => added.push(name) },
+      { mainPath: objPath, ext: 'obj', mainBytes: new Uint8Array(Buffer.from('mtllib ./materials/set.mtl')) }
+    )
+    expect(added.some((n) => n.includes('wood grain 2k.png'))).toBe(true)
+    expect(added.some((n) => n.endsWith('set.mtl'))).toBe(true)
+    expect(added.some((n) => n.endsWith('/sub'))).toBe(false)
   })
 
   it('planModelCacheEviction 超上限按最旧 mtime 回收并保留当前文件', () => {

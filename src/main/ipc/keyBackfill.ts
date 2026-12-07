@@ -10,8 +10,13 @@ export function keyBackfillAllowed(input: {
   requestedBaseUrl: string
   savedBaseUrl?: string
   candidateBaseUrl?: string
+  /** 仅按 ccUid 回填时要求候选地址独立同源；savedBaseUrl 同源不能替它背书。 */
+  requireCandidateOrigin?: boolean
 }): boolean {
-  const { requestedBaseUrl, savedBaseUrl, candidateBaseUrl } = input
+  const { requestedBaseUrl, savedBaseUrl, candidateBaseUrl, requireCandidateOrigin } = input
+  if (requireCandidateOrigin) {
+    return Boolean(candidateBaseUrl && sameOrigin(requestedBaseUrl, candidateBaseUrl))
+  }
   if (savedBaseUrl && sameOrigin(requestedBaseUrl, savedBaseUrl)) return true
   if (candidateBaseUrl && sameOrigin(requestedBaseUrl, candidateBaseUrl)) return true
   return false

@@ -193,6 +193,28 @@ describe('meshChannelExec run（注入 fetch/sleep）', () => {
     expect(polls).toBe(2)
   })
 
+  test('同源下载带鉴权头，跨源不带', async () => {
+    const downloads: Array<{ url: string; auth?: string }> = []
+    const fetchFn = (async (url: string, init?: { method?: string; headers?: Record<string, string> }) => {
+      const u = String(url)
+      if (init?.method === 'POST') return new Response(JSON.stringify({ id: 't3' }))
+      if (u.includes('/mesh-generations/t3')) {
+        return new Response(JSON.stringify({ status: 'succeeded', model_url: 'https://api.example.com/v1/files/m.glb' }))
+      }
+      downloads.push({ url: u, auth: init?.headers?.Authorization })
+      return new Response(new Uint8Array([9]))
+    }) as unknown as typeof fetch
+    await runMeshGeneration({
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'secret',
+      proto,
+      imageDataUrl: 'data:,',
+      deps: { fetchFn, sleep: noSleep, pollIntervalMs: 1 }
+    })
+    expect(downloads).toHaveLength(1)
+    expect(downloads[0].auth).toBe('Bearer secret')
+  })
+
   test('拒绝内网 / 本机结果地址', async () => {
     expect(() => parseMeshPoll({ status: 'succeeded', model_url: 'https://x/m.glb' }, proto)).not.toThrow()
     expect(() => assertSafeResultUrl('http://169.254.169.254/latest/meta-data')).toThrow(/内网/)

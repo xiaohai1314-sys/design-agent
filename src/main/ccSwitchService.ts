@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { HumanMessage } from '../runtime/modelAdapter'
 import type { CcSwitchCandidate, ModelSettingsState } from '@shared/ipc'
 import { isMaskedKey } from './security'
+import { sameOrigin } from '@shared/urlOrigin'
 import type { AnthropicAuthStyle, ModelProviderProfile } from '@shared/protocol'
 import { createChatModel } from '../runtime/modelFactory'
 
@@ -583,14 +584,16 @@ export async function findCcSwitchCandidate(
 }
 
 /** 补齐带 ccUid 但 Key 为空的条目：Key 从主进程缓存取，不经过界面 */
-export async function resolveCcSwitchEntry<T extends { apiKey: string; ccUid?: string }>(
+export async function resolveCcSwitchEntry<T extends { apiKey: string; ccUid?: string; baseUrl?: string }>(
   pythonExe: string,
   item: T
 ): Promise<T> {
   if (!item.ccUid) return item
   if (item.apiKey && !isMaskedKey(item.apiKey)) return item
-  const key = await resolveCcSwitchKey(pythonExe, item.ccUid)
-  return key ? { ...item, apiKey: key } : item
+  if (!item.baseUrl?.trim()) return item
+  const candidate = await findCcSwitchCandidate(pythonExe, item.ccUid)
+  if (!candidate?.apiKey || !sameOrigin(item.baseUrl, candidate.baseUrl)) return item
+  return { ...item, apiKey: candidate.apiKey }
 }
 
 export async function fillCcSwitchKeys(

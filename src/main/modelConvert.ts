@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import type { ModelPreviewResult } from '@shared/ipc'
-import { isPathWithinRoot } from '@shared/workspacePaths'
+import { addExternalResources } from './modelExternalResources'
 import {
   applyXformAndYUp as applyXformAndYUpPure,
   det3 as det3Of,
@@ -277,8 +277,13 @@ function createCacheWriteHelper(): (
 ) => void {
   return (cacheDir, targetPath, data) => {
     const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`
-    writeFileSync(tmpPath, data)
-    renameSync(tmpPath, targetPath)
+    try {
+      writeFileSync(tmpPath, data)
+      renameSync(tmpPath, targetPath)
+    } catch (err) {
+      rmSync(tmpPath, { force: true })
+      throw err
+    }
     try {
         const files = readdirSync(cacheDir)
           .filter((n) => n.endsWith('.glb'))
@@ -557,9 +562,8 @@ export async function convertModelToGlb(
               objects.findId?.(oid) ??
               (() => {
                 for (let i = 0; i < objects.count; i++) {
-                  const cand = objects.get(i)
-                  if (cand.attributes().id === oid) return cand
-                  track(cand)
+                  const cand = track(objects.get(i))
+                  if (track(cand.attributes()).id === oid) return cand
                 }
                 return null
               })()
@@ -572,7 +576,7 @@ export async function convertModelToGlb(
               items.push({
                 kind: 'ref',
                 parentId: String((g as any).parentIdefId),
-                xf: flattenXformRowMajor((g as any).xform),
+                xf: flattenXformRowMajor(track((g as any).xform)),
                 name: attrs.name || 'Instance'
               })
               continue
@@ -646,7 +650,7 @@ export async function convertModelToGlb(
 
           if (geom.objectType === rhino.ObjectType.InstanceReference) {
             const iref = geom as any
-            expandDef(String(iref.parentIdefId), flattenXform(iref.xform), new Set())
+            expandDef(String(iref.parentIdefId), flattenXform(track(iref.xform)), new Set())
             continue
           }
 
@@ -694,67 +698,10 @@ export async function convertModelToGlb(
       const assimpInit = require('assimpjs')
       const initFn = typeof assimpInit === 'function' ? assimpInit : assimpInit.default
       const ajs = await initFn()
-      const dir = dirname(filePath)
       const mainBytes = new Uint8Array(readFileSync(filePath))
       const fileList = new ajs.FileList()
       fileList.AddFile(basename(filePath), mainBytes)
-
-      if (ext === 'obj') {
-        const txt = new TextDecoder().decode(mainBytes)
-        const mtlSeen = new Set<string>()
-        for (const line of txt.split(/\r?\n/)) {
-          const m = /^\s*mtllib\s+(.+?)\s*$/.exec(line)
-          if (m) {
-            const mtlPath = isAbsolute(m[1]) ? m[1] : resolve(dir, m[1].trim())
-            // 只读模型所在目录内的 mtl：OBJ 里的 mtllib 是外部输入，不能借它读任意路径
-            if (existsSync(mtlPath) && isPathWithinRoot(dir, mtlPath)) {
-              const mtlName = m[1].trim()
-              if (!mtlSeen.has(mtlName.toLowerCase())) {
-                mtlSeen.add(mtlName.toLowerCase())
-                fileList.AddFile(mtlName, new Uint8Array(readFileSync(mtlPath)))
-              }
-              // .mtl 内 map_Kd/map_Ka 等引用的贴图也要进 FileList，否则 .obj 变纯白模。
-              // 行内可能带选项（map_Kd -s 2 2 1 tex.png）：文件名取最后一个 token
-              const mtlTxt = readFileSync(mtlPath, 'utf8')
-              for (const mm of mtlTxt.matchAll(/^\s*map_(?:Kd|Ka|Ke|Ks|d|bump)\s+(.+?)\s*$/gim)) {
-                const tokens = mm[1].trim().split(/\s+/)
-                const rawName = tokens[tokens.length - 1] ?? ''
-                if (!rawName) continue
-                const texPath = isAbsolute(rawName) ? rawName : resolve(dir, rawName)
-                if (existsSync(texPath) && isPathWithinRoot(dir, texPath)) {
-                  const texName = rawName.replace(/\\/g, '/')
-                  if (!mtlSeen.has(texName.toLowerCase())) {
-                    mtlSeen.add(texName.toLowerCase())
-                    fileList.AddFile(texName, new Uint8Array(readFileSync(texPath)))
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-
-      if (ext === 'gltf') {
-        // 非内嵌 .gltf 引用外部 .bin 与贴图：不加入 FileList assimp 必然解析失败
-        const txt = new TextDecoder().decode(mainBytes)
-        const seen = new Set<string>()
-        for (const m of txt.matchAll(/"(?:uri|buffer)"\s*:\s*"([^"]+)"/g)) {
-          const ref = m[1]
-          if (!ref || ref.startsWith('data:')) continue
-          // URI 里的 %20 等编码要解码后才能落到真实文件名；FileList 仍按原 URI 注册
-          let decoded = ref
-          try {
-            decoded = decodeURIComponent(ref.split(/[?#]/)[0])
-          } catch {
-            decoded = ref
-          }
-          const refPath = isAbsolute(decoded) ? decoded : resolve(dir, decoded)
-          if (existsSync(refPath) && isPathWithinRoot(dir, refPath) && !seen.has(ref.toLowerCase())) {
-            seen.add(ref.toLowerCase())
-            fileList.AddFile(ref, new Uint8Array(readFileSync(refPath)))
-          }
-        }
-      }
+      addExternalResources(fileList, { mainPath: filePath, ext, mainBytes })
 
       const res = ajs.ConvertFileList(fileList, 'glb2')
       if (!res.IsSuccess() || res.FileCount() === 0) {
@@ -770,13 +717,14 @@ export async function convertModelToGlb(
         return { ok: false, error: '预览 .blend 需要本机已安装 Blender' }
       }
       const expr = ['import bpy, sys', "out = sys.argv[sys.argv.index('--') + 1]", "bpy.ops.export_scene.gltf(filepath=out, export_format='GLB', export_apply=True, export_cameras=False, export_lights=False)"].join('\n')
-      const glbPath = join(dirname(cachedGlbPath), `${basename(cachedGlbPath, '.glb')}.${process.pid}.blend.tmp.glb`)
+      const glbPath = join(dirname(cachedGlbPath), `${basename(cachedGlbPath, '.glb')}.${process.pid}.${Date.now()}.blend.tmp.glb`)
       let glbContent: Buffer
       try {
         await new Promise<void>((resB, rejB) => {
           execFile(blenderExe, ['-b', '--factory-startup', '-Y', filePath, '--python-expr', expr, '--', glbPath], { timeout: 60000, windowsHide: true }, (err) => (err ? rejB(err) : resB()))
         })
         glbContent = readFileSync(glbPath)
+        if (glbContent.subarray(0, 4).toString('ascii') !== 'glTF') throw new Error('Blender 导出结果不是有效的 GLB 文件')
       } finally {
         rmSync(glbPath, { force: true })
       }

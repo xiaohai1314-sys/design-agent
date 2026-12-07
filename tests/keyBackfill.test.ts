@@ -38,4 +38,23 @@ describe('keyBackfillAllowed（测活 Key 同源守卫）', () => {
   it('没有任何可信来源时拒绝', () => {
     expect(keyBackfillAllowed({ requestedBaseUrl: 'https://api.example.com/v1' })).toBe(false)
   })
+
+  it('ccUid 回填只认候选地址同源，saved 同源不能替它背书', () => {
+    expect(
+      keyBackfillAllowed({
+        requestedBaseUrl: 'https://evil.example.com/v1',
+        savedBaseUrl: 'https://api.example.com/v1',
+        candidateBaseUrl: 'https://candidate.example.com/v1',
+        requireCandidateOrigin: true
+      })
+    ).toBe(false)
+    expect(
+      keyBackfillAllowed({
+        requestedBaseUrl: 'https://candidate.example.com/v1',
+        savedBaseUrl: 'https://api.example.com/v1',
+        candidateBaseUrl: 'https://candidate.example.com/v1',
+        requireCandidateOrigin: true
+      })
+    ).toBe(true)
+  })
 })

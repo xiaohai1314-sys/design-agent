@@ -643,7 +643,14 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     if (!imageGen.enabled) return []
     // controlnet（本地 ComfyUI）免 Key，不能因 apiKey 为空被排除出探活
     const targets = imageChannelsOf(imageGen).filter(
-      (c) => c.enabled && (c.protocol === 'controlnet' || c.apiKey.trim())
+      (c) =>
+        c.enabled &&
+        (c.protocol === 'controlnet' || c.apiKey.trim()) &&
+        !(
+          !c.baseUrl.trim() &&
+          !c.model.trim() &&
+          (c.video?.enabled === true || c.meshGen?.enabled === true)
+        )
     )
     if (targets.length === 0) return []
     const warnings: string[] = []

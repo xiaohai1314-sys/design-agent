@@ -13,12 +13,11 @@ export function resolveSafeInspirationPath(folder: string, relative: unknown): s
 }
 
 interface LoadedIndex {
-  file: string
   mtimeMs: number
   records: InspirationIndexRecord[]
 }
 
-let indexCache: LoadedIndex | null = null
+const indexCache = new Map<string, LoadedIndex>()
 
 function parseIndexFile(indexPath: string): InspirationIndexRecord[] {
   const parsed = JSON.parse(readFileSync(indexPath, 'utf8')) as {
@@ -31,43 +30,28 @@ function parseIndexFile(indexPath: string): InspirationIndexRecord[] {
     : []
 }
 
-export function loadInspirationIndex(folder: string): InspirationIndexRecord[] | null {
-  const candidates = INSPIRATION_INDEX_FILES.map((name) => join(folder, name)).filter((p) =>
-    existsSync(p)
-  )
-  if (candidates.length === 0) return null
+function loadIndexFile(indexPath: string): InspirationIndexRecord[] | null {
   try {
-    if (candidates.length === 1) {
-      const indexPath = candidates[0]
-      const mtimeMs = statSync(indexPath).mtimeMs
-      if (indexCache && indexCache.file === indexPath && indexCache.mtimeMs === mtimeMs) {
-        return indexCache.records
-      }
-      const records = parseIndexFile(indexPath)
-      indexCache = { file: indexPath, mtimeMs, records }
-      return records
-    }
-    let best: { file: string; mtimeMs: number; records: InspirationIndexRecord[]; vecCount: number } | null =
-      null
-    for (const indexPath of candidates) {
-      const mtimeMs = statSync(indexPath).mtimeMs
-      if (indexCache && indexCache.file === indexPath && indexCache.mtimeMs === mtimeMs) {
-        const vecCount = indexCache.records.filter((r) => r.textVector || r.imageVector).length
-        if (!best || vecCount > best.vecCount) {
-          best = { file: indexPath, mtimeMs, records: indexCache.records, vecCount }
-        }
-        continue
-      }
-      const records = parseIndexFile(indexPath)
-      const vecCount = records.filter((r) => r.textVector || r.imageVector).length
-      if (!best || vecCount > best.vecCount) best = { file: indexPath, mtimeMs, records, vecCount }
-    }
-    if (!best) return null
-    indexCache = { file: best.file, mtimeMs: best.mtimeMs, records: best.records }
-    return best.records
+    const mtimeMs = statSync(indexPath).mtimeMs
+    const cached = indexCache.get(indexPath)
+    if (cached && cached.mtimeMs === mtimeMs) return cached.records
+    const records = parseIndexFile(indexPath)
+    indexCache.set(indexPath, { mtimeMs, records })
+    return records
   } catch {
     return null
   }
+}
+
+/** 新索引优先；旧 v2 仅在新索引缺失时兜底。每个文件独立缓存，坏文件不影响另一个索引。 */
+export function loadInspirationIndex(folder: string): InspirationIndexRecord[] | null {
+  for (const name of INSPIRATION_INDEX_FILES) {
+    const indexPath = join(folder, name)
+    if (!existsSync(indexPath)) continue
+    const records = loadIndexFile(indexPath)
+    if (records !== null) return records
+  }
+  return null
 }
 
 export function tokenizeInspirationQuery(query: string): string[] {

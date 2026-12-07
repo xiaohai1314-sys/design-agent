@@ -213,6 +213,20 @@ export function resolveImageChannels(config?: ImageGenConfig): ImageGenChannel[]
   )
 }
 
+/** 纯视频 / 3D 预设渠道允许 baseUrl 与 model 留空，不能作为生图降级渠道（会把 Key 回落发给 OpenAI）。 */
+export function isProtocolOnlyChannel(c: ImageGenChannel): boolean {
+  return (
+    !c.baseUrl.trim() &&
+    !c.model.trim() &&
+    (c.video?.enabled === true || c.meshGen?.enabled === true)
+  )
+}
+
+/** 生图工具/策略专用渠道解析：在通用解析基础上剔除纯视频/3D 渠道。 */
+export function resolveImageGenChannels(config?: ImageGenConfig): ImageGenChannel[] {
+  return resolveImageChannels(config).filter((c) => !isProtocolOnlyChannel(c))
+}
+
 /**
  * 按任务方向排序渠道：声明了对应 role 的渠道优先，其余保持原顺序。
  * 没有任何渠道声明该 role 时返回原顺序（单渠道用户不受影响）。

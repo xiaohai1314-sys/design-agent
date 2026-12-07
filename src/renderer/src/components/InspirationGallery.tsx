@@ -7,8 +7,27 @@ import { Button } from './ui/Button'
 import { Badge } from './ui/Badge'
 import { EmptyState } from './ui/EmptyState'
 
+const PREVIEWABLE_3D_EXTS = new Set([
+  'skp', '3dm', 'glb', 'gltf', 'fbx', 'obj', 'dae', '3ds', 'stl', 'ply', 'blend'
+])
+
 function isInspirationImagePath(p?: string): p is string {
   return Boolean(p && /\.(png|jpe?g|webp|gif|bmp)$/i.test(p))
+}
+
+function isPreviewable3DPath(p?: string): p is string {
+  const m = p && /\.([a-z0-9]+)$/i.exec(p)
+  return Boolean(m && PREVIEWABLE_3D_EXTS.has(m[1].toLowerCase()))
+}
+
+function isDirectoryPath(p?: string): boolean {
+  return Boolean(p && !/\.[a-z0-9]+$/i.test(p))
+}
+
+function openExternally(p: string): void {
+  void window.designAgent.shell.openPath(p).catch(() => {
+    void window.designAgent.shell.showItemInFolder(p).catch(() => undefined)
+  })
 }
 
 function firstMaterialImage(h: InspirationHit): string | undefined {
@@ -182,14 +201,16 @@ export const InspirationGallery: React.FC<{
             const imgPath = isInspirationImagePath(h.filePath)
               ? h.filePath
               : firstMaterialImage(h)
+            const previewPath = imgPath ?? (isPreviewable3DPath(h.filePath) ? h.filePath : undefined)
+            const externalPath = h.filePath && !previewPath ? h.filePath : undefined
             const attachPath =
               isInspirationImagePath(h.filePath) || isInspirationImagePath(firstMaterialImage(h))
               ? imgPath
               : undefined
             return (
               <div key={h.id} className="rounded-card da-card-surface p-3.5 flex flex-col gap-2.5 min-w-0">
-                {imgPath ? (
-                  <InspirationThumb path={imgPath} title={h.title} onClick={() => onPreview(imgPath, h.title)} />
+                {previewPath ? (
+                  <InspirationThumb path={imgPath ?? previewPath} title={h.title} onClick={() => onPreview(previewPath, h.title)} />
                 ) : (
                   <div className="w-full h-24 rounded-xl bg-surface-muted border border-line/80 px-3 flex items-center justify-between text-xs text-muted-ink">
                     <span>{h.kind === 'recipe' ? '配方记录' : '3D/材质素材'}</span>
@@ -211,10 +232,17 @@ export const InspirationGallery: React.FC<{
                 </div>
                 {h.filePath && (
                   <div className="flex items-center gap-1.5 pt-2 mt-auto border-t border-line/70 flex-wrap">
-                    <Button variant="secondary" size="xs" onClick={() => onPreview(imgPath ?? h.filePath!, h.title)}>
-                      <Eye className="w-3 h-3" />
-                      <span>{isInspirationImagePath(h.filePath) ? '预览' : imgPath ? '预览贴图' : h.kind === 'asset' && /\.(glb|gltf|obj|fbx|stl|hdr|exr)$/i.test(h.filePath) ? '预览模型' : '打开目录'}</span>
-                    </Button>
+                    {previewPath ? (
+                      <Button variant="secondary" size="xs" onClick={() => onPreview(previewPath, h.title)}>
+                        <Eye className="w-3 h-3" />
+                        <span>{imgPath ? (isInspirationImagePath(h.filePath) ? '预览' : '预览贴图') : '预览模型'}</span>
+                      </Button>
+                    ) : externalPath ? (
+                      <Button variant="secondary" size="xs" onClick={() => openExternally(externalPath)}>
+                        <Eye className="w-3 h-3" />
+                        <span>{isDirectoryPath(externalPath) ? '打开目录' : '外部打开'}</span>
+                      </Button>
+                    ) : null}
                     {attachPath && (
                       <Button
                         variant="secondary"

@@ -65,8 +65,9 @@ export async function searchLocalInspiration(params: {
   }
 
   let queryVec: Float32Array | null = null
+  const hasVectors = filtered.some((rec) => Boolean(decodeVector(rec.textVector) || decodeVector(rec.imageVector)))
   const clipDir = params.clipModelDir?.trim() ?? ''
-  if (clipDir && isClipModelReady(clipDir)) {
+  if (hasVectors && clipDir && isClipModelReady(clipDir)) {
     try {
       queryVec = await clipEmbedText(clipDir, q)
     } catch {

@@ -35,7 +35,7 @@ metadata:
 <PYTHON> scripts/bootstrap.py docs --cache <下载区/Remotion缓存>
 <PYTHON> scripts/bootstrap.py prepare --node <NODE> --project <新项目目录>
 <PYTHON> scripts/bootstrap.py check --node <NODE> --project <项目目录>
-<PYTHON> scripts/bootstrap.py preview --node <NODE> --project <项目目录>
+<PYTHON> scripts/bootstrap.py preview --node <NODE> --project <项目目录> --background
 <PYTHON> scripts/bootstrap.py render-check --node <NODE> --project <项目目录> --composition Starter --browser <本机浏览器路径>
 ```
 

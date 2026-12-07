@@ -56,11 +56,17 @@ interface DownloadState {
 let downloadState: DownloadState | null = null
 let downloadInFlight: Promise<ClipModelStatus> | null = null
 let downloadAbort: AbortController | null = null
+let downloadGeneration = 0
 let rebuildInFlight: Promise<InspirationRebuildResult> | null = null
+let vectorFailureCount = 0
 
 export function cancelClipModelDownload(): boolean {
   if (!downloadAbort) return false
+  downloadGeneration += 1
   downloadAbort.abort()
+  downloadAbort = null
+  downloadState = null
+  downloadInFlight = null
   return true
 }
 
@@ -142,6 +148,7 @@ export async function downloadClipModel(
   const dir = opts.modelDir?.trim() ?? ''
   if (!dir) throw new Error('向量模型目录为空')
   if (downloadInFlight) return downloadInFlight
+  const generation = downloadGeneration
   const masterAbort = new AbortController()
   downloadAbort = masterAbort
   const customBase =
@@ -319,9 +326,9 @@ export async function downloadClipModel(
         completedBytes += total
       }
     } finally {
-      downloadState = null
-      downloadInFlight = null
+      if (downloadState?.dir === dir) downloadState = null
       if (downloadAbort === masterAbort) downloadAbort = null
+      if (generation === downloadGeneration) downloadInFlight = null
     }
     return getClipModelStatus(dir)
   })()
@@ -383,6 +390,7 @@ async function doRebuildInspirationIndex(params: {
   const vectorsEnabled = isClipModelReady(clipDir)
   let textVectorCount = 0
   let imageVectorCount = 0
+  vectorFailureCount = 0
   if (vectorsEnabled) {
     const textForRecord = (rec: InspirationIndexRecord): string =>
       [
@@ -398,6 +406,7 @@ async function doRebuildInspirationIndex(params: {
     // 每条记录一次 embedBoth：文本 + 图像共用一次双塔前向，避免先空跑
     // embedText（ViT 白算）再 embedImage 的 2× 推理
     for (let i = 0; i < records.length; i++) {
+      if (vectorFailureCount >= 2) break
       const rec = records[i]
       const img = imagePaths[i]
       try {
@@ -415,10 +424,16 @@ async function doRebuildInspirationIndex(params: {
           errors.push({ path: img ?? rec.id, error: `图像向量失败：${both.imageError}` })
         }
       } catch (err) {
+        vectorFailureCount += 1
         errors.push({
           path: img ?? rec.id,
-          error: `图文向量失败：${err instanceof Error ? err.message : String(err)}`
+          error: vectorFailureCount >= 2
+            ? `图文向量连续失败，已停止后续向量化（最后错误：${err instanceof Error ? err.message : String(err)}）`
+            : `图文向量失败：${err instanceof Error ? err.message : String(err)}`
         })
+        if (vectorFailureCount >= 2) {
+          errors.push({ path: clipDir, error: 'CLIP 模型连续加载/推理失败，本次索引仅含关键词元数据' })
+        }
       }
       if ((i + 1) % 25 === 0 || i === records.length - 1) {
         params.onProgress?.({ phase: 'vectors', done: i + 1, total: records.length })
@@ -437,8 +452,13 @@ async function doRebuildInspirationIndex(params: {
   }
   const outPath = join(folder, INDEX_OUT)
   const tmpPath = join(folder, `${INDEX_OUT}.${process.pid}.${Date.now()}.tmp`)
-  writeFileSync(tmpPath, JSON.stringify(index), 'utf8')
-  renameSync(tmpPath, outPath)
+  try {
+    writeFileSync(tmpPath, JSON.stringify(index), 'utf8')
+    renameSync(tmpPath, outPath)
+  } catch (err) {
+    try { rmSync(tmpPath, { force: true }) } catch { /* 临时文件已不存在或被占用 */ }
+    throw err
+  }
   return finish({
     ok: true,
     recordCount: records.length,

@@ -18,7 +18,7 @@ import type {
 import { capturePreEditSnapshot, recordImageLineageSnapshot } from '@shared/fileSnapshots'
 import { decodeImageToGray, scoreStructure, type StructureScore } from '@shared/structureScore'
 import { imagePathWithMagicExt } from './imageMagic'
-import { resolveImageChannels, sortChannelsForRole } from '@shared/imageChannels'
+import { resolveImageGenChannels, sortChannelsForRole } from '@shared/imageChannels'
 import { resolveImageTaskRoute } from '../imageRouting'
 import { channelMaxRefImages, runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
 import type { ApprovalGate } from './workspaceTools'
@@ -114,7 +114,7 @@ export function hasImageGenCapability(params: {
   modelProfile?: ModelProviderProfile
   imageGenConfig?: ImageGenConfig
 }): boolean {
-  if (resolveImageChannels(params.imageGenConfig).length > 0) {
+  if (resolveImageGenChannels(params.imageGenConfig).length > 0) {
     return true
   }
   if (params.modelProfile?.apiKey?.trim() && profileGeneratesImages(params.modelProfile)) {
@@ -195,7 +195,7 @@ export function createImageTools(params: {
     toolTitle: params.sceneParam?.toolTitle
   })
 
-  const configuredChannels = resolveImageChannels(params.imageGenConfig)
+  const configuredChannels = resolveImageGenChannels(params.imageGenConfig)
   // 非主渠道要求字段完整，残缺备用渠道跳过；本地 ComfyUI（controlnet）允许空 baseUrl（默认 127.0.0.1:8188），
   // 且填了自定义 comfyWorkflow 时允许空 model
   const usableConfigured = configuredChannels.filter((c, i) => {

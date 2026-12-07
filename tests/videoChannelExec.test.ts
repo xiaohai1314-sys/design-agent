@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ImageGenChannel } from '../src/shared/protocol'
+import { getVideoVendorMeta } from '../src/shared/videoPresets'
 import {
   buildPollUrl,
+  buildVideoHeaders,
   buildVideoSubmitBody,
   getByPath,
   parseVideoPoll,
@@ -72,6 +74,23 @@ describe('videoChannelExec · 协议解析与字段路径', () => {
     expect(buildPollUrl('https://api.example.com/v1', proto, 'task 1')).toBe(
       'https://api.example.com/v1/videos/task%201'
     )
+    const seedance = resolveVideoProtocol(
+      channel({ video: { enabled: true, preset: 'seedance', model: 'seedance' } })
+    )!
+    expect(buildPollUrl('https://ark.cn-beijing.volces.com/api/v3', seedance, 't1')).toBe(
+      'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/t1'
+    )
+  })
+
+  it('Veo/Vidu 预设与 token 鉴权修正', () => {
+    expect(getVideoVendorMeta('veo')?.resultField).toBe(
+      'response.generateVideoResponse.generatedSamples.0.video.uri'
+    )
+    const vidu = getVideoVendorMeta('vidu')!
+    expect(vidu.submitPath).toBe('/ent/v2/video-generation')
+    expect(vidu.pollPath).toBe('/ent/v2/video-generation/{taskId}')
+    expect(buildVideoHeaders(channel({ apiKey: 'tk' }), vidu).pollHeaders.Authorization).toBe('Token tk')
+    expect(buildVideoHeaders(channel({ apiKey: 'tk' }), vidu).pollHeaders.Token).toBeUndefined()
   })
 
   it('parseVideoTaskId 按字段路径取 id（字符串/数字）', () => {
@@ -134,6 +153,42 @@ describe('videoChannelExec · 提交→轮询→下载全流程（假 fetch）',
     expect(pollCount).toBe(2)
     expect(calls[0]).toContain('POST')
     expect(calls[0]).toContain('/v1/videos')
+  })
+
+  it('跨源 302 下载剥离鉴权头并跟随到签名 CDN', async () => {
+    const headersByUrl: Record<string, Record<string, string> | undefined> = {}
+    const fakeFetch = (async (url: string, init?: RequestInit) => {
+      headersByUrl[url] = init?.headers as Record<string, string> | undefined
+      if (init?.method === 'POST') {
+        return new Response(JSON.stringify({ id: 'poll-task-302' }), { status: 200 })
+      }
+      if (url.includes('/poll-task-302')) {
+        return new Response(
+          JSON.stringify({ status: 'succeeded', video_url: 'https://relay.example.com/download-task-302' }),
+          { status: 200 }
+        )
+      }
+      if (url === 'https://relay.example.com/download-task-302') {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: 'https://cdn.example.com/signed.mp4' }
+        })
+      }
+      if (url === 'https://cdn.example.com/signed.mp4') {
+        return new Response(new Uint8Array([9, 8, 7]), { status: 200 })
+      }
+      throw new Error(`unexpected ${url}`)
+    }) as unknown as typeof fetch
+
+    const { buf } = await runVideoGeneration({
+      channel: channel({ video: { enabled: true, model: 'kling-v1' } }),
+      prompt: 'p',
+      signal: new AbortController().signal,
+      deps: { fetchFn: fakeFetch, sleep: async () => {}, pollIntervalMs: 1 }
+    })
+    expect(Array.from(buf)).toEqual([9, 8, 7])
+    expect(headersByUrl['https://relay.example.com/download-task-302']?.Authorization).toBe('Bearer sk-test')
+    expect(headersByUrl['https://cdn.example.com/signed.mp4']?.Authorization).toBeUndefined()
   })
 
   it('提交响应缺任务 id → 报错提示核对 taskIdField', async () => {

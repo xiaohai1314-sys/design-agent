@@ -138,7 +138,7 @@ describe('视频厂商预设全链路与安全防护', () => {
             response: {
               generateVideoResponse: {
                 generatedSamples: [
-                  { uri: 'https://generativelanguage.googleapis.com/v1beta/files/v1:download' }
+                  { video: { uri: 'https://generativelanguage.googleapis.com/v1beta/files/v1:download' } }
                 ]
               }
             }
@@ -239,7 +239,7 @@ describe('视频厂商预设全链路与安全防护', () => {
     ).toEqual({ state: 'success', url: 'https://k.test/v.mp4' })
 
     const vidu = resolveVideoProtocol(ch('vidu'))!
-    expect(buildPollUrl('https://api.vidu.cn', vidu, 'vd1')).toBe('https://api.vidu.cn/v1/video-generation/vd1')
+    expect(buildPollUrl('https://api.vidu.cn', vidu, 'vd1')).toBe('https://api.vidu.cn/ent/v2/video-generation/vd1')
     expect(
       parseVideoPoll({ state: 'success', creations: [{ url: 'https://v.test/a.mp4' }] }, vidu)
     ).toEqual({ state: 'success', url: 'https://v.test/a.mp4' })

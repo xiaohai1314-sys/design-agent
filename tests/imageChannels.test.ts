@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeImageGenConfig, sortChannelsForRole } from '@shared/imageChannels'
+import { normalizeImageGenConfig, resolveImageGenChannels, sortChannelsForRole } from '@shared/imageChannels'
 import { channelMaxRefImages } from '../src/runtime/tools/imageChannelExec'
 import {
   buildComfyWorkflow,
@@ -142,5 +142,34 @@ describe('渠道能力', () => {
     const b = channel({ id: 'b', name: 'B', roles: ['structure'] })
     const ordered = sortChannelsForRole([a, b], 'structure')
     expect(ordered.map((c) => c.id)).toEqual(['b', 'a'])
+  })
+})
+
+describe('resolveImageGenChannels', () => {
+  it('纯视频/3D 空 baseUrl 渠道不进入生图降级链', () => {
+    const cfg = {
+      enabled: true,
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'sk-main',
+      model: 'gpt-image-1',
+      channels: [
+        channel({ id: 'primary', baseUrl: 'https://api.openai.com/v1', model: 'gpt-image-1' }),
+        channel({
+          id: 'video-only',
+          baseUrl: '',
+          model: '',
+          apiKey: 'sk-kling',
+          video: { enabled: true, preset: 'kling' }
+        }),
+        channel({
+          id: 'mesh-only',
+          baseUrl: '',
+          model: '',
+          apiKey: 'sk-tripo',
+          meshGen: { enabled: true, preset: 'tripo' }
+        })
+      ]
+    } as never
+    expect(resolveImageGenChannels(cfg).map((c) => c.id)).toEqual(['primary'])
   })
 })

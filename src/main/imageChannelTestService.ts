@@ -86,6 +86,16 @@ async function probeImageChannel(channel: ImageGenChannel): Promise<ImageChannel
     ...partial
   })
 
+  if (
+    !channel.baseUrl.trim() &&
+    (channel.video?.enabled || channel.meshGen?.enabled)
+  ) {
+    return done({
+      ok: false,
+      error: '该渠道未填写 Base URL，且启用了视频/图生 3D 预设；请使用对应协议测试，不要用生图探活发 Key'
+    })
+  }
+
   const apiKey = channel.apiKey.trim()
   if (!apiKey && channel.protocol !== 'controlnet') {
     return done({ ok: false, error: '未填写 API Key，无法探活' })
@@ -197,6 +207,16 @@ async function generateImageChannelTest(
       ok: false,
       warning:
         'ComfyUI ControlNet 渠道需要控制图（深度图/线稿），设置页无法做无参考图的出图测试，请在「结构锁定出图」里实际验证'
+    })
+  }
+
+  if (
+    !channel.baseUrl.trim() &&
+    (channel.video?.enabled || channel.meshGen?.enabled)
+  ) {
+    return done({
+      ok: false,
+      error: '该渠道未填写 Base URL，且启用了视频/图生 3D 预设；不能回落到默认生图域名发送 Key'
     })
   }
 

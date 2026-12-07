@@ -64,7 +64,9 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   onAttachScreenshot
 }) => {
   const [loading, setLoading] = useState(true)
+  const [sceneLoading, setSceneLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retryTick, setRetryTick] = useState(0)
   const [modelSource, setModelSource] = useState<{ url: string } | null>(null)
 
   const [wireframe, setWireframe] = useState(false)
@@ -118,6 +120,12 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   measureModeRef.current = measureMode
   const iblEnabledRef = useRef(iblEnabled)
   iblEnabledRef.current = iblEnabled
+  const wireframeRef = useRef(wireframe)
+  wireframeRef.current = wireframe
+  const showGridRef = useRef(showGrid)
+  showGridRef.current = showGrid
+  const clipStateRef = useRef({ clipEnabled, clipAxis, clipFlip, clipOffset })
+  clipStateRef.current = { clipEnabled, clipAxis, clipFlip, clipOffset }
   const renderDirtyRef = useRef(true)
 
   useEffect(() => {
@@ -139,17 +147,19 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     setSelectedUuid(null)
     setTreeNodes([])
     setStats(null)
+    setSceneLoading(false)
 
     window.designAgent.modelPreview
       .prepare(filePath)
       .then((res) => {
         if (cancelled) return
+        setLoading(false)
         if (!res.ok || !res.glbPath) {
           setError(res.error || '无法生成三维预览')
         } else {
-          if (res.glbPath) setModelSource({ url: previewUrlFor(res.glbPath) })
+          setSceneLoading(true)
+          setModelSource({ url: previewUrlFor(res.glbPath) })
         }
-        setLoading(false)
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -161,7 +171,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     return () => {
       cancelled = true
     }
-  }, [filePath])
+  }, [filePath, retryTick])
 
   useEffect(() => {
     const container = mountRef.current
@@ -334,12 +344,32 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       })
 
       sceneObjectsMapRef.current = objMap
+      const matsToApply = [...objMap.values()].flatMap((obj) => {
+        const mesh = obj as THREE.Mesh
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        return mats.filter(Boolean)
+      })
+      for (const mat of matsToApply) (mat as THREE.MeshStandardMaterial).wireframe = wireframeRef.current
+      if (gridRef.current) gridRef.current.visible = showGridRef.current
+      const clip = clipStateRef.current
+      if (clip.clipEnabled) {
+        const sign = clip.clipFlip ? 1 : -1
+        const normal =
+          clip.clipAxis === 'x' ? new THREE.Vector3(sign, 0, 0)
+            : clip.clipAxis === 'y' ? new THREE.Vector3(0, sign, 0)
+              : new THREE.Vector3(0, 0, sign)
+        const idx = clip.clipAxis === 'x' ? 0 : clip.clipAxis === 'y' ? 1 : 2
+        const c = modelBoundsRef.current.center[idx]
+        const s = Math.max(modelBoundsRef.current.size[idx], 0.5)
+        clipPlaneRef.current.set(normal, -sign * (c + clip.clipOffset * (s * 0.55)))
+      }
       setTreeNodes(nodes)
       setStats({
         meshes: meshCount,
         triangles: Math.round(triCount),
         size: [Number(size.x.toFixed(2)), Number(size.y.toFixed(2)), Number(size.z.toFixed(2))]
       })
+      setSceneLoading(false)
     }
 
     const onLoadError = (err: unknown): void => {
@@ -352,6 +382,8 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
             (err as { type?: string })?.type ||
             '未知加载错误'
       setError(`GLB 渲染解析失败：${msg}`)
+      setSceneLoading(false)
+      setModelSource(null)
     }
     if (modelSource.url) {
       loader.load(modelSource.url, onLoaded, undefined, onLoadError)
@@ -517,7 +549,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     const s = Math.max(modelBoundsRef.current.size[idx], 0.5)
     plane.set(normal, -sign * (c + clipOffset * (s * 0.55)))
     renderDirtyRef.current = true
-  }, [clipEnabled, clipAxis, clipFlip, clipOffset, modelSource])
+  }, [clipEnabled, clipAxis, clipFlip, clipOffset, modelSource, stats])
 
   useEffect(() => {
     const mg = measureGroupRef.current
@@ -620,8 +652,15 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
 
   if (error) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2">
+      <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
         <p className="text-xs text-rose-600 font-medium">{error}</p>
+        <button
+          type="button"
+          onClick={() => setRetryTick((n) => n + 1)}
+          className="px-3 py-1.5 rounded-lg border border-line-strong bg-surface text-secondary-ink text-xs hover:bg-surface-hover cursor-pointer"
+        >
+          重试
+        </button>
       </div>
     )
   }
@@ -744,6 +783,13 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       {/* Three.js 视口 */}
       <div className="relative flex-1 min-h-[320px] rounded-xl overflow-hidden border border-zinc-800 bg-[#181a1f]">
         <div ref={mountRef} className={clsx('w-full h-full', annotateMode ? 'cursor-crosshair' : 'cursor-grab')} />
+
+        {sceneLoading && (
+          <div className="absolute inset-0 flex items-center justify-center gap-2 bg-[#181a1f]/70 text-xs text-zinc-300 pointer-events-none">
+            <LoaderCircle className="w-4 h-4 animate-spin text-brand" />
+            <span>正在加载网格并构建场景…</span>
+          </div>
+        )}
 
         {annotateMode && !pendingPin && (
           <div className="absolute left-2.5 top-2.5 px-2.5 py-1 rounded-lg bg-brand/90 text-white text-[11px] pointer-events-none">

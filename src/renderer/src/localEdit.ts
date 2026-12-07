@@ -16,7 +16,7 @@
 * /chat 互为兜底，若预判为 mask 的渠道其 /images/edits 端点失败，运行时会退到
 * 该渠道的 chat 路径（mask 被忽略），工具结果文案会如实说明。
 */
-import { resolveImageChannels, sortChannelsForRole } from '../../shared/imageChannels'
+import { resolveImageGenChannels, sortChannelsForRole } from '../../shared/imageChannels'
 import type { ImageGenChannel, ImageGenConfig } from '../../shared/protocol'
 
 export interface NormRect {
@@ -201,7 +201,7 @@ export function predictLocalEditStrategy(
   config?: ImageGenConfig | null,
   sceneParam?: { featureCode?: string; toolTitle?: string } | null
 ): LocalEditPrediction {
-  const resolved = resolveImageChannels(config ?? undefined)
+  const resolved = resolveImageGenChannels(config ?? undefined)
   const pool = resolved.filter((c, i) => i === 0 || (c.baseUrl.trim() && c.model.trim()))
   if (pool.length === 0) {
     return {
