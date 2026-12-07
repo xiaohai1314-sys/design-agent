@@ -1,4 +1,6 @@
 import type {
+  CalibrationBuildResult,
+  CalibrationBuildingReport,
   CalibrationFrameInfo,
   CalibrationInspectResult,
   CalibrationLayerTemplate
@@ -64,3 +66,57 @@ export interface CalibrationStepProps {
 }
 
 export type { CalibrationInspectResult }
+
+/** 「发送到 AI 建模」的载荷：楼层摘要与交付路径在此统一拼装 */
+export function buildModelingSendPayload(
+  report: CalibrationBuildingReport,
+  buildResult: CalibrationBuildResult
+): { outputPath: string; isBuilding: boolean; summary: string } {
+  const floorDesc = report.floors
+    .map((f) => `${f.name}(标高${f.elevation}mm/层高${f.height}mm)`)
+    .join('、')
+  const summary = buildResult.isBuilding
+    ? `已完成 ${report.floors.length} 层整楼校准（${floorDesc}），请直接基于校准好的 building.json 调用 SketchUp 建模并执行 plan_verify 核对。`
+    : `已完成单层平面校准（${floorDesc}），请直接基于校准好的 plan.json 调用 SketchUp 建模并执行 plan_verify 核对。`
+  return { outputPath: buildResult.outputPath, isBuilding: buildResult.isBuilding, summary }
+}
+
+/** 校准后白模线稿的发送载荷：画布落图与结构出图共用同一份命名与提示 */
+export function buildStructureAssetPayload(
+  floor: { name: string; prepPath: string },
+  buildResult: CalibrationBuildResult | null
+): { imagePath: string; name: string; summary: string } {
+  return {
+    imagePath: floor.prepPath,
+    name: `${floor.name}_白模线稿.png`,
+    summary: `请以附件这张校准后的「${floor.name}」白模/平面线稿为结构参考，调用 render_with_structure 出效果图；严格保持墙体、门窗洞口与透视关系不变。${buildResult ? `\n已校准数据文件：${buildResult.outputPath}` : ''}`
+  }
+}
+
+/** 校准台三个「发送」动作：建模 / AI 画布 / 结构出图，载荷拼装集中在此 */
+export function createCalibrationSendActions(opts: {
+  report: CalibrationBuildingReport | null
+  buildResult: CalibrationBuildResult | null
+  activeReviewFloor: { name: string; prepPath: string } | null
+  onSendToModeling: (p: { outputPath: string; isBuilding: boolean; summary: string }) => void
+  onSendToCanvas?: (p: { path: string; name: string }) => void
+  onSendToStructureRender?: (p: { imagePath: string; name: string; summary: string }) => void
+}): { toModeling: () => void; toCanvas?: () => void; toStructureRender?: () => void } {
+  const toModeling = (): void => {
+    if (opts.report && opts.buildResult) {
+      opts.onSendToModeling(buildModelingSendPayload(opts.report, opts.buildResult))
+    }
+  }
+  const asset = opts.activeReviewFloor
+    ? buildStructureAssetPayload(opts.activeReviewFloor, opts.buildResult)
+    : null
+  const toCanvas =
+    opts.onSendToCanvas && asset
+      ? (): void => opts.onSendToCanvas!({ path: asset.imagePath, name: asset.name })
+      : undefined
+  const toStructureRender =
+    opts.onSendToStructureRender && asset
+      ? (): void => opts.onSendToStructureRender!(asset)
+      : undefined
+  return { toModeling, toCanvas, toStructureRender }
+}

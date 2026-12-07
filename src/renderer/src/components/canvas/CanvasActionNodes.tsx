@@ -27,13 +27,13 @@ import {
 } from './canvasModel'
 import { findFreeNodePlacement } from './canvasPlacement'
 import { buildReusePlan, splitExistingRefs, type ImageRecipe } from '../../imageRecipes'
+import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import {
   ensureRecipeTracker,
   markRecipeFailed,
   registerRecipe
 } from '../../imageRecipeTracker'
 import { useRecipeChannelSwitch } from '../ImageRecipeHistory'
-import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 
 /**
  * 画布可执行节点（借鉴 Co-Worker 画布的 generate / su-agent 节点，按本仓媒体板形态落地）：
@@ -103,6 +103,38 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     placeCenter,
     activeTaskId
   } = deps
+
+  // 外部页面（校准台等）送入的资产：自动在视口中心落成节点并清空待处理标记
+  const pendingCanvasAsset = useWorkspaceStore((s) => s.pendingCanvasAsset)
+  const setPendingCanvasAsset = useWorkspaceStore((s) => s.setPendingCanvasAsset)
+  useEffect(() => {
+    if (!pendingCanvasAsset) return
+    const center = placeCenter()
+    const node: CanvasNode = {
+      id: newNodeId(),
+      type: pendingCanvasAsset.kind === 'image' ? 'image' : 'file',
+      x: center.x - 140,
+      y: center.y - 100,
+      w: 280,
+      h: 200,
+      z: nextZ(nodesRef.current),
+      path: pendingCanvasAsset.path,
+      title: pendingCanvasAsset.name,
+      createdAt: Date.now()
+    }
+    pushHistory()
+    applyGraph([...nodesRef.current, node])
+    setSelection(new Set([node.id]))
+    setPendingCanvasAsset(null)
+  }, [
+    pendingCanvasAsset,
+    applyGraph,
+    nodesRef,
+    pushHistory,
+    placeCenter,
+    setSelection,
+    setPendingCanvasAsset
+  ])
 
   const updateNodeData = useCallback(
     (id: string, patch: Partial<CanvasNode>): void => {

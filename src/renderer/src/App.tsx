@@ -4,6 +4,7 @@ import type { CalibrationLayerTemplate, ProjectSummary } from '@shared/ipc'
 import type { FeatureSubmission } from './features/taskForm/compose'
 import {
   filterActiveRecognizedCandidates,
+  useWorkspaceStore,
   type ComposerMode
 } from './store/useWorkspaceStore'
 import { useAppBindings } from './hooks/useAppBindings'
@@ -567,6 +568,16 @@ export const App: React.FC = () => {
             setActiveView('chat')
             setInputText(`${summary}\n\n已校准数据文件路径：${outputPath}`)
           }}
+          onSendToCanvas={({ path, name }) => {
+            useWorkspaceStore.getState().setPendingCanvasAsset({ path, name, kind: 'image' })
+            setActiveView('canvas')
+          }}
+          onSendToStructureRender={({ imagePath, name, summary }) => {
+            setComposerMode('image')
+            setActiveView('chat')
+            appendAttachedFiles([{ path: imagePath, name, kind: 'image' }])
+            setInputText(summary)
+          }}
         /></React.Suspense></ErrorBoundary>
       </div>
       <div style={{ display: activeView === 'calibration' ? 'none' : 'contents' }}>
@@ -612,7 +623,6 @@ export const App: React.FC = () => {
         activeProfileLabel={activeProfile?.label}
         onOpenSettings={() => openSettingsAt('llm')}
       />
-
       {/* 中间对话主面板：轻页面 Tab 化（并存挂载，切换不卸载） */}
       <main className="flex-1 min-w-0 flex flex-col h-full bg-canvas relative">
         <PageTabs
@@ -784,7 +794,6 @@ export const App: React.FC = () => {
           />
         ))}
       </main>
-
       {workbenchOpen && (
         <RightWorkbench
           rootDir={activeTask?.rootDir}

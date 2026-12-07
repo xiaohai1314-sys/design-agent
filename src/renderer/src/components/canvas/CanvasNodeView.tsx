@@ -17,8 +17,10 @@ import {
   StickyNote,
   Trash2,
   Ungroup,
-  Unlock
+  Unlock,
+  Wand2
 } from 'lucide-react'
+import type { AgentAttachment } from '@shared/protocol'
 import {
   baseName,
   isImagePath,
@@ -29,6 +31,7 @@ import {
 } from './canvasModel'
 import { CompareSliderCard, NOTE_TONE_STYLES, Thumb } from './CanvasParts'
 import { CanvasActionNodeCard } from './CanvasActionNodes'
+import { openLocalEditSession } from './CanvasLocalEdit'
 import { PanoramaViewer, loadPanoramaDataUrl } from '../PanoramaViewer'
 import { looksLikePanorama } from '../../panorama'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
@@ -71,6 +74,8 @@ export interface CanvasNodeViewProps {
   pushHistory: () => void
   handleImageDimensions: (nodeId: string, natW: number, natH: number) => void
   onOpenPreview: (path: string, title: string) => void
+  /** 把图片/文件加入左侧对话附件（悬停快捷栏用） */
+  onSendToComposer?: (items: AgentAttachment[]) => void
   onSelectTask?: (taskId: string) => void
   sendSelected: () => void
   deleteSelected: () => void
@@ -98,7 +103,8 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
     onNodePointerDown, onResizePointerDown, startConnect, openMenu,
     startRename, commitRename, setRenameValue, setRenamingId,
     updateNote, updateNoteTone, pushHistory, handleImageDimensions,
-    onOpenPreview, onSelectTask, allNodes, allEdges, updateNodeData, onRunNode
+    onOpenPreview, onSelectTask, allNodes, allEdges, updateNodeData, onRunNode,
+    onSendToComposer
   } = props
   const isSelected = props.isSelected
   const toneStyle = NOTE_TONE_STYLES[node.tone ?? 'amber']
@@ -267,6 +273,55 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                       alt={node.title}
                       onDimensions={(w, h) => handleImageDimensions(node.id, w, h)}
                     />
+                    {/* 悬停快捷栏：局部修改 / 发送到对话 / 工作台预览 */}
+                    {node.path && (
+                      <div className="absolute top-1.5 right-1.5 z-10 flex items-center gap-1 opacity-0 group-hover/node:opacity-100 transition-opacity">
+                        <button
+                          type="button"
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            openLocalEditSession(node)
+                          }}
+                          title="局部修改（框选/涂抹重绘）"
+                          className="p-1 rounded-md bg-black/55 text-white hover:bg-black/75 cursor-pointer"
+                        >
+                          <Wand2 className="w-3.5 h-3.5" />
+                        </button>
+                        {onSendToComposer && (
+                          <button
+                            type="button"
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              onSendToComposer([
+                                {
+                                  path: node.path!,
+                                  name: node.title || baseName(node.path!),
+                                  kind: 'image'
+                                }
+                              ])
+                            }}
+                            title="把这张图加入左侧对话附件"
+                            className="p-1 rounded-md bg-black/55 text-white hover:bg-black/75 cursor-pointer"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            onOpenPreview(node.path!, node.title || baseName(node.path!))
+                          }}
+                          title="在工作台预览"
+                          className="p-1 rounded-md bg-black/55 text-white hover:bg-black/75 cursor-pointer"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                     <div className="absolute inset-x-0 bottom-0 px-2.5 py-1.5 bg-gradient-to-t from-black/65 via-black/30 to-transparent flex items-center justify-between gap-2">
                       <span className="text-xs text-white truncate">
                         {node.title || (node.path ? baseName(node.path) : '')}

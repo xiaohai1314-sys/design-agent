@@ -9,9 +9,11 @@ import {
   FileDown,
   FolderOpen,
   Info,
+  LayoutGrid,
   Loader2,
   Plus,
   Send,
+  Sparkles,
   Trash2,
   Upload,
   XCircle
@@ -37,6 +39,10 @@ export const CalibrationHeader: React.FC<
     onExportDxf: () => void
     onExportGlb: () => void
     onSendToAI: () => void
+    /** 把校准后的白模线稿送入 AI 画布（可选：仅在拿到校准结果时提供） */
+    onSendToCanvas?: () => void
+    /** 以校准后的白模线稿做结构锁定出图（可选） */
+    onSendToStructureRender?: () => void
   }
 > = ({
   busyText,
@@ -51,7 +57,9 @@ export const CalibrationHeader: React.FC<
   buildResultOutputPath,
   onExportDxf,
   onExportGlb,
-  onSendToAI
+  onSendToAI,
+  onSendToCanvas,
+  onSendToStructureRender
 }) => (
   <>
     <header className="h-13 shrink-0 px-4 bg-surface border-b border-line flex items-center justify-between gap-3">
@@ -141,6 +149,28 @@ export const CalibrationHeader: React.FC<
               <Building2 className="w-3.5 h-3.5" />
               <span>3D 预览 / GLB</span>
             </button>
+            {onSendToStructureRender && (
+              <button
+                type="button"
+                onClick={onSendToStructureRender}
+                title="以校准后的白模线稿为结构参考，调用 render_with_structure 出效果图"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>结构出图</span>
+              </button>
+            )}
+            {onSendToCanvas && (
+              <button
+                type="button"
+                onClick={onSendToCanvas}
+                title="把校准后的白模线稿发送到 AI 画布继续编辑"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>发送到画布</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onSendToAI}

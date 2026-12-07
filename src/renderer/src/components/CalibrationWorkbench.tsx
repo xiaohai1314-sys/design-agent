@@ -15,18 +15,23 @@ import { CalibrationHeader, CalibrationStep1 } from './calibration/CalibrationSt
 import { CalibrationStep2 } from './calibration/CalibrationStep2'
 import { CalibrationStep3 } from './calibration/CalibrationStep3'
 import { applyConflictDecisions } from './calibration/conflictDecisions'
-import type {
-  CalibrationStepProps,
-  FrameSelectionItem,
-  GlbPreviewState,
-  PreviewViewState,
-  WizardStep
+import {
+  createCalibrationSendActions,
+  type CalibrationStepProps,
+  type FrameSelectionItem,
+  type GlbPreviewState,
+  type PreviewViewState,
+  type WizardStep
 } from './calibration/calibrationShared'
 
 export interface CalibrationWorkbenchProps {
   rootDir?: string
   onBackToChat: () => void
   onSendToModeling: (payload: { outputPath: string; isBuilding: boolean; summary: string }) => void
+  /** 把校准后的白模线稿送入 AI 画布 */
+  onSendToCanvas?: (payload: { path: string; name: string }) => void
+  /** 以校准后的白模线稿做结构锁定出图 */
+  onSendToStructureRender?: (payload: { imagePath: string; name: string; summary: string }) => void
 }
 
 /**
@@ -37,7 +42,9 @@ export interface CalibrationWorkbenchProps {
 export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   rootDir,
   onBackToChat,
-  onSendToModeling
+  onSendToModeling,
+  onSendToCanvas,
+  onSendToStructureRender
 }) => {
   const [step, setStep] = useState<WizardStep>(1)
   const [busyText, setBusyText] = useState<string | null>(null)
@@ -581,18 +588,10 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
     }
   }
 
-  const handleSendToAI = (): void => {
-    if (!buildResult || !report) return
-    const floorDesc = report.floors.map((f) => `${f.name}(标高${f.elevation}mm/层高${f.height}mm)`).join('、')
-    const summary = buildResult.isBuilding
-      ? `已完成 ${report.floors.length} 层整楼校准（${floorDesc}），请直接基于校准好的 building.json 调用 SketchUp 建模并执行 plan_verify 核对。`
-      : `已完成单层平面校准（${floorDesc}），请直接基于校准好的 plan.json 调用 SketchUp 建模并执行 plan_verify 核对。`
-    onSendToModeling({
-      outputPath: buildResult.outputPath,
-      isBuilding: buildResult.isBuilding,
-      summary
-    })
-  }
+  const sendActions = createCalibrationSendActions({
+    report, buildResult, activeReviewFloor,
+    onSendToModeling, onSendToCanvas, onSendToStructureRender
+  })
 
   const stepCommon: CalibrationStepProps = {
     rootDir,
@@ -622,7 +621,9 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
         buildResultOutputPath={buildResult?.outputPath ?? null}
         onExportDxf={() => void handleExportDxf()}
         onExportGlb={() => void handleExportGlb()}
-        onSendToAI={handleSendToAI}
+        onSendToAI={sendActions.toModeling}
+        onSendToCanvas={sendActions.toCanvas}
+        onSendToStructureRender={sendActions.toStructureRender}
       />
 
       {step === 1 && (

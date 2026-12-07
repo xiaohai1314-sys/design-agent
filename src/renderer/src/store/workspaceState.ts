@@ -101,6 +101,8 @@ export interface WorkspaceState {
   composerMode: ComposerMode
   /** 单次生图渠道覆盖（模板/一键同款选中）：仅下一次发送生效，不改全局主渠道 */
   pendingImageChannelId: string | null
+  /** 校准台等外部页面送入画布的资产：CanvasBoard 消费后自动落成节点并清空 */
+  pendingCanvasAsset: { path: string; name: string; kind: 'image' | 'file' } | null
   recentFiles: RecentFileEntry[]
   regulationStats: RegulationStatsResult | null
   generalSettings: AppGeneralSettings | null
@@ -135,6 +137,9 @@ export interface WorkspaceState {
   setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas' | 'projects') => void
   setComposerMode: (mode: ComposerMode) => void
   setPendingImageChannelId: (id: string | null) => void
+  setPendingCanvasAsset: (
+    asset: { path: string; name: string; kind: 'image' | 'file' } | null
+  ) => void
   refreshRecentFiles: () => Promise<void>
   refreshRegulationStats: () => Promise<void>
   saveGeneralSettings: (next: AppGeneralSettings) => Promise<void>

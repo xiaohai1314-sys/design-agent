@@ -1400,7 +1400,6 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     setNotice,
     refs: { dragRef, nodesRef, edgesRef, viewRef, selectionRef, selectedEdgeRef, rightPanRef, viewportRef }
   })
-
   return (
     <div className="flex flex-col h-full min-h-0 bg-canvas">
       {/* 顶栏（方案 B 瘦身：仅左簇 + 输出组，创建/视图按钮见底部 CanvasDock） */}
@@ -1520,6 +1519,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
               allNodes={nodes}
               allEdges={edges}
               updateNodeData={updateNodeData}
+              onSendToComposer={onSendToComposer}
               onRunNode={(node) => void runActionNode(node)}
               pushHistory={pushHistory}
               handleImageDimensions={handleImageDimensions}
