@@ -414,12 +414,25 @@ export async function compactHistoryIfNeeded(params: {
   const older = params.history.slice(0, splitIdx)
   const kept = params.history.slice(splitIdx)
 
+  // 工具调用只存在于 tool_calls 字段，不在 content 里：压缩时把 name(参数) 摘要一并带进摘要与归档，
+  // 否则压缩后模型不知道之前查过哪些文件、跑过哪些命令
+  const toolCallsDigest = (m: BaseMessage): string => {
+    if (m._getType() !== 'ai') return ''
+    const calls = (m as AIMessage).tool_calls
+    if (!calls?.length) return ''
+    return calls.map((c) => `${c.name}(${JSON.stringify(c.args ?? {}).slice(0, 400)})`).join(', ')
+  }
+
   // 1. 完整归档早期消息到工作区，模型如有需要仍可通过 read_file 找回
   const archiveDir = join(params.rootDir, '.design-agent', 'history-archive')
   mkdirSync(archiveDir, { recursive: true })
   const archivePath = join(archiveDir, `compact_${Date.now()}.md`)
   const archiveBody = older
-    .map((m, idx) => `## [${idx + 1}] ${m._getType().toUpperCase()}\n${serializeContent(m.content)}`)
+    .map((m, idx) => {
+      const calls = toolCallsDigest(m)
+      const toolBlock = calls ? `\n\n[tool_calls]\n${calls}` : ''
+      return `## [${idx + 1}] ${m._getType().toUpperCase()}\n${serializeContent(m.content)}${toolBlock}`
+    })
     .join('\n\n---\n\n')
   writeFileSync(archivePath, archiveBody, 'utf8')
 
@@ -431,7 +444,11 @@ export async function compactHistoryIfNeeded(params: {
     .join('\n\n')
   const digestBody = older
     .filter((m) => m._getType() !== 'system')
-    .map((m) => `${m._getType()}: ${serializeContent(m.content).slice(0, 1200)}`)
+    .map((m) => {
+      const calls = toolCallsDigest(m)
+      const base = `${m._getType()}: ${serializeContent(m.content).slice(0, 1200)}`
+      return calls ? `${base}\n  [tool_calls] ${calls}` : base
+    })
     .join('\n')
   const digestInput = [
     previousSummaries ? `【此前的压缩摘要，须完整保留其中的约束与决策】\n${previousSummaries.slice(0, 8000)}` : '',
@@ -454,11 +471,22 @@ export async function compactHistoryIfNeeded(params: {
     ])
     summary = serializeContent(res.content).trim()
   } catch {
-    summary = older
-      .filter((m) => m._getType() === 'human' || m._getType() === 'ai')
+    // 摘要模型超时/失败时不能丢掉此前的摘要：它承载着更早轮次的约束与决策
+    const fallbackBody = older
+      .filter((m) => m._getType() !== 'system')
       .slice(-8)
-      .map((m) => `- [${m._getType()}] ${serializeContent(m.content).slice(0, 180)}`)
+      .map((m) => {
+        const calls = toolCallsDigest(m)
+        const base = `- [${m._getType()}] ${serializeContent(m.content).slice(0, 300)}`
+        return calls ? `${base}\n  [tool_calls] ${calls}` : base
+      })
       .join('\n')
+    summary = [
+      previousSummaries ? `【此前的压缩摘要】\n${previousSummaries.slice(0, 4000)}` : '',
+      fallbackBody
+    ]
+      .filter(Boolean)
+      .join('\n\n')
   }
 
   const summaryMsg = new SystemMessage(

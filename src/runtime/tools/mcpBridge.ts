@@ -8,6 +8,7 @@ import { z } from 'zod'
 import type { RuntimeMcpServerSpec } from '@shared/protocol'
 import type { ApprovalGate } from './workspaceTools'
 import { resolveToolCallId } from './callId'
+import { jsonSchemaToZodObject } from './mcpSchema'
 import { TOOL_NAMES } from './toolNames'
 
 export interface ConnectedMcpBundle {
@@ -191,50 +192,8 @@ export async function closeAllPooledMcpServers(): Promise<void> {
 }
 
 /**
- * 将 MCP JSON Schema 动态映射为宽松透传的 Zod Object，保留每个属性的描述供大模型准确传参
+ * 将 MCP JSON Schema 动态映射为宽松透传的 Zod Object（实现见 mcpSchema.ts）
  */
-function jsonSchemaToZodObject(inputSchema?: Record<string, unknown>): z.ZodObject<any> {
-  const props = (inputSchema?.properties ?? {}) as Record<
-    string,
-    { type?: string; description?: string; enum?: string[] }
-  >
-  const required = new Set<string>(Array.isArray(inputSchema?.required) ? inputSchema.required : [])
-  const shape: Record<string, z.ZodTypeAny> = {}
-
-  for (const [key, spec] of Object.entries(props)) {
-    let field: z.ZodTypeAny
-    if (Array.isArray(spec?.enum) && spec.enum.length > 0) {
-      field = z.string()
-    } else {
-      switch (spec?.type) {
-        case 'number':
-        case 'integer':
-          field = z.number()
-          break
-        case 'boolean':
-          field = z.boolean()
-          break
-        case 'array':
-          field = z.array(z.any())
-          break
-        case 'object':
-          field = z.record(z.any())
-          break
-        default:
-          field = z.any()
-      }
-    }
-    if (spec?.description) {
-      field = field.describe(spec.description)
-    }
-    if (!required.has(key)) {
-      field = field.optional()
-    }
-    shape[key] = field
-  }
-
-  return z.object(shape).passthrough()
-}
 
 // 名称看起来像密钥的环境变量不传给第三方 MCP 子进程（连接器自身需要的变量应写在 spec.env 里显式传入）
 const SECRET_ENV_RE = /(API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY)/i

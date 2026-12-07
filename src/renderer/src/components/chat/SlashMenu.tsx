@@ -209,9 +209,9 @@ export function useSlashMenuController(opts: SlashMenuControllerOpts): {
       {open && (
         <div className="absolute inset-x-0 bottom-full z-40 mb-2 overflow-hidden rounded-2xl border border-line bg-surface shadow-xl">
           <div className="flex items-center justify-between border-b border-line px-3 py-1.5 text-[11px] text-subtle-ink">
-            <span>{level === 'root' ? 'Slash menu · type to filter' : 'Switch model'}</span>
+            <span>{level === 'root' ? '斜杠菜单 · 输入以筛选' : '切换模型'}</span>
             <span className="flex items-center gap-2">
-              <span>↑↓ select · Enter confirm · Esc {level === 'root' ? 'close' : 'back'}</span>
+              <span>↑↓ 选择 · Enter 确认 · Esc {level === 'root' ? '关闭' : '返回'}</span>
               <button
                 type="button"
                 aria-label="关闭菜单"

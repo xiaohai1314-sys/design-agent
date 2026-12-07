@@ -106,9 +106,12 @@ export const ChatView: React.FC<{
   const [summaryOpen, setSummaryOpen] = useState(false)
 
   useEffect(() => {
+    // 用户已上翻回看时不要强制抢滚动条；自己刚发的新消息或等待交互卡片出现时才例外
+    const last = turns[turns.length - 1]
+    if (!atBottom && last?.role !== 'user' && !pendingInterrupt && !pendingAskUser) return
     scrollBottomRef.current?.scrollIntoView({ behavior: 'smooth' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [turns.length, turns[turns.length - 1], pendingInterrupt, pendingAskUser])
+  }, [turns.length, turns[turns.length - 1], pendingInterrupt, pendingAskUser, atBottom])
 
   const errorBar = sendError && (
     <div className="px-4 pb-2">
@@ -259,6 +262,10 @@ export const ChatView: React.FC<{
                     onPickSuggestion={(sugText) => setInputText(sugText)}
                     onContinueInterrupted={() => handleSend('请从上次中断的步骤继续执行剩余任务。')}
                     onRetry={() => {
+                      if (running) {
+                        setSendError('当前回合正在运行，请等它结束后再重试')
+                        return
+                      }
                       const prevUser = [...turns.slice(0, idx)]
                         .reverse()
                         .find((t) => t.role === 'user')

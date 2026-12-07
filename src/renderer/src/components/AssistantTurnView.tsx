@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Copy,
   Quote,
+  ExternalLink,
   GitFork,
   FileSpreadsheet,
   FileText,
@@ -290,6 +291,7 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
         ) : webSearchData ? (
           <span className="text-subtle-ink truncate flex-1">
             检索「{webSearchData.query}」· {webSearchData.results.length} 条结果
+            {webSearchData.provider ? ` · ${webSearchData.provider}` : ''}
           </span>
         ) : inspData ? (
           <span className="text-subtle-ink truncate flex-1">
@@ -427,11 +429,26 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
 
           {webSearchData && webSearchData.results.length > 0 && (
             <div className="space-y-1.5">
-              <div className="text-sky-700 font-medium">联网检索参考来源：</div>
+              <div className="text-sky-700 font-medium">
+                联网检索参考来源{webSearchData.provider ? `（${webSearchData.provider}）` : ''}：
+              </div>
               {webSearchData.results.map((r, idx) => (
                 <div key={idx} className="p-2 rounded bg-sky-50/50 border border-sky-100 space-y-0.5">
                   <div className="font-semibold text-ink truncate">{r.title}</div>
-                  <div className="text-xs text-sky-700 font-mono truncate">{r.url}</div>
+                  {/^https?:\/\//i.test(r.url) ? (
+                    <a
+                      href={r.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={r.url}
+                      className="inline-flex items-center gap-1 max-w-full text-xs text-sky-700 font-mono hover:underline"
+                    >
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{r.url}</span>
+                    </a>
+                  ) : (
+                    <div className="text-xs text-sky-700 font-mono truncate">{r.url}</div>
+                  )}
                   {r.snippet && <div className="text-muted-ink line-clamp-2">{r.snippet}</div>}
                 </div>
               ))}

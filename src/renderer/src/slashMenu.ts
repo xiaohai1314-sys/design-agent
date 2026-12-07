@@ -91,34 +91,34 @@ export interface SlashRootData {
   contextUsageText: string | null
 }
 
-const AGENT = 'Agent'
+const AGENT = '智能体'
 
 export function buildRootItems(d: SlashRootData): SlashItem[] {
   const items: SlashItem[] = [
     {
       id: 'side-ask',
       group: AGENT,
-      label: 'Side ask',
-      hint: 'Ask in a side window with recent context & todo progress; the main task is not interrupted. Append to the main session only via the panel button',
+      label: '旁问',
+      hint: '在侧边窗口基于近期上下文与待办进度提问，不打断主任务；只有点面板按钮才会追加进主会话',
       keywords: '旁问 侧边 提问 顺便问 side ask',
       kind: 'action',
       action: 'side-ask',
-      disabledReason: d.hasApiKey ? undefined : 'Configure a model first'
+      disabledReason: d.hasApiKey ? undefined : '请先配置可用模型'
     },
     {
       id: 'compact-context',
       group: AGENT,
-      label: 'Compact context',
-      hint: 'Archive and summarize early conversation to free context (forced run of the runtime compactor)',
+      label: '压缩上下文',
+      hint: '归档并摘要早期对话以释放上下文（强制执行运行时压缩器）',
       keywords: '压缩 上下文 摘要 归档 compact context',
       kind: 'action',
       action: 'compact-context',
       disabledReason: !d.hasActiveTask
-        ? 'No open conversation'
+        ? '当前没有打开的会话'
         : d.running
-          ? 'A turn is running; compact after it finishes'
+          ? '回合正在运行，结束后再压缩'
           : !d.hasApiKey
-            ? 'Configure a model first'
+            ? '请先配置可用模型'
             : undefined
     }
   ]
@@ -126,8 +126,8 @@ export function buildRootItems(d: SlashRootData): SlashItem[] {
     items.push({
       id: 'context-usage',
       group: AGENT,
-      label: 'Context usage',
-      hint: 'Measured input tokens of the latest model call',
+      label: '上下文用量',
+      hint: '最近一次模型调用实际吃进的输入 token',
       keywords: '上下文 用量 token 占用 usage',
       kind: 'info',
       detail: d.contextUsageText
@@ -137,27 +137,27 @@ export function buildRootItems(d: SlashRootData): SlashItem[] {
     {
       id: 'branch-fork',
       group: AGENT,
-      label: 'Fork from last answer',
-      hint: 'Copy history up to the last answer into a new conversation (source stays unchanged)',
+      label: '从上一回答分叉',
+      hint: '把截至最后一条回答的历史复制到新会话（源会话不变）',
       keywords: '分叉 分支 新会话 fork branch',
       kind: 'action',
       action: 'branch-fork',
       disabledReason: !d.hasActiveTask
-        ? 'No open conversation'
+        ? '当前没有打开的会话'
         : !d.hasAssistantTurn
-          ? 'No answer to fork from'
+          ? '还没有可据以分叉的回答'
           : undefined
     },
     {
       id: 'switch-model',
       group: AGENT,
-      label: 'Switch model',
-      hint: 'Switch the active model channel (same setting as the bottom-right model menu)',
+      label: '切换模型',
+      hint: '切换当前生效的模型渠道（与右下角模型菜单同一设置）',
       keywords: '模型 渠道 切换 model profile',
       kind: 'drill',
       drill: 'models',
       detail: d.currentModelLabel,
-      disabledReason: d.profileCount === 0 ? 'No model channels configured' : undefined
+      disabledReason: d.profileCount === 0 ? '尚未配置模型渠道' : undefined
     }
   )
   return items
@@ -172,7 +172,7 @@ export interface SlashProfileLike {
 export function buildModelItems(profiles: SlashProfileLike[], activeId?: string): SlashItem[] {
   return profiles.map((p) => ({
     id: `model:${p.id}`,
-    group: 'Switch model',
+    group: '切换模型',
     label: p.model || p.label,
     hint: p.label,
     keywords: `${p.model} ${p.label}`,

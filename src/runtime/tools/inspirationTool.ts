@@ -9,7 +9,7 @@ import type {
   InspirationToolData,
   WebSearchConfig
 } from '@shared/protocol'
-import { runWebSearch } from './webSearchTool'
+import { runWebSearch } from '@shared/webSearch'
 import { getClipEngine } from './clipEngine'
 import { cosine, decodeVector, isClipModelReady } from './clipVectors'
 import { TOOL_NAMES } from './toolNames'

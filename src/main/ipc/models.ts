@@ -1,5 +1,11 @@
 import { ipcMain } from 'electron'
-import type { ImageChannelTestLevel, ImageGenChannel, ModelProviderProfile } from '@shared/protocol'
+import type {
+  ImageChannelTestLevel,
+  ImageGenChannel,
+  ModelProviderProfile,
+  WebSearchConfig,
+  WebSearchResultItem
+} from '@shared/protocol'
 import type { ModelSettingsState } from '@shared/ipc'
 import { IPC_CHANNELS, type CcSwitchCandidate } from '@shared/ipc'
 import { sameOrigin } from '@shared/urlOrigin'
@@ -15,6 +21,7 @@ import {
 import { testImageChannelConnection } from '../imageChannelTestService'
 import { downloadClipModel, getClipModelStatus, rebuildInspirationIndex } from '../inspirationModelService'
 import { isMaskedKey, maskSecrets, restoreSecrets } from '../security'
+import { runWebSearch } from '@shared/webSearch'
 import type { MainIpcDeps } from './types'
 import { assertRequestedFoldersApproved } from './settingsFolderGuard'
 import { keyBackfillAllowed } from './keyBackfill'
@@ -289,4 +296,36 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
       })
   )
 
+  // 设置页「测试搜索」：用草稿或已保存配置真实打一次检索，暴露 Key 错误 / 国内直连被拦等问题
+  ipcMain.handle(
+    IPC_CHANNELS.WebSearchTest,
+    async (
+      _e,
+      payload: { query?: string; config?: WebSearchConfig } = {}
+    ): Promise<{
+      ok: boolean
+      provider?: string
+      results?: WebSearchResultItem[]
+      error?: string
+    }> => {
+      const saved = store.getModelSettings().webSearch
+      const draft = payload.config ?? saved
+      if (!draft) return { ok: false, error: '尚未配置联网搜索' }
+      let apiKey = draft.apiKey ?? ''
+      // 草稿里是脱敏占位值时，用已保存的同厂商 Key 回填，测试才能真实打到厂商服务器
+      if (isMaskedKey(apiKey) && saved && saved.provider === draft.provider) {
+        apiKey = saved.apiKey ?? ''
+      }
+      try {
+        const { provider, results } = await runWebSearch({
+          config: { ...draft, apiKey },
+          query: payload.query?.trim() || '建筑设计 防火规范 最新版',
+          signal: AbortSignal.timeout(20_000)
+        })
+        return { ok: true, provider, results }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
 }

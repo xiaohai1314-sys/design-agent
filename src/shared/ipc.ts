@@ -31,7 +31,8 @@ import type {
   SceneParam,
   TodoItem,
   UpdateState,
-  WebSearchConfig
+  WebSearchConfig,
+  WebSearchResultItem
 } from './protocol'
 import type { SelectedMcpConnector } from './mcp'
 import type { ProjectProfile } from './projectProfile'
@@ -96,6 +97,7 @@ export const IPC_CHANNELS = {
   ModelsTestConnection: 'models:test-connection',
   ModelsTestVision: 'models:test-vision',
   ModelsTestImageChannel: 'models:test-image-channel',
+  WebSearchTest: 'web-search:test',
   ModelsGetClipModelStatus: 'models:get-clip-model-status',
   ModelsDownloadClipModel: 'models:download-clip-model',
   ModelsClipModelDownloadProgress: 'models:clip-model-download-progress',
@@ -909,6 +911,18 @@ export interface DesignAgentBridgeApi {
       clipModelDir?: string
     }) => Promise<InspirationRebuildResult>
     onInspirationRebuildProgress: (cb: (p: InspirationRebuildProgress) => void) => () => void
+  }
+  webSearch: {
+    /** 用已保存或草稿配置跑一次真实检索（设置页「测试搜索」） */
+    test: (payload: {
+      query?: string
+      config?: WebSearchConfig
+    }) => Promise<{
+      ok: boolean
+      provider?: string
+      results?: WebSearchResultItem[]
+      error?: string
+    }>
   }
   updates: {
     /** 当前状态快照；界面挂载时先取一次，之后靠 onChanged 跟进 */

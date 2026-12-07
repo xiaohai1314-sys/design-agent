@@ -35,6 +35,14 @@ export const SideAskPanel: React.FC<{
     if (open) inputRef.current?.focus()
   }, [open ])
 
+  // 旁问历史只属于发起它的任务：切换任务时清空，避免上一任务的问答串到新任务里
+  useEffect(() => {
+    setEntries([])
+    setInput('')
+    setStatusLine(null)
+    setAppendBusyId(null)
+  }, [activeTaskId])
+
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
   }, [entries, busy])

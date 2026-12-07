@@ -124,6 +124,9 @@ const api: DesignAgentBridgeApi = {
         ipcRenderer.removeListener(IPC_CHANNELS.ModelsInspirationRebuildProgress, wrapped)
     }
   },
+  webSearch: {
+    test: (payload) => ipcRenderer.invoke(IPC_CHANNELS.WebSearchTest, payload)
+  },
   updates: {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.UpdatesGetState),
     check: () => ipcRenderer.invoke(IPC_CHANNELS.UpdatesCheck),

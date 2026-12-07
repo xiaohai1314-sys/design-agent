@@ -102,14 +102,14 @@ describe('buildRootItems（裁减后范围）', () => {
   })
   test('运行中压缩置灰；无模型时旁问/压缩置灰', () => {
     const running = buildRootItems({ ...base, running: true })
-    expect(running.find((i) => i.id === 'compact-context')?.disabledReason).toContain('running')
+    expect(running.find((i) => i.id === 'compact-context')?.disabledReason).toContain('运行')
     const noKey = buildRootItems({ ...base, hasApiKey: false })
     expect(noKey.find((i) => i.id === 'side-ask')?.disabledReason).toBeTruthy()
     expect(noKey.find((i) => i.id === 'compact-context')?.disabledReason).toBeTruthy()
   })
   test('无可分叉回答时分叉置灰；无实测用量时不出现信息行', () => {
     const items = buildRootItems({ ...base, hasAssistantTurn: false, contextUsageText: null })
-    expect(items.find((i) => i.id === 'branch-fork')?.disabledReason).toContain('No answer to fork')
+    expect(items.find((i) => i.id === 'branch-fork')?.disabledReason).toContain('没有可据以分叉')
     expect(items.find((i) => i.id === 'context-usage')).toBeUndefined()
   })
 })

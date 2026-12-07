@@ -6,7 +6,7 @@
  * 覆盖：应用启动 → 画布工具栏 → 模版库懒加载 → 斜杠菜单（真实键盘）→ 历史定位条。
  * 两个原本会跳过的断言现在都由种子数据驱动，条件不满足直接判失败：
  * - 启动前在独立 userData 里写入一条 3 问 3 答的种子任务，让定位条有真实刻度；
- * - 斜杠菜单按合并后的英文文案断言，并用 CDP Input.insertText 真键入「/」。
+ * - 斜杠菜单按汉化后的中文文案断言，并用 CDP Input.insertText 真键入「/」。
  *
  * 用法：npm run test:ui
  */
@@ -370,7 +370,7 @@ async function main() {
     )
     record('历史数据加载', true, '3 问 3 答')
 
-    // 4. 斜杠菜单：按合并后的英文文案断言，并用 CDP 真实键盘输入，失败不再跳过
+    // 4. 斜杠菜单：按汉化后的中文文案断言，并用 CDP 真实键盘输入，失败不再跳过
     const focused = await evalJs(`(() => {
       const ta = [...document.querySelectorAll('textarea')].find(t => t.offsetParent !== null && (t.placeholder||'').includes('给智能体发消息'))
       if (!ta) return false
@@ -384,14 +384,16 @@ async function main() {
     const slashText = await waitFor(
       `(() => {
         const t = document.body.innerText
-        return t.includes('Slash menu') && ['Side ask','Compact context','Switch model','Fork from last answer'].every(s => t.includes(s)) ? t : ''
+        return t.includes('斜杠菜单') && ['旁问','压缩上下文','切换模型','从上一回答分叉'].every(s => t.includes(s)) ? t : ''
       })()`,
       5000,
       '斜杠菜单'
     ).catch(() => '')
     if (slashText) {
-      const slashOk = !['旁问','压缩上下文','切换模型'].some((s) => slashText.includes(s))
-      record('斜杠菜单', slashOk, slashOk ? '英文四项齐全，真实键盘触发' : '仍含旧中文文案')
+      const slashOk = !['Side ask', 'Compact context', 'Switch model'].some((s) =>
+        slashText.includes(s)
+      )
+      record('斜杠菜单', slashOk, slashOk ? '中文四项齐全，真实键盘触发' : '仍含旧英文文案')
     } else {
       record('斜杠菜单', false, '菜单未出现或条目不全')
     }

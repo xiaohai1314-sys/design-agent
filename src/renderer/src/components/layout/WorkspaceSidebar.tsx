@@ -812,8 +812,17 @@ export function WorkspaceSidebar({
                 )}
                 <button
                   type="button"
+                  title="删除任务"
                   onClick={(e) => {
                     e.stopPropagation()
+                    // 删除会连同该任务的对话记录与运行历史一起移除，不可恢复：必须二次确认
+                    if (
+                      !window.confirm(
+                        `删除任务「${t.title || '未命名任务'}」？该任务的对话记录与运行历史会被永久删除，且无法恢复。`
+                      )
+                    ) {
+                      return
+                    }
                     onDeleteTask(t.id)
                   }}
                   className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-subtle-ink hover:text-rose-600 cursor-pointer"
