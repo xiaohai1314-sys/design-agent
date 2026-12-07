@@ -312,9 +312,13 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
       const draft = payload.config ?? saved
       if (!draft) return { ok: false, error: '尚未配置联网搜索' }
       let apiKey = draft.apiKey ?? ''
-      // 草稿里是脱敏占位值时，用已保存的同厂商 Key 回填，测试才能真实打到厂商服务器
-      if (isMaskedKey(apiKey) && saved && saved.provider === draft.provider) {
-        apiKey = saved.apiKey ?? ''
+      // 脱敏占位值只在同厂商时回填真实 Key；跨厂商必须清零，绝不能把掩码当 Key 发给别家服务器
+      if (isMaskedKey(apiKey)) {
+        apiKey = saved && saved.provider === draft.provider ? (saved.apiKey ?? '') : ''
+      }
+      // 选了付费通道却没 Key 时直接报错，不能静默降级去打 DuckDuckGo 误导用户
+      if (draft.provider !== 'duckduckgo' && !apiKey.trim()) {
+        return { ok: false, error: '请先填写对应搜索引擎的 API Key 再测试' }
       }
       try {
         const { provider, results } = await runWebSearch({

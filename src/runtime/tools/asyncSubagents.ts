@@ -206,7 +206,24 @@ export function createAsyncSubagentTools(params: {
       emit(rec, { type: 'status', status: 'running', description })
 
       const { tools: scopedTools, roleInstruction } = selectToolsForSubagentRole(role, params.subTools)
-      const subModel = createChatModel(params.modelProfile, { thinking: false, isSubagent: true })
+      // 建模型可能同步抛错（渠道配置残缺等）：此时任务并未真正开跑，
+      // 必须清理父信号监听并广播失败，否则记录永远停在 running、前端一直显示「运行中」
+      let subModel: ReturnType<typeof createChatModel>
+      try {
+        subModel = createChatModel(params.modelProfile, { thinking: false, isSubagent: true })
+      } catch (err) {
+        rec.status = 'failed'
+        rec.error = err instanceof Error ? err.message : String(err)
+        rec.finishedAt = Date.now()
+        params.parentSignal.removeEventListener('abort', onParentAbort)
+        emit(rec, { type: 'status', status: 'failed', description, error: rec.error })
+        return JSON.stringify({
+          task_id: taskId,
+          status: 'failed',
+          description,
+          error: rec.error
+        })
+      }
       const subHistory: BaseMessage[] = [new HumanMessage(prompt)]
       const sys = buildSubagentSystemPrompt(
         params.rootDir,

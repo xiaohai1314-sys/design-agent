@@ -708,6 +708,13 @@ export function WorkspaceSidebar({
                       title="移除项目空间（不删除本机文件）"
                       onClick={(e) => {
                         e.stopPropagation()
+                        if (
+                          !window.confirm(
+                            `移除项目「${proj.name}」？只会从列表移除，不会删除本机文件夹。`
+                          )
+                        ) {
+                          return
+                        }
                         onDeleteProject(proj.id)
                       }}
                       className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-subtle-ink hover:text-rose-600 cursor-pointer"

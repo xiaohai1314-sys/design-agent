@@ -16,6 +16,10 @@ const ddgHtml = `
   <a class="result__a" href="javascript:alert(1)">Evil</a>
   <a class="result__snippet">Snippet Evil</a>
 </div>
+<div class="result">
+  <a class="result__a" href="//duckduckgo.com/l/?kh=-1&amp;uddg=https%3A%2F%2Fexample.com%2Fc&amp;rut=2">Title C</a>
+  <a class="result__snippet">Snippet C</a>
+</div>
 `
 
 describe('runWebSearch（联网检索通道）', () => {
@@ -34,10 +38,12 @@ describe('runWebSearch（联网检索通道）', () => {
       signal: signal()
     })
     expect(provider).toBe('duckduckgo')
-    expect(results).toHaveLength(2)
+    expect(results).toHaveLength(3)
     expect(results[0]).toMatchObject({ title: 'Title A', url: 'https://example.com/a', snippet: '' })
     expect(results[1].url).toBe('https://example.com/b')
     expect(results[1].snippet).toBe('Snippet B')
+    // href 里的 &amp; 必须先解码，否则 uddg 不是首个参数时会失配丢结果
+    expect(results[2].url).toBe('https://example.com/c')
   })
 
   test('DuckDuckGo：反爬验证页给出明确错误而不是空结果', async () => {

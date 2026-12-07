@@ -147,10 +147,12 @@ type PreviewDeliverableFn = (
   options?: { compareBeforePath?: string; compareMode?: boolean }
 ) => void
 
-const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: PreviewDeliverableFn }> = ({
-  tc,
-  onPreviewDeliverable
-}) => {
+const ToolCallItem: React.FC<{
+  tc: ToolCallRecord
+  onPreviewDeliverable?: PreviewDeliverableFn
+  /** 当前回合是否仍在运行：历史/崩溃轮次不再显示可点的「取消」 */
+  turnStreaming?: boolean
+}> = ({ tc, onPreviewDeliverable, turnStreaming = false }) => {
   const [expanded, setExpanded] = useState(false)
   const [readerChunk, setReaderChunk] = useState<RegulationChunk | null>(null)
   const activeTaskId = useWorkspaceStore((s) => s.activeTaskId)
@@ -170,7 +172,9 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
       const e = events[i]
       if (e.type === 'status' && e.status) return e.status
     }
-    return asyncJob.status
+    // 没有任何终态事件：回合还在跑就按运行中；回合已结束说明任务未正常收尾（崩溃/中断），
+    // 不能永久显示「运行中」和可点的取消按钮
+    return turnStreaming ? asyncJob.status : 'cancelled'
   })()
   const asyncStatusLabel =
     asyncStatus === 'running'
@@ -182,6 +186,29 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
           : asyncStatus === 'cancelled'
             ? '已取消'
             : ''
+  const asyncError = (() => {
+    if (!asyncJob) return undefined
+    const events = tc.subagentEvents ?? []
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]
+      if (e.type === 'status') return e.error
+    }
+    return undefined
+  })()
+  const asyncActive = Boolean(asyncJob) && asyncStatus === 'running' && turnStreaming
+
+  const cancelAsync = async (): Promise<void> => {
+    if (!asyncJob || !activeTaskId || cancellingAsync) return
+    setCancellingAsync(true)
+    try {
+      await window.designAgent.agent.cancelAsyncTask({
+        threadId: activeTaskId,
+        taskId: asyncJob.taskId
+      })
+    } finally {
+      setCancellingAsync(false)
+    }
+  }
 
   const askData =
     tc.toolData &&
@@ -278,12 +305,26 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
 
   return (
     <div className="rounded-lg border border-line/70 bg-surface-muted/60 overflow-hidden">
-      <button
-        type="button"
+      {/* 用 div 而非 button：折叠态头部要放「取消」按钮，嵌套 button 是非法 HTML */}
+      <div
+        role="button"
+        tabIndex={0}
         onClick={() => setExpanded(!expanded)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            setExpanded(!expanded)
+          }
+        }}
         className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-surface-hover/70 transition-colors cursor-pointer"
       >
-        {tc.status === 'running' ? (
+        {asyncJob && asyncStatus === 'running' && turnStreaming ? (
+          <LoaderCircle className="w-3.5 h-3.5 text-indigo-500 animate-spin shrink-0" />
+        ) : asyncJob && asyncStatus === 'failed' ? (
+          <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+        ) : asyncJob && asyncStatus === 'cancelled' ? (
+          <XCircle className="w-3.5 h-3.5 text-subtle-ink shrink-0" />
+        ) : tc.status === 'running' ? (
           <LoaderCircle className="w-3.5 h-3.5 text-subtle-ink animate-spin shrink-0" />
         ) : tc.status === 'error' ? (
           <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
@@ -399,13 +440,42 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
             <span>滑块对比</span>
           </span>
         )}
+        {asyncJob && (
+          <span
+            className={clsx(
+              'text-xs shrink-0',
+              asyncStatus === 'failed'
+                ? 'text-rose-600'
+                : asyncStatus === 'completed'
+                  ? 'text-emerald-600'
+                  : asyncStatus === 'cancelled'
+                    ? 'text-subtle-ink'
+                    : 'text-indigo-600'
+            )}
+          >
+            {asyncStatusLabel}
+          </span>
+        )}
+        {asyncActive && activeTaskId && (
+          <button
+            type="button"
+            disabled={cancellingAsync}
+            onClick={(e) => {
+              e.stopPropagation()
+              void cancelAsync()
+            }}
+            className="shrink-0 text-xs px-2 py-0.5 rounded-md border border-line bg-surface text-secondary-ink hover:text-rose-600 hover:border-rose-200 disabled:opacity-50 cursor-pointer"
+          >
+            {cancellingAsync ? '取消中…' : '取消'}
+          </button>
+        )}
         <ChevronRight
           className={clsx(
             'w-3.5 h-3.5 text-subtle-ink transition-transform shrink-0',
             expanded && 'rotate-90'
           )}
         />
-      </button>
+      </div>
 
       {expanded && (
         <div className="px-3 py-2 border-t border-line/60 bg-surface text-xs space-y-2">
@@ -651,21 +721,11 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                       {asyncStatusLabel}
                     </span>
                   )}
-                  {asyncJob && asyncStatus === 'running' && activeTaskId && (
+                  {asyncActive && activeTaskId && (
                     <button
                       type="button"
                       disabled={cancellingAsync}
-                      onClick={async () => {
-                        setCancellingAsync(true)
-                        try {
-                          await window.designAgent.agent.cancelAsyncTask({
-                            threadId: activeTaskId,
-                            taskId: asyncJob.taskId
-                          })
-                        } finally {
-                          setCancellingAsync(false)
-                        }
-                      }}
+                      onClick={() => void cancelAsync()}
                       className="text-xs px-2 py-0.5 rounded-md border border-line bg-surface text-secondary-ink hover:text-rose-600 hover:border-rose-200 disabled:opacity-50 cursor-pointer"
                     >
                       {cancellingAsync ? '取消中…' : '取消'}
@@ -687,6 +747,9 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
                     .map((e) => e.delta)
                     .join('')}
                 </div>
+                {asyncJob && asyncStatus === 'failed' && asyncError && (
+                  <div className="text-rose-600 whitespace-pre-wrap">失败原因：{asyncError}</div>
+                )}
               </div>
             </div>
           )}
@@ -1003,7 +1066,12 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
               {turn.toolCalls.length > 0 && (
                 <div className="space-y-1.5">
                   {turn.toolCalls.map((tc) => (
-                    <ToolCallItem key={tc.id} tc={tc} onPreviewDeliverable={onPreviewDeliverable} />
+                    <ToolCallItem
+                      key={tc.id}
+                      tc={tc}
+                      onPreviewDeliverable={onPreviewDeliverable}
+                      turnStreaming={turn.status === 'streaming'}
+                    />
                   ))}
                 </div>
               )}

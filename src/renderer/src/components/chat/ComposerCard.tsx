@@ -36,6 +36,7 @@ import {
 } from '../WorkspaceModeHome'
 import { McpConnectorTogglePanel } from '../McpConnectorMenu'
 import { ComposerPromptTools } from '../ComposerPromptTools'
+import { MODE_CONFIG, type ModeConfigEntry } from '../../modeConfig'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import { useShallow } from 'zustand/react/shallow'
 
@@ -114,6 +115,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     removeConversationRef,
     setActiveProfileId,
     setAiSchemeMode,
+    setComposerMode,
     setPermissionMode,
     setPptSelection,
     setThinkingEnabled,
@@ -143,6 +145,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
       removeConversationRef: s.removeConversationRef,
       setActiveProfileId: s.setActiveProfileId,
       setAiSchemeMode: s.setAiSchemeMode,
+      setComposerMode: s.setComposerMode,
       setPermissionMode: s.setPermissionMode,
       setPptSelection: s.setPptSelection,
       setThinkingEnabled: s.setThinkingEnabled,
@@ -369,6 +372,33 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                 >
                   清空
                 </button>
+              </div>
+            )}
+            {/* 对话内模式切换：首页之外也能看到并切换输入模式，避免被上一轮模式锁死 */}
+            {!isHomeEmpty && (
+              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-subtle-ink">模式</span>
+                {(Object.values(MODE_CONFIG) as ModeConfigEntry[]).map((m) => {
+                  const Icon = m.icon
+                  const active = composerMode === m.id
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setComposerMode(m.id)}
+                      title={`切换输入模式：${m.label}`}
+                      className={clsx(
+                        'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] cursor-pointer transition-colors',
+                        active
+                          ? 'bg-brand text-white border-brand'
+                          : 'bg-surface text-secondary-ink border-line hover:border-brand hover:text-brand'
+                      )}
+                    >
+                      <Icon className="w-3 h-3" />
+                      <span>{m.label}</span>
+                    </button>
+                  )
+                })}
               </div>
             )}
             <QuickChipsRow

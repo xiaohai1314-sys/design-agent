@@ -44,4 +44,14 @@ describe('jsonSchemaToZodObject（MCP Schema → Zod）', () => {
     expect(schema.safeParse({ level: 2 }).success).toBe(true)
     expect(schema.safeParse({ level: 4 }).success).toBe(false)
   })
+
+  test('type 数组（可空）保留基础类型并允许 null', () => {
+    const schema = jsonSchemaToZodObject({
+      type: 'object',
+      properties: { note: { type: ['string', 'null'] } }
+    })
+    expect(schema.safeParse({ note: 'x' }).success).toBe(true)
+    expect(schema.safeParse({ note: null }).success).toBe(true)
+    expect(schema.safeParse({ note: 1 }).success).toBe(false)
+  })
 })

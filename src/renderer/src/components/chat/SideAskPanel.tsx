@@ -30,17 +30,21 @@ export const SideAskPanel: React.FC<{
   const [statusLine, setStatusLine] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  // 请求序号：切任务时自增，旧任务在途的旁问回答返回后直接丢弃，不写进新任务面板
+  const reqSeqRef = useRef(0)
 
   useEffect(() => {
     if (open) inputRef.current?.focus()
   }, [open ])
 
-  // 旁问历史只属于发起它的任务：切换任务时清空，避免上一任务的问答串到新任务里
+  // 旁问历史只属于发起它的任务：切换任务时清空并作废在途请求，避免上一任务的问答串到新任务里
   useEffect(() => {
+    reqSeqRef.current += 1
     setEntries([])
     setInput('')
     setStatusLine(null)
     setAppendBusyId(null)
+    setBusy(false)
   }, [activeTaskId])
 
   useEffect(() => {
@@ -71,6 +75,7 @@ export const SideAskPanel: React.FC<{
   const ask = async (): Promise<void> => {
     const question = input.trim()
     if (!question || busy) return
+    const seq = ++reqSeqRef.current
     const userEntry: SideAskEntry = {
       id: `sa-${Date.now()}-${entries.length}`,
       role: 'user',
@@ -106,6 +111,7 @@ export const SideAskPanel: React.FC<{
         history: nextEntries.slice(-12).map((e) => ({ role: e.role, text: e.text })),
         contextDigest: digest
       })
+      if (seq !== reqSeqRef.current) return
       if (res.ok && res.text) {
         setEntries((prev) => [
           ...prev,
@@ -115,22 +121,26 @@ export const SideAskPanel: React.FC<{
         setStatusLine(`旁问失败：${res.error ?? '模型没有返回内容'}`)
       }
     } catch (err) {
+      if (seq !== reqSeqRef.current) return
       setStatusLine(`旁问失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
-      setBusy(false)
+      if (seq === reqSeqRef.current) setBusy(false)
     }
   }
 
   const append = async (entry: SideAskEntry): Promise<void> => {
+    const seq = reqSeqRef.current
     setAppendBusyId(entry.id)
     try {
       const note = await onAppendRequest(entry.text)
+      if (seq !== reqSeqRef.current) return
       setEntries((prev) => prev.map((e) => (e.id === entry.id ? { ...e, appended: true } : e)))
       setStatusLine(note)
     } catch (err) {
+      if (seq !== reqSeqRef.current) return
       setStatusLine(`追加失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
-      setAppendBusyId(null)
+      if (seq === reqSeqRef.current) setAppendBusyId(null)
     }
   }
 

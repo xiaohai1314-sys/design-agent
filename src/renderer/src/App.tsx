@@ -639,8 +639,8 @@ export const App: React.FC = () => {
             onPreview={(p, t) => openFilePreview(p, t)}
             onAttachToNewTask={(att) => {
               setActiveView('chat')
-              // 只有图片才切到生图模式；PDF/CAD 等资料保持当前对话模式
-              if (att.kind === 'image') setComposerMode('image')
+              // 只有「新会话」附图片才切到生图模式；已有对话里附资料不静默改当前模式
+              if (att.kind === 'image' && !activeTaskId) setComposerMode('image')
               appendAttachedFiles([att])
             }}
           />

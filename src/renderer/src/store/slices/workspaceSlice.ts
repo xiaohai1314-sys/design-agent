@@ -31,6 +31,10 @@ export const createWorkspaceSlice: StateSliceCreator = (set, get) => ({
         activeTaskId: taskId,
         activeView: 'chat',
         openTabIds,
+        // 切到另一个已有任务时重置输入模式，避免上一个任务的模式污染；
+        // 新建首个任务（此前无活动任务）时保留首页所选模式
+        composerMode:
+          state.activeTaskId && state.activeTaskId !== taskId ? 'general' : state.composerMode,
         slices: {
           ...state.slices,
           [taskId]: {

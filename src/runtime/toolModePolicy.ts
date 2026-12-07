@@ -17,7 +17,8 @@ export const MODE_DROP_GROUPS: Record<ComposerMode, readonly ToolGroupKey[]> = {
   general: [],
   image: ['modeling', 'precision', 'plan', 'ppt'],
   modeling: ['video', 'ppt'],
-  report: ['image', 'video', 'modeling', 'precision', 'plan'],
+  // 汇报模式必须保留生图与平面/算量：官方 report-pack 技能要求串起平面解析与效果图
+  report: ['video', 'modeling', 'precision'],
   regulation: ['image', 'video', 'modeling', 'precision', 'plan', 'ppt', 'review']
 }
 

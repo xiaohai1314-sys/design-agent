@@ -251,7 +251,16 @@ export function ProjectListView({
                       <button
                         type="button"
                         title="移除项目（不删除本机文件）"
-                        onClick={() => onDeleteProject(proj.id)}
+                        onClick={() => {
+                          if (
+                            !window.confirm(
+                              `移除项目「${proj.name}」？只会从列表移除，不会删除本机文件夹。`
+                            )
+                          ) {
+                            return
+                          }
+                          onDeleteProject(proj.id)
+                        }}
                         className="p-1.5 rounded text-subtle-ink hover:text-rose-600 hover:bg-rose-50 cursor-pointer transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

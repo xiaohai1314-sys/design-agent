@@ -102,16 +102,25 @@ export const ChatView: React.FC<{
     )
   }, [turns])
   const scrollBottomRef = useRef<HTMLDivElement | null>(null)
+  const atBottomRef = useRef(true)
   const [atBottom, setAtBottom] = useState(true)
   const [summaryOpen, setSummaryOpen] = useState(false)
 
+  // 新消息 / 交互卡出现：强制回底（用户需要看到最新内容或待办）。
+  // 注意 atBottom 不进依赖：否则用户上翻时 effect 重跑会把滚动条拽回底部，形成死锁。
   useEffect(() => {
-    // 用户已上翻回看时不要强制抢滚动条；自己刚发的新消息或等待交互卡片出现时才例外
-    const last = turns[turns.length - 1]
-    if (!atBottom && last?.role !== 'user' && !pendingInterrupt && !pendingAskUser) return
     scrollBottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    atBottomRef.current = true
+    setAtBottom(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [turns.length, turns[turns.length - 1], pendingInterrupt, pendingAskUser, atBottom])
+  }, [turns.length, pendingInterrupt, pendingAskUser])
+
+  // 流式增量：只有用户本来就在底部时才跟随；用 auto 避免 smooth 动画追不上高频 token
+  useEffect(() => {
+    if (!atBottomRef.current) return
+    scrollBottomRef.current?.scrollIntoView({ behavior: 'auto' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turns[turns.length - 1]])
 
   const errorBar = sendError && (
     <div className="px-4 pb-2">
@@ -197,7 +206,9 @@ export const ChatView: React.FC<{
             ref={scrollContainerRef}
             onScroll={(e) => {
               const el = e.currentTarget
-              setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 64)
+              const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64
+              atBottomRef.current = bottom
+              setAtBottom(bottom)
             }}
             className="flex-1 min-w-0 min-h-0 overflow-y-auto px-4 py-6"
           >

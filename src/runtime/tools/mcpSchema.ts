@@ -7,7 +7,7 @@ import { z } from 'zod'
  */
 
 type JsonSchemaSpec = {
-  type?: string
+  type?: string | string[]
   description?: string
   enum?: unknown[]
   properties?: Record<string, JsonSchemaSpec>
@@ -32,11 +32,24 @@ function jsonSchemaToZod(spec?: JsonSchemaSpec): z.ZodTypeAny {
       .filter((v) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
       .map((v) => z.literal(v as string | number | boolean))
     if (literals.length === 0 || literals.length !== vals.length) return z.any()
-    return literals.length === 1
-      ? literals[0]
-      : (z.union(
-          literals as unknown as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]]
-        ) as z.ZodTypeAny)
+    if (literals.length === 1) return literals[0]
+    return z.union([literals[0], literals[1], ...literals.slice(2)])
+  }
+
+  // MCP / Pydantic 常见的 type: ['string', 'null']：拆出可空标记，保留基础类型约束
+  if (Array.isArray(spec.type)) {
+    const nonNull = spec.type.filter((t) => t !== 'null')
+    const nullable = nonNull.length !== spec.type.length
+    let base: z.ZodTypeAny
+    if (nonNull.length === 0) {
+      base = z.any()
+    } else if (nonNull.length === 1) {
+      base = jsonSchemaToZod({ ...spec, type: nonNull[0] })
+    } else {
+      const variants = nonNull.map((t) => jsonSchemaToZod({ ...spec, type: t }))
+      base = z.union([variants[0], variants[1], ...variants.slice(2)])
+    }
+    return nullable ? base.nullable() : base
   }
 
   switch (spec.type) {

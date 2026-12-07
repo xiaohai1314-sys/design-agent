@@ -32,11 +32,16 @@ describe('droppedToolNames（按输入模式裁剪工具集）', () => {
     expect([...drop].sort()).toEqual(['generate_video', 'ppt_workbench'])
   })
 
-  test('report 模式裁掉生图/视频/建模/精度/平面，保留文档与 PPT', () => {
+  test('report 模式保留生图/平面/PPT（report-pack 依赖），只裁视频/建模/精度', () => {
     const drop = droppedToolNames('report', groups)
-    expect(drop.has('generate_image')).toBe(true)
-    expect(drop.has('generate_video')).toBe(true)
-    expect(drop.has('generate_mesh_draft')).toBe(true)
+    expect([...drop].sort()).toEqual([
+      'calibrate_perspective',
+      'check_modeling_gate',
+      'generate_mesh_draft',
+      'generate_video'
+    ])
+    expect(drop.has('generate_image')).toBe(false)
+    expect(drop.has('plan_extract')).toBe(false)
     expect(drop.has('ppt_workbench')).toBe(false)
   })
 

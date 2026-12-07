@@ -19,6 +19,8 @@ function stripHtmlTags(s: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
     .replace(/&nbsp;/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -35,6 +37,26 @@ function safeResultUrl(raw: string): string | null {
   }
 }
 
+/** 可被取消的退避等待：中止时立即返回，不再白等 */
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout>
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(new Error('aborted'))
+    }
+    timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    if (signal.aborted) {
+      onAbort()
+      return
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 /** 429/5xx 视为瞬时失败，退避后重试一次；其它状态直接抛错 */
 async function fetchWithRetry(
   input: string,
@@ -44,7 +66,7 @@ async function fetchWithRetry(
   const doFetch = (): Promise<Response> => fetch(input, { ...init, signal: withSearchTimeout(signal) })
   let resp = await doFetch()
   if (resp.status === 429 || resp.status >= 500) {
-    await new Promise((r) => setTimeout(r, 800))
+    await delay(800, signal)
     resp = await doFetch()
   }
   return resp
@@ -76,7 +98,8 @@ async function searchDuckDuckGo(
   const results: WebSearchResultItem[] = []
   for (let i = 0; i < anchors.length && results.length < 6; i++) {
     const m = anchors[i]
-    let rawUrl = m[1] ?? ''
+    // HTML 属性里的分隔符是 &amp;：先解码再匹配，否则 uddg 不是首个参数时会失配
+    let rawUrl = (m[1] ?? '').replace(/&amp;/g, '&')
     const uddg = /[?&]uddg=([^&]+)/.exec(rawUrl)
     if (uddg) {
       try {

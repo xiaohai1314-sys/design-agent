@@ -19,6 +19,7 @@ import type {
   AskAnswer,
   AskQuestion,
   AuthorizationRequestContext,
+  ComposerMode,
   ConversationRef,
   ImageEditAnswer,
   ModelAnnotationRef,
@@ -61,7 +62,7 @@ export interface PendingPlanReviewState {
   prepPath: string
 }
 
-export type ComposerMode = 'general' | 'image' | 'modeling' | 'report' | 'regulation'
+export type { ComposerMode }
 
 export interface ThreadSlice {
   turns: PersistedTurnItem[]
