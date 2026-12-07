@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { convertModelToGlb } from '../src/main/modelConvert'
@@ -18,7 +18,7 @@ describe('convertModelToGlb', () => {
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
   })
 
-  it('把 OBJ 转成结构合法的 GLB', async () => {
+  it('把 OBJ 转成结构合法的 GLB（默认仅返 glbPath，不带 Base64）', async () => {
     const dir = makeDir()
     const objPath = join(dir, 'tri.obj')
     writeFileSync(objPath, OBJ_TRIANGLE)
@@ -27,10 +27,24 @@ describe('convertModelToGlb', () => {
 
     expect(res.ok).toBe(true)
     expect(res.detail).toBe('assimpjs')
-    const glb = Buffer.from(res.glbBase64 ?? '', 'base64')
+    expect(res.glbPath).toBeTruthy()
+    expect(res.glbBase64).toBeUndefined()
+    const glb = readFileSync(res.glbPath!)
     expect(glb.subarray(0, 4).toString('ascii')).toBe('glTF')
     expect(glb.readUInt32LE(4)).toBe(2) // glTF 版本
     expect(glb.readUInt32LE(8)).toBe(glb.byteLength) // header 里的总长度与文件一致
+  })
+
+  it('显式传 includeBase64 时才返回 glbBase64', async () => {
+    const dir = makeDir()
+    const objPath = join(dir, 'tri.obj')
+    writeFileSync(objPath, OBJ_TRIANGLE)
+
+    const res = await convertModelToGlb(objPath, join(dir, 'cache'), { includeBase64: true })
+
+    expect(res.ok).toBe(true)
+    expect(res.glbBase64).toBeTruthy()
+    expect(Buffer.from(res.glbBase64!, 'base64').equals(readFileSync(res.glbPath!))).toBe(true)
   })
 
   it('命中缓存时不再重复转换', async () => {
@@ -44,10 +58,11 @@ describe('convertModelToGlb', () => {
 
     expect(first.ok).toBe(true)
     expect(second.detail).toBe('cached')
-    expect(second.glbBase64).toBe(first.glbBase64)
+    expect(second.glbPath).toBe(first.glbPath)
+    expect(second.glbBase64).toBeUndefined()
   })
 
-  it('原生 GLB 直接透传', async () => {
+  it('原生 GLB 直接透传且默认不读入内存', async () => {
     const dir = makeDir()
     const glbPath = join(dir, 'native.glb')
     const fake = Buffer.concat([Buffer.from('glTF', 'ascii'), Buffer.from([2, 0, 0, 0, 0, 0, 0, 0])])
@@ -57,7 +72,8 @@ describe('convertModelToGlb', () => {
 
     expect(res.ok).toBe(true)
     expect(res.detail).toBe('native-glb')
-    expect(Buffer.from(res.glbBase64 ?? '', 'base64').equals(fake)).toBe(true)
+    expect(res.glbPath).toBe(glbPath)
+    expect(res.glbBase64).toBeUndefined()
   })
 
   it('未知后缀给出可读错误而不是抛异常', async () => {

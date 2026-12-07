@@ -362,8 +362,14 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
         applyGraph(nodesRef.current, [...edgesRef.current, ...extra])
       }
       const nextNode = nodesRef.current.find((n) => n.id === nextId)
-      if (nextNode) void runActionNode(nextNode)
-      else {
+      if (nextNode) {
+        void runActionNode(nextNode).then((ok) => {
+          if (!ok) {
+            workflowQueueRef.current = []
+            workflowTotalRef.current = 0
+          }
+        })
+      } else {
         workflowQueueRef.current = []
         workflowTotalRef.current = 0
         setNotice('画布工作流中止：下一个节点已不存在')
@@ -396,7 +402,17 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     workflowQueueRef.current = ids
     workflowTotalRef.current = ids.length + 1
     const node = nodesRef.current.find((n) => n.id === started)
-    if (node) void runActionNode(node)
+    if (node) {
+      void runActionNode(node).then((ok) => {
+        if (!ok) {
+          workflowQueueRef.current = []
+          workflowTotalRef.current = 0
+        }
+      })
+    } else {
+      workflowQueueRef.current = []
+      workflowTotalRef.current = 0
+    }
   }, [nodesRef, edgesRef, selectionRef, runActionNode, applyGraph, setNotice])
 
   const stopGeneratingNode = useCallback(

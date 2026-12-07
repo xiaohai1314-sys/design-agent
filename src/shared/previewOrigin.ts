@@ -51,6 +51,35 @@ export function previewUrlFor(filePath: string, rootDir?: string): string {
   return `agent-preview://${previewHostForRoot(usableRoot)}${ROOT_MARKER}${encodedRoot}/${encodedFile}`
 }
 
+export function isAllowedModelCorsOrigin(origin: string | null): origin is string {
+  if (!origin) return false
+  if (origin === 'null' || origin.startsWith('file://')) return true
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+}
+
+/** 预览响应的安全头：nosniff 防 MIME 嗅探；HTML/SVG/JS 加 CSP；仅对本应用源下的 GLB/GLTF 放开 CORS */
+export function buildPreviewHeaders(
+  mime: string,
+  requestOrigin: string | null
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    'x-content-type-options': 'nosniff',
+    'accept-ranges': 'bytes'
+  }
+  if (/^(text\/html|image\/svg\+xml|text\/javascript|application\/javascript)/i.test(mime)) {
+    headers['content-security-policy'] =
+      "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:; frame-src 'none'; object-src 'none'; base-uri 'self'"
+  }
+  if (
+    (mime === 'model/gltf-binary' || mime === 'model/gltf+json') &&
+    isAllowedModelCorsOrigin(requestOrigin)
+  ) {
+    headers['access-control-allow-origin'] = requestOrigin
+    headers['vary'] = 'Origin'
+  }
+  return headers
+}
+
 /** 解析预览 URL 的 pathname；格式不对返回 null */
 export function parsePreviewPath(pathname: string): { root: string; file: string } | null {
   const idx = pathname.indexOf(ROOT_MARKER)

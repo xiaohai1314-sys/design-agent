@@ -212,12 +212,14 @@ function assertAuthorizedReadPath(targetPath: string): string {
     modelSettings.inspiration?.folderPath
   ].filter((d): d is string => Boolean(d && d.trim()))
   const globalCanvasAssetsDir = join(app.getPath('userData'), 'canvas', 'assets')
+  const modelCacheDir = join(app.getPath('userData'), 'cache', 'models')
   const readRoots = [
     ...workspaceRoots(),
     ...store.getLibraryFolders(),
     ...skillsRoots(),
     ...extraDirs,
-    globalCanvasAssetsDir
+    globalCanvasAssetsDir,
+    modelCacheDir
   ]
   for (const root of readRoots) {
     if (isPathWithinRoot(root, candidate)) return candidate

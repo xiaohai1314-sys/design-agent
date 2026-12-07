@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildPreviewHeaders,
   normalizePreviewRoot,
   parsePreviewPath,
   previewHostForRoot,
@@ -60,5 +61,15 @@ describe('previewOrigin 分源', () => {
   it('格式不对的 pathname 返回 null', () => {
     expect(parsePreviewPath('/C:/foo.html')).toBeNull()
     expect(parsePreviewPath('/__root__/')).toBeNull()
+  })
+
+  it('仅本应用渲染源下的 GLB/GLTF 输出 CORS 头，HTML 与第三方源不放开', () => {
+    expect(buildPreviewHeaders('model/gltf-binary', 'http://localhost:5173')['access-control-allow-origin']).toBe(
+      'http://localhost:5173'
+    )
+    expect(buildPreviewHeaders('model/gltf-binary', 'null')['access-control-allow-origin']).toBe('null')
+    expect(buildPreviewHeaders('model/gltf-binary', 'file://')['access-control-allow-origin']).toBe('file://')
+    expect(buildPreviewHeaders('model/gltf-binary', 'https://evil.example')['access-control-allow-origin']).toBeUndefined()
+    expect(buildPreviewHeaders('text/html; charset=utf-8', 'http://localhost:5173')['access-control-allow-origin']).toBeUndefined()
   })
 })

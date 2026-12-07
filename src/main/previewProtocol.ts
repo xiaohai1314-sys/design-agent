@@ -3,7 +3,7 @@ import { createReadStream, statSync } from 'node:fs'
 import { extname } from 'node:path'
 import { Readable } from 'node:stream'
 import { parseByteRange } from './byteRange'
-import { parsePreviewPath, previewHostForRoot } from '@shared/previewOrigin'
+import { buildPreviewHeaders, parsePreviewPath, previewHostForRoot } from '@shared/previewOrigin'
 import { isPathWithinRoot } from '@shared/workspacePaths'
 
 /**
@@ -26,7 +26,7 @@ export const PREVIEW_SCHEME = 'agent-preview'
 protocol.registerSchemesAsPrivileged([
   {
     scheme: PREVIEW_SCHEME,
-    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true }
   }
 ])
 
@@ -57,19 +57,6 @@ const PREVIEW_MIMES: Record<string, string> = {
   '.gltf': 'model/gltf+json'
 }
 
-/** 预览响应的安全头：nosniff 防 MIME 嗅探；HTML/SVG/JS 加 CSP 阻断外部网络与外发 */
-function previewHeaders(mime: string): Record<string, string> {
-  const headers: Record<string, string> = {
-    'x-content-type-options': 'nosniff',
-    'accept-ranges': 'bytes'
-  }
-  if (/^(text\/html|image\/svg\+xml|text\/javascript|application\/javascript)/i.test(mime)) {
-    headers['content-security-policy'] =
-      "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:; frame-src 'none'; object-src 'none'; base-uri 'self'"
-  }
-  return headers
-}
-
 /**
  * 安装 agent-preview:// 处理器（app ready 后调用）。
  * 每个请求都过 assertAuthorizedReadPath 的目录授权，越权路径返回 403。
@@ -92,6 +79,18 @@ export function installPreviewProtocol(assertAuthorizedReadPath: (p: string) => 
       const authorized = assertAuthorizedReadPath(filePath)
       const { size } = statSync(authorized)
       const mime = PREVIEW_MIMES[extname(authorized).toLowerCase()] ?? 'application/octet-stream'
+      const origin = request.headers.get('origin')
+      const baseHeaders = buildPreviewHeaders(mime, origin)
+      if (request.method === 'OPTIONS' && baseHeaders['access-control-allow-origin']) {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            ...baseHeaders,
+            'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+            'access-control-allow-headers': 'Range, Content-Type'
+          }
+        })
+      }
       const range = parseByteRange(request.headers.get('range'), size)
       if (range) {
         const stream = Readable.toWeb(
@@ -100,7 +99,7 @@ export function installPreviewProtocol(assertAuthorizedReadPath: (p: string) => 
         return new Response(stream as unknown as ReadableStream, {
           status: 206,
           headers: {
-            ...previewHeaders(mime),
+            ...baseHeaders,
             'content-type': mime,
             'content-length': String(range.end - range.start + 1),
             'content-range': `bytes ${range.start}-${range.end}/${size}`
@@ -111,7 +110,7 @@ export function installPreviewProtocol(assertAuthorizedReadPath: (p: string) => 
       return new Response(stream as unknown as ReadableStream, {
         status: 200,
         headers: {
-          ...previewHeaders(mime),
+          ...baseHeaders,
           'content-type': mime,
           'content-length': String(size)
         }

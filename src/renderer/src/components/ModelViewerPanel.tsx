@@ -260,17 +260,27 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
           ]
         })
     }
+    const parseBase64 = (b64: string): void => {
+      const binaryStr = atob(b64)
+      const bytes = new Uint8Array(binaryStr.length)
+      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i)
+      loader.parse(bytes.buffer, '', onLoaded, onLoadError)
+    }
     const onLoadError = (err: unknown): void => {
       if (disposed) return
       setError(`GLB 渲染解析失败：${err instanceof Error ? err.message : String(err)}`)
     }
     if (modelSource.url) {
-      loader.load(modelSource.url, onLoaded, undefined, onLoadError)
+      loader.load(modelSource.url, onLoaded, undefined, (err) => {
+        if (disposed) return
+        if (modelSource.base64) {
+          parseBase64(modelSource.base64)
+          return
+        }
+        onLoadError(err)
+      })
     } else if (modelSource.base64) {
-      const binaryStr = atob(modelSource.base64)
-      const bytes = new Uint8Array(binaryStr.length)
-      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i)
-      loader.parse(bytes.buffer, '', onLoaded, onLoadError)
+      parseBase64(modelSource.base64)
     } else {
       onLoadError(new Error('模型预览缺少可用的 GLB 来源'))
     }

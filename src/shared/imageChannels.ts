@@ -5,6 +5,7 @@ import type {
   ImageGenChannel,
   ImageGenConfig
 } from './protocol'
+import { isVideoVendorPreset } from './videoPresets'
 
 export const PRIMARY_IMAGE_CHANNEL_ID = 'primary'
 
@@ -39,9 +40,10 @@ export function sanitizeVideoProtocol(
   const v = raw as Record<string, unknown>
   const str = (k: string): string | undefined =>
     typeof v[k] === 'string' && (v[k] as string).trim() ? (v[k] as string).trim() : undefined
+  const presetRaw = str('preset')
   const out: import('./videoTypes').ImageVideoProtocol = {
     enabled: v.enabled === true,
-    preset: str('preset') as import('./videoTypes').VideoVendorPreset | undefined,
+    preset: isVideoVendorPreset(presetRaw) ? presetRaw : undefined,
     model: str('model'),
     submitPath: str('submitPath'),
     pollPath: str('pollPath'),

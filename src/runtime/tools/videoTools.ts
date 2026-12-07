@@ -55,7 +55,7 @@ export function createVideoTools(params: {
   const tool = new DynamicStructuredTool({
     name: TOOL_NAMES.GENERATE_VIDEO,
     description:
-      '图生视频 / 文生视频工具：通过已启用视频协议的生图渠道提交异步视频任务（提交→轮询→取回文件），把视频保存到工作区 renders/ 下。可传 first_frame_image_path 用一张图作首帧。视频生成耗时较长（通常数分钟）。若全部视频渠道失败，请如实告知用户，不要用图片或脚本代替。',
+      '图生视频 / 文生视频工具：通过已启用视频协议的生图渠道提交异步视频任务（提交→轮询→取回文件），把视频保存到工作区 renders/ 下。支持首帧图（first_frame_image_path）、尾帧图（last_frame_image_path）、时长（duration_seconds）、画幅比例（ratio）与分辨率（resolution，实际生效项取决于所选厂商/渠道）。视频生成耗时较长（通常数分钟）。若全部视频渠道失败，请如实告知用户，不要用图片或脚本代替。',
     schema: z.object({
       prompt: z
         .string()

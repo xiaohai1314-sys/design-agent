@@ -259,8 +259,11 @@ const ASSIMP_EXTS = new Set(['fbx', 'obj', 'dae', '3ds', 'stl', 'ply'])
 
 export async function convertModelToGlb(
   filePath: string,
-  cacheDir: string
+  cacheDir: string,
+  opts?: { includeBase64?: boolean }
 ): Promise<ModelPreviewResult> {
+  const withBase64 = (buf?: Buffer | Uint8Array): { glbBase64?: string } =>
+    opts?.includeBase64 && buf ? { glbBase64: Buffer.from(buf).toString('base64') } : {}
   try {
     mkdirSync(cacheDir, { recursive: true })
     if (!existsSync(filePath)) return { ok: false, error: '模型文件不存在' }
@@ -275,8 +278,12 @@ export async function convertModelToGlb(
     }
 
     if (ext === 'glb') {
-      const bytes = readFileSync(filePath)
-      return { ok: true, glbPath: filePath, glbBase64: bytes.toString('base64'), detail: 'native-glb' }
+      return {
+        ok: true,
+        glbPath: filePath,
+        ...(opts?.includeBase64 ? { glbBase64: readFileSync(filePath).toString('base64') } : {}),
+        detail: 'native-glb'
+      }
     }
 
     const key = createHash('sha256')
@@ -289,7 +296,7 @@ export async function convertModelToGlb(
       return {
         ok: true,
         glbPath: cachedGlbPath,
-        glbBase64: readFileSync(cachedGlbPath).toString('base64'),
+        ...(opts?.includeBase64 ? { glbBase64: readFileSync(cachedGlbPath).toString('base64') } : {}),
         detail: 'cached'
       }
     }
@@ -305,7 +312,7 @@ export async function convertModelToGlb(
       })
       const fixed = flipGlbTexcoordV(raw)
       writeFileSync(cachedGlbPath, fixed)
-      return { ok: true, glbPath: cachedGlbPath, glbBase64: Buffer.from(fixed).toString('base64'), detail: 'openskp' }
+      return { ok: true, glbPath: cachedGlbPath, ...withBase64(fixed), detail: 'openskp' }
     }
 
     if (ext === '3dm') {
@@ -601,7 +608,7 @@ export async function convertModelToGlb(
         const glb = buildGlbFromMeshes(outMeshes, outMats)
         const detail = instanceExpanded > 0 ? `rhino3dm (${outMeshes.length} nodes, ${instanceExpanded} instance meshes)` : `rhino3dm (${outMeshes.length} nodes)`
         writeFileSync(cachedGlbPath, glb)
-        return { ok: true, glbPath: cachedGlbPath, glbBase64: Buffer.from(glb).toString('base64'), detail }
+        return { ok: true, glbPath: cachedGlbPath, ...withBase64(glb), detail }
       } finally {
         // 释放全部内层句柄：残留任一 obj.geometry()/layers.get() 等句柄都会把整份
         // ONX_Model 钉在 WASM 堆里；最后经原型链释放表句柄（表上的 delete(index)
@@ -703,7 +710,7 @@ export async function convertModelToGlb(
       }
       const glbContent: Uint8Array = res.GetFile(0).GetContent()
       writeFileSync(cachedGlbPath, glbContent)
-      return { ok: true, glbPath: cachedGlbPath, glbBase64: Buffer.from(glbContent).toString('base64'), detail: 'assimpjs' }
+      return { ok: true, glbPath: cachedGlbPath, ...withBase64(glbContent), detail: 'assimpjs' }
     }
 
     if (ext === 'blend') {
@@ -724,7 +731,12 @@ export async function convertModelToGlb(
           (err) => (err ? rejB(err) : resB())
         )
       })
-      return { ok: true, glbPath: cachedGlbPath, glbBase64: readFileSync(cachedGlbPath).toString('base64'), detail: 'blender-cli' }
+      return {
+        ok: true,
+        glbPath: cachedGlbPath,
+        ...(opts?.includeBase64 ? { glbBase64: readFileSync(cachedGlbPath).toString('base64') } : {}),
+        detail: 'blender-cli'
+      }
     }
 
     return { ok: false, error: `暂不支持直接三维预览 .${ext} 格式` }

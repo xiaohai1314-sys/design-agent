@@ -135,10 +135,10 @@ async function verifyCadAnd3dServices(tempRoot: string, skillsRoot: string): Pro
     'utf8'
   )
   const modelRes = await modelService.prepare(sampleObj)
-  if (!modelRes.ok || !modelRes.glbBase64) {
-    throw new Error(`3D OBJ -> GLB conversion failed: ${modelRes.error}`)
+  if (!modelRes.ok || !modelRes.glbPath || modelRes.glbBase64 !== undefined) {
+    throw new Error(`3D OBJ -> GLB conversion failed: ${modelRes.error ?? 'unexpected payload'}`)
   }
-  const glbBytes = Buffer.from(modelRes.glbBase64, 'base64')
+  const glbBytes = readFileSync(modelRes.glbPath)
   if (glbBytes.readUInt32LE(0) !== 0x46546c67) {
     throw new Error('Output is not valid GLB binary header!')
   }
