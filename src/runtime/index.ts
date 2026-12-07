@@ -803,7 +803,9 @@ async function applySuspendedResolution(params: {
     const rawPath =
       typeof pendingSuspension.args?.image_path === 'string' ? pendingSuspension.args.image_path : ''
     const ans = resolution.answer
-    const confirmed = ans.action !== 'cancel' && Boolean(ans.imagePath)
+    const editedPath = ans.action === 'confirm' ? ans.imagePath : undefined
+    const maskPath = ans.action === 'confirm' ? ans.maskPath : undefined
+    const confirmed = Boolean(editedPath)
     post({
       type: 'tool-result',
       requestId,
@@ -816,7 +818,8 @@ async function applySuspendedResolution(params: {
             kind: 'ask_image_edit',
             hint,
             sourcePath: rawPath,
-            editedPath: ans.imagePath,
+            editedPath,
+            ...(maskPath ? { maskPath } : {}),
             result: 'confirmed'
           }
         : {
@@ -826,12 +829,15 @@ async function applySuspendedResolution(params: {
             result: 'cancelled'
           }
     })
+    const maskNote = maskPath
+      ? `；局部 mask（透明区=待编辑区）保存在：${maskPath.replace(/\\/g, '/')}`
+      : ''
     history.push(
       new ToolMessage({
         tool_call_id: pendingSuspension.toolCallId,
         name: pendingSuspension.toolName,
         content: confirmed
-          ? `用户已完成图片局部标注，标注后的图片保存在：${ans.imagePath.replace(/\\/g, '/')}（可用 read_file 查看标注位置，再结合 edit_image_with_ref 进行图生图改图）。`
+          ? `用户已完成图片局部标注，标注预览保存在：${editedPath!.replace(/\\/g, '/')}（原图：${rawPath.replace(/\\/g, '/')}）${maskNote}。请调用 edit_image_with_ref：reference_image_path 用原图${maskPath ? '、mask_image_path 用该 mask' : ''}；可用 read_file 查看标注预览确认选区。`
           : '用户取消了本次图片标注操作，请询问用户是否改为文字描述或终止修改。'
       })
     )

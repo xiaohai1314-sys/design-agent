@@ -315,7 +315,13 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       const task = requireKnownTask(payload.threadId)
       guards().assertWorkspaceRoot(task.rootDir)
       const answer: ImageEditAnswer = payload.answer.action === 'confirm'
-        ? { ...payload.answer, imagePath: guards().assertWorkspacePath(payload.answer.imagePath, task.rootDir) }
+        ? {
+            ...payload.answer,
+            imagePath: guards().assertWorkspacePath(payload.answer.imagePath, task.rootDir),
+            ...(payload.answer.maskPath
+              ? { maskPath: guards().assertWorkspacePath(payload.answer.maskPath, task.rootDir) }
+              : {})
+          }
         : payload.answer
       if (!deps.liveRuntimeThreads.has(payload.threadId)) {
         void dispatchSuspendedResume(payload.threadId, {

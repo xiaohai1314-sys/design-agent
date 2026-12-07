@@ -862,10 +862,11 @@ export const App: React.FC = () => {
           hint={pendingImageEdit.hint}
           imagePath={pendingImageEdit.imagePath}
           rootDir={activeTask?.rootDir}
-          onConfirm={(annotatedPath) =>
+          onConfirm={(result) =>
             submitImageEditAnswer(activeTaskId, pendingImageEdit.id, {
               action: 'confirm',
-              imagePath: annotatedPath
+              imagePath: result.imagePath,
+              ...(result.maskPath ? { maskPath: result.maskPath } : {})
             })
           }
           onCancel={() =>

@@ -7,8 +7,70 @@ interface ImageEditModalProps {
   hint: string
   imagePath: string
   rootDir?: string
-  onConfirm: (annotatedPath: string) => Promise<void>
+  onConfirm: (result: { imagePath: string; maskPath?: string }) => Promise<void>
   onCancel: () => Promise<void>
+}
+
+/** 归一化坐标（0..1）的标注图形：与原图分辨率解耦，导出时按原图尺寸重绘 */
+type AnnotationShape =
+  | { type: 'brush'; size: number; points: Array<{ x: number; y: number }> }
+  | { type: 'rect'; x0: number; y0: number; x1: number; y1: number }
+
+const PREVIEW_BRUSH = 'rgba(239, 68, 68, 0.78)'
+const PREVIEW_RECT_FILL = 'rgba(239, 68, 68, 0.22)'
+const PREVIEW_RECT_STROKE = 'rgba(239, 68, 68, 0.95)'
+
+/**
+ * 把归一化图形画到任意尺寸的画布。
+ * preview=true 用半透明红笔（供人眼/看图确认选区）；false 用全不透明白（供 mask 抠除透明区）。
+ */
+function paintAnnotationShapes(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  shapes: AnnotationShape[],
+  preview: boolean
+): void {
+  ctx.save()
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.globalAlpha = 1
+  for (const s of shapes) {
+    if (s.type === 'brush') {
+      if (s.points.length === 0) continue
+      const stroke = preview ? PREVIEW_BRUSH : '#ffffff'
+      const lw = Math.max(1, s.size * w)
+      ctx.strokeStyle = stroke
+      ctx.fillStyle = stroke
+      ctx.lineWidth = lw
+      if (s.points.length === 1) {
+        ctx.beginPath()
+        ctx.arc(s.points[0].x * w, s.points[0].y * h, lw / 2, 0, Math.PI * 2)
+        ctx.fill()
+        continue
+      }
+      ctx.beginPath()
+      ctx.moveTo(s.points[0].x * w, s.points[0].y * h)
+      for (let i = 1; i < s.points.length; i++) ctx.lineTo(s.points[i].x * w, s.points[i].y * h)
+      ctx.stroke()
+    } else {
+      const x = Math.min(s.x0, s.x1) * w
+      const y = Math.min(s.y0, s.y1) * h
+      const rw = Math.abs(s.x1 - s.x0) * w
+      const rh = Math.abs(s.y1 - s.y0) * h
+      if (preview) {
+        ctx.fillStyle = PREVIEW_RECT_FILL
+        ctx.fillRect(x, y, rw, rh)
+        ctx.strokeStyle = PREVIEW_RECT_STROKE
+        ctx.lineWidth = Math.max(1, 0.004 * w)
+        ctx.strokeRect(x, y, rw, rh)
+      } else {
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(x, y, rw, rh)
+      }
+    }
+  }
+  ctx.restore()
 }
 
 export const ImageEditModal: React.FC<ImageEditModalProps> = ({
@@ -26,12 +88,10 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
 
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const drawCanvasRef = useRef<HTMLCanvasElement | null>(null)
-  const drawingRef = useRef<{
-    active: boolean
-    startX: number
-    startY: number
-    snapshot: ImageData | null
-  }>({ active: false, startX: 0, startY: 0, snapshot: null })
+  const baseImgRef = useRef<HTMLImageElement | null>(null)
+  const shapesRef = useRef<AnnotationShape[]>([])
+  const activeShapeRef = useRef<AnnotationShape | null>(null)
+  const drawingRef = useRef<{ active: boolean }>({ active: false })
 
   useEffect(() => {
     let cancelled = false
@@ -58,11 +118,12 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
       const bCanvas = baseCanvasRef.current
       const dCanvas = drawCanvasRef.current
       if (!bCanvas || !dCanvas) return
+      baseImgRef.current = img
       const maxW = 820
       const maxH = 520
       const ratio = Math.min(1, maxW / img.width, maxH / img.height)
-      const w = Math.round(img.width * ratio)
-      const h = Math.round(img.height * ratio)
+      const w = Math.max(1, Math.round(img.width * ratio))
+      const h = Math.max(1, Math.round(img.height * ratio))
       bCanvas.width = w
       bCanvas.height = h
       dCanvas.width = w
@@ -73,88 +134,120 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
     img.src = baseDataUrl
   }, [baseDataUrl])
 
-  const clearOverlay = (): void => {
+  const redrawOverlay = (): void => {
     const dCanvas = drawCanvasRef.current
-    if (!dCanvas) return
-    const ctx = dCanvas.getContext('2d')
-    ctx?.clearRect(0, 0, dCanvas.width, dCanvas.height)
+    const ctx = dCanvas?.getContext('2d')
+    if (!dCanvas || !ctx) return
+    ctx.clearRect(0, 0, dCanvas.width, dCanvas.height)
+    const shapes = activeShapeRef.current
+      ? [...shapesRef.current, activeShapeRef.current]
+      : shapesRef.current
+    paintAnnotationShapes(ctx, dCanvas.width, dCanvas.height, shapes, true)
   }
 
-  const getCanvasCoords = (e: React.MouseEvent<HTMLCanvasElement>): [number, number] => {
+  const clearOverlay = (): void => {
+    shapesRef.current = []
+    activeShapeRef.current = null
+    drawingRef.current.active = false
+    redrawOverlay()
+  }
+
+  const getNormalizedCoords = (
+    e: React.MouseEvent<HTMLCanvasElement>
+  ): { x: number; y: number } => {
     const c = e.currentTarget
     const rect = c.getBoundingClientRect()
-    return [
-      ((e.clientX - rect.left) / rect.width) * c.width,
-      ((e.clientY - rect.top) / rect.height) * c.height
-    ]
+    return {
+      x: (e.clientX - rect.left) / rect.width,
+      y: (e.clientY - rect.top) / rect.height
+    }
   }
 
   const onMouseDown = (e: React.MouseEvent<HTMLCanvasElement>): void => {
     const dCanvas = drawCanvasRef.current
-    const ctx = dCanvas?.getContext('2d')
-    if (!dCanvas || !ctx) return
-    const [x, y] = getCanvasCoords(e)
-    drawingRef.current = {
-      active: true,
-      startX: x,
-      startY: y,
-      snapshot: ctx.getImageData(0, 0, dCanvas.width, dCanvas.height)
-    }
+    if (!dCanvas) return
+    const p = getNormalizedCoords(e)
+    drawingRef.current = { active: true }
     if (mode === 'brush') {
-      ctx.strokeStyle = 'rgba(239, 68, 68, 0.78)'
-      ctx.lineWidth = brushSize
-      ctx.lineCap = 'round'
-      ctx.lineJoin = 'round'
-      ctx.beginPath()
-      ctx.moveTo(x, y)
+      activeShapeRef.current = {
+        type: 'brush',
+        size: brushSize / Math.max(1, dCanvas.width),
+        points: [p]
+      }
+    } else {
+      activeShapeRef.current = { type: 'rect', x0: p.x, y0: p.y, x1: p.x, y1: p.y }
     }
+    redrawOverlay()
   }
 
   const onMouseMove = (e: React.MouseEvent<HTMLCanvasElement>): void => {
     if (!drawingRef.current.active) return
-    const dCanvas = drawCanvasRef.current
-    const ctx = dCanvas?.getContext('2d')
-    if (!dCanvas || !ctx) return
-    const [x, y] = getCanvasCoords(e)
-
-    if (mode === 'brush') {
-      ctx.lineTo(x, y)
-      ctx.stroke()
-    } else if (drawingRef.current.snapshot) {
-      ctx.putImageData(drawingRef.current.snapshot, 0, 0)
-      const sx = drawingRef.current.startX
-      const sy = drawingRef.current.startY
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.22)'
-      ctx.strokeStyle = 'rgba(239, 68, 68, 0.95)'
-      ctx.lineWidth = 3
-      ctx.fillRect(Math.min(sx, x), Math.min(sy, y), Math.abs(x - sx), Math.abs(y - sy))
-      ctx.strokeRect(Math.min(sx, x), Math.min(sy, y), Math.abs(x - sx), Math.abs(y - sy))
+    const active = activeShapeRef.current
+    if (!active) return
+    const p = getNormalizedCoords(e)
+    if (active.type === 'brush') {
+      active.points.push(p)
+    } else {
+      active.x1 = p.x
+      active.y1 = p.y
     }
+    redrawOverlay()
   }
 
   const onMouseUp = (): void => {
+    if (!drawingRef.current.active) return
     drawingRef.current.active = false
+    const active = activeShapeRef.current
+    activeShapeRef.current = null
+    if (!active) return
+    const hasArea =
+      active.type === 'brush'
+        ? active.points.length > 0
+        : Math.abs(active.x1 - active.x0) > 0.002 && Math.abs(active.y1 - active.y0) > 0.002
+    if (hasArea) shapesRef.current.push(active)
+    redrawOverlay()
   }
 
   const handleConfirm = async (): Promise<void> => {
-    const bCanvas = baseCanvasRef.current
-    const dCanvas = drawCanvasRef.current
-    if (!bCanvas || !dCanvas) return
+    const img = baseImgRef.current
+    const shapes = shapesRef.current
+    if (!img || !img.naturalWidth) {
+      setError('底图尚未加载完成')
+      return
+    }
     setSubmitting(true)
     try {
+      const W = img.naturalWidth
+      const H = img.naturalHeight
+      // 1) 原分辨率标注预览图（原图 + 半透明红笔），供 agent 看图确认选区
       const merged = document.createElement('canvas')
-      merged.width = bCanvas.width
-      merged.height = bCanvas.height
+      merged.width = W
+      merged.height = H
       const mCtx = merged.getContext('2d')!
-      mCtx.drawImage(bCanvas, 0, 0)
-      mCtx.drawImage(dCanvas, 0, 0)
+      mCtx.drawImage(img, 0, 0, W, H)
+      paintAnnotationShapes(mCtx, W, H, shapes, true)
       const dataUrl = merged.toDataURL('image/png')
-      const savedPath = await window.designAgent.agent.saveAnnotatedImage({
+      // 2) 原分辨率独立透明 mask：全不透明白底，把选区抠成透明（OpenAI 约定：透明区=待编辑区）
+      let maskDataUrl: string | undefined
+      if (shapes.length > 0) {
+        const mask = document.createElement('canvas')
+        mask.width = W
+        mask.height = H
+        const kCtx = mask.getContext('2d')!
+        kCtx.fillStyle = '#ffffff'
+        kCtx.fillRect(0, 0, W, H)
+        kCtx.globalCompositeOperation = 'destination-out'
+        paintAnnotationShapes(kCtx, W, H, shapes, false)
+        kCtx.globalCompositeOperation = 'source-over'
+        maskDataUrl = mask.toDataURL('image/png')
+      }
+      const saved = await window.designAgent.agent.saveAnnotatedImage({
         sourcePath: imagePath,
         dataUrl,
+        ...(maskDataUrl ? { maskDataUrl } : {}),
         rootDir
       })
-      await onConfirm(savedPath)
+      await onConfirm(saved)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       setSubmitting(false)

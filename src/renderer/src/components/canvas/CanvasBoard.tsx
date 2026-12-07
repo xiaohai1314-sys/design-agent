@@ -162,6 +162,12 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const futureRef = useRef<HistorySnapshot[]>([])
   const clipboardNodesRef = useRef<CanvasNode[]>([])
   const pendingLoadRef = useRef<string | null>(null)
+  // 刚落盘载入的 nodes/edges/view 引用：用于跳过载入后立即回写同一份内容的多余落盘
+  const loadedStateRef = useRef<{
+    nodes: CanvasNode[]
+    edges: CanvasEdge[]
+    view: CanvasView
+  } | null>(null)
   // 视口自适应 hook 回填适配函数，供载入/切任务后手动触发一次
   const fitContentRef = useRef<(w: number, h: number) => void>(() => {})
   const applyGraphRef = useRef<(nextNodes: CanvasNode[], nextEdges?: CanvasEdge[]) => void>(() => {})
@@ -218,6 +224,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   useEffect(() => {
     let cancelled = false
     pendingLoadRef.current = storageKey
+    loadedStateRef.current = null
     const generation = persistence.nextGeneration()
     const currentScope = scope
     const currentRoot = workspaceRoot
@@ -232,6 +239,9 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
       setNodes(state.nodes)
       setEdges(state.edges)
       setView(appliedView)
+      // 载入已落地：解除「禁止落盘」并记下这份状态的引用，供持久化 effect 跳过一次回写
+      pendingLoadRef.current = null
+      loadedStateRef.current = { nodes: state.nodes, edges: state.edges, view: appliedView }
       setSelection(new Set())
       setSelectedEdgeId(null)
       pastRef.current = []
@@ -313,9 +323,13 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
 
   // 防抖持久化：全量落盘 + localStorage 只留视图小状态
   useEffect(() => {
-    if (pendingLoadRef.current === storageKey) {
-      pendingLoadRef.current = null
-      return
+    // 异步载入尚未落地：此时 nodes/edges 仍是上一个作用域的内容，不能写到新 key
+    if (pendingLoadRef.current === storageKey) return
+    // 刚落盘载入（或读取失败回退的空画布）无需立刻回写同一份内容
+    const loaded = loadedStateRef.current
+    if (loaded) {
+      loadedStateRef.current = null
+      if (loaded.nodes === nodes && loaded.edges === edges && loaded.view === view) return
     }
     persistence.markDirty()
     const timer = window.setTimeout(() => {

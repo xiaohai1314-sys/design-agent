@@ -172,9 +172,13 @@ export function createImageTools(params: {
         hint,
         sourcePath: resolved,
         editedPath: answer.imagePath,
+        ...(answer.maskPath ? { maskPath: answer.maskPath } : {}),
         result: 'confirmed'
       })
-      return `用户已完成图片局部标注，标注后的图片保存在：${answer.imagePath.replace(/\\/g, '/')}（可用 read_file 查看标注位置，再结合 edit_image_with_ref 进行图生图改图）。`
+      const maskNote = answer.maskPath
+        ? `；局部 mask（透明区=待编辑区）保存在：${answer.maskPath.replace(/\\/g, '/')}`
+        : ''
+      return `用户已完成图片局部标注，标注预览保存在：${answer.imagePath.replace(/\\/g, '/')}（原图：${resolved.replace(/\\/g, '/')}）${maskNote}。请调用 edit_image_with_ref：reference_image_path 用原图${answer.maskPath ? '、mask_image_path 用该 mask' : ''}；可用 read_file 查看标注预览确认选区。`
     }
   })
   tools.push(askImageEditTool)

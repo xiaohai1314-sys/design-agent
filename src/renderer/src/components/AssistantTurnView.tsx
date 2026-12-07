@@ -26,6 +26,7 @@ import {
   Stethoscope,
   ThumbsDown,
   ThumbsUp,
+  Video,
   Wrench,
   XCircle
 } from 'lucide-react'
@@ -91,6 +92,8 @@ const DeliverableIcon: React.FC<{ kind: Deliverable['kind'] }> = ({ kind }) => {
       return <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
     case 'image':
       return <ImageIcon className="w-5 h-5 text-subtle-ink" />
+    case 'video':
+      return <Video className="w-5 h-5 text-indigo-500" />
     case 'pdf':
       return <FileText className="w-5 h-5 text-rose-500" />
     default:

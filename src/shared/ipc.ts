@@ -810,7 +810,12 @@ export interface DesignAgentBridgeApi {
     userAnswer: (payload: { threadId: string; answers: AskAnswer[] }) => Promise<void>
     imageEditAnswer: (payload: { threadId: string; id: string; answer: ImageEditAnswer }) => Promise<void>
     planReviewAnswer: (payload: { threadId: string; id: string; answer: PlanReviewAnswer }) => Promise<void>
-    saveAnnotatedImage: (payload: { sourcePath: string; dataUrl: string; rootDir?: string }) => Promise<string>
+    saveAnnotatedImage: (payload: {
+      sourcePath: string
+      dataUrl: string
+      maskDataUrl?: string
+      rootDir?: string
+    }) => Promise<{ imagePath: string; maskPath?: string }>
     writeTempImage: (payload: { base64: string; name?: string; rootDir?: string }) => Promise<AgentAttachment>
     stop: (threadId: string) => Promise<void>
     forceCompact: (threadId: string) => Promise<ForceCompactResult>

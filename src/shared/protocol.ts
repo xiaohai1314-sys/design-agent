@@ -99,6 +99,8 @@ export interface AskImageEditToolData {
   hint: string
   sourcePath: string
   editedPath?: string
+  /** 原分辨率独立透明 mask（透明区=待编辑区），供 edit_image_with_ref 的 mask_image_path 使用 */
+  maskPath?: string
   result: 'confirmed' | 'cancelled'
 }
 
@@ -158,7 +160,9 @@ export interface WriteTodosToolData {
   todos: TodoItem[]
 }
 
-export type ImageEditAnswer = { action: 'confirm'; imagePath: string } | { action: 'cancel' }
+export type ImageEditAnswer =
+  | { action: 'confirm'; imagePath: string; maskPath?: string }
+  | { action: 'cancel' }
 
 /**
  * 平面人工审核的回复：确认时带回编辑后的整份 plan.json；reextract 表示按新的图层用途重新识别

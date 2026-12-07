@@ -1,6 +1,17 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync } from 'node:fs'
+import {
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  statSync,
+  unlinkSync
+} from 'node:fs'
 import { extname, join } from 'node:path'
 import type { CadPreviewResult } from '@shared/ipc'
 import { decodeDxfBuffer, parseDxfPreview } from './cadParse'
@@ -8,6 +19,9 @@ import { getComputePool, WorkerUnavailableError } from './computePool'
 
 /** CAD 预览：DWG→DXF 转换与缓存留在主进程，DXF 解析下沉到 compute worker */
 export class CadPreviewService {
+  /** 同一图纸的并发转换共用一次执行，避免多个 dwg2dxf 进程同写一个输出文件 */
+  private readonly inflight = new Map<string, Promise<string>>()
+
   constructor(
     private readonly cacheDir: string,
     private readonly skillsRoot: string
@@ -63,6 +77,18 @@ export class CadPreviewService {
     if (existsSync(cachedDxf) && this.isValidDxfCache(cachedDxf)) {
       return cachedDxf
     }
+
+    // 并发请求（快速切换预览 / 重复点击）共用同一次转换
+    const running = this.inflight.get(key)
+    if (running) return running
+    const task = this.convertDwg(filePath, key, cachedDxf).finally(() => {
+      this.inflight.delete(key)
+    })
+    this.inflight.set(key, task)
+    return task
+  }
+
+  private async convertDwg(filePath: string, key: string, cachedDxf: string): Promise<string> {
     // 残缺缓存：清掉再重转，否则转换器 -y 覆盖前异常退出时会一直命中坏文件
     if (existsSync(cachedDxf)) {
       try {
@@ -77,28 +103,45 @@ export class CadPreviewService {
       throw new Error('缺少 LibreDWG 转换组件（dwg2dxf.exe），无法转换 DWG 图纸')
     }
 
-    await new Promise<void>((resolveConv, rejectConv) => {
-      execFile(
-        converter,
-        ['-y', '-o', cachedDxf, filePath],
-        { timeout: 60000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
-        (err, _stdout, stderr) => {
-          if (this.isValidDxfCache(cachedDxf)) {
-            resolveConv()
-          } else {
-            // 残缺产物一并清掉，下次进来自动重转
-            try {
-              if (existsSync(cachedDxf)) unlinkSync(cachedDxf)
-            } catch {
-              // ignore
-            }
-            rejectConv(new Error(`DWG 转换失败：${err?.message || String(stderr).slice(-200)}`))
-          }
-        }
-      )
-    })
+    // Windows 下 dwg2dxf 对非 ASCII（中文）路径支持不稳：先中转成缓存目录内的 ASCII 临时文件
+    let sourcePath = filePath
+    let tempSource: string | null = null
+    if (process.platform === 'win32' && /[^\x20-\x7E]/.test(filePath)) {
+      tempSource = join(this.cacheDir, `${key}.src.dwg`)
+      copyFileSync(filePath, tempSource)
+      sourcePath = tempSource
+    }
 
-    return cachedDxf
+    // 原子写：先输出到同目录临时 .dxf，校验通过再 rename 成正式缓存，
+    // 转换中途崩溃只会留下临时文件，不会被当作有效缓存命中
+    const tmpDxf = join(this.cacheDir, `${key}.tmp.dxf`)
+    try {
+      await new Promise<void>((resolveConv, rejectConv) => {
+        execFile(
+          converter,
+          ['-y', '-o', tmpDxf, sourcePath],
+          { timeout: 60000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+          (err, _stdout, stderr) => {
+            if (this.isValidDxfCache(tmpDxf)) {
+              resolveConv()
+            } else {
+              rejectConv(new Error(`DWG 转换失败：${err?.message || String(stderr).slice(-200)}`))
+            }
+          }
+        )
+      })
+      renameSync(tmpDxf, cachedDxf)
+      return cachedDxf
+    } finally {
+      for (const p of [tmpDxf, tempSource]) {
+        if (!p) continue
+        try {
+          if (existsSync(p)) unlinkSync(p)
+        } catch {
+          // ignore
+        }
+      }
+    }
   }
 
   async prepare(filePath: string): Promise<CadPreviewResult> {

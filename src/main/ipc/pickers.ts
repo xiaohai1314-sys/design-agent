@@ -101,17 +101,26 @@ export function registerPickersIpc(deps: MainIpcDeps): void {
 
   ipcMain.handle(
     IPC_CHANNELS.AgentSaveAnnotatedImage,
-    (_e, payload: { sourcePath: string; dataUrl: string; rootDir?: string }) => {
+    (
+      _e,
+      payload: { sourcePath: string; dataUrl: string; maskDataUrl?: string; rootDir?: string }
+    ) => {
       payload.sourcePath = assertAuthorizedReadPath(payload.sourcePath)
-      const m = /^data:image\/[a-zA-Z0-9+.-]+;base64,(.+)$/.exec(payload.dataUrl)
-      if (!m) throw new Error('无效的图片 DataURL')
       const root = guards().assertWorkspaceRoot(payload.rootDir || store.getDefaultWorkspaceRoot())
       const dir = resolvePathWithinRoot(root, join(root, 'annotations'))
       mkdirSync(dir, { recursive: true })
       const base = basename(payload.sourcePath, extname(payload.sourcePath))
-      const outPath = resolvePathWithinRoot(root, join(dir, `${base}_annotated_${Date.now()}.png`))
-      writeFileSync(outPath, Buffer.from(m[1], 'base64'))
-      return outPath
+      const stamp = Date.now()
+      const writePng = (dataUrl: string, suffix: string): string => {
+        const m = /^data:image\/[a-zA-Z0-9+.-]+;base64,(.+)$/.exec(dataUrl)
+        if (!m) throw new Error('无效的图片 DataURL')
+        const outPath = resolvePathWithinRoot(root, join(dir, `${base}_${suffix}_${stamp}.png`))
+        writeFileSync(outPath, Buffer.from(m[1], 'base64'))
+        return outPath
+      }
+      const imagePath = writePng(payload.dataUrl, 'annotated')
+      const maskPath = payload.maskDataUrl ? writePng(payload.maskDataUrl, 'mask') : undefined
+      return { imagePath, ...(maskPath ? { maskPath } : {}) }
     }
   )
 
