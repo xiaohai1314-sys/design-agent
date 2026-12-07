@@ -136,6 +136,7 @@ export class LocalAppStore {
   resolveRegulationFolder(): string { return this.settingsDomain.resolveRegulationFolder() }
   getDefaultRegulationDir(): string { return this.defaultRegulationDir }
   getRegulationStats(): RegulationStatsResult { return this.settingsDomain.getRegulationStats() }
+  getRegulationStatsAsync(): Promise<RegulationStatsResult> { return this.settingsDomain.getRegulationStatsAsync() }
 
   // ── 项目/资料库域转发 ──
   listProjects(): ProjectSummary[] { return this.libraryDomain.listProjects() }

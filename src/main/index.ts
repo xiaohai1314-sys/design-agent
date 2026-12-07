@@ -411,7 +411,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
       const configured = store.getModelSettings().regulation?.corpusManifestUrl?.trim()
       return configured || process.env.DESIGN_AGENT_REGULATIONS_SYNC_URL?.trim() || null
     },
-    getStats: () => store.getRegulationStats(),
+    getStats: () => store.getRegulationStatsAsync(),
     regIndexerExe: join(runtimeDir, 'reg-indexer.exe'),
     pythonExe: existsSync(bundledPy) ? bundledPy : 'python'
   })

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, relative, sep } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
@@ -143,7 +143,7 @@ async function extractDocx(docxPath: string): Promise<string> {
 }
 
 /** ExcelJS 单元格取值：公式/富文本/超链接是对象，String() 会变成 [object Object] */
-function excelCellText(v: unknown): string {
+export function excelCellText(v: unknown): string {
   if (v == null) return ''
   if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v)
   if (typeof v === 'object') {
@@ -176,6 +176,14 @@ function excelCellText(v: unknown): string {
     }
     if (o.error) return `#ERR(${String(o.error)})`
     if (typeof o.text === 'string') return o.text
+    // 未知对象兜底：JSON 化后仍可读，绝不能把 [object Object] 写进索引
+    try {
+      const json = JSON.stringify(o)
+      if (json && json !== '{}') return json
+    } catch {
+      // fallthrough
+    }
+    return ''
   }
   return String(v)
 }
@@ -265,7 +273,9 @@ async function buildIndex(
   signal?: AbortSignal,
   force = false
 ): Promise<DocIndex> {
-  const running = building.get(folder)
+  // rebuild=true 与常规增量是两条任务：不能让 rebuild 复用一次增量 Promise 后静默丢参数
+  const cacheKey = `${folder}\u0000${force ? 'rebuild' : 'incremental'}`
+  const running = building.get(cacheKey)
   if (running) return running
 
   const task = (async (): Promise<DocIndex> => {
@@ -324,18 +334,21 @@ async function buildIndex(
     }
 
     try {
-      writeFileSync(indexPath(folder), `${JSON.stringify(next)}\n`, 'utf8')
+      // 原子写盘：写临时文件后 rename 替换，避免查询中途读到大 JSON 的半截内容
+      const tmpPath = `${indexPath(folder)}.${process.pid}.tmp`
+      writeFileSync(tmpPath, `${JSON.stringify(next)}\n`, 'utf8')
+      renameSync(tmpPath, indexPath(folder))
     } catch {
       // 索引写不进去（只读目录）时不影响本次检索
     }
     return next
   })()
 
-  building.set(folder, task)
+  building.set(cacheKey, task)
   try {
     return await task
   } finally {
-    building.delete(folder)
+    building.delete(cacheKey)
   }
 }
 
@@ -409,10 +422,11 @@ export function createDocumentTools(params: {
         if (entry.chunks.length === 0) continue
         const label = fileLabel(folder, filePath)
         if (filterLower && !label.toLowerCase().includes(filterLower)) continue
-        // 文件名命中也算分，便于「找那份叫 XX 的报告」
+        // 文件名命中也算分，便于「找那份叫 XX 的报告」——但只叠加到首个 chunk，
+        // 否则文件名分会把该文件的所有 chunk 都顶到前排，无关目录/封面霸榜
         const nameScore = scoreText(label, tokens, query)
-        for (const chunk of entry.chunks) {
-          const s = scoreText(chunk.text, tokens, query) + nameScore
+        entry.chunks.forEach((chunk, idx) => {
+          const s = scoreText(chunk.text, tokens, query) + (idx === 0 ? nameScore : 0)
           if (s > 0) {
             scored.push({
               file: label,
@@ -423,7 +437,7 @@ export function createDocumentTools(params: {
               text: chunk.text
             })
           }
-        }
+        })
       }
       scored.sort((a, b) => b.score - a.score)
       const hits = scored.slice(0, limit ?? DEFAULT_LIMIT)

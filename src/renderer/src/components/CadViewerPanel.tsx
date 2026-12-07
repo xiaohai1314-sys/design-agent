@@ -196,6 +196,8 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
     // 大图每次鼠标移动都全量重绘 65k 图元会卡死；叠层（批注/测量/捕捉/十字线）
     // 每次重画，图元只在缩放/平移/图层切换/数据更新时重绘
     const { scale } = viewRef.current
+    const [vpMinX, vpMaxY] = screenToWorld(-40, -40)
+    const [vpMaxX, vpMinY] = screenToWorld(w + 40, h + 40)
     const staticKey = `${filePath}|${dataVersionRef.current}|${w}x${h}@${dpr}|${viewRef.current.centerX},${viewRef.current.centerY},${scale}|${layerStyleKey}`
     let staticCanvas = staticCanvasRef.current
     if (!staticCanvas || staticKeyRef.current !== staticKey) {
@@ -215,6 +217,15 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
 
         if (ent.kind === 'polyline') {
           if (ent.pts.length < 2) continue
+          // 视口裁剪：折线包围盒完全在视口外（含 40px 余量）跳过，避免大图全量重绘
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+          for (const [px, py] of ent.pts) {
+            if (px < minX) minX = px
+            if (px > maxX) maxX = px
+            if (py < minY) minY = py
+            if (py > maxY) maxY = py
+          }
+          if (maxX < vpMinX || minX > vpMaxX || maxY < vpMinY || minY > vpMaxY) continue
           octx.strokeStyle = stroke
           if (ent.dashed) octx.setLineDash([6, 4])
           else octx.setLineDash([])
@@ -242,6 +253,8 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
           const sr = ent.r * scale
           if (sr < 0.4) continue
           const [cx, cy] = worldToScreen(ent.cx, ent.cy, w, h)
+          // 弧的包围盒取圆包围盒（半径 + 2px 余量），足够保守的视口裁剪
+          if (cx + sr + 2 < 0 || cx - sr - 2 > w || cy + sr + 2 < 0 || cy - sr - 2 > h) continue
           octx.setLineDash([])
           octx.strokeStyle = stroke
           octx.beginPath()

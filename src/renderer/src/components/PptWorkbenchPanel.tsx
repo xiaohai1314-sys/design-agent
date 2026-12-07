@@ -70,7 +70,7 @@ interface PptWorkbenchPanelProps {
   onResolveProposal: (
     pptPath: string,
     accept: boolean
-  ) => Promise<{ ok?: boolean; canUndo?: boolean; revision?: number } | void>
+  ) => Promise<{ ok?: boolean; canUndo?: boolean; revision?: number; error?: string } | void>
 }
 
 export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
@@ -865,8 +865,13 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                 // 接受提案在主进程 bump 了 revision：必须同步，否则下一次手动编辑必报 stale
                 void onResolveProposal(filePath, true)
                   .then((res) => {
+                    // 应用失败（如磁盘只读、文件被占用）必须用户可见，不能静默吞掉
+                    if (res && res.ok === false) setError(res.error || 'AI 提案应用失败')
                     if (res && typeof res.revision === 'number') revisionRef.current = res.revision
                     if (res && typeof res.canUndo === 'boolean') setCanUndo(res.canUndo)
+                  })
+                  .catch((err: unknown) => {
+                    setError(err instanceof Error ? err.message : String(err))
                   })
                   .finally(() => {
                     setResolving(false)

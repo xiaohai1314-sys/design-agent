@@ -41,12 +41,13 @@ export const createComposerSlice: StateSliceCreator = (set, get) => ({
     const key = pptPath.replace(/\\/g, '/').toLowerCase()
     const prop = get().pendingPptProposals[key]
     if (!prop) return
-    let applied: { ok?: boolean; canUndo?: boolean; revision?: number } | undefined
+    let applied: { ok?: boolean; canUndo?: boolean; revision?: number; error?: string } | undefined
     if (accept) {
       const res = await window.designAgent.pptWorkbench.applyProposal(prop)
       if (!res.ok) {
-        console.error('Failed to apply PPT proposal:', res.error)
-        return
+        // 应用失败要原样透传给调用方（工作台据此弹用户可见错误），
+        // 保留提案待确认状态：用户可以看到失败原因后重试或拒绝
+        return { ok: false, error: res.error }
       }
       applied = res
     }

@@ -157,39 +157,45 @@ function patchShapeInSlideXml(
 
   let block = found.block
   if (op.op === 'update_text' && typeof op.text === 'string') {
-    if (/<p:txBody>[\s\S]*?<\/p:txBody>/.test(block)) {
-      const lines = op.text.split(/\r?\n/)
-      const paragraphs = block.match(/<a:p\b[\s\S]*?<\/a:p>/g) ?? []
-      if (paragraphs.length === lines.length && paragraphs.length > 0) {
-        // 行数一致时只替换 <a:t> 内容，保留原有字号、颜色、字体与段落属性
-        let lineIndex = 0
-        block = block.replace(/<a:p\b[\s\S]*?<\/a:p>/g, (p) => {
-          const line = lines[lineIndex++]
-          let first = true
-          return p.replace(/<a:t>[\s\S]*?<\/a:t>/g, () => {
-            if (first) {
-              first = false
-              return `<a:t>${escapeXml(line)}</a:t>`
-            }
-            return '<a:t></a:t>'
-          })
+    if (!/<p:txBody>[\s\S]*?<\/p:txBody>/.test(block)) {
+      // 无文本体的形状（图片/纯形状）：什么都没改却返回 patched:true 会让
+      // appliedCount 虚高、误导模型以为改成功，必须如实返回 false
+      return { xml: slideXml, patched: false }
+    }
+    const lines = op.text.split(/\r?\n/)
+    const paragraphs = block.match(/<a:p\b[\s\S]*?<\/a:p>/g) ?? []
+    if (paragraphs.length === lines.length && paragraphs.length > 0) {
+      // 行数一致时只替换 <a:t> 内容，保留原有字号、颜色、字体与段落属性
+      let lineIndex = 0
+      block = block.replace(/<a:p\b[\s\S]*?<\/a:p>/g, (p) => {
+        const line = lines[lineIndex++]
+        let first = true
+        return p.replace(/<a:t\b[^>]*>[\s\S]*?<\/a:t>/g, (t) => {
+          if (first) {
+            first = false
+            // 空行也要保留 <a:t> 元素本身（可带 xml:space），只清内容——
+            // 把标签整个删掉会破坏段落结构或让 PowerPoint 报损坏
+            const open = /^<a:t\b[^>]*>/.exec(t)?.[0] ?? '<a:t>'
+            return `${open}${escapeXml(line)}</a:t>`
+          }
+          return t.replace(/^<a:t\b[^>]*>[\s\S]*$/, '<a:t></a:t>')
         })
-      } else {
-        block = block.replace(/<p:txBody>[\s\S]*?<\/p:txBody>/, (txBody) => {
-          const bodyPrMatch = /<a:bodyPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:bodyPr>)/.exec(txBody)
-          const lstStyleMatch = /<a:lstStyle\b[^>]*?(?:\/>|>[\s\S]*?<\/a:lstStyle>)/.exec(txBody)
-          const bodyPr = bodyPrMatch?.[0] ?? '<a:bodyPr/>'
-          const lstStyle = lstStyleMatch?.[0] ?? '<a:lstStyle/>'
-          const paras = buildTxBodyParagraphsXml(op.text!, {
-            colorHex: op.colorHex,
-            fontSizePt: op.fontSizePt,
-            bold: op.bold,
-            align: op.align,
-            fontFace: op.fontFace
-          })
-          return `<p:txBody>${bodyPr}${lstStyle}${paras}</p:txBody>`
+      })
+    } else {
+      block = block.replace(/<p:txBody>[\s\S]*?<\/p:txBody>/, (txBody) => {
+        const bodyPrMatch = /<a:bodyPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:bodyPr>)/.exec(txBody)
+        const lstStyleMatch = /<a:lstStyle\b[^>]*?(?:\/>|>[\s\S]*?<\/a:lstStyle>)/.exec(txBody)
+        const bodyPr = bodyPrMatch?.[0] ?? '<a:bodyPr/>'
+        const lstStyle = lstStyleMatch?.[0] ?? '<a:lstStyle/>'
+        const paras = buildTxBodyParagraphsXml(op.text!, {
+          colorHex: op.colorHex,
+          fontSizePt: op.fontSizePt,
+          bold: op.bold,
+          align: op.align,
+          fontFace: op.fontFace
         })
-      }
+        return `<p:txBody>${bodyPr}${lstStyle}${paras}</p:txBody>`
+      })
     }
   } else if (op.op === 'update_style') {
     block = applyUpdateStyleToBlock(block, op)
@@ -374,6 +380,12 @@ async function insertImage(
   if (!relXml) {
     relXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
   }
+  // 某些工具写出自闭合 <Relationships .../>：直接 replace('</Relationships>')
+  // 不会命中，图片关系加不进去 → PowerPoint 打开丢图。先展开成成对标签
+  const selfClosingRels = /(<Relationships\b[^>]*)\/>/
+  if (selfClosingRels.test(relXml)) {
+    relXml = relXml.replace(selfClosingRels, '$1></Relationships>')
+  }
   const relIds = [...relXml.matchAll(/Id="rId(\d+)"/g)].map((m) => Number(m[1]))
   const rId = `rId${(relIds.length > 0 ? Math.max(...relIds) : 0) + 1}`
   relXml = relXml.replace(
@@ -409,13 +421,18 @@ async function addNoteToSlide(
 ): Promise<{ xml: string; patched: boolean }> {
   if (!note.trim()) return { xml: _slideXml, patched: false }
   const baseName = slideXmlPath.split('/').pop() ?? ''
-  const slideNum = parseInt(/slide(\d+)\.xml/i.exec(baseName)?.[1] ?? '0', 10)
   const relsPath = `ppt/slides/_rels/${baseName}.rels`
 
   let relXml = (await zip.file(relsPath)?.async('string')) ?? ''
   if (!relXml) {
     relXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+  }
+  // 与 insertImage 同口径：自闭合 <Relationships/> 要先展开，否则后面
+  // relXml.replace('</Relationships>', ...) 不命中，关系加不进去
+  const selfClosingRels = /(<Relationships\b[^>]*)\/>/
+  if (selfClosingRels.test(relXml)) {
+    relXml = relXml.replace(selfClosingRels, '$1></Relationships>')
   }
 
   // 找已有 notesSlide：按关系元素匹配，不依赖 Type/Target 的属性顺序

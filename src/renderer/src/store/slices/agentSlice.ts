@@ -149,10 +149,13 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
     set((state) => {
       const slice = state.slices[threadId]
       if (!slice) return state
+      // 重新识别时保留弹窗与已配好的图层映射：运行时会再发新的 ask_plan_review
+      // 刷新审核框；若重提失败，error/done 事件再清弹窗并提示，映射不至于全丢。
+      const keepReview = answer.action === 'reextract'
       return {
         slices: {
           ...state.slices,
-          [threadId]: { ...slice, running: true, pendingPlanReview: null }
+          [threadId]: { ...slice, running: true, pendingPlanReview: keepReview ? slice.pendingPlanReview : null }
         }
       }
     })

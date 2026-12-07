@@ -486,11 +486,14 @@ export function RegulationTab({
             ) : (
               <Search className="w-3.5 h-3.5 text-violet-600" />
             )}
-            <span>{rebuilding ? '重建中…' : '重建索引'}</span>
+            <span>{rebuilding ? '重建中…' : '重建灵感库索引'}</span>
           </button>
           {rebuilding && rebuildProgress && (
             <span className="text-subtle-ink">{rebuildProgress}</span>
           )}
+        </div>
+        <div className="text-xs text-subtle-ink">
+          此按钮只重建灵感/素材库索引；规范库与文档知识库的检索索引在首次检索时自动构建并增量更新，无需手动重建。
         </div>
         {rebuildResult && (
           <div

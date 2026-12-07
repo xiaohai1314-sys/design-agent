@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import type { RegulationChunk, RegulationClauseContextResult } from '@shared/protocol'
 
@@ -13,7 +14,7 @@ export class RegulationClauseService {
 
   constructor(private readonly getFolder: () => string) {}
 
-  context(cite: string, radius = 2): RegulationClauseContextResult {
+  async context(cite: string, radius = 2): Promise<RegulationClauseContextResult> {
     const empty: RegulationClauseContextResult = {
       ok: false,
       cite,
@@ -29,7 +30,7 @@ export class RegulationClauseService {
       return { ...empty, error: '规范库目录未配置或不存在' }
     }
 
-    const chunks = this.load(folder)
+    const chunks = await this.load(folder)
     if (chunks.length === 0) {
       return { ...empty, error: '当前语料没有条文级结构（PDF / Markdown），无法定位上下文' }
     }
@@ -66,7 +67,7 @@ export class RegulationClauseService {
     }
   }
 
-  private load(folder: string): RegulationChunk[] {
+  private async load(folder: string): Promise<RegulationChunk[]> {
     const files = collectJsonFiles(folder)
     const stamp = files
       .map((file) => {
@@ -81,8 +82,9 @@ export class RegulationClauseService {
     if (this.cache && this.cache.folder === folder && this.cache.stamp === stamp) {
       return this.cache.chunks
     }
-    const chunks: RegulationChunk[] = []
-    for (const file of files) chunks.push(...parseJsonFile(file))
+    // 逐文件异步读取：避免主线程同步读大 JSON 语料（最长阻塞可达秒级）
+    const groups = await Promise.all(files.map((file) => parseJsonFile(file)))
+    const chunks: RegulationChunk[] = groups.flat()
     this.cache = { folder, stamp, chunks }
     return chunks
   }
@@ -107,9 +109,9 @@ function collectJsonFiles(root: string, acc: string[] = []): string[] {
   return acc
 }
 
-function parseJsonFile(filePath: string): RegulationChunk[] {
+async function parseJsonFile(filePath: string): Promise<RegulationChunk[]> {
   try {
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as
+    const parsed = JSON.parse(await readFile(filePath, 'utf8')) as
       | Array<Record<string, unknown>>
       | { citations?: Array<Record<string, unknown>>; chunks?: Array<Record<string, unknown>> }
     const list = Array.isArray(parsed)

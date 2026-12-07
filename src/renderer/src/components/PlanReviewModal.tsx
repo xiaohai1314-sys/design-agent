@@ -708,7 +708,13 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
     }
     if (changes > 0 && !window.confirm(`重新识别会丢掉已经改的 ${changes} 处，确定吗？`)) return
     setSubmitting(true)
-    await onReextract(layers)
+    try {
+      await onReextract(layers)
+    } catch (err) {
+      // 重提失败时复位按钮并保留当前图层映射，用户改完映射可以再试
+      setError(err instanceof Error ? err.message : String(err))
+      setSubmitting(false)
+    }
   }
 
   // ---------------------------------------------------------------- 屋顶

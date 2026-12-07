@@ -293,9 +293,21 @@ export const SheetPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) 
   const [sheets, setSheets] = useState<Array<{ name: string; cells: SheetCellData[][] }>>([])
   const [parsing, setParsing] = useState(false)
 
+  // 切换文件时重置 sheet 选择与解析状态，避免把上一个文件的 tab/错误带过来
+  useEffect(() => {
+    setActiveSheetIdx(0)
+    setSheets([])
+  }, [filePath])
+
   // exceljs 的 load 是异步的，改为 effect + state（旧实现用 xlsx 同步解析）
   useEffect(() => {
     if (!bytes) {
+      setSheets([])
+      return
+    }
+    // exceljs 只支持 OOXML (.xlsx/.xlsm)：旧版二进制 .xls 是 BIFF 格式，
+    // 喂给 xlsx.load 会抛出难懂的库内错误，必须提前明确告知
+    if (/\.xls$/i.test(filePath)) {
       setSheets([])
       return
     }
@@ -328,6 +340,17 @@ export const SheetPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) 
       <div className="flex-1 flex items-center justify-center gap-2 text-xs text-subtle-ink py-12">
         <LoaderCircle className="w-4 h-4 animate-spin text-brand" />
         <span>正在解析 Excel 表格…</span>
+      </div>
+    )
+  }
+
+  if (/\.xls$/i.test(filePath)) {
+    return (
+      <div className="flex-1 flex items-center justify-center p-6">
+        <div className="text-xs text-secondary-ink text-center max-w-sm space-y-1">
+          <p className="text-rose-600 font-medium">旧版 .xls（BIFF 二进制格式）暂不支持在线预览</p>
+          <p className="text-subtle-ink">请先用 Excel/WPS 另存为 .xlsx 后再打开，即可完整预览多工作表。</p>
+        </div>
       </div>
     )
   }
@@ -410,6 +433,12 @@ export const DocxPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =
   const { bytes, loading, error } = useBinaryBytes(filePath)
   const [html, setHtml] = useState<string>('')
   const [parseError, setParseError] = useState<string | null>(null)
+
+  // 切换文件时清掉上一个文件的解析结果与错误态
+  useEffect(() => {
+    setHtml('')
+    setParseError(null)
+  }, [filePath])
 
   useEffect(() => {
     if (!bytes) return

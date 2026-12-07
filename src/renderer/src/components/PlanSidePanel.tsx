@@ -1,5 +1,5 @@
-import React from 'react'
-import { Home, Box, Layers, ListChecks, Plus, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react'
+import React, { useState } from 'react'
+import { Home, Box, Layers, ListChecks, Plus, RotateCcw, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
 import {
   type PSiteCanopy,
@@ -84,6 +84,7 @@ export interface PlanSidePanelProps {
 
 /** 平面审核侧栏内容：属性 / 屋顶 / 场地 / 待核 / 图层 五个页签（自 PlanReviewModal.tsx 原样外移，P1-2） */
 export const PlanSidePanel: React.FC<PlanSidePanelProps> = (props) => {
+  const [layerFilter, setLayerFilter] = useState('')
   const {
     tab, setTab, doc, prep, sel,
     selWall, selOpening, selColumn, selRoom, selStair, selRailing,
@@ -769,8 +770,24 @@ export const PlanSidePanel: React.FC<PlanSidePanelProps> = (props) => {
                     )}
                   </div>
                 )}
+                <div className="relative">
+                  <Search className="w-3 h-3 text-subtle-ink absolute left-2.5 top-2" />
+                  <input
+                    type="text"
+                    value={layerFilter}
+                    onChange={(e) => setLayerFilter(e.target.value)}
+                    placeholder="搜索图层名…"
+                    className="w-full pl-7 pr-2 py-1.5 rounded-md border border-line bg-surface text-[11px] outline-none focus:border-brand"
+                  />
+                </div>
                 <div className="space-y-1">
-                  {prep.layers.map((layer) => {
+                  {(() => {
+                    const q = layerFilter.trim().toLowerCase()
+                    const shown = q ? prep.layers.filter((l) => l.name.toLowerCase().includes(q)) : prep.layers
+                    if (q && shown.length === 0) {
+                      return <div className="text-subtle-ink text-[11px] px-1 py-1">无匹配图层</div>
+                    }
+                    return shown.map((layer) => {
                     const hasVec = Boolean(prep.layer_vectors?.[layer.name]?.length)
                     const isHi = activeHighlightLayer === layer.name
                     return (
@@ -808,8 +825,9 @@ export const PlanSidePanel: React.FC<PlanSidePanelProps> = (props) => {
                           ))}
                         </select>
                       </div>
-                    )
-                  })}
+                      )
+                    })
+                  })()}
                 </div>
                 <button type="button" disabled={submitting} onClick={() => void handleReextract()} className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-shade-strong text-white disabled:opacity-40 cursor-pointer">
                   <RotateCcw className="w-3.5 h-3.5" />

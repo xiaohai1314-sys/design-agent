@@ -72,7 +72,7 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
     if (res.ok && res.exportPath) void shell.showItemInFolder(res.exportPath)
     return res
   })
-  ipcMain.handle(IPC_CHANNELS.RegulationStats, () => store.getRegulationStats())
+  ipcMain.handle(IPC_CHANNELS.RegulationStats, () => store.getRegulationStatsAsync())
   ipcMain.handle(IPC_CHANNELS.RegulationClauseContext, (_e, cite?: string) => {
     const value = typeof cite === 'string' ? cite.trim() : ''
     if (!value) {
@@ -96,12 +96,13 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
   ipcMain.handle(
     IPC_CHANNELS.RegulationCorpusStatus,
     () =>
-      deps.regulationCorpusService?.getStatus() ?? {
+      deps.regulationCorpusService?.getStatus() ??
+      Promise.resolve({
         folderPath: store.resolveRegulationFolder(),
         source: 'bundled' as const,
         fileCount: 0,
         chunkCount: 0
-      }
+      })
   )
   ipcMain.handle(IPC_CHANNELS.RegulationCorpusCheck, (_e, manifestUrl?: string) =>
     deps.regulationCorpusService

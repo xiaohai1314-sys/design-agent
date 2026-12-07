@@ -160,7 +160,7 @@ export interface WorkspaceState {
   resolvePptProposal: (
     pptPath: string,
     accept: boolean
-  ) => Promise<{ ok?: boolean; canUndo?: boolean; revision?: number } | void>
+  ) => Promise<{ ok?: boolean; canUndo?: boolean; revision?: number; error?: string } | void>
 
   sendMessage: (params: {
     text: string

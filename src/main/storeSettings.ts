@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { extname, join } from 'node:path'
 import type {
   AppGeneralSettings,
@@ -16,6 +17,8 @@ import type {
 } from '@shared/protocol'
 import { normalizeImageGenConfig } from '@shared/imageChannels'
 import { readJsonSafe, writeJsonAtomic, mapApiKeys, encryptSecret, decryptSecret, getSafeStorage, hasPlaintextKeys } from './storeInternals'
+
+const execFileAsync = promisify(execFile)
 
 /**
  * 设置域（权限模式 / 通用设置 / 模型设置 / 规范目录）从 LocalAppStore 拆出（ADR #13 拆分纪律）。
@@ -299,22 +302,6 @@ export class SettingsDomain {
     }
     walk(folderPath)
 
-    const dbPath = join(folderPath, '.design-agent-reg-index.db')
-    if (existsSync(dbPath) && existsSync(this.store.regIndexerExe)) {
-      try {
-        const raw = execFileSync(this.store.regIndexerExe, ['stats', '--db', dbPath], {
-          timeout: 2500,
-          encoding: 'utf8',
-          windowsHide: true
-        })
-        const dbStats = JSON.parse(raw) as { totalPages?: number }
-        if (typeof dbStats.totalPages === 'number' && dbStats.totalPages > chunkCount) {
-          chunkCount = dbStats.totalPages
-        }
-      } catch {
-        // fallback to file-walk count
-      }
-    }
     return {
       folderPath,
       fileCount,
@@ -322,5 +309,31 @@ export class SettingsDomain {
       sampleFiles,
       ...(latestMtime > 0 ? { updatedAt: new Date(latestMtime).toISOString() } : {})
     }
+  }
+
+  /**
+   * 规范库统计：文件遍历同步完成（目录普遍不大），DB stats 子进程改为异步执行，
+   * 避免在 Electron 主线程上 execFileSync 最长阻塞 2.5s。
+   */
+  async getRegulationStatsAsync(): Promise<RegulationStatsResult> {
+    const stats = this.getRegulationStats()
+    const folderPath = this.resolveRegulationFolder()
+    const dbPath = join(folderPath, '.design-agent-reg-index.db')
+    if (!existsSync(dbPath) || !existsSync(this.store.regIndexerExe)) return stats
+    try {
+      const { stdout } = await execFileAsync(this.store.regIndexerExe, ['stats', '--db', dbPath], {
+        timeout: 2500,
+        encoding: 'utf8',
+        windowsHide: true,
+        maxBuffer: 4 * 1024 * 1024
+      })
+      const dbStats = JSON.parse(stdout) as { totalPages?: number }
+      if (typeof dbStats.totalPages === 'number' && dbStats.totalPages > stats.chunkCount) {
+        return { ...stats, chunkCount: dbStats.totalPages }
+      }
+    } catch {
+      // fallback to file-walk count
+    }
+    return stats
   }
 }

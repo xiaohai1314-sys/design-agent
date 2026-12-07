@@ -126,7 +126,7 @@ export class RegulationCorpusService {
       defaultDir: string
       resolveFolder: () => string
       resolveManifestUrl: () => string | null
-      getStats: () => RegulationStatsResult
+      getStats: () => RegulationStatsResult | Promise<RegulationStatsResult>
       regIndexerExe?: string
       pythonExe?: string
       timeoutMs?: number
@@ -157,7 +157,9 @@ export class RegulationCorpusService {
   private persistState(): void {
     try {
       mkdirSync(dirname(this.statePath), { recursive: true })
-      writeFileSync(this.statePath, JSON.stringify(this.state, null, 2), 'utf8')
+      const tmp = `${this.statePath}.${process.pid}.tmp`
+      writeFileSync(tmp, JSON.stringify(this.state, null, 2), 'utf8')
+      renameSync(tmp, this.statePath)
     } catch {
       // 状态写入失败不影响主流程
     }
@@ -184,10 +186,10 @@ export class RegulationCorpusService {
     return 'custom'
   }
 
-  getStatus(): RegulationCorpusStatus {
+  async getStatus(): Promise<RegulationCorpusStatus> {
     const folderPath = this.options.resolveFolder()
     const source = this.sourceOf(folderPath)
-    const stats = this.options.getStats()
+    const stats = await this.options.getStats()
     const meta = source === 'managed' ? this.readMeta() : null
     const manifestUrl = this.options.resolveManifestUrl()?.trim()
     return {
@@ -306,7 +308,10 @@ export class RegulationCorpusService {
           throw new Error(`文件校验失败 (${relPath}): sha256 不匹配`)
         }
         mkdirSync(dirname(dest), { recursive: true })
-        writeFileSync(dest, buf)
+        // 临时文件 + rename 原子替换：写盘中断不留半截语料文件
+        const tmpDest = `${dest}.${process.pid}.tmp`
+        writeFileSync(tmpDest, buf)
+        renameSync(tmpDest, dest)
       }
 
       const newFiles = entries.map(([relPath]) => relPath.replace(/\\/g, '/'))
@@ -343,7 +348,10 @@ export class RegulationCorpusService {
         ...(manifest.updatedAt ? { updatedAt: manifest.updatedAt } : {}),
         ...(manifest.region ? { region: manifest.region } : {})
       }
-      writeFileSync(join(this.options.managedDir, META_FILE), JSON.stringify(meta, null, 2), 'utf8')
+      const metaPath = join(this.options.managedDir, META_FILE)
+      const metaTmp = `${metaPath}.${process.pid}.tmp`
+      writeFileSync(metaTmp, JSON.stringify(meta, null, 2), 'utf8')
+      renameSync(metaTmp, metaPath)
 
       await this.reindex()
 

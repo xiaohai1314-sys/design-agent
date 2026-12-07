@@ -436,16 +436,19 @@ export function createPlanTools(params: {
             return '平面审核只接受单层 plan.json；多层请先逐层 plan_extract 再分别审核。'
           }
           if (!existsSync(target)) return `找不到 ${target}`
-          const callId = resolveToolCallId(runManager, config)
+          const baseCallId = resolveToolCallId(runManager, config)
           const prepPath = join(dirname(target), 'review', `${planStem(target)}.review.json`)
           const notes: string[] = []
           // 用户可能改图层用途后要求重新识别，最多来回几轮
           for (let round = 0; round < 5; round += 1) {
+            // 逐轮换 id：多轮重提共用同一 callId 会让防串轮判定把上一轮迟到的回答
+            // 误配到本轮（checkpoint 恢复场景尤其如此），每轮 id 不同才能丢掉迟到答复
+            const roundCallId = round === 0 ? baseCallId : `${baseCallId}#r${round + 1}`
             const prep = await run('plan_review_prep.py', ['--plan', target])
             if (prep.code !== 0 || !existsSync(prepPath)) {
               return `审核准备失败，未弹出审核框：\n${prep.text}`
             }
-            const answer = await waitForPlanReview(callId, target, prepPath, hint?.trim() || '核对识别出的墙、门窗、柱、房间和楼梯，改好后点确认')
+            const answer = await waitForPlanReview(roundCallId, target, prepPath, hint?.trim() || '核对识别出的墙、门窗、柱、房间和楼梯，改好后点确认')
             if (answer.action === 'cancel') {
               return [...notes, '用户取消了平面审核，plan.json 未改动。请询问用户是按自动识别结果继续，还是先修改图纸。'].join('\n')
             }

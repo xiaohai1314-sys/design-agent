@@ -28,9 +28,9 @@ afterAll(() => {
 })
 
 describe('RegulationClauseService', () => {
-  it('按 cite 定位当前条文，并返回同标准前后条文', () => {
+  it('按 cite 定位当前条文，并返回同标准前后条文', async () => {
     const svc = new RegulationClauseService(() => sandbox)
-    const ctx = svc.context('GB 50096-2011 第5.8.7条')
+    const ctx = await svc.context('GB 50096-2011 第5.8.7条')
     expect(ctx.ok).toBe(true)
     expect(ctx.current?.clauseId).toBe('5.8.7')
     expect(ctx.current?.isMandatory).toBe(true)
@@ -38,9 +38,9 @@ describe('RegulationClauseService', () => {
     expect(ctx.after.map((c) => c.clauseId)).toEqual(['5.8.8', '5.8.10'])
   })
 
-  it('未知 cite 返回明确的未命中', () => {
+  it('未知 cite 返回明确的未命中', async () => {
     const svc = new RegulationClauseService(() => sandbox)
-    const miss = svc.context('GB50096-2011-9.9.9')
+    const miss = await svc.context('GB50096-2011-9.9.9')
     expect(miss.ok).toBe(false)
     expect(miss.error).toBeTruthy()
   })

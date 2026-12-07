@@ -698,6 +698,8 @@ export interface CadPreviewResult {
   bbox?: { minX: number; minY: number; maxX: number; maxY: number }
   unitLabel?: string
   entityTotal?: number
+  /** 图元超过 65000 展开上限时为 true：前端据此提示「图元过多已截断」而不是静默丢图 */
+  truncated?: boolean
 }
 
 export interface ModelPreviewResult {

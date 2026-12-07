@@ -112,7 +112,7 @@ interface RightWorkbenchProps {
   onResolvePptProposal: (
     pptPath: string,
     accept: boolean
-  ) => Promise<{ ok?: boolean; canUndo?: boolean; revision?: number } | void>
+  ) => Promise<{ ok?: boolean; canUndo?: boolean; revision?: number; error?: string } | void>
   onClose: () => void
 }
 
