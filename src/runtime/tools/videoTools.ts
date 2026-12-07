@@ -19,6 +19,18 @@ function resolveVideoLocalFile(
   return resolveTarget(rootDir, input.trim(), allowedReadPaths)
 }
 
+/** 按文件魔数识别视频格式：ftyp(MP4/MOV/M4V)、EBML(WebM)、RIFF/AVI；识别不了返回 null */
+function videoExtFromMagic(buf: Buffer): 'mp4' | 'webm' | 'mov' | 'avi' | null {
+  if (buf.length < 12) return null
+  if (buf.toString('latin1', 4, 8) === 'ftyp') {
+    const brand = buf.toString('latin1', 8, 12)
+    return brand.startsWith('qt') ? 'mov' : 'mp4'
+  }
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return 'webm'
+  if (buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'AVI ') return 'avi'
+  return null
+}
+
 /**
  * 视频生成工具（功能三）：generate_video。
  * 只走显式启用了视频协议（channel.video.enabled）的生图渠道，按配置顺序降级；
@@ -71,7 +83,6 @@ export function createVideoTools(params: {
       const safeName = (video_name || `video_${Date.now()}`)
         .replace(/\.(mp4|webm|mov|m4v)$/i, '')
         .replace(/[<>:"/\\|?*]/g, '_')
-      const outPath = join(params.rootDir, 'renders', `${safeName}.mp4`)
       await params.requireApproval(
         TOOL_NAMES.GENERATE_VIDEO,
         { video_name: `${safeName}.mp4`, prompt },
@@ -86,6 +97,12 @@ export function createVideoTools(params: {
             firstFrameDataUrl,
             signal: params.signal
           })
+          // 校验文件魔数：结果地址返回 HTML 错误页时不能当 .mp4 存下来
+          const ext = videoExtFromMagic(buf)
+          if (!ext) {
+            throw new Error('下载内容不是有效的视频文件（可能是错误页或非视频响应）')
+          }
+          const outPath = join(params.rootDir, 'renders', `${safeName}.${ext}`)
           mkdirSync(dirname(outPath), { recursive: true })
           writeFileSync(outPath, buf)
           params.recordToolData(callId, {

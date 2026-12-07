@@ -1,7 +1,7 @@
 import type { ImageGenChannel } from '@shared/protocol'
 import type { ImageVideoProtocol } from '@shared/videoTypes'
 import { normalizeOpenAiBaseUrl, withRequestTimeout } from './imageChannelExec'
-import { assertSafeResultUrl, readLimitedBuffer } from './resultDownloadGuard'
+import { assertSafeResultUrlForChannel, readLimitedBuffer } from './resultDownloadGuard'
 
 /**
  * 视频渠道执行（功能三）：异步任务型接口「提交 → 轮询 → 取回文件」。
@@ -75,6 +75,8 @@ export function buildPollUrl(baseUrl: string, proto: ResolvedVideoProtocol, task
   const path = proto.pollPath.includes('{taskId}')
     ? proto.pollPath.replace('{taskId}', encodeURIComponent(taskId))
     : `${proto.pollPath.replace(/\/+$/, '')}/${encodeURIComponent(taskId)}`
+  // 轮询端点也可能是绝对 URL（与 buildSubmitUrl 同口径）
+  if (/^https?:\/\//i.test(path)) return path
   return `${baseUrl}${path.startsWith('/') ? '' : '/'}${path}`
 }
 
@@ -231,8 +233,9 @@ export async function runVideoGeneration(params: {
     const state = parseVideoPoll(pollJson, proto)
     if (state.state === 'failed') throw new Error(state.message)
     if (state.state === 'success') {
-      // SSRF 防护 + 禁重定向 + 大小上限 + 单请求超时：与 mesh/depth 渠道同一套防护
-      assertSafeResultUrl(state.url)
+      // SSRF 防护 + 禁重定向 + 大小上限 + 单请求超时；渠道自身 baseUrl 主机（本地
+      // ComfyUI 图床等）按可信来源放行
+      assertSafeResultUrlForChannel(state.url, baseUrl)
       const dl = await fetchFn(state.url, {
         signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS),
         redirect: 'error'

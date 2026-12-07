@@ -11,7 +11,7 @@
  */
 import type { DepthEstimationProtocol } from '../../shared/modelingTypes'
 import { getByPath } from './videoChannelExec'
-import { assertSafeResultUrl, readLimitedBuffer } from './resultDownloadGuard'
+import { assertSafeResultUrlForChannel, readLimitedBuffer } from './resultDownloadGuard'
 import { withRequestTimeout } from './imageChannelExec'
 
 const DEPTH_REQUEST_TIMEOUT_MS = 60_000
@@ -111,7 +111,8 @@ export async function runDepthEstimation(
   }
   const contentType = res.headers.get('content-type') ?? ''
   if (contentType.startsWith('image/')) {
-    return new Uint8Array(await res.arrayBuffer())
+    // 直出图片也要限量：错误响应可能伪装成 image/* 超大字节流
+    return new Uint8Array(await readLimitedBuffer(res, DEFAULT_MAX_DEPTH_DOWNLOAD_BYTES))
   }
   let json: unknown
   try {
@@ -121,7 +122,7 @@ export async function runDepthEstimation(
   }
   const parsed = parseDepthResult(json, params.proto)
   if (parsed.kind === 'url') {
-    assertSafeResultUrl(parsed.url)
+    assertSafeResultUrlForChannel(parsed.url, params.baseUrl)
     const imgRes = await fetchImpl(parsed.url, {
       signal: withRequestTimeout(params.signal ?? new AbortController().signal, DEPTH_REQUEST_TIMEOUT_MS),
       redirect: 'error'

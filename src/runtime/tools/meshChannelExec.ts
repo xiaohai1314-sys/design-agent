@@ -9,7 +9,7 @@
 import type { MeshGenProtocol } from '../../shared/modelingTypes'
 import { getByPath } from './videoChannelExec'
 import { withRequestTimeout } from './imageChannelExec'
-import { assertSafeResultUrl, readLimitedBuffer } from './resultDownloadGuard'
+import { assertSafeResultUrlForChannel, readLimitedBuffer } from './resultDownloadGuard'
 
 export interface ResolvedMeshGenProtocol {
   model: string
@@ -226,7 +226,7 @@ export async function runMeshGeneration(params: {
     const state = parseMeshPoll(pollJson, proto)
     if (state.state === 'failed') throw new Error(state.message)
     if (state.state === 'success') {
-      assertSafeResultUrl(state.url, params.deps?.allowedHosts)
+      assertSafeResultUrlForChannel(state.url, params.baseUrl, params.deps?.allowedHosts)
       const dl = await fetchFn(state.url, {
         signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS),
         redirect: 'error'

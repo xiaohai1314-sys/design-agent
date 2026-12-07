@@ -23,10 +23,33 @@ import { keyBackfillAllowed } from './keyBackfill'
 export function registerModelsIpc(deps: MainIpcDeps): void {
   const { store, guards, assertAuthorizedModelFolder } = deps
 
+  // 保存时 restoreSecrets 会按 id 回填脱敏 Key：若同一条目的 baseUrl 被改到别的
+  // 域名，旧 Key 必须清掉，否则会被保存并随「测试连接」泄露给第三方
+  const dropSecretsOnOriginChange = (next: ModelSettingsState, current: ModelSettingsState): void => {
+    const curProfiles = new Map(current.profiles.map((p) => [p.id, p]))
+    for (const p of next.profiles) {
+      const cur = curProfiles.get(p.id)
+      if (cur && !sameOrigin(p.baseUrl, cur.baseUrl)) p.apiKey = ''
+    }
+    if (next.vision && current.vision && !sameOrigin(next.vision.baseUrl, current.vision.baseUrl)) {
+      next.vision.apiKey = ''
+    }
+    const curImg = current.imageGen
+    if (next.imageGen) {
+      if (curImg && !sameOrigin(next.imageGen.baseUrl, curImg.baseUrl)) next.imageGen.apiKey = ''
+      const curChannels = new Map((curImg?.channels ?? []).map((c) => [c.id, c]))
+      for (const ch of next.imageGen.channels ?? []) {
+        const cur = curChannels.get(ch.id)
+        if (cur && !sameOrigin(ch.baseUrl, cur.baseUrl)) ch.apiKey = ''
+      }
+    }
+  }
+
   ipcMain.handle(IPC_CHANNELS.ModelsGetSettings, () => maskSecrets(store.getModelSettings()))
   ipcMain.handle(IPC_CHANNELS.ModelsSaveSettings, async (_e, incoming: ModelSettingsState) => {
     const current = store.getModelSettings()
     const settings = restoreSecrets(await fillCcSwitchKeys(deps.pythonExe, incoming), current)
+    dropSecretsOnOriginChange(settings, current)
     const requestedFolders: Array<[string | undefined, string | undefined]> = [
       [settings.regulation?.folderPath, current.regulation?.folderPath],
       [settings.documents?.folderPath, current.documents?.folderPath],
@@ -101,14 +124,24 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
         ? restoreSecrets(channel, savedChannel)
         : channel
       // CC Switch 导入、保存前测试：Key 只存在于 ccUid 对应的 CC Switch 记录里，
-      // 不回填则探活必败（与 LLM 测试连接的 restoreTestProfile 同口径）
+      // 不回填则探活必败（与 LLM 测试连接的 restoreTestProfile 同口径）。
+      // 必须校验同源：用户把 baseUrl 改成别的域名再点测试时，不能把真实 Key 带过去
       if (
         typeof channel.ccUid === 'string' &&
         channel.ccUid &&
         (!target.apiKey || isMaskedKey(target.apiKey))
       ) {
-        const key = await resolveCcSwitchKey(deps.pythonExe, channel.ccUid)
-        if (key) target = { ...target, apiKey: key }
+        const candidateBaseUrl = (await findCcSwitchCandidate(deps.pythonExe, channel.ccUid))?.baseUrl
+        if (
+          keyBackfillAllowed({
+            requestedBaseUrl: channel.baseUrl,
+            savedBaseUrl: savedChannel.baseUrl,
+            candidateBaseUrl
+          })
+        ) {
+          const key = await resolveCcSwitchKey(deps.pythonExe, channel.ccUid)
+          if (key) target = { ...target, apiKey: key }
+        }
       }
       return testImageChannelConnection(target, level)
     }
