@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import * as THREE from 'three'
 import { X } from 'lucide-react'
 import { clampFov, clampPitch, normalizeYaw } from '../panorama'
@@ -37,8 +38,12 @@ export const PanoramaViewer: React.FC<{
       if (!disposed) render()
     })
     texture.colorSpace = THREE.SRGBColorSpace
+    const geometry = new THREE.SphereGeometry(50, 48, 32)
+    // 相机在球内看 BackSide 时贴图是水平镜像的：必须把几何 X 轴翻转，
+    // 否则所有室内空间左右反置、文字反写
+    geometry.scale(-1, 1, 1)
     const sphere = new THREE.Mesh(
-      new THREE.SphereGeometry(50, 48, 32),
+      geometry,
       new THREE.MeshBasicMaterial({ map: texture, side: THREE.BackSide })
     )
     scene.add(sphere)
@@ -120,7 +125,9 @@ export const PanoramaViewer: React.FC<{
     }
   }, [dataUrl])
 
-  return (
+  // createPortal 到 document.body：否则 fixed 定位被画布卡片的 transform+overflow-hidden
+  // 捕获（transform 会让 fixed 相对该祖先定位），全景被裁切死锁在 280×200 卡片里
+  return createPortal(
     <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 p-4">
       <div className="w-[min(960px,95vw)] rounded-modal border border-line bg-surface shadow-modal overflow-hidden">
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-line">
@@ -139,7 +146,8 @@ export const PanoramaViewer: React.FC<{
         </div>
         <div ref={mountRef} className="h-[62vh] w-full bg-black" />
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
 

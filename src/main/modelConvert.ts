@@ -356,9 +356,155 @@ export async function convertModelToGlb(
 
       const outMeshes: RawMeshInput[] = []
       const objects = doc.objects()
+
+      // 块实例（门窗/家具/柱网在 Rhino 里基本都是块引用）：InstanceReference 指向
+      // InstanceDefinition，按引用的几何 + 实例变换复制展开；跳过它们块内构件成批消失
+      const defs = doc.instanceDefinitions()
+      const defIdToGeom = new Map<number, any[]>()
+      if (defs) {
+        for (let d = 0; d < defs.count; d++) {
+          const def = defs.get(d)
+          const objIds: number[] = def?.getObjectIds?.() ?? []
+          const geoms: any[] = []
+          for (const oid of objIds) {
+            const ref = (() => {
+              for (let i = 0; i < objects.count; i++) {
+                if (objects.get(i).id === oid) return objects.get(i)
+              }
+              return null
+            })()
+            if (!ref) continue
+            const g = ref.geometry()
+            const meshes: any[] = []
+            if (g.objectType === rhino.ObjectType.Mesh) meshes.push(g)
+            else if (g.objectType === rhino.ObjectType.Brep && g.faces) {
+              const faces = g.faces()
+              for (let f = 0; f < faces.count; f++) {
+                const fm = faces.get(f).getMesh(rhino.MeshType.Any)
+                if (fm) meshes.push(fm)
+              }
+            } else if ((g.objectType === rhino.ObjectType.Extrusion || g.objectType === rhino.ObjectType.SubD) && g.getMesh) {
+              const gm = g.getMesh(rhino.MeshType.Any)
+              if (gm) meshes.push(gm)
+            }
+            if (meshes.length > 0) geoms.push(...meshes)
+          }
+          defIdToGeom.set(def.index, geoms)
+        }
+      }
+
+      // 把 rhino3dm 变换矩阵展平为 16 元素数组（列主序）
+      const flattenXform = (xf: any): number[] => {
+        const t: number[] = []
+        for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) t.push(Number(xf.get(r, c)))
+        return t
+      }
+
+      // 应用 4x4（行主序展平值）到顶点/法线；同时做 Z-up→Y-up（Rhino 是 Z-up，
+      // glTF 是 Y-up，不转所有模型在预览器里侧躺 90°）：(x, y, z) → (x, z, -y)
+      const applyXformAndYUp = (
+        src: Float32Array,
+        xform: number[] | null,
+        isNormal: boolean
+      ): Float32Array => {
+        const out = new Float32Array(src.length)
+        for (let i = 0; i < src.length; i += 3) {
+          let x = src[i]
+          let y = src[i + 1]
+          let z = src[i + 2]
+          if (xform) {
+            const nx = xform[0] * x + xform[4] * y + xform[8] * z + xform[12]
+            const ny = xform[1] * x + xform[5] * y + xform[9] * z + xform[13]
+            const nz = xform[2] * x + xform[6] * y + xform[10] * z + xform[14]
+            x = nx
+            y = ny
+            z = nz
+            if (isNormal) {
+              // 平移列剔除：重新用 3x3 归一化
+              const len = Math.hypot(x, y, z) || 1
+              x /= len
+              y /= len
+              z /= len
+            }
+          }
+          // Z-up → Y-up：(x, y, z) → (x, z, -y)
+          out[i] = x
+          out[i + 1] = z
+          out[i + 2] = -y
+        }
+        return out
+      }
+
+      // 索引按三角形翻转绕序（轴变换是行列式为负的镜像变换，不翻会整体反转法线）
+      const flipWinding = (indices: Uint32Array): Uint32Array => {
+        const out = new Uint32Array(indices)
+        for (let i = 0; i < out.length; i += 3) {
+          const tmp = out[i + 1]
+          out[i + 1] = out[i + 2]
+          out[i + 2] = tmp
+        }
+        return out
+      }
+
+      const pushMesh = (
+        rm: any,
+        attrs: any,
+        idx: number,
+        xform: number[] | null,
+        name: string
+      ): void => {
+        const b = rm.toThreejsBuffers(true)
+        const posLen = b.position.length
+        const idxLen = b.index?.length ?? b.position.length / 3
+        if (!posLen || !idxLen) return
+        const positions = applyXformAndYUp(b.position, xform, false)
+        const hasNorms = b.normal?.length === b.position.length
+        const normals = hasNorms ? applyXformAndYUp(b.normal, xform, true) : undefined
+        let indices: Uint32Array
+        if (b.index) {
+          const vBase = 0
+          const idxArr = new Uint32Array(b.index.length)
+          for (let q = 0; q < b.index.length; q++) idxArr[q] = b.index[q] + vBase
+          indices = flipWinding(idxArr)
+        } else {
+          const cnt = b.position.length / 3
+          const idxArr = new Uint32Array(cnt)
+          for (let q = 0; q < cnt; q++) idxArr[q] = q
+          indices = flipWinding(idxArr)
+        }
+        const lyr =
+          attrs.layerIndex >= 0 && attrs.layerIndex < layers.count ? layers.get(attrs.layerIndex) : null
+        outMeshes.push({
+          positions,
+          normals,
+          indices,
+          material: resolveMat(attrs),
+          name,
+          extras: lyr ? { layer: lyr.fullPath } : undefined
+        })
+      }
+
+      let instanceExpanded = 0
       for (let idx = 0; idx < objects.count; idx++) {
         const obj = objects.get(idx)
         const geom = obj.geometry()
+        const attrs = obj.attributes()
+
+        if (geom.objectType === rhino.ObjectType.InstanceReference) {
+          // 块引用：展开定义里的网格，套实例变换
+          const iref = geom as any
+          const defIndex = iref.parentIdefIndex
+          const geoms = defIdToGeom.get(defIndex)
+          if (!geoms || geoms.length === 0) continue
+          const xf = flattenXform(iref.getInstanceXform())
+          const instName = attrs.name || `Instance_${idx + 1}`
+          for (const gm of geoms) {
+            pushMesh(gm, attrs, idx, xf, `${instName}`)
+            instanceExpanded++
+          }
+          continue
+        }
+
         const rMeshes: any[] = []
         if (geom.objectType === rhino.ObjectType.Mesh) {
           rMeshes.push(geom)
@@ -377,50 +523,21 @@ export async function convertModelToGlb(
         }
         if (rMeshes.length === 0) continue
 
-        const bufs = rMeshes.map((rm) => rm.toThreejsBuffers(true))
-        const posLen = bufs.reduce((s, b) => s + b.position.length, 0)
-        const idxLen = bufs.reduce((s, b) => s + (b.index?.length ?? b.position.length / 3), 0)
-        if (!posLen || !idxLen) continue
-
-        const positions = new Float32Array(posLen)
-        const hasNorms = bufs.every((b) => b.normal?.length === b.position.length)
-        const normals = hasNorms ? new Float32Array(posLen) : undefined
-        const indices = new Uint32Array(idxLen)
-        let pOff = 0
-        let iOff = 0
-        for (const b of bufs) {
-          const vBase = pOff / 3
-          positions.set(b.position, pOff)
-          if (normals && b.normal) normals.set(b.normal, pOff)
-          if (b.index) {
-            for (let q = 0; q < b.index.length; q++) indices[iOff + q] = b.index[q] + vBase
-            iOff += b.index.length
-          } else {
-            const cnt = b.position.length / 3
-            for (let q = 0; q < cnt; q++) indices[iOff + q] = vBase + q
-            iOff += cnt
-          }
-          pOff += b.position.length
+        for (const rm of rMeshes) {
+          pushMesh(rm, attrs, idx, null, attrs.name || `Object_${idx + 1}`)
         }
-
-        const attrs = obj.attributes()
-        const lyr = attrs.layerIndex >= 0 && attrs.layerIndex < layers.count ? layers.get(attrs.layerIndex) : null
-        outMeshes.push({
-          positions,
-          normals,
-          indices,
-          material: resolveMat(attrs),
-          name: attrs.name || lyr?.name || `Object_${idx + 1}`,
-          extras: lyr ? { layer: lyr.fullPath } : undefined
-        })
       }
 
       if (outMeshes.length === 0) {
+        doc.destroy()
         return { ok: false, error: '该 .3dm 文件未包含渲染网格缓存（请在 Rhino 中切换着色模式保存后再试）' }
       }
       const glb = buildGlbFromMeshes(outMeshes, outMats)
+      // rhino3dm 的 WASM 句柄必须释放，否则常驻 Worker 反复预览 .3dm 持续泄漏堆直至崩溃
+      doc.destroy()
+      const detail = instanceExpanded > 0 ? `rhino3dm (${outMeshes.length} nodes, ${instanceExpanded} instance meshes)` : `rhino3dm (${outMeshes.length} nodes)`
       writeFileSync(cachedGlbPath, glb)
-      return { ok: true, glbBase64: Buffer.from(glb).toString('base64'), detail: `rhino3dm (${outMeshes.length} nodes)` }
+      return { ok: true, glbBase64: Buffer.from(glb).toString('base64'), detail }
     }
 
     if (ASSIMP_EXTS.has(ext) || ext === 'gltf') {
@@ -435,14 +552,46 @@ export async function convertModelToGlb(
 
       if (ext === 'obj') {
         const txt = new TextDecoder().decode(mainBytes)
+        const mtlSeen = new Set<string>()
         for (const line of txt.split(/\r?\n/)) {
           const m = /^\s*mtllib\s+(.+?)\s*$/.exec(line)
           if (m) {
             const mtlPath = isAbsolute(m[1]) ? m[1] : resolve(dir, m[1].trim())
             // 只读模型所在目录内的 mtl：OBJ 里的 mtllib 是外部输入，不能借它读任意路径
             if (existsSync(mtlPath) && isPathWithinRoot(dir, mtlPath)) {
-              fileList.AddFile(m[1].trim(), new Uint8Array(readFileSync(mtlPath)))
+              const mtlName = m[1].trim()
+              if (!mtlSeen.has(mtlName.toLowerCase())) {
+                mtlSeen.add(mtlName.toLowerCase())
+                fileList.AddFile(mtlName, new Uint8Array(readFileSync(mtlPath)))
+              }
+              // .mtl 内 map_Kd/map_Ka 等引用的贴图也要进 FileList，否则 .obj 变纯白模
+              const mtlTxt = readFileSync(mtlPath, 'utf8')
+              for (const mm of mtlTxt.matchAll(/^\s*map_(?:Kd|Ka|Ke|Ks|d|bump)\s+(.+?)\s*$/gim)) {
+                const texPath = isAbsolute(mm[1]) ? mm[1] : resolve(dir, mm[1].trim())
+                if (existsSync(texPath) && isPathWithinRoot(dir, texPath)) {
+                  const texName = mm[1].trim().replace(/\\/g, '/')
+                  if (!mtlSeen.has(texName.toLowerCase())) {
+                    mtlSeen.add(texName.toLowerCase())
+                    fileList.AddFile(texName, new Uint8Array(readFileSync(texPath)))
+                  }
+                }
+              }
             }
+          }
+        }
+      }
+
+      if (ext === 'gltf') {
+        // 非内嵌 .gltf 引用外部 .bin 与贴图：不加入 FileList assimp 必然解析失败
+        const txt = new TextDecoder().decode(mainBytes)
+        const seen = new Set<string>()
+        for (const m of txt.matchAll(/"(?:uri|buffer)"\s*:\s*"([^"]+)"/g)) {
+          const ref = m[1]
+          if (!ref || ref.startsWith('data:')) continue
+          const refPath = isAbsolute(ref) ? ref : resolve(dir, ref)
+          if (existsSync(refPath) && isPathWithinRoot(dir, refPath) && !seen.has(ref.toLowerCase())) {
+            seen.add(ref.toLowerCase())
+            fileList.AddFile(ref, new Uint8Array(readFileSync(refPath)))
           }
         }
       }

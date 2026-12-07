@@ -124,6 +124,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   useEffect(() => {
     const container = mountRef.current
     if (!container || !glbBase64) return
+    let disposed = false
 
     const scene = new THREE.Scene()
     scene.background = new THREE.Color('#181a1f')
@@ -175,6 +176,19 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       bytes.buffer,
       '',
       (gltf) => {
+        // 异步回调完成时面板可能已卸载或已切换到另一个模型：直接丢弃，
+        // 否则几何/纹理被塞进已 dispose 的场景，GPU 资源永久泄漏
+        if (disposed) {
+          gltf.scene.traverse((obj) => {
+            const mesh = obj as THREE.Mesh
+            if (mesh.isMesh) {
+              mesh.geometry?.dispose()
+              const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+              for (const m of mats) m?.dispose()
+            }
+          })
+          return
+        }
         modelRoot = gltf.scene
         scene.add(modelRoot)
 
@@ -329,6 +343,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
       // 释放几何/材质/纹理，避免切换模型时显存泄漏
+      disposed = true
       disposeSceneResources(scene)
       controls.dispose()
       renderer.dispose()
@@ -587,12 +602,17 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-orange-400">
                   直线距离：
-                  {Math.hypot(
-                    measurePts[1][0] - measurePts[0][0],
-                    measurePts[1][1] - measurePts[0][1],
-                    measurePts[1][2] - measurePts[0][2]
-                  ).toFixed(3)}{' '}
-                  m
+                  {(() => {
+                    // GLB 单位是米；建筑模型常按毫米导出（数值巨大），自动换算显示
+                    const raw = Math.hypot(
+                      measurePts[1][0] - measurePts[0][0],
+                      measurePts[1][1] - measurePts[0][1],
+                      measurePts[1][2] - measurePts[0][2]
+                    )
+                    return raw >= 100
+                      ? `${raw.toFixed(0)} mm（≈${(raw / 1000).toFixed(3)} m）`
+                      : `${raw.toFixed(3)} m`
+                  })()}{' '}
                 </span>
                 <button
                   type="button"
