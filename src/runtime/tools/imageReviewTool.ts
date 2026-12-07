@@ -1,12 +1,16 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname } from 'node:path'
+import { PNG } from 'pngjs'
+import jpeg from 'jpeg-js'
 import { HumanMessage, SystemMessage } from '../modelAdapter'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import type { ModelProviderProfile } from '@shared/protocol'
+import type { ImageReviewToolData } from '@shared/imageReviewTypes'
 import { resolvePathWithinRoot } from '@shared/workspacePaths'
 import { createChatModel } from '../modelFactory'
 import { loadProjectProfile, summarizeProfile } from '../projectProfile'
+import { resolveToolCallId } from './callId'
 import { TOOL_NAMES } from './toolNames'
 
 const REVIEW_PROMPT = `你是室内 / 建筑效果图的审图员。对照「出图要求」和「项目档案」检查这张图，只看图上真实可见的内容，不要脑补。
@@ -26,6 +30,62 @@ const MIME: Record<string, string> = {
   '.webp': 'image/webp'
 }
 
+const MAX_REVIEW_BYTES = 8 * 1024 * 1024
+const MAX_REVIEW_DIM = 2048
+
+type Rgba = { width: number; height: number; data: Uint8Array }
+
+function decodeRgba(buf: Buffer, mime: string): Rgba {
+  if (mime === 'image/png') {
+    const png = PNG.sync.read(buf)
+    return { width: png.width, height: png.height, data: png.data }
+  }
+  const img = jpeg.decode(buf, { useTArray: true })
+  return { width: img.width, height: img.height, data: img.data }
+}
+
+function resizeNearest(src: Rgba, dstW: number, dstH: number): Rgba {
+  const out = new Uint8Array(dstW * dstH * 4)
+  for (let y = 0; y < dstH; y++) {
+    const sy = Math.min(src.height - 1, Math.floor((y * src.height) / dstH))
+    for (let x = 0; x < dstW; x++) {
+      const sx = Math.min(src.width - 1, Math.floor((x * src.width) / dstW))
+      const si = (sy * src.width + sx) * 4
+      const di = (y * dstW + x) * 4
+      out[di] = src.data[si]
+      out[di + 1] = src.data[si + 1]
+      out[di + 2] = src.data[si + 2]
+      out[di + 3] = src.data[si + 3]
+    }
+  }
+  return { width: dstW, height: dstH, data: out }
+}
+
+/** 超过 8MB 的成品先缩到 2048 内再转 JPEG，避免 2K/4K 图直接跳过质检。 */
+function prepareImageForReview(buf: Buffer, mime: string): { buf: Buffer; mime: string } | null {
+  if (buf.byteLength <= MAX_REVIEW_BYTES) return { buf, mime }
+  try {
+    const src = decodeRgba(buf, mime)
+    let scale = Math.min(1, MAX_REVIEW_DIM / Math.max(src.width, src.height))
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const w = Math.max(1, Math.round(src.width * scale))
+      const h = Math.max(1, Math.round(src.height * scale))
+      const img = w === src.width && h === src.height ? src : resizeNearest(src, w, h)
+      const quality = attempt === 0 ? 72 : attempt === 1 ? 60 : 48
+      const encoded = jpeg.encode(
+        { data: img.data, width: img.width, height: img.height },
+        quality
+      )
+      const out = Buffer.from(encoded.data)
+      if (out.byteLength <= MAX_REVIEW_BYTES) return { buf: out, mime: 'image/jpeg' }
+      scale *= 0.7
+    }
+  } catch {
+    // 解码失败（如 webp 不在 jpeg-js/pngjs 支持范围）：保留原图交给后续判断
+  }
+  return null
+}
+
 function plainText(content: unknown): string {
   if (typeof content === 'string') return content
   if (Array.isArray(content)) {
@@ -37,39 +97,83 @@ function plainText(content: unknown): string {
 }
 
 /**
- * review_image：用当前对话模型的视觉能力审查一张效果图，返回是否通过、问题清单与改提示词的建议。
- * 模型不支持看图或调用失败时如实返回“无法自动审查”，不阻断交付流程。
+ * review_image：用视觉模型审查效果图，返回是否通过、问题清单与改提示词的建议。
+ * 支持同时传参考底图做双图对照（发现图生图/局部修图的结构漂移）；>8MB 自动压缩后再审。
+ * 模型不支持看图或调用失败时如实返回「无法自动审查」，不阻断交付流程。
  */
 export function createImageReviewTool(params: {
   rootDir: string
   modelProfile: ModelProviderProfile
   profilePath?: string
   signal: AbortSignal
+  recordToolData: (toolCallId: string, data: ImageReviewToolData) => void
 }): DynamicStructuredTool {
   return new DynamicStructuredTool({
     name: TOOL_NAMES.REVIEW_IMAGE,
     description:
       '出图后的自动审查：把生成的效果图交给视觉模型，对照出图要求和项目档案（风格、主材、否决项）检查空间关系、风格材质、关键物件和画面质量，返回 {pass, score, issues, prompt_fix}。' +
-      '每张准备交付的效果图都应先调用；pass=false 时按 prompt_fix 调整提示词重出一次再审，仍不通过就如实向用户说明问题，不要把不合格的图当成品交付。',
+      '图生图/局部修图时请一并传入 reference_image_path 做双图对照，能发现结构漂移。每张准备交付的效果图都应先调用；pass=false 时按 prompt_fix 调整提示词重出一次再审，仍不通过就如实向用户说明问题，不要把不合格的图当成品交付。',
     schema: z.object({
       image_path: z.string().min(1).describe('要审查的图片路径（工作区内，png / jpg / webp）'),
-      requirements: z.string().min(1).describe('这张图的出图要求：空间、视角、风格、必须出现的物件、门窗位置等，尽量具体')
+      requirements: z.string().min(1).describe('这张图的出图要求：空间、视角、风格、必须出现的物件、门窗位置等，尽量具体'),
+      reference_image_path: z
+        .string()
+        .optional()
+        .describe('可选：参考底图/上一版成图的路径；提供后同时对比两张图，重点检查结构、门窗与视角是否漂移')
     }),
-    func: async ({ image_path, requirements }) => {
+    func: async ({ image_path, requirements, reference_image_path }, runManager, config) => {
+      const callId = resolveToolCallId(runManager, config)
       const target = resolvePathWithinRoot(params.rootDir, image_path)
       if (!existsSync(target)) throw new Error(`图片不存在：${target}`)
       const mime = MIME[extname(target).toLowerCase()]
       if (!mime) throw new Error('只支持 png / jpg / webp 图片')
-      const size = statSync(target).size
-      if (size > 8 * 1024 * 1024) {
-        return JSON.stringify({ pass: null, reviewed: false, reason: `图片过大（${Math.round(size / 1024 / 1024)}MB），请先压缩到 8MB 以内再审查` })
+      const refPath = reference_image_path
+        ? resolvePathWithinRoot(params.rootDir, reference_image_path)
+        : null
+      if (refPath && !existsSync(refPath)) throw new Error(`参考图不存在：${refPath}`)
+      const refMime = refPath ? MIME[extname(refPath).toLowerCase()] : undefined
+      if (refPath && !refMime) throw new Error('参考图只支持 png / jpg / webp')
+
+      const imagePath = target.replace(/\\/g, '/')
+      const referenceImagePath = refPath?.replace(/\\/g, '/')
+      const base: Omit<ImageReviewToolData, 'reviewed' | 'pass' | 'issues'> = {
+        kind: 'image_review',
+        imagePath,
+        ...(referenceImagePath ? { referenceImagePath } : {})
       }
+
+      const prepared = prepareImageForReview(readFileSync(target), mime)
+      if (!prepared) {
+        const reason = `图片过大（${Math.round(statSync(target).size / 1024 / 1024)}MB）且无法自动压缩，请先缩小尺寸再审查`
+        params.recordToolData(callId, { ...base, reviewed: false, pass: null, issues: [], reason })
+        return JSON.stringify({ pass: null, reviewed: false, reason })
+      }
+      const refPrepared = refPath && refMime ? prepareImageForReview(readFileSync(refPath), refMime) : null
+
       const profile = params.profilePath ? loadProjectProfile(params.profilePath) : null
-      const context = [
+      const contextParts = [
         `出图要求：\n${requirements}`,
         profile ? `项目档案：\n${summarizeProfile(profile, 1500)}` : '项目档案：无'
-      ].join('\n\n')
-      const dataUrl = `data:${mime};base64,${readFileSync(target).toString('base64')}`
+      ]
+      if (refPrepared) {
+        contextParts.push(
+          '本次附带两张图：第一张是待审成图，第二张是参考底图/上一版成图。请重点对比两张图的空间结构、墙体与门窗位置、视角是否发生漂移。'
+        )
+      }
+      const content: unknown[] = [
+        { type: 'text', text: contextParts.join('\n\n') },
+        {
+          type: 'image_url',
+          image_url: { url: `data:${prepared.mime};base64,${prepared.buf.toString('base64')}` }
+        }
+      ]
+      if (refPrepared) {
+        content.push({
+          type: 'image_url',
+          image_url: { url: `data:${refPrepared.mime};base64,${refPrepared.buf.toString('base64')}` }
+        })
+      }
+
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         const model = createChatModel(params.modelProfile, { thinking: false })
@@ -78,15 +182,7 @@ export function createImageReviewTool(params: {
         })
         const res = await Promise.race([
           model.invoke(
-            [
-              new SystemMessage(REVIEW_PROMPT),
-              new HumanMessage({
-                content: [
-                  { type: 'text', text: context },
-                  { type: 'image_url', image_url: { url: dataUrl } }
-                ] as never
-              })
-            ],
+            [new SystemMessage(REVIEW_PROMPT), new HumanMessage({ content } as never)],
             { signal: params.signal }
           ),
           timeout
@@ -94,17 +190,34 @@ export function createImageReviewTool(params: {
         const text = plainText(res.content).trim()
         const match = /\{[\s\S]*\}/.exec(text)
         if (!match) {
-          return JSON.stringify({ pass: null, reviewed: false, reason: '审查模型没有返回结构化结果', raw: text.slice(0, 600) })
+          const reason = '审查模型没有返回结构化结果'
+          params.recordToolData(callId, { ...base, reviewed: false, pass: null, issues: [], reason })
+          return JSON.stringify({ pass: null, reviewed: false, reason, raw: text.slice(0, 600) })
         }
-        const parsed = JSON.parse(match[0]) as { pass?: boolean; score?: number; issues?: string[]; prompt_fix?: string }
+        const parsed = JSON.parse(match[0]) as {
+          pass?: boolean
+          score?: number
+          issues?: string[]
+          prompt_fix?: string
+        }
+        const data: ImageReviewToolData = {
+          ...base,
+          reviewed: true,
+          pass: parsed.pass === true,
+          score: typeof parsed.score === 'number' ? parsed.score : undefined,
+          issues: Array.isArray(parsed.issues) ? parsed.issues : [],
+          promptFix: parsed.prompt_fix ?? ''
+        }
+        params.recordToolData(callId, data)
         return JSON.stringify(
           {
             reviewed: true,
-            image: target.replace(/\\/g, '/'),
-            pass: parsed.pass === true,
-            score: typeof parsed.score === 'number' ? parsed.score : undefined,
-            issues: Array.isArray(parsed.issues) ? parsed.issues : [],
-            prompt_fix: parsed.prompt_fix ?? ''
+            image: imagePath,
+            ...(referenceImagePath ? { reference: referenceImagePath } : {}),
+            pass: data.pass,
+            score: data.score,
+            issues: data.issues,
+            prompt_fix: data.promptFix ?? ''
           },
           null,
           2
@@ -112,11 +225,9 @@ export function createImageReviewTool(params: {
       } catch (err) {
         if (params.signal.aborted) throw err
         const message = err instanceof Error ? err.message : String(err)
-        return JSON.stringify({
-          pass: null,
-          reviewed: false,
-          reason: `无法自动审查（当前模型可能不支持看图，或调用失败：${message}）。请用 read_file 自行查看图片，对照要求检查后再决定是否交付。`
-        })
+        const reason = `无法自动审查（当前模型可能不支持看图，或调用失败：${message}）。请用 read_file 自行查看图片，对照要求检查后再决定是否交付。`
+        params.recordToolData(callId, { ...base, reviewed: false, pass: null, issues: [], reason })
+        return JSON.stringify({ pass: null, reviewed: false, reason })
       } finally {
         if (timer) clearTimeout(timer)
       }

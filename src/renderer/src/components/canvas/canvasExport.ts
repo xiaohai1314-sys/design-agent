@@ -329,10 +329,20 @@ export async function renderCanvasToHiResPng(params: {
       ctx.fill()
       ctx.font = '700 11px "Microsoft YaHei", system-ui, sans-serif'
       ctx.fillStyle = brandColor
-      const ext = (node.path?.split('.').pop() || 'FILE').toUpperCase().slice(0, 4)
+      // 动作/视频节点没有可预览的位图，按节点类型给出中文标识，而不是一律显示 FILE
+      const kindLabel =
+        node.type === 'generate'
+          ? '生图'
+          : node.type === 'agent'
+            ? '智能体'
+            : node.type === 'videoGen' || node.type === 'video'
+              ? '视频'
+              : node.type === 'group'
+                ? '分组'
+                : (node.path?.split('.').pop() || '文件').toUpperCase().slice(0, 4)
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      ctx.fillText(ext, node.x + 28, node.y + node.h / 2)
+      ctx.fillText(kindLabel, node.x + 28, node.y + node.h / 2)
       ctx.textAlign = 'left'
       ctx.textBaseline = 'alphabetic'
       ctx.font = '600 12px "Microsoft YaHei", system-ui, sans-serif'
@@ -340,7 +350,7 @@ export async function renderCanvasToHiResPng(params: {
       ctx.fillText(node.title || (node.path ? baseName(node.path) : ''), node.x + 54, node.y + node.h / 2 - 2, node.w - 66)
       ctx.font = '400 11px "Microsoft YaHei", system-ui, sans-serif'
       ctx.fillStyle = mutedColor
-      ctx.fillText(ext, node.x + 54, node.y + node.h / 2 + 15)
+      ctx.fillText(kindLabel, node.x + 54, node.y + node.h / 2 + 15)
     }
 
     ctx.restore()

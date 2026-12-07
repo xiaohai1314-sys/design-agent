@@ -12,7 +12,9 @@ import { useWorkspaceStore } from './store/useWorkspaceStore'
 /**
  * 配方跟踪单例：把 imageRecipes 的纯逻辑接到工作区 store 上。
  * - 对话生图：订阅 store，侦测生图模式下新出现的 user 回合（带 sceneParam 的是
- *   任务卡片发起，不登记），自动登记一条 composer 配方；
+ *   任务卡片发起，不在这里预登记），自动登记一条 composer 配方；
+ * - 输出补登：任何模式/任务卡片只要真的出了图（generate_image toolData），就为对应
+ *   user 回合补登配方，覆盖 15 个官方表单、通用模式与其它非生图模式的出图；
  * - 画布生图：由 CanvasActionNodes 在节点运行成功发起后显式 registerRecipe；
  * - 完成/失败：每次 store 变化时对 pending 配方按其任务回合跑 reconcileRecipes 对账。
  * UI 侧用 subscribeRecipes 订阅列表变化（生图历史面板）。
@@ -100,6 +102,41 @@ function detectComposerRecipes(state: ReturnType<typeof useWorkspaceStore.getSta
   }
 }
 
+/** 任何路径真的出了图（generate_image toolData）时，为对应 user 回合补登一条配方 */
+function asGenerateImageData(td: unknown): boolean {
+  if (!td || typeof td !== 'object') return false
+  const d = td as { kind?: string; imagePath?: string }
+  return d.kind === 'generate_image' && typeof d.imagePath === 'string' && Boolean(d.imagePath)
+}
+
+function detectOutputRecipes(state: ReturnType<typeof useWorkspaceStore.getState>): void {
+  for (const [taskId, slice] of Object.entries(state.slices)) {
+    let lastUser: Extract<PersistedTurnItem, { role: 'user' }> | null = null
+    for (const turn of slice.turns) {
+      if (turn.role === 'user') {
+        lastUser = turn
+        continue
+      }
+      for (const tc of turn.toolCalls ?? []) {
+        if (!asGenerateImageData(tc.toolData)) continue
+        const user = lastUser
+        if (!user || !user.text?.trim()) continue
+        if (recipes.some((r) => r.userTurnId === user.id)) continue
+        registerRecipe({
+          createdAt: user.createdAt ?? Date.now(),
+          source: 'composer',
+          taskId,
+          userTurnId: user.id,
+          prompt: user.text,
+          refPaths: (user.attachments ?? [])
+            .filter((a) => a.kind === 'image')
+            .map((a) => a.path)
+        })
+      }
+    }
+  }
+}
+
 function reconcileAll(state: ReturnType<typeof useWorkspaceStore.getState>): void {
   const pending = recipes.filter((r) => r.status === 'pending')
   if (pending.length === 0) return
@@ -131,6 +168,7 @@ export function ensureRecipeTracker(): void {
   }
   useWorkspaceStore.subscribe((next) => {
     detectComposerRecipes(next)
+    detectOutputRecipes(next)
     reconcileAll(next)
   })
 }

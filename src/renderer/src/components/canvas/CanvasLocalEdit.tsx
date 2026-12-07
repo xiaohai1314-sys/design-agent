@@ -512,7 +512,6 @@ const LocalEditEditor: React.FC<{
         )
         deps.setNotice('局部修改任务没有启动，已移除占位卡；请回到对话检查模型或登录状态')
       }, RUN_START_TIMEOUT_MS)
-      onClose()
       const res = await deps.onRunAiPrompt(text, attachments)
       if (!res.ok) {
         deps.pendingAiJobRef.current = null
@@ -521,6 +520,9 @@ const LocalEditEditor: React.FC<{
           deps.edgesRef.current.filter((e) => e.to !== placeholderId)
         )
         deps.setNotice(res.error || '局部修改任务启动失败，请检查模型配置')
+      } else {
+        // 启动成功才关闭：发起失败时保持编辑框打开，避免 pendingPasteRef 残留到后续无关结果
+        onClose()
       }
     } catch (err) {
       setLocalNotice(err instanceof Error ? err.message : String(err))

@@ -211,7 +211,8 @@ export function createTurnTools(params: TurnToolsParams): {
         rootDir,
         modelProfile: params.visionProfile,
         profilePath: params.projectProfileFile,
-        signal
+        signal,
+        recordToolData: params.recordToolData
       })
     : null
 

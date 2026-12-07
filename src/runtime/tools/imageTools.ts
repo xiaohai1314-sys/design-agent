@@ -16,7 +16,8 @@ import type {
   VisionConfig
 } from '@shared/protocol'
 import { capturePreEditSnapshot, recordImageLineageSnapshot } from '@shared/fileSnapshots'
-import { decodePngToGray, scoreStructure, type StructureScore } from '@shared/structureScore'
+import { decodeImageToGray, scoreStructure, type StructureScore } from '@shared/structureScore'
+import { imagePathWithMagicExt } from './imageMagic'
 import { resolveImageChannels, sortChannelsForRole } from '@shared/imageChannels'
 import { resolveImageTaskRoute } from '../imageRouting'
 import { channelMaxRefImages, runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
@@ -283,24 +284,25 @@ export function createImageTools(params: {
           size
         })
 
-        if (existsSync(outPath)) {
+        const finalPath = imagePathWithMagicExt(outPath, imgBuf)
+        if (existsSync(finalPath)) {
           capturePreEditSnapshot({
-            targetPath: outPath,
+            targetPath: finalPath,
             rootDir: params.rootDir,
             sourceTool: 'generate_image',
             summary: prompt.slice(0, 80)
           })
         }
-        const bytesLen = saveImageBuffer(imgBuf, outPath)
+        const bytesLen = saveImageBuffer(imgBuf, finalPath)
         params.recordToolData(callId, {
           kind: 'generate_image',
           prompt,
-          imagePath: outPath,
+          imagePath: finalPath,
           channelName: channel.name,
           model
         })
 
-        return `图片已生成并保存至：${outPath.replace(/\\/g, '/')}（${bytesLen} bytes，出图渠道：${channel.name} / ${model}）。如需作为最终成果展示给用户，请调用 deliver 工具交付该路径。`
+        return `图片已生成并保存至：${finalPath.replace(/\\/g, '/')}（${bytesLen} bytes，出图渠道：${channel.name} / ${model}）。如需作为最终成果展示给用户，请调用 deliver 工具交付该路径。`
       }
     })
     tools.push(generateImageTool)
@@ -362,17 +364,18 @@ export function createImageTools(params: {
           size
         })
 
-        if (existsSync(outPath)) {
+        const finalPath = imagePathWithMagicExt(outPath, imgBuf)
+        if (existsSync(finalPath)) {
           capturePreEditSnapshot({
-            targetPath: outPath,
+            targetPath: finalPath,
             rootDir: params.rootDir,
             sourceTool: 'edit_image_with_ref',
             summary: `重绘前版本：${prompt.slice(0, 60)}`
           })
         }
-        const bytesLen = saveImageBuffer(imgBuf, outPath)
+        const bytesLen = saveImageBuffer(imgBuf, finalPath)
         recordImageLineageSnapshot({
-          afterPath: outPath,
+          afterPath: finalPath,
           beforeRefPath: refPath,
           rootDir: params.rootDir,
           sourceTool: 'edit_image_with_ref',
@@ -381,7 +384,7 @@ export function createImageTools(params: {
         params.recordToolData(callId, {
           kind: 'generate_image',
           prompt,
-          imagePath: outPath,
+          imagePath: finalPath,
           referenceImagePath: refPath,
           channelName: channel.name,
           model
@@ -390,7 +393,7 @@ export function createImageTools(params: {
         const maskNote = maskBuf
           ? '（本次调用附带了局部重绘 mask：仅当命中渠道实际走 /images/edits 时 mask 生效；若命中 chat 出图或 Ark/Comfy 渠道，mask 被忽略、结果为整图编辑）'
           : ''
-        return `图生图完成，结果已保存至：${outPath.replace(/\\/g, '/')}（${bytesLen} bytes，出图渠道：${channel.name} / ${model}）${maskNote}。若作为最终成品交付给用户，请调用 deliver 工具。`
+        return `图生图完成，结果已保存至：${finalPath.replace(/\\/g, '/')}（${bytesLen} bytes，出图渠道：${channel.name} / ${model}）${maskNote}。若作为最终成品交付给用户，请调用 deliver 工具。`
       }
     })
     tools.push(editImageWithRefTool)
@@ -442,7 +445,7 @@ export function createImageTools(params: {
 
           const refGray = (() => {
             try {
-              return decodePngToGray(readFileSync(refPaths[0]))
+              return decodeImageToGray(readFileSync(refPaths[0]))
             } catch {
               return null
             }
@@ -450,7 +453,7 @@ export function createImageTools(params: {
           const scoreOf = (buf: Buffer): StructureScore | null => {
             if (!refGray) return null
             try {
-              return scoreStructure(refGray, decodePngToGray(buf))
+              return scoreStructure(refGray, decodeImageToGray(buf))
             } catch {
               return null
             }
@@ -482,20 +485,21 @@ export function createImageTools(params: {
           }
 
           const { buf: imgBuf, channel, model } = result
+          const finalPath = imagePathWithMagicExt(outPath, imgBuf)
 
-          if (existsSync(outPath)) {
+          if (existsSync(finalPath)) {
             capturePreEditSnapshot({
-              targetPath: outPath,
+              targetPath: finalPath,
               rootDir: params.rootDir,
               sourceTool: 'render_with_structure',
               summary: `重绘前版本：${prompt.slice(0, 60)}`
             })
           }
-          const bytesLen = saveImageBuffer(imgBuf, outPath)
+          const bytesLen = saveImageBuffer(imgBuf, finalPath)
 
           let scoreNote = ''
           if (!score) {
-            scoreNote = '；结构贴合度未能计算（参考图或产物不是可解析的 PNG）'
+            scoreNote = '；结构贴合度未能计算（参考图或产物不是可解析的图片）'
           } else if (score.ok) {
             scoreNote = `；结构贴合度 IoU ${score.iou}（平均边缘偏差 ${score.meanEdgeDistancePx}px${retried ? '，自动重试后达标' : ''}）`
           } else {
@@ -503,7 +507,7 @@ export function createImageTools(params: {
           }
 
           recordImageLineageSnapshot({
-            afterPath: outPath,
+            afterPath: finalPath,
             beforeRefPath: refPaths[0],
             rootDir: params.rootDir,
             sourceTool: 'render_with_structure',
@@ -512,13 +516,13 @@ export function createImageTools(params: {
           params.recordToolData(callId, {
             kind: 'generate_image',
             prompt,
-            imagePath: outPath,
+            imagePath: finalPath,
             referenceImagePath: refPaths[0],
             channelName: channel.name,
             model
           })
 
-          return `结构锁定出图完成，结果已保存至：${outPath.replace(/\\/g, '/')}（${bytesLen} bytes，出图渠道：${channel.name} / ${model}）${scoreNote}。若作为最终成品交付给用户，请调用 deliver 工具。`
+          return `结构锁定出图完成，结果已保存至：${finalPath.replace(/\\/g, '/')}（${bytesLen} bytes，出图渠道：${channel.name} / ${model}）${scoreNote}。若作为最终成品交付给用户，请调用 deliver 工具。`
         }
       })
       tools.push(renderWithStructureTool)

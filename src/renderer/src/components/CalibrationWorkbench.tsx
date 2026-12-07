@@ -14,6 +14,7 @@ import {
 import { CalibrationHeader, CalibrationStep1 } from './calibration/CalibrationSteps'
 import { CalibrationStep2 } from './calibration/CalibrationStep2'
 import { CalibrationStep3 } from './calibration/CalibrationStep3'
+import { applyConflictDecisions } from './calibration/conflictDecisions'
 import type {
   CalibrationStepProps,
   FrameSelectionItem,
@@ -97,9 +98,12 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   }, [])
 
   // 异步载入图幅缩略图
+  // thumbs 用 ref 读取：若放进依赖，每返回一张缩略图就会 cancel 其余并行请求
+  const thumbsRef = useRef(thumbs)
+  thumbsRef.current = thumbs
   useEffect(() => {
     let cancelled = false
-    const missing = frames.filter((f) => f.info.thumb && !thumbs[f.key])
+    const missing = frames.filter((f) => f.info.thumb && !thumbsRef.current[f.key])
     if (missing.length === 0) return
     void Promise.all(
       missing.map(async (f) => {
@@ -116,7 +120,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
     return () => {
       cancelled = true
     }
-  }, [frames, thumbs])
+  }, [frames])
 
   // ---------------- Step 1: 导入并体检图纸 ----------------
 
@@ -220,8 +224,11 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
 
   // ---------------- Step 2: 载入图层底图 + 60fps 悬停高亮 ----------------
 
+  // 预览请求序号：快速切换图幅时，旧请求返回后不能覆盖新图幅的预览
+  const previewReqRef = useRef(0)
   const loadLayerPreviewFor = useCallback(
     async (item: FrameSelectionItem) => {
+      const seq = ++previewReqRef.current
       setError(null)
       setPreviewFrameKey(item.key)
       setHoveredLayer(null)
@@ -235,6 +242,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
           frame: item.info.frame,
           rootDir
         })
+        if (seq !== previewReqRef.current) return
         setLayerPreview(res)
         const [ex0, ey0, ex1, ey1] = res.extent
         setPreviewView({ x: ex0, y: -ey1, w: Math.max(100, ex1 - ex0), h: Math.max(100, ey1 - ey0) })
@@ -247,6 +255,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
           return next
         })
         const imgRes = await window.designAgent.files.readPreview(res.image)
+        if (seq !== previewReqRef.current) return
         if (imgRes.kind === 'image' && imgRes.content && imgRes.mime) {
           // readPreview 返回的 content 已经是完整 data URL，这里不能再包一层
           setPreviewBackdrop(imgRes.content)
@@ -254,9 +263,10 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
           setPreviewBackdrop(null)
         }
       } catch (err) {
+        if (seq !== previewReqRef.current) return
         setError(err instanceof Error ? err.message : String(err))
       } finally {
-        setBusyText(null)
+        if (seq === previewReqRef.current) setBusyText(null)
       }
     },
     [rootDir]
@@ -457,14 +467,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
         decisions.ground_elevation = Number(draftGroundElev)
       }
       // 冲突单条裁决（如：选择「采纳平面 900mm 窗台」回退立面校准）
-      for (const c of report.conflicts) {
-        const chosen = conflictChoices[c.id]
-        if (c.category === 'window_sill' && chosen === 'plan' && c.level != null) {
-          decisions.opening_overrides!.push({ level: c.level, only_calibrated: true, sill: 900 })
-        } else if (c.category === 'parapet' && chosen === 'plan') {
-          decisions.parapet_height = 1100
-        }
-      }
+      applyConflictDecisions(report, conflictChoices, decisions)
       const nextReport = await window.designAgent.calibration.applyDecisions({
         outputPath: buildResult.outputPath,
         decisions

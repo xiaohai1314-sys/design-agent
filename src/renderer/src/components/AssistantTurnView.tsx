@@ -54,6 +54,7 @@ import type {
   WebSearchToolData
 } from '@shared/protocol'
 import type { GenerateVideoToolData } from '@shared/videoTypes'
+import type { ImageReviewToolData } from '@shared/imageReviewTypes'
 import { previewUrlFor } from '@shared/previewOrigin'
 import { useWorkspaceStore } from '../store/useWorkspaceStore'
 import { MarkdownRenderer } from './MarkdownRenderer'
@@ -267,6 +268,13 @@ const ToolCallItem: React.FC<{
       ? (tc.toolData as WebSearchToolData)
       : null
 
+  const reviewData =
+    tc.toolData &&
+    typeof tc.toolData === 'object' &&
+    (tc.toolData as { kind?: string }).kind === 'image_review'
+      ? (tc.toolData as ImageReviewToolData)
+      : null
+
   const inspData =
     tc.toolData &&
     typeof tc.toolData === 'object' &&
@@ -344,6 +352,17 @@ const ToolCallItem: React.FC<{
           <BookCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
         ) : webSearchData ? (
           <Globe className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+        ) : reviewData ? (
+          <ShieldCheck
+            className={clsx(
+              'w-3.5 h-3.5 shrink-0',
+              reviewData.reviewed
+                ? reviewData.pass
+                  ? 'text-emerald-600'
+                  : 'text-rose-500'
+                : 'text-subtle-ink'
+            )}
+          />
         ) : inspData ? (
           <Sparkles className="w-3.5 h-3.5 text-violet-600 shrink-0" />
         ) : pptWbData ? (
@@ -370,6 +389,23 @@ const ToolCallItem: React.FC<{
           <span className="text-subtle-ink truncate flex-1">
             检索「{webSearchData.query}」· {webSearchData.results.length} 条结果
             {webSearchData.provider ? ` · ${webSearchData.provider}` : ''}
+          </span>
+        ) : reviewData ? (
+          <span
+            className={clsx(
+              'truncate flex-1',
+              reviewData.reviewed
+                ? reviewData.pass
+                  ? 'text-emerald-700'
+                  : 'text-rose-600'
+                : 'text-subtle-ink'
+            )}
+          >
+            {reviewData.reviewed
+              ? `审图${reviewData.pass ? '通过' : '未通过'}${
+                  typeof reviewData.score === 'number' ? ` · ${reviewData.score} 分` : ''
+                }${reviewData.issues.length > 0 ? ` · ${reviewData.issues.length} 项问题` : ''}`
+              : '未能自动审查'}
           </span>
         ) : inspData ? (
           <span className="text-subtle-ink truncate flex-1">
@@ -485,6 +521,41 @@ const ToolCallItem: React.FC<{
 
       {expanded && (
         <div className="px-3 py-2 border-t border-line/60 bg-surface text-xs space-y-2">
+          {reviewData && (
+            <div className="space-y-1.5">
+              <div
+                className={clsx(
+                  'font-medium',
+                  reviewData.reviewed
+                    ? reviewData.pass
+                      ? 'text-emerald-700'
+                      : 'text-rose-700'
+                    : 'text-muted-ink'
+                )}
+              >
+                {reviewData.reviewed
+                  ? `自动审图：${reviewData.pass ? '通过' : '未通过'}${
+                      typeof reviewData.score === 'number' ? ` · ${reviewData.score} 分` : ''
+                    }`
+                  : '自动审图：未能完成'}
+              </div>
+              {reviewData.reason && (
+                <div className="text-muted-ink whitespace-pre-wrap">{reviewData.reason}</div>
+              )}
+              {reviewData.issues.length > 0 && (
+                <ul className="list-disc pl-5 text-secondary-ink space-y-0.5">
+                  {reviewData.issues.map((issue, i) => (
+                    <li key={i}>{issue}</li>
+                  ))}
+                </ul>
+              )}
+              {reviewData.promptFix && (
+                <div className="text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-1 whitespace-pre-wrap">
+                  改图建议：{reviewData.promptFix}
+                </div>
+              )}
+            </div>
+          )}
           {regData && regData.retrievedChunks.length > 0 && (
             <div className="space-y-1.5">
               <div className="text-emerald-700 font-medium">检索命中的规范依据：</div>

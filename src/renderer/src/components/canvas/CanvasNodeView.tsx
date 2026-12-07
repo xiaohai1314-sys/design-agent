@@ -13,6 +13,7 @@ import {
   Lock,
   Send,
   Sparkles,
+  Square,
   StickyNote,
   Trash2,
   Ungroup,
@@ -30,6 +31,7 @@ import { CompareSliderCard, NOTE_TONE_STYLES, Thumb } from './CanvasParts'
 import { CanvasActionNodeCard } from './CanvasActionNodes'
 import { PanoramaViewer, loadPanoramaDataUrl } from '../PanoramaViewer'
 import { looksLikePanorama } from '../../panorama'
+import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import { previewUrlFor } from '@shared/previewOrigin'
 
 /**
@@ -89,6 +91,8 @@ function fileIconFor(path: string): React.ReactNode {
 /** 画布节点渲染：generating / group / note / image / file 五分支 + 来源标签 + 连接端口 + 选中手柄（自 CanvasBoard 原样外移） */
 export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
   const { node } = props
+  const activeTaskId = useWorkspaceStore((s) => s.activeTaskId)
+  const stopTask = useWorkspaceStore((s) => s.stopTask)
   const {
     renamingId, renameValue,
     onNodePointerDown, onResizePointerDown, startConnect, openMenu,
@@ -155,6 +159,18 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                         {node.aiPrompt}
                       </div>
                     )}
+                    <button
+                      type="button"
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        if (activeTaskId) void stopTask(activeTaskId)
+                      }}
+                      className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line bg-surface text-xs text-secondary-ink hover:text-rose-600 hover:border-rose-200 cursor-pointer"
+                    >
+                      <Square className="w-3 h-3" />
+                      <span>停止</span>
+                    </button>
                   </div>
                 ) : node.type === 'group' ? (
                   <div className="w-full h-full p-2">

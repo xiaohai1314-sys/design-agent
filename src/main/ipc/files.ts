@@ -466,19 +466,28 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
         if (assets.length > 400) return { ok: false, error: '资产数量超过 400，已拒绝导出' }
         let totalBytes = 0
         const prepared: Array<{ packagePath: string; buf: Buffer }> = []
+        const missingFiles: string[] = []
         for (const asset of assets) {
           const packagePath = typeof asset?.packagePath === 'string' ? asset.packagePath : ''
           if (!/^assets\/[^\\]+$/.test(packagePath) || packagePath.includes('..')) {
             return { ok: false, error: '资产包内路径不合法' }
           }
-          const authorized = assertAuthorizedReadPath(asset.sourcePath)
-          if (!existsSync(authorized)) continue
-          const buf = readFileSync(authorized)
-          totalBytes += buf.length
-          if (totalBytes > CANVAS_PACKAGE_MAX_ASSET_BYTES) {
-            return { ok: false, error: '资产总量超过 512MB，已拒绝导出（请拆分为多个包）' }
+          // 单个失效资产（越权/已删除/被占用）不拖垮整包：记入 missingFiles 继续导出其余资产
+          try {
+            const authorized = assertAuthorizedReadPath(asset.sourcePath)
+            if (!existsSync(authorized)) {
+              missingFiles.push(asset.sourcePath)
+              continue
+            }
+            const buf = readFileSync(authorized)
+            totalBytes += buf.length
+            if (totalBytes > CANVAS_PACKAGE_MAX_ASSET_BYTES) {
+              return { ok: false, error: '资产总量超过 512MB，已拒绝导出（请拆分为多个包）' }
+            }
+            prepared.push({ packagePath, buf })
+          } catch {
+            missingFiles.push(asset.sourcePath)
           }
-          prepared.push({ packagePath, buf })
         }
         const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
           defaultPath: payload.suggestedName || 'AI画布_整板包.zip',
@@ -488,13 +497,8 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
         const zip = new JSZip()
         zip.file('board.json', payload.raw)
         zip.file('manifest.json', typeof payload.manifest === 'string' ? payload.manifest : '{}')
-        const missingFiles: string[] = []
         for (const preparedAsset of prepared) {
           zip.file(preparedAsset.packagePath, preparedAsset.buf)
-        }
-        const exportedPaths = new Set(prepared.map((a) => a.packagePath))
-        for (const asset of assets) {
-          if (!exportedPaths.has(asset.packagePath)) missingFiles.push(asset.sourcePath)
         }
         const buf = await zip.generateAsync({ type: 'nodebuffer' })
         writeFileSync(filePath, buf)

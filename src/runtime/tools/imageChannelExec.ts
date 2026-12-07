@@ -73,6 +73,8 @@ export async function tryChatCompletionsImageFallback(params: {
   model: string
   prompt: string
   refPaths?: string[]
+  /** 画幅尺寸：支持 chat 出图的渠道（如 Gemini 兼容层）会读取它，不能静默丢弃 */
+  size?: string
   signal: AbortSignal
 }): Promise<Buffer | null> {
   const endpoint = `${params.baseUrl}/chat/completions`
@@ -100,7 +102,8 @@ export async function tryChatCompletionsImageFallback(params: {
       },
       body: JSON.stringify({
         model: params.model,
-        messages: [{ role: 'user', content: userContent }]
+        messages: [{ role: 'user', content: userContent }],
+        ...(params.size ? { size: params.size } : {})
       }),
       signal: withRequestTimeout(params.signal, IMAGE_REQUEST_TIMEOUT_MS)
     })
@@ -317,6 +320,7 @@ export async function runImageOnChannel(params: {
         model: targetModel,
         prompt: req.prompt,
         refPaths: refPaths.length > 0 ? refPaths : undefined,
+        size,
         signal
       })
     } catch (err) {
