@@ -33,6 +33,7 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
       pptSelection: get().pptSelection ?? undefined,
       mcp: enabledMcp.length > 0 ? enabledMcp : undefined,
       sceneParam,
+      composerMode: get().composerMode,
       thinking: get().thinkingEnabled,
       profileId: get().modelSettings?.activeProfileId,
       profile: get().aiSchemeMode ? 'ai-scheme-v1' : 'default'

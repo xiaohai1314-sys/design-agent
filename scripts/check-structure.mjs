@@ -17,8 +17,7 @@ const EXACT_BUDGETS = [
   { path: 'src/renderer/src/components/PlanReviewModal.tsx', maxLines: 1200, note: '新 UI 进 PlanCanvas / PlanSidePanel / planReviewWidgets' },
   { path: 'src/renderer/src/components/canvas/CanvasBoard.tsx', maxLines: 1700, note: '新交互进 useCanvasDrag / canvasModel，新渲染进 CanvasNodeView / CanvasParts' },
   { path: 'src/renderer/src/components/CalibrationWorkbench.tsx', maxLines: 750, note: '存量巨石已按向导步骤拆入 calibration/（2026-12-04）；新视图进 calibration/ 对应步骤组件' },
-  { path: 'src/renderer/src/App.tsx', maxLines: 900, note: '已拆出 ChatView/HomeView/useQueuedSend（2026-12-04）；新视图分支进独立组件，新状态进对应 hook' },
-  { path: 'src/shared/protocol.ts', maxLines: 820, note: '纯类型声明文件（跨进程协议消息/工具数据），无运行逻辑；新增类型优先按域拆分，本文件只保留顶层协议' }
+  { path: 'src/renderer/src/App.tsx', maxLines: 900, note: '已拆出 ChatView/HomeView/useQueuedSend（2026-12-04）；新视图分支进独立组件，新状态进对应 hook' }
 ]
 const DEFAULT_MAX_LINES = 800
 // 既有超限文件登记（整改前遗留，逐步消化；新文件不得进入此表，超限即报错）

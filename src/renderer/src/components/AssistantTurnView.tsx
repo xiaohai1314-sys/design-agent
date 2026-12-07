@@ -44,6 +44,7 @@ import type {
 import type {
   AskImageEditToolData,
   AskUserToolData,
+  AsyncSubagentToolData,
   Deliverable,
   GenerateImageToolData,
   InspirationToolData,
@@ -54,6 +55,7 @@ import type {
 } from '@shared/protocol'
 import type { GenerateVideoToolData } from '@shared/videoTypes'
 import { previewUrlFor } from '@shared/previewOrigin'
+import { useWorkspaceStore } from '../store/useWorkspaceStore'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { RegulationReaderModal } from './RegulationReaderModal'
 import { useWindowPresence } from '../hooks/useWindowPresence'
@@ -151,6 +153,35 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
 }) => {
   const [expanded, setExpanded] = useState(false)
   const [readerChunk, setReaderChunk] = useState<RegulationChunk | null>(null)
+  const activeTaskId = useWorkspaceStore((s) => s.activeTaskId)
+  const [cancellingAsync, setCancellingAsync] = useState(false)
+
+  const asyncJob =
+    tc.name === 'start_async_task' &&
+    tc.toolData &&
+    typeof tc.toolData === 'object' &&
+    (tc.toolData as { kind?: string }).kind === 'async_subagent'
+      ? (tc.toolData as AsyncSubagentToolData)
+      : null
+  const asyncStatus: AsyncSubagentToolData['status'] | null = (() => {
+    if (!asyncJob) return null
+    const events = tc.subagentEvents ?? []
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]
+      if (e.type === 'status' && e.status) return e.status
+    }
+    return asyncJob.status
+  })()
+  const asyncStatusLabel =
+    asyncStatus === 'running'
+      ? '运行中'
+      : asyncStatus === 'completed'
+        ? '已完成'
+        : asyncStatus === 'failed'
+          ? '失败'
+          : asyncStatus === 'cancelled'
+            ? '已取消'
+            : ''
 
   const askData =
     tc.toolData &&
@@ -599,7 +630,49 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
 
           {tc.subagentEvents && tc.subagentEvents.length > 0 && (
             <div>
-              <div className="text-indigo-600 font-medium mb-1">子任务执行过程：</div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <div className="text-indigo-600 font-medium">
+                  子任务执行过程{asyncJob ? `：${asyncJob.description}` : ''}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {asyncStatusLabel && (
+                    <span
+                      className={clsx(
+                        'text-xs px-1.5 py-0.5 rounded-full border',
+                        asyncStatus === 'running'
+                          ? 'text-indigo-700 bg-indigo-50 border-indigo-200'
+                          : asyncStatus === 'completed'
+                            ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                            : asyncStatus === 'failed'
+                              ? 'text-rose-700 bg-rose-50 border-rose-200'
+                              : 'text-muted-ink bg-surface-hover border-line'
+                      )}
+                    >
+                      {asyncStatusLabel}
+                    </span>
+                  )}
+                  {asyncJob && asyncStatus === 'running' && activeTaskId && (
+                    <button
+                      type="button"
+                      disabled={cancellingAsync}
+                      onClick={async () => {
+                        setCancellingAsync(true)
+                        try {
+                          await window.designAgent.agent.cancelAsyncTask({
+                            threadId: activeTaskId,
+                            taskId: asyncJob.taskId
+                          })
+                        } finally {
+                          setCancellingAsync(false)
+                        }
+                      }}
+                      className="text-xs px-2 py-0.5 rounded-md border border-line bg-surface text-secondary-ink hover:text-rose-600 hover:border-rose-200 disabled:opacity-50 cursor-pointer"
+                    >
+                      {cancellingAsync ? '取消中…' : '取消'}
+                    </button>
+                  )}
+                </div>
+              </div>
               <div className="p-2 rounded bg-indigo-50/50 border border-indigo-100 space-y-1 max-h-44 overflow-y-auto">
                 {tc.subagentEvents
                   .filter((e) => e.type === 'tool')

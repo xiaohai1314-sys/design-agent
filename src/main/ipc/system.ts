@@ -148,6 +148,7 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       pptSelection: payload.pptSelection,
       transcriptPath: store.getTranscriptPath(task.id),
       sceneParam: payload.sceneParam,
+      composerMode: payload.composerMode,
       mcp: selectedMcpList,
       mcpServers: enabledMcpSpecs,
       thinking: payload.thinking,
@@ -391,4 +392,19 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       threadId
     })
   })
+
+  // 取消本轮内某个后台异步子任务：任务只在本轮有效，轮次结束后运行时已统一取消
+  ipcMain.handle(
+    IPC_CHANNELS.AgentCancelAsyncTask,
+    (_e, payload: { threadId: string; taskId: string }) => {
+      const task = requireKnownTask(payload.threadId)
+      guards().assertWorkspaceRoot(task.rootDir)
+      if (!deps.liveRuntimeThreads.has(payload.threadId)) return
+      runtimeHost.send({
+        type: 'cancel_async_task',
+        threadId: payload.threadId,
+        taskId: payload.taskId
+      })
+    }
+  )
 }

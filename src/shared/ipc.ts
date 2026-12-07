@@ -17,6 +17,7 @@ import type {
   InspirationConfig,
   InspirationRebuildProgress,
   InspirationRebuildResult,
+  ComposerMode,
   ModelAnnotationRef,
   ModelProviderProfile,
   PermissionMode,
@@ -46,6 +47,7 @@ export const IPC_CHANNELS = {
   AgentImageEditAnswer: 'agent:image-edit-answer',
   AgentPlanReviewAnswer: 'agent:plan-review-answer',
   AgentAbort: 'agent:abort',
+  AgentCancelAsyncTask: 'agent:cancel-async-task',
   AgentForceCompact: 'agent:force-compact',
   AgentSideAsk: 'agent:side-ask',
   AgentGetPermissionMode: 'agent:get-permission-mode',
@@ -332,11 +334,15 @@ export interface ToolCallRecord {
   status: 'running' | 'success' | 'error'
   toolData?: unknown
   subagentEvents?: Array<{
-    type: 'token' | 'reasoning' | 'tool' | 'tool-result'
+    type: 'token' | 'reasoning' | 'tool' | 'tool-result' | 'status'
     delta?: string
     name?: string
     message?: string
     ok?: boolean
+    /** 后台异步子任务的终态广播（type='status'） */
+    status?: 'running' | 'completed' | 'failed' | 'cancelled'
+    description?: string
+    error?: string
   }>
 }
 
@@ -764,6 +770,8 @@ export interface SendMessagePayload {
   conversationRefs?: ConversationRef[]
   pptSelection?: PptWorkbenchSelection
   sceneParam?: SceneParam
+  /** 输入区当前模式：运行时据此裁剪工具集（缺省 general 不裁剪） */
+  composerMode?: ComposerMode
   mcp?: SelectedMcpConnector[]
   thinking?: boolean
   profileId?: string
@@ -820,6 +828,8 @@ export interface DesignAgentBridgeApi {
     }) => Promise<{ imagePath: string; maskPath?: string }>
     writeTempImage: (payload: { base64: string; name?: string; rootDir?: string }) => Promise<AgentAttachment>
     stop: (threadId: string) => Promise<void>
+    /** 取消本轮内某个后台异步子任务（前端卡片上的「取消」按钮） */
+    cancelAsyncTask: (payload: { threadId: string; taskId: string }) => Promise<void>
     forceCompact: (threadId: string) => Promise<ForceCompactResult>
     sideAsk: (payload: SideAskPayload) => Promise<SideAskResult>
     getPermissionMode: () => Promise<PermissionMode>

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { DynamicStructuredTool } from './modelAdapter'
 import { HumanMessage, type BaseMessage } from './modelAdapter'
 import type {
+  ComposerMode,
   ImageGenConfig,
   ModelProviderProfile,
   RuntimeOutbound,
@@ -34,6 +35,7 @@ import { createProjectProfileTool } from './tools/projectProfileTool'
 import { createProjectSchemeTool } from './tools/projectSchemeTool'
 import { createPlanTools } from './tools/planTools'
 import { createImageReviewTool } from './tools/imageReviewTool'
+import { droppedToolNames, type ToolGroupKey } from './toolModePolicy'
 import { TOOL_NAMES } from './tools/toolNames'
 
 export { detectExtraRuntimePaths, findPythonExe } from './runtimePaths'
@@ -50,6 +52,8 @@ export interface TurnToolsParams {
   inspirationFolder?: string
   clipModelDir?: string
   turnSceneParam: SceneParam | undefined
+  /** 输入区模式：按模式裁剪主智能体工具集（缺省 general 不裁剪） */
+  composerMode?: ComposerMode
   pptSelection: unknown
   filelistPaths: string[]
   conversationRefPaths: string[]
@@ -79,6 +83,7 @@ export interface TurnToolsParams {
 
 export function createTurnTools(params: TurnToolsParams): {
   allTools: DynamicStructuredTool[]
+  cancelAsyncTask: (taskId: string) => void
 } {
   const { rootDir, skillsRoot, modelProfile, signal, post, requestId, threadId } = params
 
@@ -260,7 +265,12 @@ export function createTurnTools(params: TurnToolsParams): {
     subTools: subagentAllTools,
     runLoop: params.runLoop,
     // 子智能体用量计入累计，但不能覆写主会话的上下文用量（lastInputTokens）
-    onUsage: (delta) => params.addUsage(delta as never, { subagent: true })
+    onUsage: (delta) => params.addUsage(delta as never, { subagent: true }),
+    post: params.post,
+    requestId: params.requestId,
+    threadId: params.threadId,
+    currentActiveToolCallId: params.currentActiveToolCallId,
+    recordToolData: params.recordToolData
   })
   params.onAsyncCancelRegistered(asyncSub.cancelAll)
 
@@ -347,6 +357,11 @@ export function createTurnTools(params: TurnToolsParams): {
     }
   })
 
+  const modelingGateTool = createModelingGateTool({
+    rootDir,
+    recordToolData: params.recordToolData as never
+  })
+
   const allTools: DynamicStructuredTool[] = [
     ...baseTools,
     askUserTool,
@@ -354,10 +369,7 @@ export function createTurnTools(params: TurnToolsParams): {
     ...videoTools,
     ...modelingTools,
     ...precisionTools,
-    createModelingGateTool({
-      rootDir,
-      recordToolData: params.recordToolData as never
-    }),
+    modelingGateTool,
     ...regulationTools,
     ...documentTools,
     ...skillAuthoringTools,
@@ -373,7 +385,21 @@ export function createTurnTools(params: TurnToolsParams): {
     ...asyncSub.tools
   ]
 
-  return { allTools }
+  // 按输入区模式裁剪：只去掉与当前意图无关的重型工具组；
+  // 文件读写/交付/检索/子任务/项目记忆等核心工具在所有模式下都保留。
+  const groups: Record<ToolGroupKey, DynamicStructuredTool[]> = {
+    image: imageTools,
+    video: videoTools,
+    modeling: [...modelingTools, modelingGateTool],
+    precision: precisionTools,
+    plan: planTools,
+    ppt: pptWorkbenchTool ? [pptWorkbenchTool] : [],
+    review: imageReviewTool ? [imageReviewTool] : []
+  }
+  const dropNames = droppedToolNames(params.composerMode, groups)
+  const finalTools = dropNames.size > 0 ? allTools.filter((t) => !dropNames.has(t.name)) : allTools
+
+  return { allTools: finalTools, cancelAsyncTask: asyncSub.cancelTask }
 }
 
 function lastAiTextOf(history: BaseMessage[]): string {

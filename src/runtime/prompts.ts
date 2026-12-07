@@ -112,6 +112,12 @@ function capHead(text: string, max: number): string {
   return t.length > max ? `${t.slice(0, max)}\n…（内容过长，其余部分已省略）` : t
 }
 
+/** 目录只用于「要不要读这个 SKILL.md」的初筛：描述截短，完整说明在 SKILL.md 正文里 */
+function compactCatalogText(text: string, max: number): string {
+  const t = text.replace(/\s+/g, ' ').trim()
+  return t.length > max ? `${t.slice(0, max)}…` : t
+}
+
 /** 当前契约版本：runtime 工具语义大改时升版，旧技能按 minRuntime 拒绝加载 */
 export const SKILL_CONTRACT_VERSION = 1
 
@@ -271,7 +277,9 @@ export function buildSupervisorSystemPrompt(params: {
           '# 专业技能库（Skills —— 按需读取，严禁凭空臆造流程）',
           `- 技能根目录 = ${normSkills}（只读目录，执行技能脚本时请直接使用真实绝对路径）。`,
           '- 当用户任务命中某个技能的职责范围时，**必须先调用 `read_file` 阅读对应 `SKILL.md` 全文**，再严格遵循该技能的工作流、命令参数与质量纪律执行：',
-          ...catalogSkills.map((s) => `  - **${s.name}** (${s.path})：${s.description}`)
+          ...catalogSkills.map(
+            (s) => `  - **${s.name}** (${s.path})：${compactCatalogText(s.description, 90)}`
+          )
         ].join('\n')
       : ''
 
@@ -332,7 +340,7 @@ export function buildSupervisorSystemPrompt(params: {
           '- 当三维建模任务匹配下列本地工程包时，**禁止从零重写全套几何脚本**，应按对应宿主技能检查连接器后直接 `load` 入口脚本并传入参数执行：',
           ...params.presets.map(
             (p) =>
-              `  - **${p.id}**（${p.title} · 宿主 ${p.targetHost} · 入口 \`${p.entryScriptPath}\` · 调用 \`${p.invokeMethod}('${p.presetDir}', {...})\`）：${p.description}`
+              `  - **${p.id}**（${p.title} · 宿主 ${p.targetHost} · 入口 \`${p.entryScriptPath}\` · 调用 \`${p.invokeMethod}('${p.presetDir}', {...})\`）：${compactCatalogText(p.description, 120)}`
           )
         ].join('\n')
       : ''

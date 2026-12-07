@@ -47,6 +47,7 @@ import {
 import { toolDelta, toolLabel } from './toolMeta'
 import { createTurnInteractions, PermissionRejectedError } from './turnInteraction'
 import { createTurnTools } from './turnTools'
+import { COMPOSER_MODE_LABELS } from './toolModePolicy'
 import { prepareTurnContext } from './turnContext'
 import { abortTurnByStepLimit, cleanupTurn, finishTurnNaturally, reportTurnError, type TurnOutcomeContext } from './turnOutcome'
 import { detectExtraRuntimePaths, findPythonExe } from './runtimePaths'
@@ -199,6 +200,8 @@ const sessionPermissionGrants = new Set<string>()
 const conversationHistories = new Map<string, BaseMessage[]>()
 const turnCounters = new Map<string, number>()
 const activeTurns = new Map<string, ActiveTurnState>()
+/** 每个会话当前轮的后台异步子任务取消器：前端卡片「取消」按 taskId 调用 */
+const asyncTaskCancellers = new Map<string, (taskId: string) => void>()
 
 /** 最多缓存多少个会话的上下文；超出后淘汰最久未使用的 threadId */
 const MAX_CACHED_THREADS = 20
@@ -1162,7 +1165,8 @@ async function executeTurn(
     ]
 
     // 工具装配段外移至 turnTools.ts（原内联块逐行等价）：主工具集 + 子智能体 + 延迟 MCP
-    const { allTools } = createTurnTools({
+    const composerMode = 'composerMode' in msg ? msg.composerMode : undefined
+    const { allTools, cancelAsyncTask } = createTurnTools({
       rootDir,
       skillsRoot,
       modelProfile,
@@ -1173,6 +1177,7 @@ async function executeTurn(
       inspirationFolder,
       clipModelDir,
       turnSceneParam,
+      composerMode,
       pptSelection,
       filelistPaths: 'filelist' in msg
         ? (msg.filelist ?? []).flatMap((file) => (file.path ? [file.path] : []))
@@ -1212,12 +1217,19 @@ async function executeTurn(
       },
       runLoop: runAgentLoop
     })
+    asyncTaskCancellers.set(threadId, cancelAsyncTask)
     const deferredMcp = createDeferredMcpTools(mcpBundle?.tools ?? [], allTools)
     allTools.push(...deferredMcp.initialTools)
-    const finalSystemPrompt = deferredMcp.summaryHint
-      ? `${systemPrompt}
+    // 工具集按输入模式裁剪后，提示词要如实说明，避免模型去调用本轮没挂载的工具
+    const modeNote =
+      composerMode && composerMode !== 'general'
+        ? `\n\n# 本轮工具集已按输入模式裁剪\n当前输入模式为「${COMPOSER_MODE_LABELS[composerMode]}」，本轮只挂载了与该模式相关的工具。若任务确实需要其他模式的能力（例如切到三维建模、平面提取、PPT 或视频），请如实告诉用户先切换到对应模式再重试，严禁假装调用未挂载的工具。`
+        : ''
+    const finalSystemPrompt =
+      (deferredMcp.summaryHint
+        ? `${systemPrompt}
 ${deferredMcp.summaryHint}`
-      : systemPrompt
+        : systemPrompt) + modeNote
 
     if (isResumeTurn) {
       await applySuspendedResolution({
@@ -1313,6 +1325,7 @@ ${deferredMcp.summaryHint}`
   } finally {
     await cleanupTurn(outcomeCtx)
     activeTurns.delete(threadId)
+    asyncTaskCancellers.delete(threadId)
   }
 }
 
@@ -1464,6 +1477,10 @@ onInbound((msg) => {
     case 'forget_thread':
       forgetThread(msg.threadId)
       break
+    case 'cancel_async_task': {
+      asyncTaskCancellers.get(msg.threadId)?.(msg.taskId)
+      break
+    }
     case 'abort': {
       const turn = activeTurns.get(msg.threadId)
       if (turn) {

@@ -2,10 +2,17 @@ import { randomUUID } from 'node:crypto'
 import { HumanMessage, type BaseMessage } from '../modelAdapter'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
-import type { ModelProviderProfile } from '@shared/protocol'
+import type {
+  AsyncSubagentToolData,
+  ModelProviderProfile,
+  RuntimeOutbound,
+  SubagentStreamEvent
+} from '@shared/protocol'
 import { createChatModel } from '../modelFactory'
 import { buildSubagentSystemPrompt, extractSubagentHiddenInstruction } from '../prompts'
+import { toolDelta, toolLabel } from '../toolMeta'
 import { subagentModelProfile } from './imageTools'
+import { resolveToolCallId } from './callId'
 import { TOOL_NAMES, type BuiltinToolName } from './toolNames'
 // 仅类型引用：编译后擦除，运行期不会形成 index → asyncSubagents 的循环依赖
 import type { runAgentLoop } from '../index'
@@ -13,6 +20,8 @@ import type { runAgentLoop } from '../index'
 export interface AsyncSubagentRecord {
   taskId: string
   description: string
+  /** 发起该任务的 start_async_task 工具调用 id：前端据此把进度挂到对应工具卡片下 */
+  parentToolCallId: string
   status: 'running' | 'completed' | 'failed' | 'cancelled'
   controller: AbortController
   output: string
@@ -120,8 +129,28 @@ export function createAsyncSubagentTools(params: {
   subTools: DynamicStructuredTool[]
   runLoop: AsyncLoopRunner
   onUsage?: (delta: UsageDelta) => void
-}): { tools: DynamicStructuredTool[]; cancelAll: () => void } {
+  /** 进度事件出口：前端据 parentToolCallId 把子任务过程挂到 start_async_task 卡片下 */
+  post: (msg: RuntimeOutbound) => void
+  requestId: string
+  threadId: string
+  currentActiveToolCallId: () => string
+  recordToolData: (id: string, data: unknown) => void
+}): {
+  tools: DynamicStructuredTool[]
+  cancelAll: () => void
+  cancelTask: (taskId: string) => void
+} {
   const jobs = new Map<string, AsyncSubagentRecord>()
+
+  const emit = (rec: AsyncSubagentRecord, event: SubagentStreamEvent): void => {
+    params.post({
+      type: 'subagent',
+      requestId: params.requestId,
+      threadId: params.threadId,
+      parentToolCallId: rec.parentToolCallId,
+      event
+    })
+  }
 
   const cancelAll = (): void => {
     for (const job of jobs.values()) {
@@ -130,6 +159,12 @@ export function createAsyncSubagentTools(params: {
         job.controller.abort()
       }
     }
+  }
+
+  /** 只负责中止；最终状态由 runLoop 的 catch 统一落定并广播（避免重复发终态事件） */
+  const cancelTask = (taskId: string): void => {
+    const rec = jobs.get(taskId)
+    if (rec && rec.status === 'running') rec.controller.abort()
   }
 
   const startAsyncTask = new DynamicStructuredTool({
@@ -144,8 +179,9 @@ export function createAsyncSubagentTools(params: {
         .optional()
         .describe('职责角色（裁剪可用工具子集）：research=只读查资料/规范；cad-analyzer=解析图纸与脚本只读；modeler=三维MCP建模；general=全工具')
     }),
-    func: async ({ description, prompt, role }) => {
+    func: async ({ description, prompt, role }, runManager, config) => {
       const taskId = `async_${randomUUID().slice(0, 8)}`
+      const callId = resolveToolCallId(runManager, config) || params.currentActiveToolCallId()
       const controller = new AbortController()
       const onParentAbort = (): void => controller.abort()
       params.parentSignal.addEventListener('abort', onParentAbort, { once: true })
@@ -153,6 +189,7 @@ export function createAsyncSubagentTools(params: {
       const rec: AsyncSubagentRecord = {
         taskId,
         description,
+        parentToolCallId: callId,
         status: 'running',
         controller,
         output: '',
@@ -160,6 +197,13 @@ export function createAsyncSubagentTools(params: {
         startedAt: Date.now()
       }
       jobs.set(taskId, rec)
+      params.recordToolData(callId, {
+        kind: 'async_subagent',
+        taskId,
+        description,
+        status: 'running'
+      } satisfies AsyncSubagentToolData)
+      emit(rec, { type: 'status', status: 'running', description })
 
       const { tools: scopedTools, roleInstruction } = selectToolsForSubagentRole(role, params.subTools)
       const subModel = createChatModel(params.modelProfile, { thinking: false, isSubagent: true })
@@ -188,13 +232,25 @@ export function createAsyncSubagentTools(params: {
           onUsage: params.onUsage,
           onToken: (d) => {
             rec.output += d
+            emit(rec, { type: 'token', delta: d })
           },
-          onReasoning: () => {},
-          onToolStart: (_id, name) => {
+          onReasoning: (d) => {
+            emit(rec, { type: 'reasoning', delta: d })
+          },
+          onToolStart: (id, name, args) => {
             rec.toolLogs.push(`调用 ${name}`)
+            emit(rec, {
+              type: 'tool',
+              id,
+              name,
+              args,
+              message: toolLabel(name),
+              delta: toolDelta(name, args)
+            })
           },
-          onToolEnd: (_id, name, ok) => {
+          onToolEnd: (id, name, ok, toolData) => {
             rec.toolLogs.push(`${name}: ${ok ? '成功' : '失败'}`)
+            emit(rec, { type: 'tool-result', id, name, ok, toolData })
           },
           takeRecordedToolData: () => null
         })
@@ -203,6 +259,7 @@ export function createAsyncSubagentTools(params: {
             rec.status = 'completed'
             rec.finishedAt = Date.now()
           }
+          emit(rec, { type: 'status', status: rec.status, description })
         })
         .catch((err: unknown) => {
           if (rec.status === 'running') {
@@ -210,6 +267,12 @@ export function createAsyncSubagentTools(params: {
             rec.error = err instanceof Error ? err.message : String(err)
             rec.finishedAt = Date.now()
           }
+          emit(rec, {
+            type: 'status',
+            status: rec.status,
+            description,
+            ...(rec.error ? { error: rec.error } : {})
+          })
         })
         .finally(() => {
           params.parentSignal.removeEventListener('abort', onParentAbort)
@@ -267,17 +330,15 @@ export function createAsyncSubagentTools(params: {
     func: async ({ task_id }) => {
       const rec = jobs.get(task_id)
       if (!rec) return `未找到后台任务：${task_id}`
-      if (rec.status === 'running') {
-        rec.status = 'cancelled'
-        rec.controller.abort()
-        rec.finishedAt = Date.now()
-      }
-      return `已取消后台任务 ${task_id}。`
+      if (rec.status !== 'running') return `后台任务 ${task_id} 已结束（${rec.status}），无需取消。`
+      cancelTask(task_id)
+      return `已请求取消后台任务 ${task_id}。`
     }
   })
 
   return {
     tools: [startAsyncTask, checkAsyncTask, listAsyncTasks, cancelAsyncTask],
-    cancelAll
+    cancelAll,
+    cancelTask
   }
 }

@@ -104,6 +104,9 @@ export interface AskImageEditToolData {
   result: 'confirmed' | 'cancelled'
 }
 
+import type { SubagentStreamEvent } from './subagentTypes'
+export type { AsyncSubagentToolData, SubagentStreamEvent } from './subagentTypes'
+
 export interface GenerateImageToolData {
   kind: 'generate_image'
   prompt: string
@@ -555,26 +558,6 @@ export interface SelectedModel {
   label: string
 }
 
-export type SubagentStreamEvent =
-  | { type: 'token'; delta: string }
-  | { type: 'reasoning'; delta: string }
-  | {
-      type: 'tool'
-      id?: string
-      name: string
-      args?: Record<string, unknown>
-      message: string
-      delta?: string
-    }
-  | {
-      type: 'tool-result'
-      id?: string
-      name: string
-      ok: boolean
-      toolData: unknown
-      delta?: string
-    }
-
 export type AgentErrorKind = 'execution-failed' | 'permission-rejected' | 'preflight' | 'runtime-crashed'
 
 export type PersistedPendingInteraction =
@@ -609,6 +592,8 @@ export type PersistedPendingInteraction =
       prepPath: string
     }
 
+export type ComposerMode = 'general' | 'image' | 'modeling' | 'report' | 'regulation'
+
 export type RuntimeInbound =
   | {
       type: 'chat'
@@ -619,6 +604,8 @@ export type RuntimeInbound =
       projectId: string | null
       filelist?: InputFile[]
       sceneParam?: SceneParam
+      /** 输入区当前模式：用于按模式裁剪工具集（缺省 general = 不裁剪） */
+      composerMode?: ComposerMode
       mcp?: SelectedMcpConnector[]
       mcpServers?: RuntimeMcpServerSpec[]
       annotations?: ModelAnnotationRef[]
@@ -682,6 +669,8 @@ export type RuntimeInbound =
       answer: PlanReviewAnswer
     }
   | { type: 'abort'; requestId: string; threadId: string }
+  /** 取消本轮内某个后台异步子任务（用户在前端卡片点「取消」） */
+  | { type: 'cancel_async_task'; threadId: string; taskId: string }
   | { type: 'mcp_check'; requestId: string; server: RuntimeMcpServerSpec }
   | {
       type: 'distill_project'
