@@ -14,6 +14,7 @@ type Request =
   | (RequestBase & { kind: 'model'; filePath: string; cacheDir: string })
   | (RequestBase & { kind: 'clip-text'; modelDir: string; text: string })
   | (RequestBase & { kind: 'clip-image'; modelDir: string; path: string })
+  | (RequestBase & { kind: 'clip-both'; modelDir: string; text: string; path?: string })
 
 /**
  * 按需加载 CLIP 引擎：DXF / 模型转换任务不该顺带把 onnxruntime 的原生库拉进 worker。
@@ -40,6 +41,17 @@ async function handle(msg: Request): Promise<unknown> {
     case 'clip-image': {
       const engine = await loadClipEngine(msg.modelDir)
       return encodeVector(await engine.embedImage(readFileSync(msg.path)))
+    }
+    case 'clip-both': {
+      // 一次前向同时出文本与图像向量（embedBoth）：索引重建省掉一次双塔推理
+      const engine = await loadClipEngine(msg.modelDir)
+      const { decodeImage, imageToTensor } = await import('../runtime/tools/clipEngine')
+      const pixelValues = msg.path ? imageToTensor(decodeImage(readFileSync(msg.path))) : undefined
+      const both = await engine.embedBoth({ text: msg.text, pixelValues })
+      return {
+        ...(both.text ? { text: encodeVector(both.text) } : {}),
+        ...(both.image ? { image: encodeVector(both.image) } : {})
+      }
     }
     default:
       throw new Error(`未知的计算任务：${(msg as { kind?: string }).kind ?? '（空）'}`)

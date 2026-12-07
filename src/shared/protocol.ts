@@ -375,7 +375,7 @@ export interface InspirationRebuildResult {
 
 /** 重建索引进度事件（主进程 → 渲染进程） */
 export interface InspirationRebuildProgress {
-  phase: 'scan' | 'text-vectors' | 'image-vectors' | 'write'
+  phase: 'scan' | 'text-vectors' | 'image-vectors' | 'vectors' | 'write'
   done: number
   total: number
 }

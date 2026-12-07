@@ -153,7 +153,7 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
       const ext = extname(filePath).toLowerCase()
       if (ext === '.svg' && st.size <= 2 * 1024 * 1024) {
         const b64 = readFileSync(filePath).toString('base64')
-        return { ok: true, dataUrl: `data:image/svg+xml;base64,${b64}` }
+        return { ok: true, dataUrl: `data:image/svg+xml;base64,${b64}`, mtimeMs: st.mtimeMs }
       }
       // 磁盘缓存命中：跳过 nativeImage 解码原图（大板重开时最耗时的部分）。
       // 小文件（≤64MB）流式算一次内容摘要进键，避免同大小同 mtime 的覆盖写命中旧图；
@@ -172,6 +172,7 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
           ok: true,
           width: cached.meta.width,
           height: cached.meta.height,
+          mtimeMs: st.mtimeMs,
           dataUrl: `data:${cached.meta.mime};base64,${cached.buf.toString('base64')}`
         }
       }
@@ -187,6 +188,7 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
           ok: true,
           width,
           height,
+          mtimeMs: st.mtimeMs,
           dataUrl: `data:${mime};base64,${buf.toString('base64')}`
         }
       }
@@ -201,6 +203,7 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
       if (fallbackMimes[ext] && st.size <= 20 * 1024 * 1024) {
         return {
           ok: true,
+          mtimeMs: st.mtimeMs,
           dataUrl: `data:${fallbackMimes[ext]};base64,${(await readFile(filePath)).toString('base64')}`
         }
       }

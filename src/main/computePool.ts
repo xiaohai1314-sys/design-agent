@@ -6,6 +6,7 @@ import type { CadPreviewResult, ModelPreviewResult } from '@shared/ipc'
 interface PendingTask {
   resolve: (result: unknown) => void
   reject: (error: Error) => void
+  timer: NodeJS.Timeout
 }
 
 interface WorkerReply {
@@ -27,14 +28,26 @@ export class WorkerUnavailableError extends Error {
   }
 }
 
+/** 空闲多久释放 worker：CLIP 的 ONNX 会话常驻堆很贵，用完一段时间没人再要就还回去 */
+const IDLE_RELEASE_MS = 120_000
+const DEFAULT_TASK_TIMEOUT_MS = 120_000
+
 /**
  * 轻量 compute worker 池：把 CPU 密集任务从 Electron 主线程移出。
  * 当前承载 DXF 解析、三维模型转换与 CLIP 向量推理。
+ *
+ * 隔离与回收：
+ * - 按池分组（general = DXF/模型转换；clip = 向量推理），索引重建这类长任务
+ *   不会把预览解析排在身后；
+ * - 每个任务有超时，超时即销毁重建 worker（单 worker 被挂死任务占住时后续
+ *   任务会永远排队）；
+ * - 空闲 2 分钟自动 terminate，下次调用再拉起。
  */
 class ComputePool {
   private worker: Worker | null = null
   private seq = 0
   private readonly pending = new Map<number, PendingTask>()
+  private idleTimer: NodeJS.Timeout | null = null
 
   private ensureWorker(): Worker {
     if (this.worker) return this.worker
@@ -60,8 +73,10 @@ class ComputePool {
       const task = this.pending.get(msg.id)
       if (!task) return
       this.pending.delete(msg.id)
+      clearTimeout(task.timer)
       if (msg.ok) task.resolve(msg.result)
       else task.reject(new Error(msg.error ?? '计算任务失败'))
+      this.scheduleIdleRelease()
     })
     // 'error' / 'exit' 都意味着 worker 已经没了：必须把在途任务全部拒掉，否则 Promise 永久悬空。
     // 这是进程级故障而非任务报错，但也不算「拉不起来」，所以用普通 Error——不再触发主进程重算。
@@ -77,12 +92,36 @@ class ComputePool {
     return worker
   }
 
-  private failAll(error: Error): void {
-    for (const task of this.pending.values()) task.reject(error)
-    this.pending.clear()
+  private clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer)
+      this.idleTimer = null
+    }
   }
 
-  private request<T>(message: Record<string, unknown>): Promise<T> {
+  private scheduleIdleRelease(): void {
+    this.clearIdleTimer()
+    if (this.pending.size > 0) return
+    this.idleTimer = setTimeout(() => {
+      if (this.pending.size === 0) this.dispose()
+    }, IDLE_RELEASE_MS)
+    this.idleTimer.unref?.()
+  }
+
+  private failAll(error: Error): void {
+    for (const task of this.pending.values()) {
+      clearTimeout(task.timer)
+      task.reject(error)
+    }
+    this.pending.clear()
+    this.clearIdleTimer()
+  }
+
+  private request<T>(
+    message: Record<string, unknown>,
+    timeoutMs = DEFAULT_TASK_TIMEOUT_MS
+  ): Promise<T> {
+    this.clearIdleTimer()
     let worker: Worker
     try {
       worker = this.ensureWorker()
@@ -92,35 +131,68 @@ class ComputePool {
     }
     const id = ++this.seq
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (result: unknown) => void, reject })
+      const timer = setTimeout(() => {
+        const task = this.pending.get(id)
+        if (!task) return
+        this.pending.delete(id)
+        task.reject(new Error(`计算任务超时（${Math.round(timeoutMs / 1000)} 秒）`))
+        // 挂死的任务仍占着 worker：隔离掉整个 worker，让后续任务重新拉起
+        this.dispose()
+      }, timeoutMs)
+      this.pending.set(id, {
+        resolve: (result) => {
+          resolve(result as T)
+          this.scheduleIdleRelease()
+        },
+        reject: (error) => {
+          reject(error)
+          this.scheduleIdleRelease()
+        },
+        timer
+      })
       try {
         worker.postMessage({ id, ...message })
       } catch (err) {
         this.pending.delete(id)
+        clearTimeout(timer)
         reject(err instanceof Error ? err : new Error(String(err)))
+        this.scheduleIdleRelease()
       }
     })
   }
 
   parseDxf(path: string): Promise<CadPreviewResult> {
-    return this.request<CadPreviewResult>({ kind: 'dxf', path })
+    return this.request<CadPreviewResult>({ kind: 'dxf', path }, 90_000)
   }
 
   convertModel(filePath: string, cacheDir: string): Promise<ModelPreviewResult> {
-    return this.request<ModelPreviewResult>({ kind: 'model', filePath, cacheDir })
+    return this.request<ModelPreviewResult>({ kind: 'model', filePath, cacheDir }, 180_000)
   }
 
   /** 返回 base64 编码的 Float32 向量，与索引存储格式一致 */
   clipEmbedText(modelDir: string, text: string): Promise<string> {
-    return this.request<string>({ kind: 'clip-text', modelDir, text })
+    return this.request<string>({ kind: 'clip-text', modelDir, text }, 120_000)
   }
 
   clipEmbedImage(modelDir: string, path: string): Promise<string> {
-    return this.request<string>({ kind: 'clip-image', modelDir, path })
+    return this.request<string>({ kind: 'clip-image', modelDir, path }, 120_000)
   }
 
-  /** 应用退出时终止 worker；下次调用会重新拉起 */
+  /** 文本 + 图像一次前向（embedBoth）：索引重建省掉一次 2× 双塔推理 */
+  clipEmbedBoth(
+    modelDir: string,
+    text: string,
+    path?: string
+  ): Promise<{ text?: string; image?: string }> {
+    return this.request<{ text?: string; image?: string }>(
+      { kind: 'clip-both', modelDir, text, path },
+      180_000
+    )
+  }
+
+  /** 应用退出 / 空闲回收时终止 worker；下次调用会重新拉起 */
   dispose(): void {
+    this.clearIdleTimer()
     const worker = this.worker
     this.worker = null
     if (!worker) return
@@ -129,9 +201,19 @@ class ComputePool {
   }
 }
 
-let pool: ComputePool | null = null
+type PoolKind = 'general' | 'clip'
+const pools = new Map<PoolKind, ComputePool>()
 
-export function getComputePool(): ComputePool {
-  if (!pool) pool = new ComputePool()
+export function getComputePool(kind: PoolKind = 'general'): ComputePool {
+  let pool = pools.get(kind)
+  if (!pool) {
+    pool = new ComputePool()
+    pools.set(kind, pool)
+  }
   return pool
+}
+
+/** 应用退出时释放所有池 */
+export function disposeAllComputePools(): void {
+  for (const pool of pools.values()) pool.dispose()
 }

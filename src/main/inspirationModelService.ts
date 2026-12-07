@@ -22,7 +22,7 @@ import type {
 } from '@shared/protocol'
 import { CLIP_MODEL_FILES, CLIP_MODEL_ID, CLIP_MODEL_TOTAL_BYTES, clipDownloadUrl } from '@shared/clipModel'
 import { encodeVector, isClipModelReady } from '../runtime/tools/clipVectors'
-import { clipEmbedImage, clipEmbedText } from './clipCompute'
+import { clipEmbedBoth } from './clipCompute'
 
 /**
  * 灵感库向量模型管理 + 应用内重建索引（设置页「本地规范知识库」页签的后端）。
@@ -709,29 +709,29 @@ export async function rebuildInspirationIndex(params: {
       ]
         .filter(Boolean)
         .join(' ')
+    // 每条记录一次 embedBoth：文本 + 图像共用一次双塔前向，避免先空跑
+    // embedText（ViT 白算）再 embedImage 的 2× 推理
     for (let i = 0; i < records.length; i++) {
       const rec = records[i]
-      try {
-        rec.textVector = encodeVector(await clipEmbedText(clipDir, textForRecord(rec)))
-        textVectorCount += 1
-      } catch (err) {
-        errors.push({ path: rec.id, error: `文本向量失败：${err instanceof Error ? err.message : String(err)}` })
-      }
-      if ((i + 1) % 25 === 0 || i === records.length - 1) {
-        params.onProgress?.({ phase: 'text-vectors', done: i + 1, total: records.length })
-      }
-    }
-    for (let i = 0; i < records.length; i++) {
       const img = imagePaths[i]
-      if (!img) continue
       try {
-        records[i].imageVector = encodeVector(await clipEmbedImage(clipDir, img))
-        imageVectorCount += 1
+        const both = await clipEmbedBoth(clipDir, textForRecord(rec), img ?? undefined)
+        if (both.text) {
+          rec.textVector = encodeVector(both.text)
+          textVectorCount += 1
+        }
+        if (both.image) {
+          rec.imageVector = encodeVector(both.image)
+          imageVectorCount += 1
+        }
       } catch (err) {
-        errors.push({ path: img, error: `图像向量失败：${err instanceof Error ? err.message : String(err)}` })
+        errors.push({
+          path: img ?? rec.id,
+          error: `图文向量失败：${err instanceof Error ? err.message : String(err)}`
+        })
       }
       if ((i + 1) % 25 === 0 || i === records.length - 1) {
-        params.onProgress?.({ phase: 'image-vectors', done: i + 1, total: records.length })
+        params.onProgress?.({ phase: 'vectors', done: i + 1, total: records.length })
       }
     }
   }

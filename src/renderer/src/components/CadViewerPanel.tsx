@@ -74,6 +74,10 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  // 静态图纸层缓存：只有视口/图层可见性/数据版本变化才重绘 65k 图元；
+  // 鼠标移动、捕捉点、测量线等交互叠层每次只画轻量部分
+  const staticCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const staticKeyRef = useRef<string>('')
 
   // 视图变换：screenX = (worldX - centerX) * scale + width/2, screenY = height/2 - (worldY - centerY) * scale
   const viewRef = useRef({ centerX: 0, centerY: 0, scale: 1 })
@@ -169,73 +173,97 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
     const h = container.clientHeight
     if (w <= 0 || h <= 0) return
 
-    canvas.width = Math.floor(w * dpr)
-    canvas.height = Math.floor(h * dpr)
+    // 只在尺寸变化时重设缓冲：每帧重设 canvas.width 会重新分配整块缓冲
+    const nextW = Math.floor(w * dpr)
+    const nextH = Math.floor(h * dpr)
+    if (canvas.width !== nextW || canvas.height !== nextH) {
+      canvas.width = nextW
+      canvas.height = nextH
+    }
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.fillStyle = '#141619'
-    ctx.fillRect(0, 0, w, h)
-
+    // ---- 静态图纸层：按「视口 + 图层可见性 + 数据版本」缓存到离屏 canvas ----
+    // 大图每次鼠标移动都全量重绘 65k 图元会卡死；叠层（批注/测量/捕捉/十字线）
+    // 每次重画，图元只在缩放/平移/图层切换/数据更新时重绘
     const { scale } = viewRef.current
-    ctx.lineWidth = 1
+    const staticKey = `${w}x${h}@${dpr}|${viewRef.current.centerX},${viewRef.current.centerY},${scale}|${JSON.stringify(layerVis)}|${JSON.stringify(Array.from(layerColorMap.entries()))}|${renderTick}`
+    let staticCanvas = staticCanvasRef.current
+    if (!staticCanvas || staticKeyRef.current !== staticKey) {
+      const off = document.createElement('canvas')
+      off.width = canvas.width
+      off.height = canvas.height
+      const octx = off.getContext('2d')
+      if (!octx) return
+      octx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      octx.fillStyle = '#141619'
+      octx.fillRect(0, 0, w, h)
+      octx.lineWidth = 1
 
-    for (const ent of data.entities) {
-      if (layerVis[ent.layer] === false) continue
-      const stroke = ent.color ?? layerColorMap.get(ent.layer) ?? '#e4e4e7'
+      for (const ent of data.entities) {
+        if (layerVis[ent.layer] === false) continue
+        const stroke = ent.color ?? layerColorMap.get(ent.layer) ?? '#e4e4e7'
 
-      if (ent.kind === 'polyline') {
-        if (ent.pts.length < 2) continue
-        ctx.strokeStyle = stroke
-        if (ent.dashed) ctx.setLineDash([6, 4])
-        else ctx.setLineDash([])
+        if (ent.kind === 'polyline') {
+          if (ent.pts.length < 2) continue
+          octx.strokeStyle = stroke
+          if (ent.dashed) octx.setLineDash([6, 4])
+          else octx.setLineDash([])
 
-        ctx.beginPath()
-        const [sx0, sy0] = worldToScreen(ent.pts[0][0], ent.pts[0][1], w, h)
-        ctx.moveTo(sx0, sy0)
-        for (let k = 1; k < ent.pts.length; k++) {
-          const [sx, sy] = worldToScreen(ent.pts[k][0], ent.pts[k][1], w, h)
-          ctx.lineTo(sx, sy)
+          octx.beginPath()
+          const [sx0, sy0] = worldToScreen(ent.pts[0][0], ent.pts[0][1], w, h)
+          octx.moveTo(sx0, sy0)
+          for (let k = 1; k < ent.pts.length; k++) {
+            const [sx, sy] = worldToScreen(ent.pts[k][0], ent.pts[k][1], w, h)
+            octx.lineTo(sx, sy)
+          }
+          if (ent.closed) octx.closePath()
+          octx.stroke()
+        } else if (ent.kind === 'circle') {
+          const sr = ent.r * scale
+          if (sr < 0.4) continue
+          const [cx, cy] = worldToScreen(ent.cx, ent.cy, w, h)
+          if (cx + sr < 0 || cx - sr > w || cy + sr < 0 || cy - sr > h) continue
+          octx.setLineDash([])
+          octx.strokeStyle = stroke
+          octx.beginPath()
+          octx.arc(cx, cy, sr, 0, Math.PI * 2)
+          octx.stroke()
+        } else if (ent.kind === 'arc') {
+          const sr = ent.r * scale
+          if (sr < 0.4) continue
+          const [cx, cy] = worldToScreen(ent.cx, ent.cy, w, h)
+          octx.setLineDash([])
+          octx.strokeStyle = stroke
+          octx.beginPath()
+          // Canvas Y 轴向下，DXF 逆时针角度映射为负角逆时针绘制
+          octx.arc(cx, cy, sr, -ent.startAngle, -ent.endAngle, true)
+          octx.stroke()
+        } else if (ent.kind === 'text') {
+          const pxH = ent.height * scale
+          if (pxH < 5 || pxH > 200) continue
+          const [tx, ty] = worldToScreen(ent.x, ent.y, w, h)
+          if (tx < -150 || tx > w + 150 || ty < -60 || ty > h + 60) continue
+          octx.save()
+          octx.translate(tx, ty)
+          if (ent.rotation) octx.rotate((-ent.rotation * Math.PI) / 180)
+          octx.fillStyle = stroke
+          octx.font = `${Math.min(28, Math.max(8, Math.round(pxH)))}px sans-serif`
+          octx.fillText(ent.text, 0, 0)
+          octx.restore()
         }
-        if (ent.closed) ctx.closePath()
-        ctx.stroke()
-      } else if (ent.kind === 'circle') {
-        const sr = ent.r * scale
-        if (sr < 0.4) continue
-        const [cx, cy] = worldToScreen(ent.cx, ent.cy, w, h)
-        if (cx + sr < 0 || cx - sr > w || cy + sr < 0 || cy - sr > h) continue
-        ctx.setLineDash([])
-        ctx.strokeStyle = stroke
-        ctx.beginPath()
-        ctx.arc(cx, cy, sr, 0, Math.PI * 2)
-        ctx.stroke()
-      } else if (ent.kind === 'arc') {
-        const sr = ent.r * scale
-        if (sr < 0.4) continue
-        const [cx, cy] = worldToScreen(ent.cx, ent.cy, w, h)
-        ctx.setLineDash([])
-        ctx.strokeStyle = stroke
-        ctx.beginPath()
-        // Canvas Y 轴向下，DXF 逆时针角度映射为负角逆时针绘制
-        ctx.arc(cx, cy, sr, -ent.startAngle, -ent.endAngle, true)
-        ctx.stroke()
-      } else if (ent.kind === 'text') {
-        const pxH = ent.height * scale
-        if (pxH < 5 || pxH > 200) continue
-        const [tx, ty] = worldToScreen(ent.x, ent.y, w, h)
-        if (tx < -150 || tx > w + 150 || ty < -60 || ty > h + 60) continue
-        ctx.save()
-        ctx.translate(tx, ty)
-        if (ent.rotation) ctx.rotate((-ent.rotation * Math.PI) / 180)
-        ctx.fillStyle = stroke
-        ctx.font = `${Math.min(28, Math.max(8, Math.round(pxH)))}px sans-serif`
-        ctx.fillText(ent.text, 0, 0)
-        ctx.restore()
       }
-    }
 
-    ctx.setLineDash([])
+      octx.setLineDash([])
+      staticCanvasRef.current = off
+      staticKeyRef.current = staticKey
+      staticCanvas = off
+    }
+    // 主画布：先贴静态层（设备像素 1:1），再在 CSS 像素坐标系画交互叠层
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.drawImage(staticCanvas, 0, 0)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.lineWidth = 1
 
     // 绘制已保存的批注框
     annotations.forEach((ann, idx) => {

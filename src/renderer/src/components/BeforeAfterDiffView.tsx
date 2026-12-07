@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Columns2, History, MoveHorizontal, RotateCcw, SplitSquareHorizontal } from 'lucide-react'
 import clsx from 'clsx'
 import type { FileSnapshotEntry } from '@shared/ipc'
+import { invalidateThumbCache } from './canvas/CanvasParts'
 
 interface BeforeAfterDiffViewProps {
   filePath: string
@@ -196,6 +197,8 @@ export const BeforeAfterDiffView: React.FC<BeforeAfterDiffViewProps> = ({
     try {
       const res = await window.designAgent.files.restoreSnapshot(filePath, selectedSnapshot.id, rootDir)
       if (res.ok) {
+        // 文件已被覆盖：画布缩略图缓存必须失效，否则画布节点永显回滚前的旧图
+        invalidateThumbCache(filePath)
         setRestoredNotice('已回滚至所选版本（当前版已自动另存备份）')
         onRestored()
         setTimeout(() => setRestoredNotice(null), 2600)

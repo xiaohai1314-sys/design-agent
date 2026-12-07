@@ -37,9 +37,17 @@ interface ThumbRecord {
   dataUrl: string
   width?: number
   height?: number
+  /** 文件 mtime：与磁盘不符时缓存失效（覆盖写 / 回滚后不再永显旧图） */
+  mtimeMs?: number
 }
 
 const thumbCache = new Map<string, ThumbRecord>()
+
+/** 文件被覆盖/回滚后主动失效缩略图缓存（不传 path 清空全部） */
+export function invalidateThumbCache(path?: string): void {
+  if (path) thumbCache.delete(path)
+  else thumbCache.clear()
+}
 
 export function useThumb(
   path?: string,
@@ -56,19 +64,26 @@ export function useThumb(
       setRecord(null)
       return
     }
+    // 先用缓存即时显示，同时总是向主进程核对 mtime：文件被覆盖/回滚后必须刷新，
+    // 否则画布节点会永远显示旧图
     const cached = thumbCache.get(path)
     if (cached) {
       setRecord(cached)
       if (cached.width && cached.height) cbRef.current?.(cached.width, cached.height)
-      return
     }
     let cancelled = false
     void window.designAgent.files.readThumb(path).then((res) => {
       if (cancelled || !res.ok || !res.dataUrl) return
+      if (cached && res.mtimeMs !== undefined && cached.mtimeMs === res.mtimeMs) {
+        // 文件没变：沿用缓存（同时补上老缓存缺失的 mtime）
+        if (cached.mtimeMs === undefined) cached.mtimeMs = res.mtimeMs
+        return
+      }
       const next: ThumbRecord = {
         dataUrl: res.dataUrl,
         width: res.width,
-        height: res.height
+        height: res.height,
+        mtimeMs: res.mtimeMs
       }
       thumbCache.set(path, next)
       if (thumbCache.size > 160) {
