@@ -213,6 +213,7 @@ const api: DesignAgentBridgeApi = {
   pricing: {
     getLibrary: () => ipcRenderer.invoke(IPC_CHANNELS.PricingGetLibrary),
     importLibrary: (meta) => ipcRenderer.invoke(IPC_CHANNELS.PricingImportLibrary, meta),
+    updateMeta: (meta) => ipcRenderer.invoke(IPC_CHANNELS.PricingUpdateMeta, meta),
     openFolder: () => ipcRenderer.invoke(IPC_CHANNELS.PricingOpenFolder)
   },
   shell: {

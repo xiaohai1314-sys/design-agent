@@ -111,6 +111,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   // 用户还没保存的编辑（此前每次 settings 变化都 structuredClone 重置草稿）
   const draftInitRef = useRef(false)
   const genDraftInitRef = useRef(false)
+  // 记忆与资料页注册上来的统一保存（偏好 + 单价库元信息）
+  const memorySaveRef = useRef<(() => Promise<{ ok: boolean; error?: string }>) | null>(null)
   useEffect(() => {
     const justOpened = open && !wasOpenRef.current
     wasOpenRef.current = open
@@ -576,6 +578,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
       scan: '扫描素材',
       'text-vectors': '计算文本向量',
       'image-vectors': '计算图像向量',
+      vectors: '计算图文向量',
       write: '写入索引'
     }
     const off = window.designAgent.models.onInspirationRebuildProgress((p) =>
@@ -653,6 +656,12 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     try {
       await onSave(draft)
       if (onSaveGeneral) await onSaveGeneral(genDraft)
+      // 记忆与资料页的偏好/单价库元信息同样由「保存并应用」统一落盘
+      const memRes = await memorySaveRef.current?.()
+      if (memRes && !memRes.ok) {
+        setSaveError(memRes.error ?? '记忆与资料保存失败')
+        return
+      }
       const warnings = await probeEnabledImageChannelsOnSave(draft.imageGen)
       if (warnings.length > 0) {
         // 设置已保存生效；停留在生图页签展示告警，由用户看完后手动关闭
@@ -839,9 +848,17 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
           <WebSearchTab draft={draft} setDraft={setDraft} />
         ) : tab === 'desktop' ? (
           <DesktopTab genDraft={genDraft} setGenDraft={setGenDraft} />
-        ) : (
-          <MemoryTab />
-        )}
+        ) : null}
+
+        {/* 记忆与资料常驻挂载（display:none 隐藏）：切页签不丢未保存编辑，
+            「保存并应用」也能统一保存它的偏好与单价库元信息 */}
+        <div style={{ display: tab === 'memory' ? 'contents' : 'none' }}>
+          <MemoryTab
+            registerSave={(fn) => {
+              memorySaveRef.current = fn
+            }}
+          />
+        </div>
 
         <div className="flex items-center justify-end gap-2.5 px-5 py-3 border-t border-line bg-surface-muted/60">
           {saveError && (

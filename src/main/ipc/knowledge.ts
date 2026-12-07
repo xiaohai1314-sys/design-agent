@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join } from 'node:path'
 import { IPC_CHANNELS, type DiagnosticEntry, type PriceLibraryImportResult, type PriceLibraryMetaInput } from '@shared/ipc'
 import { discoverSkills } from '../../runtime/prompts'
-import { importPriceLibraryFile } from '../priceLibrary'
+import { importPriceLibraryFile, updatePriceLibraryMeta } from '../priceLibrary'
 import { capturePreEditSnapshot, listFileSnapshots, restoreFileSnapshot } from '@shared/fileSnapshots'
 import type { MainIpcDeps } from './types'
 import { dialog, shell, app } from 'electron'
@@ -140,6 +140,11 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
       if (picked.canceled || !file) return { ok: false, canceled: true }
       return importPriceLibraryFile(file, deps.priceLibraryPath(), meta)
     }
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PricingUpdateMeta,
+    (_e, meta?: { region?: string; effectiveDate?: string }) =>
+      updatePriceLibraryMeta(deps.priceLibraryPath(), meta ?? {})
   )
   ipcMain.handle(IPC_CHANNELS.PricingOpenFolder, async () => {
     const file = deps.priceLibraryPath()

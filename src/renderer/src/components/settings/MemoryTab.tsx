@@ -1,9 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FolderOpen, RefreshCw, Save, Upload } from 'lucide-react'
 import type { PriceLibraryStats } from '@shared/ipc'
 
-/** 设置 → 全局偏好（跨项目）与全局造价单价库 */
-export function MemoryTab(): React.JSX.Element {
+/**
+ * 设置 → 全局偏好（跨项目）与全局造价单价库。
+ * registerSave：把本页的「保存全部」注册给设置弹窗的「保存并应用」按钮，
+ * 否则用户改完偏好/单价库元信息直接点底部保存，改动会被静默丢弃。
+ */
+export function MemoryTab({
+  registerSave
+}: {
+  registerSave?: (fn: () => Promise<{ ok: boolean; error?: string }>) => void
+}): React.JSX.Element {
   const [prefs, setPrefs] = useState('')
   const [prefsPath, setPrefsPath] = useState('')
   const [loading, setLoading] = useState(true)
@@ -41,6 +49,30 @@ export function MemoryTab(): React.JSX.Element {
       // 单价库状态读取失败不影响偏好编辑
     }
   }
+
+  // 注册给设置弹窗「保存并应用」的统一保存：偏好 + 单价库元信息
+  const latestRef = useRef({ prefs, regionInput, dateInput, hasLibrary: false })
+  latestRef.current = { prefs, regionInput, dateInput, hasLibrary: Boolean(library?.exists) }
+  useEffect(() => {
+    registerSave?.(async () => {
+      const cur = latestRef.current
+      try {
+        await window.designAgent.memory.saveGlobalPreferences(cur.prefs)
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+      if (cur.hasLibrary) {
+        const res = await window.designAgent.pricing.updateMeta({
+          region: cur.regionInput,
+          effectiveDate: cur.dateInput
+        })
+        if (!res.ok) return { ok: false, error: res.error ?? '单价库元信息保存失败' }
+        if (res.stats) setLibrary(res.stats)
+      }
+      setSavedAt(new Date().toLocaleTimeString())
+      return { ok: true }
+    })
+  }, [registerSave])
 
   useEffect(() => {
     void loadPrefs()

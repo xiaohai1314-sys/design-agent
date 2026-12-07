@@ -235,8 +235,33 @@ export async function importPriceLibraryFile(
   return { ok: true, stats: readPriceLibraryStatsFromPath(targetPath) }
 }
 
-export function readPriceLibraryStatsFromPath(path: string): PriceLibraryStats {
-  if (!existsSync(path)) return { path, exists: false, itemCount: 0 }
+/**
+ * 更新单价库元信息（地区 / 生效日期）：只改已存在库的元字段，不动单价明细。
+ * 设置页「保存并应用」统一调用，避免这两个输入框改完没有保存入口。
+ */
+export function updatePriceLibraryMeta(
+  targetPath: string,
+  meta: { region?: string; effectiveDate?: string }
+): { ok: true; stats: PriceLibraryStats } | { ok: false; error: string } {
+  if (!existsSync(targetPath)) {
+    return { ok: false, error: '尚未导入单价表，先导入后再修改地区 / 生效日期' }
+  }
+  try {
+    const data = JSON.parse(readFileSync(targetPath, 'utf8')) as PriceLibraryFile
+    const region = meta.region?.trim() ?? ''
+    const effectiveDate = meta.effectiveDate?.trim() ?? ''
+    if (region) data.region = region
+    else delete data.region
+    if (effectiveDate) data.effectiveDate = effectiveDate
+    else delete data.effectiveDate
+    writeFileSync(targetPath, JSON.stringify(data, null, 2), 'utf8')
+    return { ok: true, stats: readPriceLibraryStatsFromPath(targetPath) }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+export function readPriceLibraryStatsFromPath(path: string): PriceLibraryStats {  if (!existsSync(path)) return { path, exists: false, itemCount: 0 }
   try {
     const st = statSync(path)
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as {

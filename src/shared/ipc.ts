@@ -162,6 +162,7 @@ export const IPC_CHANNELS = {
   MemorySaveGlobalPreferences: 'memory:save-global-preferences',
   PricingGetLibrary: 'pricing:get-library',
   PricingImportLibrary: 'pricing:import-library',
+  PricingUpdateMeta: 'pricing:update-meta',
   PricingOpenFolder: 'pricing:open-folder',
   EyedropperCapture: 'eyedropper:capture',
   EyedropperOpen: 'eyedropper:open',
@@ -970,7 +971,15 @@ export interface DesignAgentBridgeApi {
     }>
     readThumb: (
       filePath: string
-    ) => Promise<{ ok: boolean; dataUrl?: string; width?: number; height?: number; error?: string }>
+    ) => Promise<{
+      ok: boolean
+      dataUrl?: string
+      width?: number
+      height?: number
+      /** 文件 mtime：渲染端缓存据此失效（文件被覆盖/回滚后不再永显旧图） */
+      mtimeMs?: number
+      error?: string
+    }>
     readBytes: (filePath: string) => Promise<{ ok: boolean; base64?: string; size?: number; error?: string }>
     saveText: (filePath: string, content: string, rootDir?: string) => Promise<{ ok: boolean; error?: string }>
     saveAs: (filePath: string) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>
@@ -1038,6 +1047,12 @@ export interface DesignAgentBridgeApi {
     getLibrary: () => Promise<PriceLibraryStats>
     /** 选择一个 JSON / Excel (.xlsx) 单价表导入为全局单价库（可附带地区与生效日期） */
     importLibrary: (meta?: PriceLibraryMetaInput) => Promise<PriceLibraryImportResult>
+    /** 更新已导入单价库的地区 / 生效日期（不重新导入明细） */
+    updateMeta: (meta: { region?: string; effectiveDate?: string }) => Promise<{
+      ok: boolean
+      error?: string
+      stats?: PriceLibraryStats
+    }>
     openFolder: () => Promise<void>
   }
   shell: {
