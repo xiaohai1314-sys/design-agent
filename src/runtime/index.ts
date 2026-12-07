@@ -1036,14 +1036,18 @@ async function executeTurn(
     modelCalls: 0,
     model: modelProfile.model
   }
-  const addUsage = (delta: UsageDelta): void => {
+  const addUsage = (delta: UsageDelta, opts?: { subagent?: boolean }): void => {
     turnUsage.inputTokens += delta.inputTokens
     turnUsage.outputTokens += delta.outputTokens
     turnUsage.cacheReadTokens += delta.cacheReadTokens
     turnUsage.cacheCreationTokens += delta.cacheCreationTokens
     turnUsage.totalTokens += delta.totalTokens
     turnUsage.modelCalls += 1
-    turnUsage.lastInputTokens = delta.inputTokens
+    // 子智能体用的是小 Prompt：不能覆写主会话的 lastInputTokens（上下文用量条），
+    // 0 值也不覆盖（避免用量条被清空）
+    if (!opts?.subagent && delta.inputTokens > 0) {
+      turnUsage.lastInputTokens = delta.inputTokens
+    }
     post({ type: 'usage', requestId, threadId, usage: { ...turnUsage } })
   }
 

@@ -556,8 +556,9 @@ export const App: React.FC = () => {
       <UpdateBanner />
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
-      {/* 校准台 hidden 保活：条件渲染会在切回对话时卸载组件丢掉全部 4 步进度 */}
-      <div hidden={activeView !== 'calibration'} className="contents">
+      {/* 校准台 hidden 保活：条件渲染会在切回对话时卸载组件丢掉全部 4 步进度。
+          必须用内联 style：Tailwind 的 .contents 会覆盖 [hidden] 的 UA display:none */}
+      <div style={{ display: activeView !== 'calibration' ? 'none' : 'contents' }}>
         <ErrorBoundary name="校准台"><React.Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs text-muted-ink">加载中…</div>}><CalibrationWorkbench
           rootDir={activeTask?.rootDir}
           onBackToChat={() => setActiveView('chat')}
@@ -568,7 +569,7 @@ export const App: React.FC = () => {
           }}
         /></React.Suspense></ErrorBoundary>
       </div>
-      <div hidden={activeView === 'calibration'} className="contents">
+      <div style={{ display: activeView === 'calibration' ? 'none' : 'contents' }}>
       <>
       <WorkspaceSidebar
         activeView={activeView}

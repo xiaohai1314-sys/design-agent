@@ -179,14 +179,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         // 异步回调完成时面板可能已卸载或已切换到另一个模型：直接丢弃，
         // 否则几何/纹理被塞进已 dispose 的场景，GPU 资源永久泄漏
         if (disposed) {
-          gltf.scene.traverse((obj) => {
-            const mesh = obj as THREE.Mesh
-            if (mesh.isMesh) {
-              mesh.geometry?.dispose()
-              const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-              for (const m of mats) m?.dispose()
-            }
-          })
+          disposeSceneResources(gltf.scene)
           return
         }
         modelRoot = gltf.scene
@@ -271,6 +264,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         })
       },
       (err) => {
+        if (disposed) return
         setError(`GLB 渲染解析失败：${err instanceof Error ? err.message : String(err)}`)
       }
     )
@@ -292,7 +286,20 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         -((e.clientY - rect.top) / rect.height) * 2 + 1
       )
       raycaster.setFromCamera(ndc, camera)
-      const hits = raycaster.intersectObject(modelRoot, true)
+      // 跳过隐藏构件与剖切面另一侧（不可见）的构件：默认 intersectObject 不看
+      // visible / clippingPlanes，会点到场景树里已隐藏的节点或剖切掉的几何
+      const hits = raycaster.intersectObject(modelRoot, true).filter((hit) => {
+        let obj: THREE.Object3D | null = hit.object
+        while (obj) {
+          if (!obj.visible) return false
+          obj = obj.parent
+        }
+        const mat = (hit.object as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
+        const mats = Array.isArray(mat) ? mat : mat ? [mat] : []
+        return !mats.some((m) =>
+          m.clippingPlanes?.some((plane) => plane.distanceToPoint(hit.point) < 0)
+        )
+      })
       if (hits.length > 0) {
         const hit = hits[0]
         const p = hit.point
@@ -417,11 +424,18 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   }, [measurePts, stats])
 
   // 在三维空间同步渲染红色打点球标
+  // 切换模型时清空批注与待定标注：旧模型的坐标点对新模型没有意义
+  useEffect(() => {
+    setAnnotations([])
+    setPendingPin(null)
+  }, [glbBase64])
+
   useEffect(() => {
     const group = markersGroupRef.current
     if (!group) return
     clearSceneGroup(group)
     renderDirtyRef.current = true
+    if (annotations.length === 0) return
     const radius = stats ? Math.max(...stats.size) * 0.015 : 0.1
     const geom = new THREE.SphereGeometry(Math.max(0.02, radius), 16, 16)
     const mat = new THREE.MeshBasicMaterial({ color: 0x3b82f6 })

@@ -1,11 +1,27 @@
 import React, { useState } from 'react'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import { BookOpen, Check, Copy } from 'lucide-react'
 import { ErrorBoundary } from './ErrorBoundary'
+
+/** 规范引用 → 链接：代码块/行内代码里的 <source> 保持原样，不转链接 */
+function prepareCitationLinks(content: string): string {
+  const parts = content.split(/(```[\s\S]*?```|`[^`\n]*`)/g)
+  return parts
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part // 代码片段原样保留
+      return part.replace(/<source>([^<]+)<\/source>/g, (_m, cite: string) => {
+        const text = cite.trim()
+        // encodeURIComponent 不转义括号，而 markdown 链接目标里的裸括号会截断 URL
+        const encoded = encodeURIComponent(text).replace(/\(/g, '%28').replace(/\)/g, '%29')
+        return `[${text}](regulation://cite/${encoded})`
+      })
+    })
+    .join('')
+}
 
 // mermaid 单独成 chunk，只有出现 mermaid 代码块时才加载
 const MermaidDiagram = React.lazy(() =>
@@ -76,24 +92,29 @@ export const MarkdownRenderer: React.FC<{
   // 规范引用 <source>GB50763-2012-3.9.3</source>：后端要求句末标注，前端先转成
   // regulation://cite/ 链接，否则 react-markdown 把 HTML 原样当文本裸显；
   // 用链接而不是占位符能保留引用在段落内的原位。
-  const prepared = onOpenCitation
-    ? content.replace(/<source>([^<]+)<\/source>/g, (_m, cite: string) => {
-        return `[${encodeURIComponent(cite.trim())}](regulation://cite/${encodeURIComponent(cite.trim())})`
-      })
-    : content
+  const prepared = onOpenCitation ? prepareCitationLinks(content) : content
 
   return (
     <ErrorBoundary name="Markdown 渲染">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}
+        // react-markdown 10 的 defaultUrlTransform 只放行 http/https/mailto 等，
+        // 会把 regulation://cite/ 静默清成空串——引用芯片就永远点不开
+        urlTransform={(url) => (url.startsWith('regulation://cite/') ? url : defaultUrlTransform(url))}
         components={{
           code: ({ className, children }) => (
             <CodeBlockWithCopy className={className}>{children}</CodeBlockWithCopy>
           ),
           a: ({ href, children }) => {
             if (href?.startsWith('regulation://cite/') && onOpenCitation) {
-              const cite = decodeURIComponent(href.slice('regulation://cite/'.length))
+              const raw = href.slice('regulation://cite/'.length)
+              let cite = raw
+              try {
+                cite = decodeURIComponent(raw)
+              } catch {
+                // 编码异常时按原样展示，不能整个渲染崩掉
+              }
               return (
                 <button
                   type="button"

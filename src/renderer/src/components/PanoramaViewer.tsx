@@ -15,6 +15,9 @@ export const PanoramaViewer: React.FC<{
   onClose: () => void
 }> = ({ dataUrl, title, onClose }) => {
   const mountRef = useRef<HTMLDivElement>(null)
+  // 效果只随 dataUrl 重建；Escape 关闭走 ref，避免 onClose 换引用导致整场景重建
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   useEffect(() => {
     const mount = mountRef.current
@@ -40,11 +43,13 @@ export const PanoramaViewer: React.FC<{
     texture.colorSpace = THREE.SRGBColorSpace
     const geometry = new THREE.SphereGeometry(50, 48, 32)
     // 相机在球内看 BackSide 时贴图是水平镜像的：必须把几何 X 轴翻转，
-    // 否则所有室内空间左右反置、文字反写
+    // 否则所有室内空间左右反置、文字反写。注意 scale(-1,1,1) 会把三角面
+    // 绕序一起翻转（原本朝外的面变成朝内），所以材质必须用 FrontSide——
+    // 继续用 BackSide 会剔除球内全部可见面，画面纯黑。
     geometry.scale(-1, 1, 1)
     const sphere = new THREE.Mesh(
       geometry,
-      new THREE.MeshBasicMaterial({ map: texture, side: THREE.BackSide })
+      new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide })
     )
     scene.add(sphere)
 
@@ -107,16 +112,23 @@ export const PanoramaViewer: React.FC<{
     el.addEventListener('pointerdown', onDown)
     el.addEventListener('pointermove', onMove)
     el.addEventListener('pointerup', onUp)
+    el.addEventListener('pointercancel', onUp)
     el.addEventListener('wheel', onWheel, { passive: false })
     window.addEventListener('resize', onResize)
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onCloseRef.current()
+    }
+    window.addEventListener('keydown', onKey)
 
     return () => {
       disposed = true
       el.removeEventListener('pointerdown', onDown)
       el.removeEventListener('pointermove', onMove)
       el.removeEventListener('pointerup', onUp)
+      el.removeEventListener('pointercancel', onUp)
       el.removeEventListener('wheel', onWheel)
       window.removeEventListener('resize', onResize)
+      window.removeEventListener('keydown', onKey)
       texture.dispose()
       sphere.geometry.dispose()
       ;(sphere.material as THREE.Material).dispose()
@@ -128,7 +140,16 @@ export const PanoramaViewer: React.FC<{
   // createPortal 到 document.body：否则 fixed 定位被画布卡片的 transform+overflow-hidden
   // 捕获（transform 会让 fixed 相对该祖先定位），全景被裁切死锁在 280×200 卡片里
   return createPortal(
-    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 p-4">
+    <div
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 p-4"
+      // Portal 的 React 事件仍会沿 React 树冒泡回画布卡片：不拦截的话在全景里拖动
+      // 会连带拖动背后的画布节点
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerUp={(e) => e.stopPropagation()}
+      onPointerMove={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+    >
       <div className="w-[min(960px,95vw)] rounded-modal border border-line bg-surface shadow-modal overflow-hidden">
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-line">
           <span className="text-sm font-semibold text-ink">全景预览</span>

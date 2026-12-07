@@ -227,13 +227,17 @@ export async function distillProjectMemory(params: {
         }
       }
 
-      // 否决行插入「## 当前不默认采用」节：没有该节就在文件末尾追加节标题
+      // 否决行插入「## 当前不默认采用」节：没有该节就在文件末尾追加节标题；
+      // 有则插到节末（下一节标题之前）——直接 push 到文件末尾会在该节不在末尾时
+      // 把否决项写进后面的「## 已确认」等节里
       if (rejectedNew.length > 0) {
         const idx = findSection('## 当前不默认采用')
         if (idx === -1) {
           lines.push('', '## 当前不默认采用', ...rejectedNew)
         } else {
-          lines.push(...rejectedNew)
+          let end = idx + 1
+          while (end < lines.length && !lines[end].startsWith('## ')) end += 1
+          lines.splice(end, 0, ...rejectedNew)
         }
       }
 

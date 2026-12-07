@@ -107,11 +107,18 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   const [ccProbes, setCcProbes] = useState<Record<string, ProbeResultState>>({})
 
   const wasOpenRef = useRef(false)
+  // 每次打开只初始化一次草稿：保存后 settings 回写、父组件重渲染都不能覆盖
+  // 用户还没保存的编辑（此前每次 settings 变化都 structuredClone 重置草稿）
+  const draftInitRef = useRef(false)
+  const genDraftInitRef = useRef(false)
   useEffect(() => {
     const justOpened = open && !wasOpenRef.current
     wasOpenRef.current = open
-    if (!open) return
-    // 只在打开时重置页签与探活状态；保存后 settings 回写不应清掉刚展示的探活告警
+    if (!open) {
+      draftInitRef.current = false
+      genDraftInitRef.current = false
+      return
+    }
     if (justOpened) {
       setTab(initialTab ?? 'llm')
       setProfileProbe(null)
@@ -120,12 +127,14 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
       setSaveProbeWarnings([])
       void refreshRecognizedCandidates()
     }
-    if (settings) {
+    if (settings && !draftInitRef.current) {
       setDraft(structuredClone(settings))
       setSelectedId(settings.activeProfileId || settings.profiles[0]?.id || '')
+      draftInitRef.current = true
     }
-    if (generalSettings) {
+    if (generalSettings && !genDraftInitRef.current) {
       setGenDraft({ ...generalSettings })
+      genDraftInitRef.current = true
     }
   }, [open, initialTab, settings, generalSettings])
 

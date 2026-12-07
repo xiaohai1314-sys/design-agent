@@ -199,11 +199,12 @@ export async function prepareTurnContext(
     if (mcpBundle && mcpBundle.failedServers.length > 0) {
       extraMcpBundle = await params.connectMcp(mcpBundle.failedServers, params.mcpImageDir)
       mcpBundle.tools.push(...(extraMcpBundle?.tools ?? []))
-      // 只合并新连上 server 的提示词：直接覆盖会把本次重连失败 server 之前
-      // 已成功连接的 serverPrompts 全部丢掉
-      if (extraMcpBundle?.serverPrompts?.length) {
-        mcpBundle.serverPrompts = [...(mcpBundle.serverPrompts ?? []), ...extraMcpBundle.serverPrompts]
-      }
+      // serverPrompts 装的是整个提示段（<mcp-servers> / <mcp-status>）：
+      // 重连成功后必须移除旧的失败提示段，否则同一条消息里既说连不上又说连上了
+      const sections = (mcpBundle.serverPrompts ?? []).filter((s) => !s.startsWith('<mcp-status>'))
+      sections.push(...(extraMcpBundle?.serverPrompts ?? []))
+      mcpBundle.serverPrompts = sections
+      mcpBundle.failedServers = extraMcpBundle?.failedServers ?? []
     }
   }
 
