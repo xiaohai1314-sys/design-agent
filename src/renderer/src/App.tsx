@@ -556,7 +556,8 @@ export const App: React.FC = () => {
       <UpdateBanner />
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
-      {activeView === 'calibration' ? (
+      {/* 校准台 hidden 保活：条件渲染会在切回对话时卸载组件丢掉全部 4 步进度 */}
+      <div hidden={activeView !== 'calibration'} className="contents">
         <ErrorBoundary name="校准台"><React.Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs text-muted-ink">加载中…</div>}><CalibrationWorkbench
           rootDir={activeTask?.rootDir}
           onBackToChat={() => setActiveView('chat')}
@@ -566,7 +567,8 @@ export const App: React.FC = () => {
             setInputText(`${summary}\n\n已校准数据文件路径：${outputPath}`)
           }}
         /></React.Suspense></ErrorBoundary>
-      ) : (
+      </div>
+      <div hidden={activeView === 'calibration'} className="contents">
       <>
       <WorkspaceSidebar
         activeView={activeView}
@@ -803,7 +805,8 @@ export const App: React.FC = () => {
         />
       )}
       </>
-      )}
+      </div>
+      </div>
 
       {diagnosticsOpen && (
         <DiagnosticsModal

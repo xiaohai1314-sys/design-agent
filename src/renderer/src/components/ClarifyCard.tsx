@@ -63,6 +63,11 @@ export const ClarifyCard: React.FC<ClarifyCardProps> = ({
     }
   }
 
+  /** 翻页/离开本题时把当前题的实时状态落盘到 answersRef，否则多题提交丢前题答案 */
+  const persistCurrentPage = (): void => {
+    answersRef.current[pageIndex] = buildAnswer(pageIndex)
+  }
+
   const skip = (): void => {
     setCustom((c) => setAt(c, pageIndex, ''))
     setSingle((s) => setAt(s, pageIndex, null))
@@ -104,7 +109,10 @@ export const ClarifyCard: React.FC<ClarifyCardProps> = ({
               <button
                 type="button"
                 disabled={pageIndex === 0}
-                onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+                onClick={() => {
+                  persistCurrentPage()
+                  setPageIndex((p) => Math.max(0, p - 1))
+                }}
                 className="p-1 rounded hover:bg-surface-hover disabled:opacity-30 cursor-pointer"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
@@ -115,7 +123,10 @@ export const ClarifyCard: React.FC<ClarifyCardProps> = ({
               <button
                 type="button"
                 disabled={isLast}
-                onClick={() => setPageIndex((p) => Math.min(total - 1, p + 1))}
+                onClick={() => {
+                  persistCurrentPage()
+                  setPageIndex((p) => Math.min(total - 1, p + 1))
+                }}
                 className="p-1 rounded hover:bg-surface-hover disabled:opacity-30 cursor-pointer"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -177,6 +188,8 @@ export const ClarifyCard: React.FC<ClarifyCardProps> = ({
                 value={custom[pageIndex]}
                 onChange={(e) => setCustom((c) => setAt(c, pageIndex, e.target.value))}
                 onKeyDown={(e) => {
+                  // IME 组合中（拼音输入回车选词）不当作提交
+                  if (e.nativeEvent.isComposing) return
                   if (e.key === 'Enter' && canSubmit) {
                     e.preventDefault()
                     complete(buildAnswer(pageIndex))

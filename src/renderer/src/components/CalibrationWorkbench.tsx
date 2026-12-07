@@ -601,7 +601,13 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   }
 
   return (
-    <div className="flex-1 min-w-0 h-full flex flex-col bg-canvas text-ink overflow-hidden select-none">
+    <div className="relative flex-1 min-w-0 h-full flex flex-col bg-canvas text-ink overflow-hidden select-none">
+      {/* flashToast 的提示此前从未渲染（7 处调用全部隐身），这里统一挂全局 toast */}
+      {toast && (
+        <div className="absolute left-1/2 top-14 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-zinc-900/95 text-white text-xs shadow-lg pointer-events-none">
+          {toast}
+        </div>
+      )}
       <CalibrationHeader
         {...stepCommon}
         step={step}

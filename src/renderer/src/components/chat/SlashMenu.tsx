@@ -86,7 +86,10 @@ export function useSlashMenuController(opts: SlashMenuControllerOpts): {
       hasActiveTask: Boolean(activeTaskId),
       currentModelLabel: activeProfile?.model || activeProfile?.label,
       profileCount: configuredProfiles.length,
-      contextUsageText: formatContextUsage(lastUsage?.inputTokens, activeProfile?.contextWindowTokens)
+      contextUsageText: formatContextUsage(
+        lastUsage?.lastInputTokens ?? lastUsage?.inputTokens,
+        activeProfile?.contextWindowTokens
+      )
     })
   }, [turns, hasApiKey, running, activeTaskId, activeProfile, configuredProfiles])
 

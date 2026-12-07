@@ -336,8 +336,9 @@ function estimateContentWeightChars(content: unknown): number {
       if (typeof part === 'string') total += part.length
       else if (part && typeof part === 'object') {
         const p = part as { type?: string; text?: unknown }
-        if (p.type === 'image_url') {
+        if (p.type === 'image_url' || p.type === 'image') {
           // 单张视觉图片按约 1500~2000 tokens (~4000 chars) 计入上下文压力预算
+          // （image_url 是 OpenAI 口径，image 是 Anthropic 原生口径——漏计后者预算会低估）
           total += 4000
         } else if ('text' in p) {
           total += String(p.text ?? '').length

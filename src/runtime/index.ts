@@ -317,7 +317,9 @@ export async function runAgentLoop(params: {
       if (
         compactContext &&
         !signal.aborted &&
-        /(context.*length|maximum context|too many tokens|token limit)/i.test(msg)
+        // Anthropic 溢出报 "prompt is too long: N tokens > M maximum context"，
+        // 此前漏匹配导致 Claude 渠道溢出后不压缩重试、整轮失败
+        /(context.*length|maximum context|too many tokens|token limit|prompt is too long)/i.test(msg)
       ) {
         const res = await compactHistoryIfNeeded({
           rootDir: compactContext.rootDir,
@@ -1041,6 +1043,7 @@ async function executeTurn(
     turnUsage.cacheCreationTokens += delta.cacheCreationTokens
     turnUsage.totalTokens += delta.totalTokens
     turnUsage.modelCalls += 1
+    turnUsage.lastInputTokens = delta.inputTokens
     post({ type: 'usage', requestId, threadId, usage: { ...turnUsage } })
   }
 

@@ -794,5 +794,7 @@ export interface TurnUsageStats {
   cacheCreationTokens: number
   totalTokens: number
   modelCalls: number
+  /** 最后一次模型调用的 inputTokens：上下文用量显示用它（整轮累计会把多调用轮次虚高成 100%） */
+  lastInputTokens?: number
   model?: string
 }

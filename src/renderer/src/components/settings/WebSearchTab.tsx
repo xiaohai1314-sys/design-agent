@@ -38,16 +38,19 @@ export function WebSearchTab({ draft, setDraft }: WebSearchTabProps): React.JSX.
         <label className="block font-medium text-secondary-ink mb-1">搜索引擎通道</label>
         <select
           value={draft.webSearch?.provider ?? 'duckduckgo'}
-          onChange={(e) =>
+          onChange={(e) => {
+            const nextProvider = e.target.value as 'duckduckgo' | 'tavily' | 'bocha'
             setDraft({
               ...draft,
               webSearch: {
                 enabled: draft.webSearch?.enabled ?? true,
-                apiKey: draft.webSearch?.apiKey ?? '',
-                provider: e.target.value as 'duckduckgo' | 'tavily' | 'bocha'
+                // 切换服务商必须清空 Key：脱敏值保留会被 restoreSecrets 原样回填，
+                // 把 A 厂商的 Key 发往 B 厂商服务器（跨厂商泄露）
+                apiKey: draft.webSearch?.provider === nextProvider ? (draft.webSearch?.apiKey ?? '') : '',
+                provider: nextProvider
               }
             })
-          }
+          }}
           className="w-full px-3 py-2 rounded-lg border border-line bg-surface outline-none focus:border-brand"
         >
           <option value="duckduckgo">DuckDuckGo HTML（免费免 API Key）</option>

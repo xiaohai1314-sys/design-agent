@@ -8,6 +8,15 @@ import type { MainIpcDeps } from './types'
 export function registerCalibrationIpc(deps: MainIpcDeps): void {
   const { calibrationService, guards, assertAuthorizedReadPath, pickedFiles } = deps
 
+  /**
+   * 从产物路径反推 workRoot：产物在 `<workRoot>/.design-agent/plans/<stem>.plan.json`
+   * （calibrationService.build 的 plansDir 口径）。传给 calibrationService 的 workRoot
+   * 会被再拼一层 `.design-agent/...`——只剥两层 dirname 会得到 `<workRoot>/.design-agent`，
+   * 写出嵌套的 `.design-agent/.design-agent/` 目录。必须剥三层。
+   */
+  const workRootFromProduct = (target: string): string =>
+    dirname(workRootFromProduct(target))
+
   const resolveCalibrationRoot = (rootDir?: string): string => {
     if (rootDir?.trim()) return guards().assertWorkspaceRoot(rootDir)
     const fallback = join(deps.store.getWorkspacesDir(), '_calibration')
@@ -100,7 +109,7 @@ export function registerCalibrationIpc(deps: MainIpcDeps): void {
       payload: { outputPath: string; decisions: import('@shared/ipc').CalibrationDecisionPayload }
     ) => {
       const target = guards().assertWritableWorkspacePath(payload.outputPath)
-      return calibrationService.applyDecisions(target, payload.decisions, dirname(dirname(target)))
+      return calibrationService.applyDecisions(target, payload.decisions, workRootFromProduct(target))
     }
   )
 
@@ -114,7 +123,7 @@ export function registerCalibrationIpc(deps: MainIpcDeps): void {
       const bPath = payload.buildingPath ? guards().assertWritableWorkspacePath(payload.buildingPath) : undefined
       return calibrationService.reviseFloor(
         { ...payload, planPath: target, buildingPath: bPath },
-        dirname(dirname(target))
+        workRootFromProduct(target)
       )
     }
   )
@@ -129,7 +138,7 @@ export function registerCalibrationIpc(deps: MainIpcDeps): void {
       const bPath = payload.buildingPath ? guards().assertWritableWorkspacePath(payload.buildingPath) : undefined
       return calibrationService.reextractFloor(
         { ...payload, planPath: target, buildingPath: bPath },
-        dirname(dirname(target))
+        workRootFromProduct(target)
       )
     }
   )
@@ -138,7 +147,7 @@ export function registerCalibrationIpc(deps: MainIpcDeps): void {
     IPC_CHANNELS.CalibrationExportDxf,
     async (_e, payload: { outputPath: string; levels?: string }) => {
       const target = guards().assertWritableWorkspacePath(payload.outputPath)
-      return calibrationService.exportDxf(target, dirname(dirname(target)), payload.levels)
+      return calibrationService.exportDxf(target, workRootFromProduct(target), payload.levels)
     }
   )
 
@@ -146,7 +155,7 @@ export function registerCalibrationIpc(deps: MainIpcDeps): void {
     IPC_CHANNELS.CalibrationExportGlb,
     async (_e, payload: { sourcePath: string }) => {
       const source = guards().assertWritableWorkspacePath(payload.sourcePath)
-      return calibrationService.exportGlb(source, dirname(dirname(source)))
+      return calibrationService.exportGlb(source, workRootFromProduct(source))
     }
   )
 }

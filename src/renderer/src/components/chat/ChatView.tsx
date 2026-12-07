@@ -330,6 +330,7 @@ export const ChatView: React.FC<{
 
           {pendingAskUser && activeTaskId && (
             <ClarifyCard
+              key={pendingAskUser.id ?? pendingAskUser.requestId}
               questions={pendingAskUser.questions}
               interaction={pendingAskUser.interaction}
               onSubmit={(answers) => submitUserAnswer(activeTaskId, answers)}
