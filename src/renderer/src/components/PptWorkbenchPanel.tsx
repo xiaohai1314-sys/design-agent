@@ -96,12 +96,17 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
   const slideCanvasRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
 
+  // 切换文件才重置 revision：不能放进带 reloadNonce 的加载 effect——
+  // applyOps/undo 写完 revision 后紧接着 bump reloadNonce，那会把刚写入的
+  // revision 清回 undefined，乐观锁形同虚设
+  useEffect(() => {
+    revisionRef.current = undefined
+  }, [filePath])
+
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError(null)
-    // 切换文件：revision 归零重取，沿用旧文件的 revision 必报 stale
-    revisionRef.current = undefined
     window.designAgent.files
       .readBytes(filePath)
       .then(async (res) => {

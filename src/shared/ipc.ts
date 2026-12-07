@@ -995,8 +995,8 @@ export interface DesignAgentBridgeApi {
       /** 调用方持有的修订号：与当前不符时拒绝（stale），防止两处同时改 */
       expectedRevision?: number
     }) => Promise<{ ok: boolean; appliedCount: number; canUndo: boolean; revision?: number; error?: string }>
-    /** 撤销上一版（内存栈为空时尝试恢复磁盘快照） */
-    undo: (pptPath: string) => Promise<{ ok: boolean; canUndo: boolean; error?: string }>
+    /** 撤销上一版（内存栈为空时尝试恢复磁盘快照）；revision 为撤销后的当前修订号 */
+    undo: (pptPath: string) => Promise<{ ok: boolean; canUndo: boolean; revision?: number; error?: string }>
   }
   skills: {
     list: () => Promise<SkillInfo[]>

@@ -68,7 +68,7 @@ export interface TurnToolsParams {
   extraEnvPaths: string[]
   pythonExe: string
   mcpTools: DynamicStructuredTool[]
-  addUsage: (delta: never) => void
+  addUsage: (delta: never, opts?: { subagent?: boolean }) => void
   post: (msg: RuntimeOutbound) => void
   requestId: string
   threadId: string
@@ -90,9 +90,10 @@ export function createTurnTools(params: TurnToolsParams): {
   const allowedReadPaths = [...params.filelistPaths, ...params.conversationRefPaths]
   // 灵感库目录必须可读：AI 搜出灵感图后要能 read_file 看图 / 垫图，
   // 否则 search_inspiration 命中的路径全部被路径鉴权拦截（闭环断裂）
-  const inspirationRoot = params.inspirationFolder
-  const readOnlyRoots = [skillsRoot, resolvePresetsRoot(undefined, skillsRoot), inspirationRoot]
-    .filter(Boolean)
+  const inspirationRoot = params.inspirationFolder?.trim()
+  const readOnlyRoots = [skillsRoot, resolvePresetsRoot(undefined, skillsRoot), inspirationRoot].filter(
+    (p): p is string => Boolean(p)
+  )
 
   const baseTools = createWorkspaceTools({
     rootDir,
@@ -258,7 +259,8 @@ export function createTurnTools(params: TurnToolsParams): {
     parentSignal: signal,
     subTools: subagentAllTools,
     runLoop: params.runLoop,
-    onUsage: params.addUsage as never
+    // 子智能体用量计入累计，但不能覆写主会话的上下文用量（lastInputTokens）
+    onUsage: (delta) => params.addUsage(delta as never, { subagent: true })
   })
   params.onAsyncCancelRegistered(asyncSub.cancelAll)
 
@@ -296,7 +298,7 @@ export function createTurnTools(params: TurnToolsParams): {
         enableAnthropicCache:
           modelProfile.protocol === 'anthropic' && modelProfile.enablePromptCache !== false,
         profile: subProfile,
-        onUsage: params.addUsage as never,
+        onUsage: (delta) => params.addUsage(delta as never, { subagent: true }),
         onToken: (delta) => {
           subFinalText += delta
           post({

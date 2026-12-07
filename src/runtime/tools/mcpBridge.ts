@@ -480,9 +480,10 @@ export async function connectMcpServers(
               const callId = resolveToolCallId(runManager, config)
               await requireApproval(fullToolName, args as Record<string, unknown>, callId)
               let result: Awaited<ReturnType<Client['callTool']>>
-              // 透传回合取消信号 + 自定义超时（SDK 默认仅 60s 兜底，无法通过「停止」中断长任务）
-              const runSignal = runManager?.signal ?? undefined
-              const callSignal = runSignal instanceof AbortSignal ? runSignal : undefined
+              // 透传回合取消信号 + 自定义超时（SDK 默认仅 60s 兜底，无法通过「停止」中断长任务）。
+              // signal 在 LangChain 的第 3 参 RunnableConfig 上（runManager 没有该字段）；
+              // SDK 只有设置了 onprogress 才会下发 progressToken，resetTimeoutOnProgress 才真正生效。
+              const callSignal = config?.signal instanceof AbortSignal ? config.signal : undefined
               const timeoutMs = MCP_TOOL_CALL_TIMEOUT_MS
               result = await entry.client.callTool(
                 { name: mcpTool.name, arguments: args as Record<string, unknown> },
@@ -490,7 +491,8 @@ export async function connectMcpServers(
                 {
                   signal: callSignal,
                   timeout: timeoutMs,
-                  resetTimeoutOnProgress: true
+                  resetTimeoutOnProgress: true,
+                  onprogress: () => {}
                 }
               ).catch((callErr) => {
                 if (entry.dead || isTransportBrokenError(callErr)) {

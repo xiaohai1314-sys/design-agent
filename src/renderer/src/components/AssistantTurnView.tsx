@@ -606,13 +606,6 @@ const ToolCallItem: React.FC<{ tc: ToolCallRecord; onPreviewDeliverable?: Previe
           onClose={() => setReaderChunk(null)}
         />
       )}
-      {bodyCite && (
-        <RegulationReaderModal
-          cite={bodyCite}
-          fallback={null}
-          onClose={() => setBodyCite(null)}
-        />
-      )}
     </div>
   )
 }
@@ -1124,6 +1117,31 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
           ))}
         </ul>
       )}
+
+      {/* 正文引用芯片点开的规范原文：优先用本轮工具结果里同 cite 的条文兜底，
+          本地语料没有条文级结构时（fallback 为 null）阅读器仍会按 cite 现查 */}
+      {bodyCite && (
+        <RegulationReaderModal
+          cite={bodyCite}
+          fallback={findRegulationChunk(turn.toolCalls, bodyCite)}
+          onClose={() => setBodyCite(null)}
+        />
+      )}
     </div>
   )
+}
+
+/** 在本轮工具结果（regulation_chunks）里按 cite 找条文，供正文引用阅读器兜底 */
+function findRegulationChunk(
+  toolCalls: ToolCallRecord[],
+  cite: string
+): RegulationChunk | null {
+  for (const tc of toolCalls) {
+    const data = tc.toolData as RegulationToolData | undefined
+    if (data && typeof data === 'object' && (data as { kind?: string }).kind === 'regulation_chunks') {
+      const hit = data.retrievedChunks?.find((chunk) => chunk.cite === cite)
+      if (hit) return hit
+    }
+  }
+  return null
 }

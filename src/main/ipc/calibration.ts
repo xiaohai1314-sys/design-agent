@@ -1,21 +1,14 @@
 import { dialog, ipcMain } from 'electron'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { IPC_CHANNELS } from '@shared/ipc'
+import { workRootFromProduct } from '../calibrationPaths'
 import type { MainIpcDeps } from './types'
 
 /** 图纸校准台域：校准挑选/检查/图层预览/模板/构建/决策/楼层修正/导出 */
 export function registerCalibrationIpc(deps: MainIpcDeps): void {
   const { calibrationService, guards, assertAuthorizedReadPath, pickedFiles } = deps
 
-  /**
-   * 从产物路径反推 workRoot：产物在 `<workRoot>/.design-agent/plans/<stem>.plan.json`
-   * （calibrationService.build 的 plansDir 口径）。传给 calibrationService 的 workRoot
-   * 会被再拼一层 `.design-agent/...`——只剥两层 dirname 会得到 `<workRoot>/.design-agent`，
-   * 写出嵌套的 `.design-agent/.design-agent/` 目录。必须剥三层。
-   */
-  const workRootFromProduct = (target: string): string =>
-    dirname(workRootFromProduct(target))
 
   const resolveCalibrationRoot = (rootDir?: string): string => {
     if (rootDir?.trim()) return guards().assertWorkspaceRoot(rootDir)
