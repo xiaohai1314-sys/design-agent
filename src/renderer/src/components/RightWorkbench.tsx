@@ -874,7 +874,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                   {skills.length === 0
                     ? '尚未在技能目录发现可用的本地技能。'
                     : brokenSkillCount > 0
-                      ? `已发现 ${skills.length} 个本地技能，其中 ${brokenSkillCount} 个契约不完整、本轮不会被加载（见下方标红卡片）。`
+                      ? `已发现 ${skills.length} 个本地技能，其中 ${brokenSkillCount} 个契约不完整、本轮不会被加载（见下方标黄卡片）。`
                       : `以下 ${skills.length} 个本地专业技能已原装挂载至智能体。`}
                   智能体会在命中对应设计场景时自动按需读取对应的{' '}
                   <code className="font-mono">SKILL.md</code> 与执行脚本。
@@ -1005,6 +1005,17 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {activeTab === 'memory' && !projectId && (
+          <div className="p-3">
+            <EmptyState
+              compact
+              icon={<BrainCircuit className="w-4 h-4" />}
+              title="当前对话未关联项目空间"
+              description="项目记忆与决策记录按项目归档；把对话归入某个项目后即可在这里查看，也可以切回「文件」页签浏览工作区。"
+            />
           </div>
         )}
       </div>
