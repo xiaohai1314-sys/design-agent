@@ -15,6 +15,7 @@ import type {
   ClipModelDownloadProgress,
   ClipModelStatus,
   InspirationConfig,
+  InspirationHit,
   InspirationRebuildProgress,
   InspirationRebuildResult,
   ComposerMode,
@@ -102,9 +103,11 @@ export const IPC_CHANNELS = {
   WebSearchTest: 'web-search:test',
   ModelsGetClipModelStatus: 'models:get-clip-model-status',
   ModelsDownloadClipModel: 'models:download-clip-model',
+  ModelsCancelClipModel: 'models:cancel-clip-model',
   ModelsClipModelDownloadProgress: 'models:clip-model-download-progress',
   ModelsRebuildInspirationIndex: 'models:rebuild-inspiration-index',
   ModelsInspirationRebuildProgress: 'models:inspiration-rebuild-progress',
+  ModelsSearchInspiration: 'models:search-inspiration',
 
   UpdatesGetState: 'updates:get-state',
   UpdatesCheck: 'updates:check',
@@ -924,8 +927,13 @@ export interface DesignAgentBridgeApi {
     }>
     /** 查询本地向量模型（Chinese-CLIP）状态：缺失/下载中/就绪 */
     getClipModelStatus: (modelDir: string) => Promise<ClipModelStatus>
-    /** 下载向量模型到指定目录（首次使用时）；进度经 onClipModelDownloadProgress 推送 */
-    downloadClipModel: (modelDir: string) => Promise<ClipModelStatus>
+    /** 下载向量模型到指定目录（首次使用时）；支持镜像配置与进度推送 */
+    downloadClipModel: (
+      payload:
+        | string
+        | { modelDir: string; mirror?: 'huggingface' | 'hf-mirror' | 'custom'; customUrl?: string }
+    ) => Promise<ClipModelStatus>
+    cancelClipModelDownload: () => Promise<{ cancelled: boolean }>
     onClipModelDownloadProgress: (cb: (p: ClipModelDownloadProgress) => void) => () => void
     /** 扫描灵感库目录并重建 inspiration-index.json（端口径与种子生成器一致） */
     rebuildInspirationIndex: (payload: {
@@ -933,6 +941,20 @@ export interface DesignAgentBridgeApi {
       clipModelDir?: string
     }) => Promise<InspirationRebuildResult>
     onInspirationRebuildProgress: (cb: (p: InspirationRebuildProgress) => void) => () => void
+    /** 本地灵感/素材库检索（关键词 + 可选 CLIP 语义向量） */
+    searchInspiration: (payload: {
+      query: string
+      kind?: 'recipe' | 'asset'
+      limit?: number
+    }) => Promise<{
+      ok: boolean
+      folder?: string
+      indexTotal: number
+      total: number
+      vectorUsed: boolean
+      hits: InspirationHit[]
+      error?: string
+    }>
   }
   webSearch: {
     /** 用已保存或草稿配置跑一次真实检索（设置页「测试搜索」） */

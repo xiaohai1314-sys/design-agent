@@ -389,6 +389,14 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
     )
   })
 
+export interface VideoProgressEvent {
+  phase: 'submitted' | 'polling'
+  taskId: string
+  pollUrl: string
+  status?: string
+  pollCount: number
+}
+
 export async function runVideoGeneration(params: {
   channel: ImageGenChannel
   prompt: string
@@ -398,8 +406,9 @@ export async function runVideoGeneration(params: {
   ratio?: string
   resolution?: string
   signal: AbortSignal
+  onProgress?: (ev: VideoProgressEvent) => void
   deps?: VideoRunDeps
-}): Promise<{ buf: Buffer; model: string }> {
+}): Promise<{ buf: Buffer; model: string; taskId: string }> {
   const { channel, prompt, signal } = params
   const proto = resolveVideoProtocol(channel)
   if (!proto) throw new Error(`渠道「${channel.name}」未启用视频协议`)
@@ -439,15 +448,19 @@ export async function runVideoGeneration(params: {
       `视频任务提交响应里没找到任务 id（字段路径 ${proto.taskIdField}），请在渠道视频协议里核对 taskIdField`
     )
   }
+  const pollUrl = buildPollUrl(baseUrl, proto, taskId)
+  params.onProgress?.({ phase: 'submitted', taskId, pollUrl, pollCount: 0 })
 
   const deadline = Date.now() + timeoutMs
+  let pollCount = 0
   for (;;) {
     if (signal.aborted) throw new Error('操作已取消')
     if (Date.now() > deadline) {
       throw new Error(`视频任务轮询超时（${Math.round(timeoutMs / 1000)} 秒未完成，任务 id ${taskId}）`)
     }
     await sleep(pollIntervalMs, signal)
-    const pollResp = await fetchFn(buildPollUrl(baseUrl, proto, taskId), {
+    pollCount += 1
+    const pollResp = await fetchFn(pollUrl, {
       method: 'GET',
       headers: pollHeaders,
       signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS)
@@ -458,6 +471,9 @@ export async function runVideoGeneration(params: {
     }
     const pollJson: unknown = await pollResp.json().catch(() => null)
     const state = parseVideoPoll(pollJson, proto, { baseUrl, taskId })
+    if (state.state === 'pending') {
+      params.onProgress?.({ phase: 'polling', taskId, pollUrl, status: state.rawStatus, pollCount })
+    }
     if (state.state === 'failed') throw new Error(state.message)
     if (state.state === 'success') {
       assertSafeResultUrlForChannel(state.url, baseUrl)
@@ -478,7 +494,7 @@ export async function runVideoGeneration(params: {
       })
       if (!dl.ok) throw new Error(`下载生成的视频失败：HTTP ${dl.status}`)
       const buf = await readLimitedBuffer(dl, DEFAULT_MAX_VIDEO_DOWNLOAD_BYTES)
-      return { buf, model: proto.model }
+      return { buf, model: proto.model, taskId }
     }
   }
 }

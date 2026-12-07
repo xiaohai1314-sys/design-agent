@@ -57,6 +57,7 @@ import type { GenerateVideoToolData } from '@shared/videoTypes'
 import type { ImageReviewToolData } from '@shared/imageReviewTypes'
 import { previewUrlFor } from '@shared/previewOrigin'
 import { useWorkspaceStore } from '../store/useWorkspaceStore'
+import { InspirationThumb } from './InspirationGallery'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { RegulationReaderModal } from './RegulationReaderModal'
 import { useWindowPresence } from '../hooks/useWindowPresence'
@@ -635,27 +636,89 @@ const ToolCallItem: React.FC<{
 
           {inspData && inspData.localHits.length > 0 && (
             <div className="space-y-1.5">
-              <div className="text-violet-700 font-medium">本地灵感 / 素材命中：</div>
-              {inspData.localHits.map((h) => (
-                <div
-                  key={h.id}
-                  className="p-2 rounded bg-violet-50/50 border border-violet-100 space-y-0.5"
-                >
-                  <div className="font-semibold text-ink truncate">
-                    {h.kind === 'recipe' ? '参考图' : '素材'} · {h.title}
-                  </div>
-                  {(h.style || h.buildingType) && (
-                    <div className="text-xs text-violet-700">
-                      {[h.style, h.buildingType].filter(Boolean).join(' / ')}
+              <div className="text-violet-700 font-medium">
+                本地灵感 / 素材命中{inspData.vectorUsed ? '（CLIP 语义）' : ''}：
+              </div>
+              {inspData.localHits.map((h) => {
+                const isImg = Boolean(h.filePath && /\.(png|jpe?g|webp|gif|bmp)$/i.test(h.filePath))
+                return (
+                  <div
+                    key={h.id}
+                    className="p-2 rounded bg-violet-50/50 border border-violet-100 flex items-start gap-2.5"
+                  >
+                    {isImg && h.filePath && (
+                      <InspirationThumb
+                        path={h.filePath}
+                        title={h.title}
+                        className="w-16 h-16 shrink-0"
+                        onClick={() => onPreviewDeliverable?.(h.filePath!, h.title)}
+                      />
+                    )}
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="font-semibold text-ink truncate">
+                        {h.kind === 'recipe' ? '参考图' : '素材'} · {h.title}
+                      </div>
+                      {(h.style || h.buildingType) && (
+                        <div className="text-xs text-violet-700">
+                          {[h.style, h.buildingType].filter(Boolean).join(' / ')}
+                        </div>
+                      )}
+                      {h.filePath && (
+                        <div className="text-xs text-subtle-ink font-mono truncate">{h.filePath}</div>
+                      )}
+                      {!h.filePath && h.sourceUrl && (
+                        <div className="text-xs text-violet-700 font-mono truncate">{h.sourceUrl}</div>
+                      )}
+                      <div className="flex items-center gap-2 flex-wrap pt-0.5 text-xs">
+                        <span className="text-subtle-ink">来源：{h.source}</span>
+                        {h.filePath && onPreviewDeliverable && (
+                          <button
+                            type="button"
+                            onClick={() => onPreviewDeliverable(h.filePath!, h.title)}
+                            className="text-brand hover:underline cursor-pointer"
+                          >
+                            预览
+                          </button>
+                        )}
+                        {isImg && h.filePath && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const st = useWorkspaceStore.getState()
+                              st.setPendingCanvasAsset({ path: h.filePath!, name: h.title, kind: 'image' })
+                              st.setActiveView('canvas')
+                            }}
+                            className="text-brand hover:underline cursor-pointer"
+                          >
+                            发到画布
+                          </button>
+                        )}
+                      </div>
                     </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          {inspData && inspData.webResults && inspData.webResults.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-sky-700 font-medium">
+                联网补充灵感{inspData.webProvider ? `（${inspData.webProvider}）` : ''}：
+              </div>
+              {inspData.webResults.map((w, idx) => (
+                <div key={idx} className="p-2 rounded bg-sky-50/50 border border-sky-100 space-y-0.5">
+                  <div className="font-semibold text-ink truncate">{w.title}</div>
+                  {/^https?:\/\//i.test(w.url) && (
+                    <a
+                      href={w.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-sky-700 font-mono hover:underline max-w-full"
+                    >
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{w.url}</span>
+                    </a>
                   )}
-                  {h.filePath && (
-                    <div className="text-xs text-subtle-ink font-mono truncate">{h.filePath}</div>
-                  )}
-                  {!h.filePath && h.sourceUrl && (
-                    <div className="text-xs text-violet-700 font-mono truncate">{h.sourceUrl}</div>
-                  )}
-                  <div className="text-xs text-subtle-ink">来源：{h.source}</div>
                 </div>
               ))}
             </div>
@@ -708,8 +771,24 @@ const ToolCallItem: React.FC<{
                 </button>
               )}
               {modelingData.kind === 'generate_mesh_draft' && (
-                <div className="text-amber-700">
-                  参考资产：已锁定为不可交付层，请照毛坯重建干净模型。
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-amber-700">
+                    参考资产：已锁定为不可交付层，请照毛坯重建干净模型。
+                  </div>
+                  {onPreviewDeliverable && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onPreviewDeliverable(
+                          modelingData.meshPath,
+                          modelingData.meshPath.split(/[\\/]/).pop() || '毛坯.glb'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 text-xs text-brand hover:underline cursor-pointer shrink-0"
+                    >
+                      3D 预览毛坯
+                    </button>
+                  )}
                 </div>
               )}
               {modelingData.kind === 'modeling_gate' && (

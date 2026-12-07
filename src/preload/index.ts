@@ -102,8 +102,10 @@ const api: DesignAgentBridgeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.ModelsTestImageChannel, channel, level),
     getClipModelStatus: (modelDir) =>
       ipcRenderer.invoke(IPC_CHANNELS.ModelsGetClipModelStatus, modelDir),
-    downloadClipModel: (modelDir) =>
-      ipcRenderer.invoke(IPC_CHANNELS.ModelsDownloadClipModel, modelDir),
+    downloadClipModel: (payload) =>
+      ipcRenderer.invoke(IPC_CHANNELS.ModelsDownloadClipModel, payload),
+    cancelClipModelDownload: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.ModelsCancelClipModel),
     onClipModelDownloadProgress: (listener) => {
       const wrapped = (
         _e: Electron.IpcRendererEvent,
@@ -123,7 +125,9 @@ const api: DesignAgentBridgeApi = {
       ipcRenderer.on(IPC_CHANNELS.ModelsInspirationRebuildProgress, wrapped)
       return () =>
         ipcRenderer.removeListener(IPC_CHANNELS.ModelsInspirationRebuildProgress, wrapped)
-    }
+    },
+    searchInspiration: (payload) =>
+      ipcRenderer.invoke(IPC_CHANNELS.ModelsSearchInspiration, payload)
   },
   webSearch: {
     test: (payload) => ipcRenderer.invoke(IPC_CHANNELS.WebSearchTest, payload)

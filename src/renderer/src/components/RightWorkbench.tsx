@@ -52,7 +52,8 @@ const MODEL_3D_EXTS = new Set([
   '3ds',
   'stl',
   'ply',
-  'blend'
+  'blend',
+  'max'
 ])
 
 function formatBytes(bytes?: number): string {
@@ -708,7 +709,9 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                     <React.Suspense fallback={<SkeletonLines rows={5} />}><ModelViewerPanel
                       filePath={previewTarget.path}
                       title={previewTarget.title}
+                      rootDir={rootDir}
                       onAttachAnnotations={onAttachAnnotations}
+                      onAttachScreenshot={onAttachFileToChat}
                     /></React.Suspense>
                   </ErrorBoundary>
                 ) : isPdfTarget ? (

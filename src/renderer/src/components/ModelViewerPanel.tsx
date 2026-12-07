@@ -1,11 +1,23 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { previewUrlFor } from '@shared/previewOrigin'
-import { clearSceneGroup, disposeSceneResources } from './modelViewerScene'
+import {
+  clearSceneGroup,
+  computePresetCameraOffset,
+  createStudioEnvironment,
+  disposeSceneResources,
+  extractNodeLayer,
+  formatMeasureDistance,
+  makeAnnotationBadgeSprite,
+  MODEL_VIEW_PRESETS,
+  type MeasureUnit,
+  type ModelViewPreset
+} from './modelViewerScene'
 import {
   Box,
+  Camera,
   Grid3X3,
   Info,
   ListTree,
@@ -16,10 +28,11 @@ import {
   Ruler,
   Scissors,
   Search,
+  SunMedium,
   Trash2
 } from 'lucide-react'
 import clsx from 'clsx'
-import type { ModelAnnotationRef } from '@shared/protocol'
+import type { AgentAttachment, ModelAnnotationRef } from '@shared/protocol'
 
 interface ModelPointAnnotation {
   id: string
@@ -31,19 +44,24 @@ interface ModelPointAnnotation {
 interface TreeNodeItem {
   uuid: string
   name: string
+  layer: string
   visible: boolean
 }
 
 interface ModelViewerPanelProps {
   filePath: string
   title: string
+  rootDir?: string
   onAttachAnnotations: (ref: ModelAnnotationRef) => void
+  onAttachScreenshot?: (att: AgentAttachment) => void
 }
 
 export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   filePath,
   title,
-  onAttachAnnotations
+  rootDir,
+  onAttachAnnotations,
+  onAttachScreenshot
 }) => {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -51,6 +69,9 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
 
   const [wireframe, setWireframe] = useState(false)
   const [showGrid, setShowGrid] = useState(true)
+  const [iblEnabled, setIblEnabled] = useState(true)
+  const [orthoMode, setOrthoMode] = useState(false)
+  const [measureUnit, setMeasureUnit] = useState<MeasureUnit>('auto')
   const [annotateMode, setAnnotateMode] = useState(false)
   const [measureMode, setMeasureMode] = useState(false)
   const [clipEnabled, setClipEnabled] = useState(false)
@@ -60,7 +81,9 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   const [measurePts, setMeasurePts] = useState<Array<[number, number, number]>>([])
   const [treeOpen, setTreeOpen] = useState(false)
   const [treeSearch, setTreeSearch] = useState('')
+  const [selectedUuid, setSelectedUuid] = useState<string | null>(null)
   const [infoOpen, setInfoOpen] = useState(false)
+  const [capturingShot, setCapturingShot] = useState(false)
 
   const [treeNodes, setTreeNodes] = useState<TreeNodeItem[]>([])
   const [stats, setStats] = useState<{
@@ -77,10 +100,14 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   const [annotations, setAnnotations] = useState<ModelPointAnnotation[]>([])
 
   const mountRef = useRef<HTMLDivElement | null>(null)
+  const sceneRef = useRef<THREE.Scene | null>(null)
+  const envTexRef = useRef<THREE.Texture | null>(null)
   const sceneObjectsMapRef = useRef<Map<string, THREE.Object3D>>(new Map())
   const gridRef = useRef<THREE.GridHelper | null>(null)
-  const resetCamRef = useRef<(() => void) | null>(null)
+  const resetCamRef = useRef<((preset?: ModelViewPreset) => void) | null>(null)
   const focusObjRef = useRef<((uuid: string) => void) | null>(null)
+  const switchOrthoRef = useRef<((ortho: boolean) => void) | null>(null)
+  const captureShotRef = useRef<(() => string | null) | null>(null)
   const markersGroupRef = useRef<THREE.Group | null>(null)
   const measureGroupRef = useRef<THREE.Group | null>(null)
   const clipPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, -1, 0), 10000))
@@ -89,6 +116,8 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   annotateModeRef.current = annotateMode
   const measureModeRef = useRef(measureMode)
   measureModeRef.current = measureMode
+  const iblEnabledRef = useRef(iblEnabled)
+  iblEnabledRef.current = iblEnabled
   const renderDirtyRef = useRef(true)
 
   useEffect(() => {
@@ -98,6 +127,12 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     setModelSource(null)
     setAnnotations([])
     setPendingPin(null)
+    setMeasurePts([])
+    setWireframe(false)
+    setClipEnabled(false)
+    setSelectedUuid(null)
+    setTreeNodes([])
+    setStats(null)
 
     window.designAgent.modelPreview
       .prepare(filePath)
@@ -106,7 +141,6 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         if (!res.ok || (!res.glbPath && !res.glbBase64)) {
           setError(res.error || '无法生成三维预览')
         } else {
-          // 优先 agent-preview:// 直载：100MB 级 GLB 不再走 Base64 IPC + 主线程 atob
           setModelSource({
             ...(res.glbPath ? { url: previewUrlFor(res.glbPath) } : {}),
             ...(res.glbBase64 ? { base64: res.glbBase64 } : {})
@@ -133,32 +167,37 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
 
     const scene = new THREE.Scene()
     scene.background = new THREE.Color('#181a1f')
+    sceneRef.current = scene
 
-    const camera = new THREE.PerspectiveCamera(
-      45,
-      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
-      0.01,
-      100000
-    )
+    const w0 = Math.max(1, container.clientWidth)
+    const h0 = Math.max(1, container.clientHeight)
+    const aspect0 = w0 / h0
+    const perspCam = new THREE.PerspectiveCamera(45, aspect0, 0.01, 100000)
+    const orthoCam = new THREE.OrthographicCamera(-10 * aspect0, 10 * aspect0, 10, -10, 0.01, 100000)
+    let activeCam: THREE.PerspectiveCamera | THREE.OrthographicCamera = perspCam
 
     const renderer = new THREE.WebGLRenderer({ antialias: true })
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-    renderer.setSize(container.clientWidth, container.clientHeight)
+    renderer.setSize(w0, h0)
     renderer.outputColorSpace = THREE.SRGBColorSpace
     renderer.localClippingEnabled = true
     container.innerHTML = ''
     container.appendChild(renderer.domElement)
 
-    const controls = new OrbitControls(camera, renderer.domElement)
+    const envTex = createStudioEnvironment(renderer)
+    envTexRef.current = envTex
+    scene.environment = iblEnabledRef.current ? envTex : null
+
+    const controls = new OrbitControls(activeCam as THREE.Camera, renderer.domElement)
     controls.enableDamping = true
     controls.dampingFactor = 0.08
 
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 1.1)
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 0.95)
     scene.add(hemiLight)
-    const dirLight1 = new THREE.DirectionalLight(0xffffff, 1.2)
+    const dirLight1 = new THREE.DirectionalLight(0xffffff, 1.1)
     dirLight1.position.set(10, 20, 15)
     scene.add(dirLight1)
-    const dirLight2 = new THREE.DirectionalLight(0xdbeafe, 0.55)
+    const dirLight2 = new THREE.DirectionalLight(0xdbeafe, 0.5)
     dirLight2.position.set(-12, -8, -10)
     scene.add(dirLight2)
 
@@ -172,94 +211,133 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     const loader = new GLTFLoader()
     let modelRoot: THREE.Group | null = null
 
-    const onLoaded = (gltf: { scene: THREE.Group }) => {
-        // 异步回调完成时面板可能已卸载或已切换到另一个模型：直接丢弃，
-        // 否则几何/纹理被塞进已 dispose 的场景，GPU 资源永久泄漏
-        if (disposed) {
-          disposeSceneResources(gltf.scene)
-          return
-        }
-        modelRoot = gltf.scene
-        scene.add(modelRoot)
-
-        const box = new THREE.Box3().setFromObject(modelRoot)
-        const size = box.getSize(new THREE.Vector3())
-        const center = box.getCenter(new THREE.Vector3())
-        const maxDim = Math.max(size.x, size.y, size.z, 0.1)
-
-        const gridSize = Math.pow(10, Math.ceil(Math.log10(maxDim * 2)))
-        const grid = new THREE.GridHelper(gridSize, 20, 0x4b5563, 0x27272a)
-        grid.position.set(center.x, box.min.y, center.z)
-        scene.add(grid)
-        gridRef.current = grid
-
-        const fitCamera = (): void => {
-          const dist = maxDim * 1.75
-          camera.near = Math.max(0.001, maxDim / 2000)
-          camera.far = Math.max(1000, maxDim * 100)
-          camera.position.set(center.x + dist, center.y + dist * 0.75, center.z + dist)
-          camera.updateProjectionMatrix()
-          controls.target.copy(center)
-          controls.update(); renderDirtyRef.current = true
-        }
-        fitCamera()
-        resetCamRef.current = fitCamera
-        modelBoundsRef.current = {
-          center: [center.x, center.y, center.z],
-          size: [size.x, size.y, size.z]
-        }
-        focusObjRef.current = (uuid: string) => {
-          const obj = sceneObjectsMapRef.current.get(uuid)
-          if (!obj) return
-          const ob = new THREE.Box3().setFromObject(obj)
-          const oc = ob.getCenter(new THREE.Vector3())
-          const os = ob.getSize(new THREE.Vector3())
-          const d = Math.max(os.x, os.y, os.z, 0.2) * 2.2
-          camera.position.set(oc.x + d, oc.y + d * 0.75, oc.z + d)
-          controls.target.copy(oc)
-          controls.update(); renderDirtyRef.current = true
-        }
-
-        let meshCount = 0
-        let triCount = 0
-        const objMap = new Map<string, THREE.Object3D>()
-        const nodes: TreeNodeItem[] = []
-
-        modelRoot.traverse((obj) => {
-          if ((obj as THREE.Mesh).isMesh) {
-            meshCount++
-            const mesh = obj as THREE.Mesh
-            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-            for (const m of mats) {
-              if (m) {
-                m.clippingPlanes = [clipPlaneRef.current]
-                m.clipShadows = true
-              }
-            }
-            const geom = mesh.geometry
-            if (geom.index) triCount += geom.index.count / 3
-            else if (geom.attributes.position) triCount += geom.attributes.position.count / 3
-            objMap.set(mesh.uuid, mesh)
-            nodes.push({
-              uuid: mesh.uuid,
-              name: mesh.name || `构件_${meshCount}`,
-              visible: mesh.visible
-            })
-          }
-        })
-
-        sceneObjectsMapRef.current = objMap
-        setTreeNodes(nodes.slice(0, 200))
-        setStats({
-          meshes: meshCount,
-          triangles: Math.round(triCount),
-          size: [
-            Number(size.x.toFixed(2)),
-            Number(size.y.toFixed(2)),
-            Number(size.z.toFixed(2))
-          ]
-        })
+    const syncOrthoFrustum = (camPos: THREE.Vector3, target: THREE.Vector3): void => {
+      const dist = Math.max(0.1, camPos.distanceTo(target))
+      const halfH = dist * Math.tan(THREE.MathUtils.degToRad(perspCam.fov / 2))
+      const w = Math.max(1, container.clientWidth)
+      const h = Math.max(1, container.clientHeight)
+      const asp = w / h
+      orthoCam.left = -halfH * asp
+      orthoCam.right = halfH * asp
+      orthoCam.top = halfH
+      orthoCam.bottom = -halfH
+      orthoCam.near = perspCam.near
+      orthoCam.far = perspCam.far
+      orthoCam.position.copy(camPos)
+      orthoCam.lookAt(target)
+      orthoCam.updateProjectionMatrix()
     }
+
+    switchOrthoRef.current = (useOrtho: boolean) => {
+      const target = controls.target.clone()
+      if (useOrtho) {
+        syncOrthoFrustum(perspCam.position, target)
+        activeCam = orthoCam
+      } else {
+        perspCam.position.copy(orthoCam.position)
+        perspCam.lookAt(target)
+        perspCam.updateProjectionMatrix()
+        activeCam = perspCam
+      }
+      controls.object = activeCam
+      controls.update()
+      renderDirtyRef.current = true
+    }
+
+    captureShotRef.current = () => {
+      renderer.render(scene, activeCam)
+      return renderer.domElement.toDataURL('image/png')
+    }
+
+    const onLoaded = (gltf: { scene: THREE.Group }) => {
+      if (disposed) {
+        disposeSceneResources(gltf.scene)
+        return
+      }
+      modelRoot = gltf.scene
+      scene.add(modelRoot)
+
+      const box = new THREE.Box3().setFromObject(modelRoot)
+      const size = box.getSize(new THREE.Vector3())
+      const center = box.getCenter(new THREE.Vector3())
+      const maxDim = Math.max(size.x, size.y, size.z, 0.1)
+
+      const gridSize = Math.pow(10, Math.ceil(Math.log10(maxDim * 2)))
+      const grid = new THREE.GridHelper(gridSize, 20, 0x4b5563, 0x27272a)
+      grid.position.set(center.x, box.min.y, center.z)
+      scene.add(grid)
+      gridRef.current = grid
+
+      const applyPreset = (preset: ModelViewPreset = 'iso'): void => {
+        const dist = maxDim * 1.75
+        const [ox, oy, oz] = computePresetCameraOffset(preset, dist)
+        perspCam.near = Math.max(0.001, maxDim / 2000)
+        perspCam.far = Math.max(1000, maxDim * 100)
+        perspCam.position.set(center.x + ox, center.y + oy, center.z + oz)
+        perspCam.updateProjectionMatrix()
+        controls.target.copy(center)
+        if (activeCam === orthoCam) syncOrthoFrustum(perspCam.position, center)
+        controls.update()
+        renderDirtyRef.current = true
+      }
+      applyPreset('iso')
+      resetCamRef.current = applyPreset
+      modelBoundsRef.current = {
+        center: [center.x, center.y, center.z],
+        size: [size.x, size.y, size.z]
+      }
+      focusObjRef.current = (uuid: string) => {
+        const obj = sceneObjectsMapRef.current.get(uuid)
+        if (!obj) return
+        const ob = new THREE.Box3().setFromObject(obj)
+        const oc = ob.getCenter(new THREE.Vector3())
+        const os = ob.getSize(new THREE.Vector3())
+        const d = Math.max(os.x, os.y, os.z, 0.2) * 2.2
+        activeCam.position.set(oc.x + d, oc.y + d * 0.75, oc.z + d)
+        controls.target.copy(oc)
+        if (activeCam === orthoCam) syncOrthoFrustum(activeCam.position, oc)
+        controls.update()
+        renderDirtyRef.current = true
+      }
+
+      let meshCount = 0
+      let triCount = 0
+      const objMap = new Map<string, THREE.Object3D>()
+      const nodes: TreeNodeItem[] = []
+
+      modelRoot.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          meshCount++
+          const mesh = obj as THREE.Mesh
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+          for (const m of mats) {
+            if (m) {
+              m.clippingPlanes = [clipPlaneRef.current]
+              m.clipShadows = true
+            }
+          }
+          const geom = mesh.geometry
+          if (geom.index) triCount += geom.index.count / 3
+          else if (geom.attributes.position) triCount += geom.attributes.position.count / 3
+          objMap.set(mesh.uuid, mesh)
+          nodes.push({
+            uuid: mesh.uuid,
+            name: mesh.name || `构件_${meshCount}`,
+            layer: extractNodeLayer(mesh),
+            visible: mesh.visible
+          })
+        }
+      })
+
+      sceneObjectsMapRef.current = objMap
+      setTreeNodes(nodes)
+      setStats({
+        meshes: meshCount,
+        triangles: Math.round(triCount),
+        size: [Number(size.x.toFixed(2)), Number(size.y.toFixed(2)), Number(size.z.toFixed(2))]
+      })
+    }
+
     const parseBase64 = (b64: string): void => {
       const binaryStr = atob(b64)
       const bytes = new Uint8Array(binaryStr.length)
@@ -285,25 +363,20 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       onLoadError(new Error('模型预览缺少可用的 GLB 来源'))
     }
 
-    // Raycaster 打点批注拾取
     const raycaster = new THREE.Raycaster()
     let downPos = { x: 0, y: 0 }
-
     const onPointerDown = (e: PointerEvent): void => {
       downPos = { x: e.clientX, y: e.clientY }
     }
-
     const onPointerUp = (e: PointerEvent): void => {
-      if ((!annotateModeRef.current && !measureModeRef.current) || !modelRoot) return
+      if (!modelRoot) return
       if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 4) return
       const rect = renderer.domElement.getBoundingClientRect()
       const ndc = new THREE.Vector2(
         ((e.clientX - rect.left) / rect.width) * 2 - 1,
         -((e.clientY - rect.top) / rect.height) * 2 + 1
       )
-      raycaster.setFromCamera(ndc, camera)
-      // 跳过隐藏构件与剖切面另一侧（不可见）的构件：默认 intersectObject 不看
-      // visible / clippingPlanes，会点到场景树里已隐藏的节点或剖切掉的几何
+      raycaster.setFromCamera(ndc, activeCam)
       const hits = raycaster.intersectObject(modelRoot, true).filter((hit) => {
         let obj: THREE.Object3D | null = hit.object
         while (obj) {
@@ -327,11 +400,12 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         if (measureModeRef.current) {
           setMeasurePts((prev) => (prev.length >= 2 ? [pt] : [...prev, pt]))
         } else if (annotateModeRef.current) {
-          setPendingPin({
-            objectName: hit.object.name || '未命名构件',
-            point: pt
-          })
+          setPendingPin({ objectName: hit.object.name || '未命名构件', point: pt })
+        } else {
+          setSelectedUuid(hit.object.uuid)
         }
+      } else if (!measureModeRef.current && !annotateModeRef.current) {
+        setSelectedUuid(null)
       }
     }
 
@@ -342,8 +416,9 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       if (!container) return
       const w = Math.max(1, container.clientWidth)
       const h = Math.max(1, container.clientHeight)
-      camera.aspect = w / h
-      camera.updateProjectionMatrix()
+      perspCam.aspect = w / h
+      perspCam.updateProjectionMatrix()
+      if (activeCam === orthoCam) syncOrthoFrustum(orthoCam.position, controls.target)
       renderer.setSize(w, h)
       renderDirtyRef.current = true
     })
@@ -352,10 +427,9 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     let rafId = 0
     const animate = (): void => {
       rafId = requestAnimationFrame(animate)
-      // update() 在阻尼/交互时返回 true；静态时跳过重绘，避免 60fps 空转
       if (controls.update() || renderDirtyRef.current) {
         renderDirtyRef.current = false
-        renderer.render(scene, camera)
+        renderer.render(scene, activeCam)
       }
     }
     animate()
@@ -365,35 +439,69 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       ro.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
-      // 释放几何/材质/纹理，避免切换模型时显存泄漏
       disposed = true
+      scene.environment = null
+      envTex.dispose()
+      envTexRef.current = null
+      sceneRef.current = null
       disposeSceneResources(scene)
       controls.dispose()
       renderer.dispose()
     }
   }, [modelSource])
 
-  // 同步线框开关
+  // IBL 环境光开关
+  useEffect(() => {
+    if (sceneRef.current) {
+      sceneRef.current.environment = iblEnabled ? envTexRef.current : null
+      renderDirtyRef.current = true
+    }
+  }, [iblEnabled])
+
+  // 正交 / 透视切换
+  useEffect(() => {
+    switchOrthoRef.current?.(orthoMode)
+  }, [orthoMode])
+
+  // 构件选中高亮
+  useEffect(() => {
+    const saved: Array<{ mat: THREE.MeshStandardMaterial; prev: number }> = []
+    if (selectedUuid) {
+      const obj = sceneObjectsMapRef.current.get(selectedUuid) as THREE.Mesh | undefined
+      if (obj) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+        for (const m of mats) {
+          const std = m as THREE.MeshStandardMaterial
+          if (std && std.emissive) {
+            saved.push({ mat: std, prev: std.emissive.getHex() })
+            std.emissive.setHex(0x1f7a8c)
+          }
+        }
+      }
+    }
+    renderDirtyRef.current = true
+    return () => {
+      for (const s of saved) s.mat.emissive.setHex(s.prev)
+      renderDirtyRef.current = true
+    }
+  }, [selectedUuid])
+
   useEffect(() => {
     for (const obj of sceneObjectsMapRef.current.values()) {
       const mesh = obj as THREE.Mesh
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
       for (const m of mats) {
-        if (m && 'wireframe' in m) {
-          ;(m as THREE.MeshStandardMaterial).wireframe = wireframe
-        }
+        if (m && 'wireframe' in m) (m as THREE.MeshStandardMaterial).wireframe = wireframe
       }
     }
     renderDirtyRef.current = true
   }, [wireframe])
 
-  // 同步地面网格开关
   useEffect(() => {
     if (gridRef.current) gridRef.current.visible = showGrid
     renderDirtyRef.current = true
   }, [showGrid])
 
-  // 同步三维实时剖切面
   useEffect(() => {
     const plane = clipPlaneRef.current
     if (!clipEnabled || !modelBoundsRef.current) {
@@ -411,12 +519,10 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     const idx = clipAxis === 'x' ? 0 : clipAxis === 'y' ? 1 : 2
     const c = modelBoundsRef.current.center[idx]
     const s = Math.max(modelBoundsRef.current.size[idx], 0.5)
-    const worldPos = c + clipOffset * (s * 0.55)
-    plane.set(normal, -sign * worldPos)
+    plane.set(normal, -sign * (c + clipOffset * (s * 0.55)))
     renderDirtyRef.current = true
   }, [clipEnabled, clipAxis, clipFlip, clipOffset, modelSource])
 
-  // 同步三维两点测距线段
   useEffect(() => {
     const mg = measureGroupRef.current
     if (!mg) return
@@ -433,18 +539,9 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     }
     if (measurePts.length === 2) {
       const pts = [new THREE.Vector3(...measurePts[0]), new THREE.Vector3(...measurePts[1])]
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts)
-      const lineMat = new THREE.LineBasicMaterial({ color: 0xf97316 })
-      mg.add(new THREE.Line(lineGeo, lineMat))
+      mg.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xf97316 })))
     }
   }, [measurePts, stats])
-
-  // 在三维空间同步渲染红色打点球标
-  // 切换模型时清空批注与待定标注：旧模型的坐标点对新模型没有意义
-  useEffect(() => {
-    setAnnotations([])
-    setPendingPin(null)
-  }, [modelSource])
 
   useEffect(() => {
     const group = markersGroupRef.current
@@ -452,26 +549,38 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     clearSceneGroup(group)
     renderDirtyRef.current = true
     if (annotations.length === 0) return
-    const radius = stats ? Math.max(...stats.size) * 0.015 : 0.1
-    const geom = new THREE.SphereGeometry(Math.max(0.02, radius), 16, 16)
+    const radius = Math.max(0.02, stats ? Math.max(...stats.size) * 0.015 : 0.1)
+    const geom = new THREE.SphereGeometry(radius, 16, 16)
     const mat = new THREE.MeshBasicMaterial({ color: 0x3b82f6 })
-    for (const ann of annotations) {
+    annotations.forEach((ann, idx) => {
       const sp = new THREE.Mesh(geom, mat)
       sp.position.set(ann.point[0], ann.point[1], ann.point[2])
       group.add(sp)
-    }
+      const badge = makeAnnotationBadgeSprite(idx + 1, radius)
+      badge.position.set(ann.point[0], ann.point[1] + radius * 2.2, ann.point[2])
+      group.add(badge)
+    })
   }, [annotations, stats])
+
+  const groupedTree = useMemo(() => {
+    const q = treeSearch.trim().toLowerCase()
+    const filtered = q
+      ? treeNodes.filter((n) => n.name.toLowerCase().includes(q) || n.layer.toLowerCase().includes(q))
+      : treeNodes
+    const groups = new Map<string, TreeNodeItem[]>()
+    for (const item of filtered.slice(0, 400)) {
+      const list = groups.get(item.layer) ?? []
+      list.push(item)
+      groups.set(item.layer, list)
+    }
+    return { total: filtered.length, shown: Math.min(filtered.length, 400), entries: [...groups.entries()] }
+  }, [treeNodes, treeSearch])
 
   const confirmPinAnnotation = (): void => {
     if (!pendingPin || !pinNote.trim()) return
     setAnnotations((prev) => [
       ...prev,
-      {
-        id: `3d_ann_${Date.now()}`,
-        objectName: pendingPin.objectName,
-        point: pendingPin.point,
-        note: pinNote.trim()
-      }
+      { id: `3d_ann_${Date.now()}`, objectName: pendingPin.objectName, point: pendingPin.point, note: pinNote.trim() }
     ])
     setPendingPin(null)
     setPinNote('')
@@ -481,15 +590,27 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   const attachToChat = (): void => {
     if (annotations.length === 0) return
     const lines = annotations.map(
-      (a, i) =>
-        `${i + 1}. 构件「${a.objectName}」三维坐标 (${a.point[0]}, ${a.point[1]}, ${a.point[2]})：${a.note}`
+      (a, i) => `${i + 1}. 构件「${a.objectName}」三维坐标 (${a.point[0]}, ${a.point[1]}, ${a.point[2]})：${a.note}`
     )
-    onAttachAnnotations({
-      title,
-      path: filePath,
-      count: annotations.length,
-      text: lines.join('\n')
-    })
+    onAttachAnnotations({ title, path: filePath, count: annotations.length, text: lines.join('\n') })
+  }
+
+  const captureToChat = async (): Promise<void> => {
+    if (!onAttachScreenshot || !captureShotRef.current || capturingShot) return
+    setCapturingShot(true)
+    try {
+      const dataUrl = captureShotRef.current()
+      const base64 = dataUrl?.replace(/^data:image\/png;base64,/i, '')
+      if (!base64) return
+      const res = await window.designAgent.agent.writeTempImage({
+        base64,
+        name: `3d_shot_${Date.now()}.png`,
+        rootDir
+      })
+      onAttachScreenshot({ path: res.path, name: res.name, kind: 'image' })
+    } finally {
+      setCapturingShot(false)
+    }
   }
 
   if (loading) {
@@ -512,33 +633,20 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2">
       {/* 顶部三维工具条 */}
-      <div className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-xl bg-zinc-900 text-zinc-200 text-[11px]">
-        <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1.5 rounded-xl bg-zinc-900 text-zinc-200 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
-            onClick={() => {
-              setMeasureMode(false)
-              setAnnotateMode(!annotateMode)
-            }}
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              annotateMode ? 'bg-brand text-white' : 'hover:bg-zinc-800'
-            )}
+            onClick={() => { setMeasureMode(false); setAnnotateMode(!annotateMode) }}
+            className={clsx('inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer', annotateMode ? 'bg-brand text-white' : 'hover:bg-zinc-800')}
           >
             <MapPinPlus className="w-3.5 h-3.5" />
-            <span>打点批注</span>
+            <span>批注</span>
           </button>
           <button
             type="button"
-            onClick={() => {
-              setAnnotateMode(false)
-              setMeasureMode(!measureMode)
-              setMeasurePts([])
-            }}
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              measureMode ? 'bg-orange-600 text-white' : 'hover:bg-zinc-800'
-            )}
+            onClick={() => { setAnnotateMode(false); setMeasureMode(!measureMode); setMeasurePts([]) }}
+            className={clsx('inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer', measureMode ? 'bg-orange-600 text-white' : 'hover:bg-zinc-800')}
           >
             <Ruler className="w-3.5 h-3.5" />
             <span>测距</span>
@@ -546,10 +654,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
           <button
             type="button"
             onClick={() => setClipEnabled(!clipEnabled)}
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              clipEnabled ? 'bg-amber-600 text-white' : 'hover:bg-zinc-800'
-            )}
+            className={clsx('inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer', clipEnabled ? 'bg-amber-600 text-white' : 'hover:bg-zinc-800')}
           >
             <Scissors className="w-3.5 h-3.5" />
             <span>剖切</span>
@@ -557,38 +662,69 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
           <button
             type="button"
             onClick={() => setWireframe(!wireframe)}
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              wireframe ? 'bg-zinc-700 text-white' : 'hover:bg-zinc-800'
-            )}
+            className={clsx('inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer', wireframe ? 'bg-zinc-700 text-white' : 'hover:bg-zinc-800')}
           >
             <Box className="w-3.5 h-3.5" />
             <span>线框</span>
           </button>
           <button
             type="button"
+            onClick={() => setIblEnabled(!iblEnabled)}
+            className={clsx('inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer', iblEnabled ? 'text-amber-300 bg-zinc-800' : 'text-zinc-400 hover:bg-zinc-800')}
+            title="IBL 环境光照（金属/玻璃反射）"
+          >
+            <SunMedium className="w-3.5 h-3.5" />
+            <span>IBL</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setShowGrid(!showGrid)}
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              showGrid ? 'text-emerald-400 bg-zinc-800' : 'text-zinc-400 hover:bg-zinc-800'
-            )}
+            className={clsx('inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer', showGrid ? 'text-emerald-400 bg-zinc-800' : 'text-zinc-400 hover:bg-zinc-800')}
           >
             <Grid3X3 className="w-3.5 h-3.5" />
             <span>网格</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setOrthoMode(!orthoMode)}
+            className={clsx('px-2 py-1 rounded-md cursor-pointer', orthoMode ? 'bg-indigo-600 text-white' : 'hover:bg-zinc-800')}
+            title="透视 / 正交相机切换"
+          >
+            {orthoMode ? '正交' : '透视'}
+          </button>
+          {onAttachScreenshot && (
+            <button
+              type="button"
+              disabled={capturingShot}
+              onClick={() => void captureToChat()}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+              title="截图送入左侧对话"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>截图</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1">
+          {MODEL_VIEW_PRESETS.map((vp) => (
+            <button
+              key={vp.id}
+              type="button"
+              onClick={() => resetCamRef.current?.(vp.id)}
+              className="px-1.5 py-0.5 rounded hover:bg-zinc-800 text-zinc-300 cursor-pointer"
+              title={`切换至${vp.label}视角`}
+            >
+              {vp.label}
+            </button>
+          ))}
           <button
             type="button"
             onClick={() => setTreeOpen(!treeOpen)}
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              treeOpen ? 'bg-zinc-700 text-white' : 'hover:bg-zinc-800'
-            )}
+            className={clsx('inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer', treeOpen ? 'bg-zinc-700 text-white' : 'hover:bg-zinc-800')}
           >
             <ListTree className="w-3.5 h-3.5" />
-            <span>构件树</span>
+            <span>构件</span>
           </button>
           <button
             type="button"
@@ -600,7 +736,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => resetCamRef.current?.()}
+            onClick={() => resetCamRef.current?.('iso')}
             className="p-1 rounded-md hover:bg-zinc-800 cursor-pointer"
             title="重置视角"
           >
@@ -611,10 +747,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
 
       {/* Three.js 视口 */}
       <div className="relative flex-1 min-h-[320px] rounded-xl overflow-hidden border border-zinc-800 bg-[#181a1f]">
-        <div
-          ref={mountRef}
-          className={clsx('w-full h-full', annotateMode ? 'cursor-crosshair' : 'cursor-grab')}
-        />
+        <div ref={mountRef} className={clsx('w-full h-full', annotateMode ? 'cursor-crosshair' : 'cursor-grab')} />
 
         {annotateMode && !pendingPin && (
           <div className="absolute left-2.5 top-2.5 px-2.5 py-1 rounded-lg bg-brand/90 text-white text-[11px] pointer-events-none">
@@ -623,26 +756,15 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         )}
 
         {measureMode && (
-          <div className="absolute left-2.5 top-2.5 rounded-lg bg-zinc-900/95 border border-orange-500/60 px-2.5 py-1.5 text-[11px] text-orange-200 space-y-0.5">
+          <div className="absolute left-2.5 top-2.5 rounded-lg bg-zinc-900/95 border border-orange-500/60 px-2.5 py-1.5 text-[11px] text-orange-200 flex items-center gap-2">
             {measurePts.length === 0 ? (
               <span>在模型表面依次点击两个点进行测距</span>
             ) : measurePts.length === 1 ? (
               <span>已选第 1 点，请点击第 2 点</span>
             ) : (
-              <div className="flex items-center gap-2">
+              <>
                 <span className="font-semibold text-orange-400">
-                  直线距离：
-                  {(() => {
-                    // GLB 单位是米；建筑模型常按毫米导出（数值巨大），自动换算显示
-                    const raw = Math.hypot(
-                      measurePts[1][0] - measurePts[0][0],
-                      measurePts[1][1] - measurePts[0][1],
-                      measurePts[1][2] - measurePts[0][2]
-                    )
-                    return raw >= 100
-                      ? `${raw.toFixed(0)} mm（≈${(raw / 1000).toFixed(3)} m）`
-                      : `${raw.toFixed(3)} m`
-                  })()}{' '}
+                  直线距离：{formatMeasureDistance(Math.hypot(measurePts[1][0] - measurePts[0][0], measurePts[1][1] - measurePts[0][1], measurePts[1][2] - measurePts[0][2]), measureUnit)}
                 </span>
                 <button
                   type="button"
@@ -651,8 +773,17 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
                 >
                   重测
                 </button>
-              </div>
+              </>
             )}
+            <select
+              value={measureUnit}
+              onChange={(e) => setMeasureUnit(e.target.value as MeasureUnit)}
+              className="bg-zinc-800 border border-zinc-700 rounded px-1 py-0.5 text-[10px] text-zinc-200 outline-none"
+            >
+              <option value="auto">自动</option>
+              <option value="m">m</option>
+              <option value="mm">mm</option>
+            </select>
           </div>
         )}
 
@@ -664,10 +795,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
                 key={ax}
                 type="button"
                 onClick={() => setClipAxis(ax)}
-                className={clsx(
-                  'px-1.5 py-0.5 rounded uppercase font-mono cursor-pointer',
-                  clipAxis === ax ? 'bg-amber-600 text-white' : 'bg-zinc-800 text-zinc-400'
-                )}
+                className={clsx('px-1.5 py-0.5 rounded uppercase font-mono cursor-pointer', clipAxis === ax ? 'bg-amber-600 text-white' : 'bg-zinc-800 text-zinc-400')}
               >
                 {ax}
               </button>
@@ -692,7 +820,12 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         )}
 
         {infoOpen && stats && (
-          <div className="absolute left-2.5 bottom-2.5 rounded-xl bg-zinc-900/95 border border-zinc-700 p-2.5 text-[11px] text-zinc-200 space-y-1 shadow-lg">
+          <div
+            className={clsx(
+              'absolute left-2.5 rounded-xl bg-zinc-900/95 border border-zinc-700 p-2.5 text-[11px] text-zinc-200 space-y-1 shadow-lg',
+              clipEnabled ? 'bottom-14' : 'bottom-2.5'
+            )}
+          >
             <div>构件数量：{stats.meshes}</div>
             <div>三角面数：{stats.triangles.toLocaleString()}</div>
             <div className="font-mono text-[10px] text-zinc-400">
@@ -702,9 +835,12 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         )}
 
         {treeOpen && (
-          <div className="absolute right-2 top-2 bottom-2 w-56 rounded-xl bg-zinc-900/95 border border-zinc-700 p-2 flex flex-col shadow-xl">
+          <div className="absolute right-2 top-2 bottom-2 w-60 rounded-xl bg-zinc-900/95 border border-zinc-700 p-2 flex flex-col shadow-xl">
             <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-300 pb-1.5 mb-1.5 border-b border-zinc-800">
-              <span>模型构件 ({treeNodes.length})</span>
+              <span>
+                模型构件 ({groupedTree.total}
+                {groupedTree.total > groupedTree.shown ? ` · 显示前 ${groupedTree.shown}` : ''})
+              </span>
               <button
                 type="button"
                 onClick={() => {
@@ -723,55 +859,56 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
                 type="text"
                 value={treeSearch}
                 onChange={(e) => setTreeSearch(e.target.value)}
-                placeholder="搜索构件…"
+                placeholder="搜索构件或图层…"
                 className="w-full pl-6 pr-2 py-1 rounded bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-teal-400"
               />
             </div>
-            <div className="flex-1 overflow-y-auto space-y-0.5">
-              {treeNodes
-                .filter((n) =>
-                  treeSearch.trim()
-                    ? n.name.toLowerCase().includes(treeSearch.trim().toLowerCase())
-                    : true
-                )
-                .map((n) => (
-                  <div
-                    key={n.uuid}
-                    className="group flex items-center gap-1.5 px-1.5 py-1 rounded hover:bg-zinc-800 text-[11px] text-zinc-200"
-                  >
-                    <label className="flex items-center gap-1.5 flex-1 min-w-0 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={n.visible}
-                        onChange={(e) => {
-                          const obj = sceneObjectsMapRef.current.get(n.uuid)
-                          if (obj) obj.visible = e.target.checked
-                          renderDirtyRef.current = true
-                          setTreeNodes((prev) =>
-                            prev.map((x) => (x.uuid === n.uuid ? { ...x, visible: e.target.checked } : x))
-                          )
-                        }}
-                      />
-                      <span className="truncate flex-1" onDoubleClick={() => focusObjRef.current?.(n.uuid)}>
-                        {n.name}
-                      </span>
-                    </label>
-                    <button
-                      type="button"
-                      title="单独显示并聚焦"
-                      onClick={() => {
-                        for (const [uid, obj] of sceneObjectsMapRef.current.entries()) {
-                          obj.visible = uid === n.uuid
-                        }
-                        setTreeNodes((prev) => prev.map((x) => ({ ...x, visible: x.uuid === n.uuid })))
-                        focusObjRef.current?.(n.uuid)
-                      }}
-                      className="opacity-0 group-hover:opacity-100 text-[10px] text-teal-400 hover:underline cursor-pointer shrink-0"
+            <div className="flex-1 overflow-y-auto space-y-2">
+              {groupedTree.entries.map(([layer, list]) => (
+                <div key={layer} className="space-y-0.5">
+                  <div className="px-1 text-[10px] font-medium text-zinc-400 truncate">{layer} ({list.length})</div>
+                  {list.map((n) => (
+                    <div
+                      key={n.uuid}
+                      onClick={() => setSelectedUuid(n.uuid)}
+                      className={clsx(
+                        'group flex items-center gap-1.5 px-1.5 py-1 rounded text-[11px] cursor-pointer',
+                        selectedUuid === n.uuid ? 'bg-teal-900/60 text-teal-200' : 'text-zinc-200 hover:bg-zinc-800'
+                      )}
                     >
-                      聚焦
-                    </button>
-                  </div>
-                ))}
+                      <label className="flex items-center gap-1.5 flex-1 min-w-0 cursor-pointer" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={n.visible}
+                          onChange={(e) => {
+                            const obj = sceneObjectsMapRef.current.get(n.uuid)
+                            if (obj) obj.visible = e.target.checked
+                            renderDirtyRef.current = true
+                            setTreeNodes((prev) => prev.map((x) => (x.uuid === n.uuid ? { ...x, visible: e.target.checked } : x)))
+                          }}
+                        />
+                        <span className="truncate flex-1" onDoubleClick={() => focusObjRef.current?.(n.uuid)}>
+                          {n.name}
+                        </span>
+                      </label>
+                      <button
+                        type="button"
+                        title="单独显示并聚焦"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          for (const [uid, obj] of sceneObjectsMapRef.current.entries()) obj.visible = uid === n.uuid
+                          setTreeNodes((prev) => prev.map((x) => ({ ...x, visible: x.uuid === n.uuid })))
+                          setSelectedUuid(n.uuid)
+                          focusObjRef.current?.(n.uuid)
+                        }}
+                        className="opacity-0 group-hover:opacity-100 text-[10px] text-teal-400 hover:underline cursor-pointer shrink-0"
+                      >
+                        聚焦
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -787,24 +924,14 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
                 autoFocus
                 value={pinNote}
                 onChange={(e) => setPinNote(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') confirmPinAnnotation()
-                }}
+                onKeyDown={(e) => { if (e.key === 'Enter') confirmPinAnnotation() }}
                 placeholder="输入针对该构件的修改意见…"
                 className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700 text-xs text-white outline-none focus:border-teal-400"
               />
-              <button
-                type="button"
-                onClick={() => setPendingPin(null)}
-                className="px-2 py-1.5 text-xs text-zinc-400 hover:text-white cursor-pointer"
-              >
+              <button type="button" onClick={() => setPendingPin(null)} className="px-2 py-1.5 text-xs text-zinc-400 hover:text-white cursor-pointer">
                 取消
               </button>
-              <button
-                type="button"
-                onClick={confirmPinAnnotation}
-                className="px-3 py-1.5 rounded-lg bg-brand text-white text-xs font-medium hover:bg-brand-hover cursor-pointer"
-              >
+              <button type="button" onClick={confirmPinAnnotation} className="px-3 py-1.5 rounded-lg bg-brand text-white text-xs font-medium hover:bg-brand-hover cursor-pointer">
                 确定
               </button>
             </div>
@@ -815,9 +942,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       {annotations.length > 0 && (
         <div className="rounded-xl border border-brand-border bg-brand-soft p-2.5 space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-brand-deep">
-              已标记 {annotations.length} 处三维模型批注
-            </span>
+            <span className="text-xs font-semibold text-brand-deep">已标记 {annotations.length} 处三维模型批注</span>
             <button
               type="button"
               onClick={attachToChat}
@@ -830,9 +955,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
           <div className="space-y-1 max-h-24 overflow-y-auto">
             {annotations.map((a, idx) => (
               <div key={a.id} className="flex items-center justify-between gap-2 text-[11px] text-zinc-700">
-                <span className="truncate">
-                  <strong className="text-brand">#{idx + 1}</strong> [{a.objectName}] {a.note}
-                </span>
+                <span className="truncate"><strong className="text-brand">#{idx + 1}</strong> [{a.objectName}] {a.note}</span>
                 <button
                   type="button"
                   onClick={() => setAnnotations((prev) => prev.filter((x) => x.id !== a.id))}

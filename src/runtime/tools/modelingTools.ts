@@ -6,17 +6,18 @@ import { z } from 'zod'
 import {
   channelDepthEnabled,
   channelMeshGenEnabled,
-  resolveImageChannels
+  normalizeImageGenConfig
 } from '@shared/imageChannels'
 import type {
   EstimateDepthToolData,
   GenerateMeshDraftToolData,
   ImageCompareToolData
 } from '@shared/modelingTypes'
-import type { ImageGenConfig } from '@shared/protocol'
+import type { ImageGenChannel, ImageGenConfig } from '@shared/protocol'
 import { resolveToolCallId } from './callId'
 import { resolveDepthProtocol, runDepthEstimation } from './depthChannelExec'
 import { mimeForExt } from './imageChannelExec'
+import { imagePathWithMagicExt } from './imageMagic'
 import { meshExtFromUrl, resolveMeshGenProtocol, runMeshGeneration } from './meshChannelExec'
 import { composeOverlayPng, composeSideBySidePng } from './imageOverlay'
 import { TOOL_NAMES } from './toolNames'
@@ -110,12 +111,26 @@ export function createModelingTools(params: {
 
   const tools: DynamicStructuredTool[] = [compareTool]
 
-  // estimate_depth：仅当至少一个渠道显式启用深度协议时注册
-  const depthChannels = resolveImageChannels(params.imageGenConfig)
+  const configuredChannels = params.imageGenConfig?.enabled
+    ? normalizeImageGenConfig(params.imageGenConfig).channels ?? []
+    : []
+  const isLocalServiceUrl = (url: string): boolean =>
+    /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(url.trim())
+  const canCallChannel = (c: ImageGenChannel, hasPresetDefaultBase = false): boolean =>
+    Boolean(c.apiKey.trim()) ||
+    c.protocol === 'controlnet' ||
+    isLocalServiceUrl(c.baseUrl) ||
+    hasPresetDefaultBase
+
+  // estimate_depth：仅当至少一个渠道显式启用深度协议时注册（放行本地免 Key 服务）
+  const depthChannels = configuredChannels
     .map((channel) => ({ channel, proto: resolveDepthProtocol(channel.depth, channel.model) }))
     .filter(
       (entry): entry is { channel: (typeof entry)['channel']; proto: NonNullable<(typeof entry)['proto']> } =>
-        channelDepthEnabled(entry.channel) && entry.proto !== null
+        channelDepthEnabled(entry.channel) &&
+        entry.proto !== null &&
+        canCallChannel(entry.channel) &&
+        Boolean(entry.channel.baseUrl.trim())
     )
   if (depthChannels.length > 0) {
     const depthTool = new DynamicStructuredTool({
@@ -140,7 +155,6 @@ export function createModelingTools(params: {
         const dataUrl = `data:${mimeForExt(sourcePath)};base64,${readFileSync(sourcePath).toString('base64')}`
         const baseName = (out_name || `${sourcePath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') ?? 'image'}_depth`)
           .replace(/[<>:\"/\\|?*]/g, '_')
-        const outPath = join(params.rootDir, 'renders', 'depth', `${baseName}.png`)
         const errors: string[] = []
         for (const { channel, proto } of depthChannels) {
           try {
@@ -151,6 +165,8 @@ export function createModelingTools(params: {
               imageDataUrl: dataUrl,
               signal: params.signal
             })
+            const baseOutPath = join(params.rootDir, 'renders', 'depth', `${baseName}.png`)
+            const outPath = imagePathWithMagicExt(baseOutPath, Buffer.from(bytes))
             mkdirSync(dirname(outPath), { recursive: true })
             writeFileSync(outPath, bytes)
             params.recordToolData(callId, {
@@ -172,12 +188,14 @@ export function createModelingTools(params: {
     tools.push(depthTool)
   }
 
-  // generate_mesh_draft：仅当至少一个渠道显式启用图生 3D 协议时注册
-  const meshChannels = resolveImageChannels(params.imageGenConfig)
+  // generate_mesh_draft：仅当至少一个渠道显式启用图生 3D 协议时注册（放行本地免 Key 与预设默认域名）
+  const meshChannels = configuredChannels
     .map((channel) => ({ channel, proto: resolveMeshGenProtocol(channel.meshGen, channel.model) }))
     .filter(
       (entry): entry is { channel: (typeof entry)['channel']; proto: NonNullable<(typeof entry)['proto']> } =>
-        channelMeshGenEnabled(entry.channel) && entry.proto !== null
+        channelMeshGenEnabled(entry.channel) &&
+        entry.proto !== null &&
+        (Boolean(entry.channel.apiKey.trim()) || isLocalServiceUrl(entry.channel.baseUrl))
     )
   if (meshChannels.length > 0) {
     const meshTool = new DynamicStructuredTool({

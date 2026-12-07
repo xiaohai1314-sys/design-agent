@@ -1,7 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname } from 'node:path'
-import { PNG } from 'pngjs'
-import jpeg from 'jpeg-js'
 import { HumanMessage, SystemMessage } from '../modelAdapter'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
@@ -10,6 +8,7 @@ import type { ImageReviewToolData } from '@shared/imageReviewTypes'
 import { createChatModel } from '../modelFactory'
 import { loadProjectProfile, summarizeProfile } from '../projectProfile'
 import { resolveToolCallId } from './callId'
+import { compressImageUnderLimit } from './imageResize'
 import { resolveLocalFile } from './imageTools'
 import { TOOL_NAMES } from './toolNames'
 
@@ -33,57 +32,8 @@ const MIME: Record<string, string> = {
 const MAX_REVIEW_BYTES = 8 * 1024 * 1024
 const MAX_REVIEW_DIM = 2048
 
-type Rgba = { width: number; height: number; data: Uint8Array }
-
-function decodeRgba(buf: Buffer, mime: string): Rgba {
-  if (mime === 'image/png') {
-    const png = PNG.sync.read(buf)
-    return { width: png.width, height: png.height, data: png.data }
-  }
-  const img = jpeg.decode(buf, { useTArray: true })
-  return { width: img.width, height: img.height, data: img.data }
-}
-
-function resizeNearest(src: Rgba, dstW: number, dstH: number): Rgba {
-  const out = new Uint8Array(dstW * dstH * 4)
-  for (let y = 0; y < dstH; y++) {
-    const sy = Math.min(src.height - 1, Math.floor((y * src.height) / dstH))
-    for (let x = 0; x < dstW; x++) {
-      const sx = Math.min(src.width - 1, Math.floor((x * src.width) / dstW))
-      const si = (sy * src.width + sx) * 4
-      const di = (y * dstW + x) * 4
-      out[di] = src.data[si]
-      out[di + 1] = src.data[si + 1]
-      out[di + 2] = src.data[si + 2]
-      out[di + 3] = src.data[si + 3]
-    }
-  }
-  return { width: dstW, height: dstH, data: out }
-}
-
-/** 超过 8MB 的成品先缩到 2048 内再转 JPEG，避免 2K/4K 图直接跳过质检。 */
 function prepareImageForReview(buf: Buffer, mime: string): { buf: Buffer; mime: string } | null {
-  if (buf.byteLength <= MAX_REVIEW_BYTES) return { buf, mime }
-  try {
-    const src = decodeRgba(buf, mime)
-    let scale = Math.min(1, MAX_REVIEW_DIM / Math.max(src.width, src.height))
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const w = Math.max(1, Math.round(src.width * scale))
-      const h = Math.max(1, Math.round(src.height * scale))
-      const img = w === src.width && h === src.height ? src : resizeNearest(src, w, h)
-      const quality = attempt === 0 ? 72 : attempt === 1 ? 60 : 48
-      const encoded = jpeg.encode(
-        { data: img.data, width: img.width, height: img.height },
-        quality
-      )
-      const out = Buffer.from(encoded.data)
-      if (out.byteLength <= MAX_REVIEW_BYTES) return { buf: out, mime: 'image/jpeg' }
-      scale *= 0.7
-    }
-  } catch {
-    // 解码失败（如 webp 不在 jpeg-js/pngjs 支持范围）：保留原图交给后续判断
-  }
-  return null
+  return compressImageUnderLimit(buf, mime, MAX_REVIEW_BYTES, MAX_REVIEW_DIM)
 }
 
 function plainText(content: unknown): string {

@@ -8,6 +8,7 @@ import {
   countRenderSelection,
   emptyRenderSelection
 } from '../../renderParams'
+import { hasPanoramaSegment } from '../../panorama'
 import {
   baseName,
   buildAgentTaskText,
@@ -36,15 +37,7 @@ import {
 } from '../../imageRecipeTracker'
 import { useRecipeChannelSwitch } from '../ImageRecipeHistory'
 
-/**
- * 画布可执行节点（借鉴 Co-Worker 画布的 generate / su-agent 节点，按本仓媒体板形态落地）：
- * - generate 生图节点：自带提示词，运行时收集连入的 image 节点作参考图；
- * - agent 建模节点：goal + 参考图 + 步数上限，运行时拼成一条建模任务文本。
- *
- * 运行通道不新造：两者都经 CanvasBoard 既有的 onRunAiPrompt（= 当前会话 sendMessage）
- * 发起任务，成果由 CanvasBoard 的交付物监听（pendingAiJob）落回画布并自动连线——
- * 与画布 AI 输入栏同一条链路。本文件只负责「按节点组装任务 + 放占位卡 + 登记 job」。
- */
+/** 画布可执行节点（generate / videoGen / agent）：组装任务并走 onRunAiPrompt 落回画布。 */
 
 /** 画布 AI 任务的登记结构（CanvasBoard 的 ref 与收尾 hook 共用，唯一定义在此） */
 export interface CanvasPendingAiJob {
@@ -63,6 +56,8 @@ export interface CanvasPendingAiJob {
   placedCount?: number
   /** 本轮已落位的全部节点（跨多批交付累积，供拓扑串联传给下游节点） */
   createdNodes?: CanvasNode[]
+  /** 源生图节点是否开启全景模式：结果图自动继承 panorama: true */
+  panorama?: boolean
 }
 
 export type CanvasJobFinishedPayload = {
@@ -98,7 +93,6 @@ export interface CanvasNodeRunDeps {
   boardLoaded?: boolean
   /** usePendingAiJob 回合终态回调 ref：驱动拓扑串联下一步 */
   onJobFinishedRef?: React.MutableRefObject<((res: CanvasJobFinishedPayload) => void) | null>
-  /** 点占位卡「停止」时清理 CanvasBoard 自己的启动定时器 */
   onClearBoardStartTimer?: () => void
 }
 
@@ -263,7 +257,8 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
         prompt: text,
         baselinePaths: new Set(deliverablesRef.current.map((d) => d.path)),
         sawRunning: false,
-        startedAt: Date.now()
+        startedAt: Date.now(),
+        panorama: Boolean(node.panorama) || hasPanoramaSegment(text)
       }
       applyGraph([...all, placeholder], [...edgesRef.current, ...tempEdges])
       setSelection(new Set([placeholderId]))
@@ -437,11 +432,7 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     },
     [pendingAiJobRef, nodesRef, edgesRef, applyGraph, activeTaskId, onClearBoardStartTimer, setNotice]
   )
-  /**
-   * 功能一 · 一键同款（画布侧）：按配方新建一个生图节点（提示词/模版名回填），
-   * 参考图里仍在画布上的自动连线、已失效的在提示里明示；渠道切回配方渠道。
-   * 只回填不自动运行，由用户点节点上的运行按钮。
-   */
+  /** 一键同款（画布侧）：按配方新建生图节点并回填提示词/模版，参考图仍存在时自动连线 */
   const reuseRecipe = useCallback(
     async (recipe: ImageRecipe): Promise<string> => {
       const plan = buildReusePlan(recipe)
@@ -642,13 +633,7 @@ export const CanvasActionNodeCard: React.FC<{
   )
 }
 
-/**
- * 画布 AI 任务收尾 effect（自 CanvasBoard 外移以守 1700 行冻结线）：
- * 回合结束有新交付物 → 落位为节点并连线；纯文字回合 → 占位卡转便签。
- * 800ms 防抖用于避开「任务尚未真正开跑」的瞬时窗口；若回合在窗口内就结束
- * （如 runtime 检测到未配生图渠道直接回模板说明），之后不会再有渲染触发本 effect，
- * 必须靠 jobTick 补一次定时重检，否则占位卡与任务锁会永久残留（后续运行全被 guard 挡住）。
- */
+/** 画布 AI 任务收尾 effect（自 CanvasBoard 外移以守 1700 行冻结线） */
 export function usePendingAiJob(deps: {
   pendingAiJobRef: React.MutableRefObject<CanvasPendingAiJob | null>
   running: boolean
@@ -680,14 +665,23 @@ export function usePendingAiJob(deps: {
       const withoutPlaceholder = nodesRef.current.filter((n) => n.id !== job.placeholderId)
       const startZ = nextZ(withoutPlaceholder)
 
-      const created: CanvasNode[] = freshDeliverables.map((item, idx) =>
-        createNodeFromPath(item.path, item.title || baseName(item.path), anchorX, anchorY + idx * 244, startZ + idx, {
-          taskId: activeTaskId ?? undefined,
-          turnNumber: item.turnNumber,
-          aiPrompt: job.prompt,
-          sourceNodeIds: job.sourceIds
-        })
-      )
+      const created: CanvasNode[] = freshDeliverables.map((item, idx) => {
+        const node = createNodeFromPath(
+          item.path,
+          item.title || baseName(item.path),
+          anchorX,
+          anchorY + idx * 244,
+          startZ + idx,
+          {
+            taskId: activeTaskId ?? undefined,
+            turnNumber: item.turnNumber,
+            aiPrompt: job.prompt,
+            sourceNodeIds: job.sourceIds
+          }
+        )
+        if (job.panorama && isImagePath(item.path)) node.panorama = true
+        return node
+      })
       // 已落位路径登记进 baseline：同一回合后续交付继续复用本 job 落位，
       // 不能首张交付就释放 job，否则多图/审图重出的后续成图全部丢失
       for (const item of freshDeliverables) job.baselinePaths.add(item.path)

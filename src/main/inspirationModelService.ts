@@ -20,7 +20,13 @@ import type {
   InspirationRebuildProgress,
   InspirationRebuildResult
 } from '@shared/protocol'
-import { CLIP_MODEL_FILES, CLIP_MODEL_ID, CLIP_MODEL_TOTAL_BYTES, clipDownloadUrl } from '@shared/clipModel'
+import {
+  CLIP_MODEL_FILES,
+  CLIP_MODEL_ID,
+  CLIP_MODEL_TOTAL_BYTES,
+  clipDownloadUrl,
+  resolveClipMirrorBase
+} from '@shared/clipModel'
 import { encodeVector, isClipModelReady } from '../runtime/tools/clipVectors'
 import { clipEmbedBoth } from './clipCompute'
 
@@ -48,6 +54,13 @@ interface DownloadState {
 
 let downloadState: DownloadState | null = null
 let downloadInFlight: Promise<ClipModelStatus> | null = null
+let downloadAbort: AbortController | null = null
+
+export function cancelClipModelDownload(): boolean {
+  if (!downloadAbort) return false
+  downloadAbort.abort()
+  return true
+}
 
 export function getClipModelStatus(modelDir: string): ClipModelStatus {
   const dir = modelDir?.trim() ?? ''
@@ -95,20 +108,27 @@ async function sha256OfFile(filePath: string): Promise<string> {
 }
 
 export async function downloadClipModel(
-  modelDir: string,
+  input:
+    | string
+    | { modelDir: string; mirror?: 'huggingface' | 'hf-mirror' | 'custom'; customUrl?: string },
   onProgress?: (p: ClipModelDownloadProgress) => void
 ): Promise<ClipModelStatus> {
-  const dir = modelDir?.trim() ?? ''
+  const opts = typeof input === 'string' ? { modelDir: input } : input
+  const dir = opts.modelDir?.trim() ?? ''
   if (!dir) throw new Error('向量模型目录为空')
   if (downloadInFlight) return downloadInFlight
+  const masterAbort = new AbortController()
+  downloadAbort = masterAbort
+  const customBase =
+    process.env.DESIGN_AGENT_CLIP_MODEL_BASE?.trim() ||
+    resolveClipMirrorBase(opts.mirror, opts.customUrl)
   downloadInFlight = (async () => {
     mkdirSync(dir, { recursive: true })
     let completedBytes = 0
     try {
       for (const spec of CLIP_MODEL_FILES) {
+        if (masterAbort.signal.aborted) throw new Error('已取消下载向量模型')
         const dest = join(dir, spec.name)
-        // 已完整下载的文件跳过（断点续传以文件为粒度），但先校验哈希：
-        // 否则磁盘上已损坏/被替换的文件会永久通过"大小足够"的判断
         if (existsSync(dest) && statSync(dest).size >= spec.expectedBytes * 0.99) {
           const existingDigest = await sha256OfFile(dest).catch(() => '')
           if (existingDigest === spec.sha256) {
@@ -117,23 +137,25 @@ export async function downloadClipModel(
           }
           rmSync(dest, { force: true })
         }
-        const url = clipDownloadUrl(
-          spec.url,
-          process.env.DESIGN_AGENT_CLIP_MODEL_BASE?.trim() || undefined
-        )
-        // 30 秒只约束「建连 + 拿到响应头」；大文件下载不再被总时长掐断（读取阶段另有 60 秒空闲超时）
-        const controller = new AbortController()
-        const connectTimer = setTimeout(() => controller.abort(), 30000)
+        const url = clipDownloadUrl(spec.url, customBase)
+        const connectAbort = new AbortController()
+        const onMasterAbort = (): void => connectAbort.abort()
+        masterAbort.signal.addEventListener('abort', onMasterAbort, { once: true })
+        const connectTimer = setTimeout(() => connectAbort.abort(), 30000)
         let resp: Response
         try {
-          resp = await fetch(url, { signal: controller.signal })
+          resp = await fetch(url, { signal: connectAbort.signal })
         } catch (err: unknown) {
-          throw new Error(`连接下载地址失败（${spec.name}）：${err instanceof Error ? err.message : String(err)}`)
+          if (masterAbort.signal.aborted) throw new Error('已取消下载向量模型')
+          throw new Error(
+            `连接下载地址失败（${spec.name}）：${err instanceof Error ? err.message : String(err)}（可在下方切换国内镜像 hf-mirror.com 后重试）`
+          )
         } finally {
           clearTimeout(connectTimer)
+          masterAbort.signal.removeEventListener('abort', onMasterAbort)
         }
         if (!resp.ok || !resp.body) {
-          throw new Error(`下载 ${spec.name} 失败（HTTP ${resp.status}）：请检查网络后重试`)
+          throw new Error(`下载 ${spec.name} 失败（HTTP ${resp.status}）：请检查网络或切换镜像源后重试`)
         }
         const total = Number(resp.headers.get('content-length')) || spec.expectedBytes
         downloadState = { dir, file: spec.name, downloadedBytes: 0, totalBytes: total }
@@ -141,9 +163,9 @@ export async function downloadClipModel(
         const out = createWriteStream(tmp)
         const reader = resp.body.getReader()
         let got = 0
-        // M5：60 秒收不到任何数据就判定网络中断，并清理半截文件
         const readChunk = async () => {
           let idle: NodeJS.Timeout | undefined
+          let onCancel: (() => void) | undefined
           try {
             return await Promise.race([
               reader.read(),
@@ -152,51 +174,48 @@ export async function downloadClipModel(
                   () => rej(new Error(`下载 ${spec.name} 超过 60 秒没有收到数据，请检查网络后重试`)),
                   60000
                 )
+                onCancel = () => rej(new Error('已取消下载向量模型'))
+                if (masterAbort.signal.aborted) onCancel()
+                else masterAbort.signal.addEventListener('abort', onCancel, { once: true })
               })
             ])
           } finally {
             clearTimeout(idle)
+            if (onCancel) masterAbort.signal.removeEventListener('abort', onCancel)
           }
         }
         try {
-        for (;;) {
-          const { done, value } = await readChunk()
-          if (done) break
-          got += value.byteLength
-          if (downloadState && downloadState.dir === dir) {
-            downloadState.downloadedBytes = got
+          for (;;) {
+            const { done, value } = await readChunk()
+            if (done) break
+            got += value.byteLength
+            if (downloadState && downloadState.dir === dir) {
+              downloadState.downloadedBytes = got
+            }
+            onProgress?.({
+              file: spec.name,
+              downloadedBytes: got,
+              totalBytes: total,
+              overallRatio: Math.min(1, (completedBytes + got) / CLIP_MODEL_TOTAL_BYTES)
+            })
+            if (!out.write(Buffer.from(value))) {
+              await new Promise<void>((res) => out.once('drain', res))
+            }
           }
-          onProgress?.({
-            file: spec.name,
-            downloadedBytes: got,
-            totalBytes: total,
-            overallRatio: Math.min(1, (completedBytes + got) / CLIP_MODEL_TOTAL_BYTES)
+          await new Promise<void>((res, rej) => {
+            out.once('error', rej)
+            out.end(() => res())
           })
-          if (!out.write(Buffer.from(value))) {
-            await new Promise<void>((res) => out.once('drain', res))
-          }
-        }
-        await new Promise<void>((res, rej) => {
-          out.once('error', rej)
-          out.end(() => res())
-        })
         } catch (downloadErr) {
           void reader.cancel().catch(() => undefined)
           out.destroy()
-          try {
-            rmSync(tmp, { force: true })
-          } catch {
-            // ignore
-          }
+          try { rmSync(tmp, { force: true }) } catch { /* ignore */ }
           throw downloadErr
         }
-        // 校验下载结果：大小对得上不代表内容正确（CDN 损坏、中间人替换都可能）
         const digest = await sha256OfFile(tmp).catch(() => '')
         if (digest !== spec.sha256) {
           rmSync(tmp, { force: true })
-          throw new Error(
-            `下载 ${spec.name} 校验失败（SHA-256 不匹配），文件可能已损坏或被篡改，请重试`
-          )
+          throw new Error(`下载 ${spec.name} 校验失败（SHA-256 不匹配），请重试`)
         }
         renameSync(tmp, dest)
         completedBytes += total
@@ -204,6 +223,7 @@ export async function downloadClipModel(
     } finally {
       downloadState = null
       downloadInFlight = null
+      if (downloadAbort === masterAbort) downloadAbort = null
     }
     return getClipModelStatus(dir)
   })()

@@ -8,6 +8,7 @@ export const CLIP_MODEL_ID = 'chinese-clip-vit-base-patch16'
 export const CLIP_VECTOR_DIM = 512
 
 export const CLIP_DEFAULT_BASE = 'https://huggingface.co/Xenova/chinese-clip-vit-base-patch16/resolve/main'
+export const CLIP_HF_MIRROR_BASE = 'https://hf-mirror.com/Xenova/chinese-clip-vit-base-patch16/resolve/main'
 const HF_BASE = CLIP_DEFAULT_BASE
 
 export interface ClipModelFileSpec {
@@ -73,4 +74,17 @@ export const CLIP_MODEL_TOTAL_BYTES = CLIP_MODEL_FILES.reduce((s, f) => s + f.ex
 export function clipDownloadUrl(specUrl: string, base?: string): string {
   const target = (base?.trim() || CLIP_DEFAULT_BASE).replace(/\/+$/, '')
   return specUrl.replace(CLIP_DEFAULT_BASE, target)
+}
+
+export function resolveClipMirrorBase(
+  mirror?: 'huggingface' | 'hf-mirror' | 'custom',
+  customUrl?: string
+): string | undefined {
+  if (mirror === 'hf-mirror') return CLIP_HF_MIRROR_BASE
+  if (mirror === 'custom') {
+    const raw = customUrl?.trim().replace(/\/+$/, '')
+    if (!raw) return undefined
+    return /\/resolve\//i.test(raw) ? raw : `${raw}/Xenova/chinese-clip-vit-base-patch16/resolve/main`
+  }
+  return undefined
 }

@@ -1,5 +1,6 @@
-import React from 'react'
-import type { ImageGenChannel } from '@shared/protocol'
+import React, { useState } from 'react'
+import { LoaderCircle, Play } from 'lucide-react'
+import type { ImageChannelTestResult, ImageGenChannel } from '@shared/protocol'
 import { getVideoVendorMeta, VIDEO_VENDOR_PRESET_OPTIONS } from '@shared/videoPresets'
 import type { ImageVideoProtocol, VideoVendorPreset } from '@shared/videoTypes'
 
@@ -13,8 +14,30 @@ export const VideoProtocolFields: React.FC<{
 }> = ({ channel, onUpdateChannel }) => {
   const video: ImageVideoProtocol = channel.video ?? {}
   const meta = getVideoVendorMeta(video.preset)
-  const patch = (p: Partial<ImageVideoProtocol>): void =>
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState<ImageChannelTestResult | null>(null)
+  const patch = (p: Partial<ImageVideoProtocol>): void => {
+    setTestResult(null)
     onUpdateChannel(channel.id, { video: { ...video, ...p } })
+  }
+
+  const runTest = async (): Promise<void> => {
+    setTesting(true)
+    setTestResult(null)
+    try {
+      const res = await window.designAgent.models.testImageChannel(channel, 'video')
+      setTestResult(res)
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        level: 'video',
+        latencyMs: 0,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setTesting(false)
+    }
+  }
 
   const textField = (
     label: string,
@@ -35,19 +58,45 @@ export const VideoProtocolFields: React.FC<{
 
   return (
     <div className="rounded-xl border border-line p-3 space-y-3">
-      <label className="flex items-center gap-2 cursor-pointer">
-        <input
-          type="checkbox"
-          checked={Boolean(video.enabled)}
-          onChange={(e) => patch({ enabled: e.target.checked })}
-          className="w-4 h-4 rounded accent-[#1F4E5F]"
-        />
-        <span className="font-medium text-secondary-ink">启用本渠道的视频生成（异步任务）</span>
-      </label>
+      <div className="flex items-center justify-between gap-2">
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(video.enabled)}
+            onChange={(e) => patch({ enabled: e.target.checked })}
+            className="w-4 h-4 rounded accent-[#1F4E5F]"
+          />
+          <span className="font-medium text-secondary-ink">启用本渠道的视频生成（异步任务）</span>
+        </label>
+        {video.enabled && (
+          <button
+            type="button"
+            disabled={testing}
+            onClick={() => void runTest()}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-xs text-secondary-ink disabled:opacity-50 cursor-pointer"
+          >
+            {testing ? <LoaderCircle className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+            <span>{testing ? '测试中…' : '测试视频协议'}</span>
+          </button>
+        )}
+      </div>
       <div className="text-xs text-subtle-ink">
         视频走「提交 → 轮询 → 取回文件」：留空字段沿用所选预设默认值，显式填写则覆盖。
         {meta ? ` 当前预设默认域名：${meta.defaultBaseUrl}（上方 Base URL 留空时自动使用）。` : ''}
       </div>
+      {testResult && (
+        <div
+          className={`rounded-lg px-2.5 py-1.5 text-xs border ${
+            testResult.ok
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          {testResult.ok
+            ? `✅ ${testResult.detail ?? '视频协议测试通过'}（${testResult.latencyMs}ms）`
+            : `❌ ${testResult.error ?? '测试失败'}`}
+        </div>
+      )}
       {video.enabled && (
         <div className="grid grid-cols-2 gap-3">
           <label className="block col-span-2">

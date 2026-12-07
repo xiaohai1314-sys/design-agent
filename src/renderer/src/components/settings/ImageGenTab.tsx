@@ -364,6 +364,7 @@ export function ImageGenTab({
             <option value="1536x1024">1536x1024（横幅 3:2）</option>
             <option value="1024x1536">1024x1536（竖幅 2:3）</option>
             <option value="1792x1024">1792x1024（宽屏 16:9）</option>
+            <option value="2048x1024">2048x1024（全景 2:1）</option>
           </select>
         </div>
 

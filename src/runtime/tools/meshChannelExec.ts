@@ -1,13 +1,10 @@
 /**
  * 图生 3D（网格毛坯）通道执行（建模真实度第 4 项）：把渠道 meshGen 协议
- * 解析成「提交 → 轮询 → 下载网格文件」的异步任务，范式与 videoChannelExec
- * 一致（纯逻辑 resolve/build/parse + fetch/sleep 注入）。
- *
- * 毛坯只是参考：本模块只负责把网格文件取回落盘，导入宿主后的锁定与
- * 「照毛坯重建干净模型」纪律在技能流程里（blender 技能 mesh-draft-workflow.md）。
+ * 解析成「提交 → 轮询 → 下载网格文件」的异步任务，支持 Tripo / Meshy / 混元 3D 预设与自定义。
  */
-import type { MeshGenProtocol } from '../../shared/modelingTypes'
-import { getByPath } from './videoChannelExec'
+import { getMeshVendorMeta } from '../../shared/modelingPresets'
+import type { MeshGenProtocol, MeshVendorPreset } from '../../shared/modelingTypes'
+import { getByPath, setByPath } from './videoChannelExec'
 import { withRequestTimeout } from './imageChannelExec'
 import { assertSafeResultUrlForChannel, readLimitedBuffer } from './resultDownloadGuard'
 
@@ -19,6 +16,8 @@ export interface ResolvedMeshGenProtocol {
   statusField: string
   resultField: string
   imageField: string
+  preset?: MeshVendorPreset
+  pollMethod?: 'GET' | 'POST'
 }
 
 export function resolveMeshGenProtocol(
@@ -26,27 +25,93 @@ export function resolveMeshGenProtocol(
   channelModel: string
 ): ResolvedMeshGenProtocol | null {
   if (!meshGen || meshGen.enabled !== true) return null
-  return {
+  const meta = getMeshVendorMeta(meshGen.preset)
+  const base: ResolvedMeshGenProtocol = {
     model: meshGen.model?.trim() || channelModel,
-    submitPath: meshGen.submitPath?.trim() || '/mesh-generations',
-    pollPath: meshGen.pollPath?.trim() || '/mesh-generations/{taskId}',
-    taskIdField: meshGen.taskIdField?.trim() || 'id',
-    statusField: meshGen.statusField?.trim() || 'status',
-    resultField: meshGen.resultField?.trim() || 'model_url',
-    imageField: meshGen.imageField?.trim() || 'image'
+    submitPath: meshGen.submitPath?.trim() || meta?.submitPath || '/mesh-generations',
+    pollPath: meshGen.pollPath?.trim() || meta?.pollPath || '/mesh-generations/{taskId}',
+    taskIdField: meshGen.taskIdField?.trim() || meta?.taskIdField || 'id',
+    statusField: meshGen.statusField?.trim() || meta?.statusField || 'status',
+    resultField: meshGen.resultField?.trim() || meta?.resultField || 'model_url',
+    imageField: meshGen.imageField?.trim() || meta?.imageField || 'image'
   }
+  if (meshGen.preset && meshGen.preset !== 'custom') base.preset = meshGen.preset
+  const pollMethod = meshGen.pollMethod || meta?.pollMethod
+  if (pollMethod && pollMethod !== 'GET') base.pollMethod = pollMethod
+  return base
+}
+
+function stripDataUrlPrefix(dataUrl: string): { mime: string; ext: string; base64: string } {
+  const m = /^data:image\/([a-z0-9+.-]+);base64,(.+)$/i.exec(dataUrl)
+  if (!m) return { mime: 'image/png', ext: 'png', base64: dataUrl }
+  const sub = m[1].toLowerCase()
+  const ext = sub === 'jpeg' ? 'jpg' : sub
+  return { mime: `image/${sub}`, ext, base64: m[2] }
 }
 
 export function buildMeshSubmitBody(input: {
   proto: ResolvedMeshGenProtocol
   imageDataUrl?: string
   prompt?: string
+  tripoFileToken?: string
 }): Record<string, unknown> {
+  const { proto } = input
+  if (proto.preset === 'tripo') {
+    if (input.tripoFileToken) {
+      const ext = input.imageDataUrl ? stripDataUrlPrefix(input.imageDataUrl).ext : 'png'
+      return {
+        type: 'image_to_model',
+        ...(proto.model ? { model_version: proto.model } : {}),
+        file: { type: ext === 'jpg' ? 'jpeg' : ext, file_token: input.tripoFileToken }
+      }
+    }
+    if (input.prompt && !input.imageDataUrl) {
+      return {
+        type: 'text_to_model',
+        ...(proto.model ? { model_version: proto.model } : {}),
+        prompt: input.prompt
+      }
+    }
+  }
+  if (proto.preset === 'meshy') {
+    if (input.imageDataUrl) {
+      return {
+        image_url: input.imageDataUrl,
+        ...(proto.model ? { ai_model: proto.model } : {}),
+        ...(input.prompt ? { texture_prompt: input.prompt } : {})
+      }
+    }
+    return {
+      mode: 'preview',
+      prompt: input.prompt ?? '',
+      ...(proto.model ? { ai_model: proto.model } : {})
+    }
+  }
+  if (proto.preset === 'hunyuan3d') {
+    const body: Record<string, unknown> = {}
+    if (input.imageDataUrl) {
+      setByPath(body, proto.imageField, stripDataUrlPrefix(input.imageDataUrl).base64)
+    }
+    if (input.prompt) body.Prompt = input.prompt
+    return body
+  }
+
   const body: Record<string, unknown> = {}
-  if (input.proto.model) body.model = input.proto.model
-  if (input.imageDataUrl) body[input.proto.imageField] = input.imageDataUrl
+  if (proto.model) body.model = proto.model
+  if (input.imageDataUrl) {
+    if (proto.imageField.includes('.')) setByPath(body, proto.imageField, input.imageDataUrl)
+    else body[proto.imageField] = input.imageDataUrl
+  }
   if (input.prompt) body.prompt = input.prompt
   return body
+}
+
+export function resolveMeshBaseUrl(baseUrl: string, proto: ResolvedMeshGenProtocol): string {
+  const trimmed = baseUrl.trim()
+  if (trimmed) return trimmed.replace(/\/+$/, '')
+  const meta = getMeshVendorMeta(proto.preset)
+  if (meta?.defaultBaseUrl) return meta.defaultBaseUrl
+  throw new Error('图生 3D 渠道未配置 baseUrl')
 }
 
 export function buildMeshPollUrl(
@@ -54,6 +119,7 @@ export function buildMeshPollUrl(
   proto: ResolvedMeshGenProtocol,
   taskId: string
 ): string {
+  if (proto.pollMethod === 'POST') return joinMeshUrl(baseUrl, proto.pollPath)
   const path = proto.pollPath.includes('{taskId}')
     ? proto.pollPath.replace('{taskId}', encodeURIComponent(taskId))
     : `${proto.pollPath.replace(/\/+$/, '')}/${encodeURIComponent(taskId)}`
@@ -81,10 +147,22 @@ const PENDING_STATUSES = new Set([
   'in_progress',
   'generating',
   'created',
+  'wait',
+  'run',
   ''
 ])
 const SUCCESS_STATUSES = new Set(['succeeded', 'success', 'completed', 'complete', 'done', 'finished'])
-const FAILED_STATUSES = new Set(['failed', 'failure', 'error', 'cancelled', 'canceled', 'expired', 'timeout', 'rejected'])
+const FAILED_STATUSES = new Set([
+  'failed',
+  'fail',
+  'failure',
+  'error',
+  'cancelled',
+  'canceled',
+  'expired',
+  'timeout',
+  'rejected'
+])
 
 /** 只认明确成功状态；未知状态即使带结果字段也按 pending，避免拿旧 URL 冒充本轮结果 */
 export function isMeshSuccessStatus(status: string): boolean {
@@ -93,18 +171,22 @@ export function isMeshSuccessStatus(status: string): boolean {
 
 export function parseMeshPoll(json: unknown, proto: ResolvedMeshGenProtocol): MeshTaskState {
   const rawStatus = getByPath(json, proto.statusField)
-  // 数字状态码（0=pending/1=success…）与布尔：常见于国内厂商，字符串化后映射
-  const status = typeof rawStatus === 'string'
-    ? rawStatus.trim().toLowerCase()
-    : typeof rawStatus === 'number'
-      ? String(rawStatus)
-      : typeof rawStatus === 'boolean'
-        ? (rawStatus ? 'succeeded' : 'pending')
-        : ''
+  const status =
+    typeof rawStatus === 'string'
+      ? rawStatus.trim().toLowerCase()
+      : typeof rawStatus === 'number'
+        ? String(rawStatus)
+        : typeof rawStatus === 'boolean'
+          ? rawStatus
+            ? 'succeeded'
+            : 'pending'
+          : ''
   if (FAILED_STATUSES.has(status)) {
     const errMsg =
       (typeof getByPath(json, 'error.message') === 'string' &&
         (getByPath(json, 'error.message') as string)) ||
+      (typeof getByPath(json, 'Response.Error.Message') === 'string' &&
+        (getByPath(json, 'Response.Error.Message') as string)) ||
       (typeof getByPath(json, 'message') === 'string' && (getByPath(json, 'message') as string)) ||
       `图生 3D 任务失败（status=${status || '未知'}）`
     return { state: 'failed', message: errMsg }
@@ -116,17 +198,16 @@ export function parseMeshPoll(json: unknown, proto: ResolvedMeshGenProtocol): Me
   }
   if (status && PENDING_STATUSES.has(status)) return { state: 'pending', rawStatus: status }
   const url = getByPath(json, proto.resultField)
-  // 未知字符串状态 + 有结果地址：按成功（部分接口无状态字段、直接给结果）；无地址则 pending
   if (typeof url === 'string' && url.trim()) return { state: 'success', url: url.trim() }
   return { state: 'pending', rawStatus: status }
 }
 
-/** 网格文件扩展名：从结果 URL 后缀取（glb/obj/fbx/stl/usdz），取不到按 glb */
+/** 网格文件扩展名：从结果 URL 后缀取（glb/gltf/obj/fbx/stl），取不到按 glb */
 export function meshExtFromUrl(url: string): string {
   const clean = url.split(/[?#]/)[0]
   const match = /\.([a-z0-9]+)$/i.exec(clean)
   const ext = match?.[1]?.toLowerCase()
-  return ext && ['glb', 'gltf', 'obj', 'fbx', 'stl', 'usdz'].includes(ext) ? ext : 'glb'
+  return ext && ['glb', 'gltf', 'obj', 'fbx', 'stl'].includes(ext) ? ext : 'glb'
 }
 
 function joinMeshUrl(baseUrl: string, path: string): string {
@@ -164,6 +245,35 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
     )
   })
 
+async function uploadTripoImage(
+  fetchFn: typeof fetch,
+  baseUrl: string,
+  apiKey: string,
+  imageDataUrl: string,
+  signal: AbortSignal
+): Promise<string> {
+  const { mime, ext, base64 } = stripDataUrlPrefix(imageDataUrl)
+  const bytes = Uint8Array.from(Buffer.from(base64, 'base64'))
+  const form = new FormData()
+  form.append('file', new Blob([bytes], { type: mime }), `reference.${ext}`)
+  const resp = await fetchFn(joinMeshUrl(baseUrl, '/v2/openapi/upload'), {
+    method: 'POST',
+    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+    body: form,
+    signal: withRequestTimeout(signal, MESH_REQUEST_TIMEOUT_MS)
+  })
+  if (!resp.ok) {
+    const text = (await resp.text().catch(() => '')).slice(0, 220)
+    throw new Error(`Tripo 图片上传失败：HTTP ${resp.status}${text ? `：${text}` : ''}`)
+  }
+  const json = (await resp.json().catch(() => null)) as unknown
+  const token = getByPath(json, 'data.image_token')
+  if (typeof token !== 'string' || !token.trim()) {
+    throw new Error('Tripo 图片上传响应缺少 data.image_token')
+  }
+  return token.trim()
+}
+
 /** 跑一次图生 3D：提交 → 轮询 → 下载，返回网格字节与结果 URL；失败抛带原因的 Error */
 export async function runMeshGeneration(params: {
   baseUrl: string
@@ -174,23 +284,40 @@ export async function runMeshGeneration(params: {
   signal?: AbortSignal
   deps?: MeshRunDeps
 }): Promise<{ buf: Buffer; model: string; resultUrl: string }> {
-  const { proto, signal } = params
+  const { signal } = params
+  let { proto } = params
+  // Meshy 文生 3D 需切到 /openapi/v1/text-to-3d（若用户仍留默认 image-to-3d）
+  if (proto.preset === 'meshy' && !params.imageDataUrl && params.prompt) {
+    proto = {
+      ...proto,
+      submitPath: proto.submitPath.replace('/image-to-3d', '/text-to-3d'),
+      pollPath: proto.pollPath.replace('/image-to-3d', '/text-to-3d')
+    }
+  }
+  const baseUrl = resolveMeshBaseUrl(params.baseUrl, proto)
   const fetchFn = params.deps?.fetchFn ?? fetch
   const sleep = params.deps?.sleep ?? defaultSleep
   const pollIntervalMs = params.deps?.pollIntervalMs ?? 5000
   const timeoutMs = params.deps?.timeoutMs ?? 600_000
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(params.apiKey ? { Authorization: `Bearer ${params.apiKey}` } : {})
-  }
-  // 单请求超时（signal 可能缺省：用 never-abort 的占位信号兜底）
+  const authHeader: Record<string, string> = params.apiKey ? { Authorization: `Bearer ${params.apiKey}` } : {}
+  const headers = { 'Content-Type': 'application/json', ...authHeader }
   const parentSignal = signal ?? new AbortController().signal
 
-  const submitResp = await fetchFn(joinMeshUrl(params.baseUrl, proto.submitPath), {
+  let tripoFileToken: string | undefined
+  if (proto.preset === 'tripo' && params.imageDataUrl) {
+    tripoFileToken = await uploadTripoImage(fetchFn, baseUrl, params.apiKey, params.imageDataUrl, parentSignal)
+  }
+
+  const submitResp = await fetchFn(joinMeshUrl(baseUrl, proto.submitPath), {
     method: 'POST',
     headers,
     body: JSON.stringify(
-      buildMeshSubmitBody({ proto, imageDataUrl: params.imageDataUrl, prompt: params.prompt })
+      buildMeshSubmitBody({
+        proto,
+        imageDataUrl: params.imageDataUrl,
+        prompt: params.prompt,
+        tripoFileToken
+      })
     ),
     signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS)
   })
@@ -213,11 +340,19 @@ export async function runMeshGeneration(params: {
       throw new Error(`图生 3D 任务轮询超时（${Math.round(timeoutMs / 1000)} 秒未完成，任务 id ${taskId}）`)
     }
     await sleep(pollIntervalMs, signal)
-    const pollResp = await fetchFn(buildMeshPollUrl(params.baseUrl, proto, taskId), {
-      method: 'GET',
-      headers: params.apiKey ? { Authorization: `Bearer ${params.apiKey}` } : {},
-      signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS)
-    })
+    const pollResp =
+      proto.pollMethod === 'POST'
+        ? await fetchFn(buildMeshPollUrl(baseUrl, proto, taskId), {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ JobId: taskId }),
+            signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS)
+          })
+        : await fetchFn(buildMeshPollUrl(baseUrl, proto, taskId), {
+            method: 'GET',
+            headers: authHeader,
+            signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS)
+          })
     if (!pollResp.ok) {
       const text = (await pollResp.text().catch(() => '')).slice(0, 220)
       throw new Error(`图生 3D 任务轮询失败：HTTP ${pollResp.status}${text ? `：${text}` : ''}`)
@@ -226,7 +361,7 @@ export async function runMeshGeneration(params: {
     const state = parseMeshPoll(pollJson, proto)
     if (state.state === 'failed') throw new Error(state.message)
     if (state.state === 'success') {
-      assertSafeResultUrlForChannel(state.url, params.baseUrl, params.deps?.allowedHosts)
+      assertSafeResultUrlForChannel(state.url, baseUrl, params.deps?.allowedHosts)
       const dl = await fetchFn(state.url, {
         signal: withRequestTimeout(parentSignal, MESH_REQUEST_TIMEOUT_MS),
         redirect: 'error'

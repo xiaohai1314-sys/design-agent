@@ -25,6 +25,7 @@ export interface RegulationTabProps {
   onPickInspirationFolder: () => void
   onPickClipModelDir: () => void
   onDownloadClipModel: () => void
+  onCancelClipModelDownload?: () => void
   onRebuildIndex: () => void
 }
 
@@ -254,8 +255,10 @@ export function RegulationTab({
   onPickInspirationFolder,
   onPickClipModelDir,
   onDownloadClipModel,
+  onCancelClipModelDownload,
   onRebuildIndex
 }: RegulationTabProps): React.JSX.Element {
+  const [errorsExpanded, setErrorsExpanded] = useState(false)
   return (
     <div className="flex-1 p-6 space-y-4 overflow-y-auto text-[13px]">
       <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-100 text-emerald-900 leading-relaxed">
@@ -393,6 +396,48 @@ export function RegulationTab({
               <span>浏览文件夹</span>
             </button>
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+            <label className="block">
+              <span className="block text-xs text-subtle-ink mb-1">下载源（国内推荐 hf-mirror 镜像）</span>
+              <select
+                value={draft.inspiration?.clipMirror ?? 'huggingface'}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    inspiration: {
+                      ...(draft.inspiration ?? { folderPath: '' }),
+                      clipMirror: e.target.value as 'huggingface' | 'hf-mirror' | 'custom'
+                    }
+                  })
+                }
+                className="w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface outline-none focus:border-brand text-xs"
+              >
+                <option value="huggingface">HuggingFace 官方（huggingface.co）</option>
+                <option value="hf-mirror">国内镜像（hf-mirror.com）</option>
+                <option value="custom">自定义镜像地址</option>
+              </select>
+            </label>
+            {draft.inspiration?.clipMirror === 'custom' && (
+              <label className="block">
+                <span className="block text-xs text-subtle-ink mb-1">自定义基础 URL</span>
+                <input
+                  type="text"
+                  value={draft.inspiration?.clipMirrorUrl ?? ''}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      inspiration: {
+                        ...(draft.inspiration ?? { folderPath: '' }),
+                        clipMirrorUrl: e.target.value
+                      }
+                    })
+                  }
+                  placeholder="https://hf-mirror.com"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-line font-mono text-xs outline-none focus:border-brand"
+                />
+              </label>
+            )}
+          </div>
         </div>
         {clipDownloading && (
           <div className="h-1.5 rounded-full bg-surface-hover overflow-hidden">
@@ -407,7 +452,7 @@ export function RegulationTab({
             ❌ 模型下载失败：{clipError}
           </div>
         )}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
             disabled={clipDownloading || clipStatus?.state === 'ready'}
@@ -421,6 +466,15 @@ export function RegulationTab({
             )}
             <span>{clipDownloading ? '下载中…' : '下载向量模型'}</span>
           </button>
+          {clipDownloading && onCancelClipModelDownload && (
+            <button
+              type="button"
+              onClick={onCancelClipModelDownload}
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
+            >
+              取消下载
+            </button>
+          )}
           <button
             type="button"
             disabled={rebuilding || !draft.inspiration?.folderPath?.trim()}
@@ -441,15 +495,37 @@ export function RegulationTab({
         {rebuildResult && (
           <div
             className={clsx(
-              'rounded-lg px-3 py-2 border',
+              'rounded-lg px-3 py-2 border space-y-1.5',
               rebuildResult.ok
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                 : 'bg-rose-50 border-rose-200 text-rose-800'
             )}
           >
-            {rebuildResult.ok
-              ? `✅ 索引已重建：共 ${rebuildResult.recordCount} 条（配方 ${rebuildResult.recipeCount} / 素材 ${rebuildResult.assetCount}），文本向量 ${rebuildResult.textVectorCount}、图像向量 ${rebuildResult.imageVectorCount}，耗时 ${(rebuildResult.elapsedMs / 1000).toFixed(1)}s${rebuildResult.vectorsComputed ? '' : `；未算向量：${rebuildResult.error ?? '模型未就绪'}`}${rebuildResult.errorCount > 0 ? `；另有 ${rebuildResult.errorCount} 条文件错误（详见索引服务日志）` : ''}`
-              : `❌ 重建失败：${rebuildResult.error ?? '未知错误'}`}
+            <div>
+              {rebuildResult.ok
+                ? `✅ 索引已重建：共 ${rebuildResult.recordCount} 条（配方 ${rebuildResult.recipeCount} / 素材 ${rebuildResult.assetCount}），文本向量 ${rebuildResult.textVectorCount}、图像向量 ${rebuildResult.imageVectorCount}，耗时 ${(rebuildResult.elapsedMs / 1000).toFixed(1)}s${rebuildResult.vectorsComputed ? '' : `；未算向量：${rebuildResult.error ?? '模型未就绪'}`}${rebuildResult.errorCount > 0 ? `；另有 ${rebuildResult.errorCount} 条文件错误` : ''}`
+                : `❌ 重建失败：${rebuildResult.error ?? '未知错误'}`}
+            </div>
+            {rebuildResult.errors.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setErrorsExpanded((v) => !v)}
+                  className="text-xs underline cursor-pointer"
+                >
+                  {errorsExpanded ? '收起错误详情' : `展开前 ${rebuildResult.errors.length} 条错误详情`}
+                </button>
+                {errorsExpanded && (
+                  <ul className="mt-1 space-y-0.5 text-xs font-mono max-h-36 overflow-y-auto">
+                    {rebuildResult.errors.slice(0, 20).map((e, i) => (
+                      <li key={i} className="truncate" title={`${e.path}: ${e.error}`}>
+                        {e.path} — {e.error}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

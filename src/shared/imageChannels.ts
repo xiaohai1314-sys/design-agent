@@ -1,3 +1,4 @@
+import { isMeshVendorPreset } from './modelingPresets'
 import type { DepthEstimationProtocol, MeshGenProtocol } from './modelingTypes'
 import type {
   ImageChannelProtocol,
@@ -85,8 +86,11 @@ export function sanitizeMeshGenProtocol(raw: unknown): MeshGenProtocol | undefin
   const v = raw as Record<string, unknown>
   const str = (k: string): string | undefined =>
     typeof v[k] === 'string' && (v[k] as string).trim() ? (v[k] as string).trim() : undefined
+  const presetRaw = str('preset')
   return {
     enabled: v.enabled === true,
+    ...(isMeshVendorPreset(presetRaw) ? { preset: presetRaw } : {}),
+    ...(v.pollMethod === 'GET' || v.pollMethod === 'POST' ? { pollMethod: v.pollMethod } : {}),
     model: str('model'),
     submitPath: str('submitPath'),
     pollPath: str('pollPath'),

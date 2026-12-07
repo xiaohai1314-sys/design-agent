@@ -74,9 +74,10 @@ def runtime(node):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('action',choices=['docs','scaffold','prepare','check','preview','render-check'])
+    ap.add_argument('action',choices=['docs','scaffold','prepare','check','preview','render-check','render'])
     ap.add_argument('--node',type=Path);ap.add_argument('--project',type=Path);ap.add_argument('--cache',type=Path)
     ap.add_argument('--browser',type=Path);ap.add_argument('--composition',default='Starter')
+    ap.add_argument('--output',default='');ap.add_argument('--background',action='store_true')
     a=ap.parse_args()
     if a.action=='docs':
         if not a.cache: ap.error('--cache is required')
@@ -98,7 +99,23 @@ def main():
         cli=project/'node_modules/@remotion/cli/remotion-cli.js'
         if not cli.is_file(): raise RuntimeError('Remotion dependencies missing; initialize the project first.')
         cmd=[str(node),str(cli)]
-        if a.action=='preview':cmd+=['studio']
+        if a.action=='preview':
+            cmd+=['studio']
+            if a.background:
+                log_dir=project/'out';log_dir.mkdir(parents=True,exist_ok=True)
+                log_file=log_dir/'studio.log'
+                fp=open(log_file,'ab')
+                proc=subprocess.Popen(cmd,cwd=project,env=env,stdout=fp,stderr=fp,start_new_session=True)
+                print('PREVIEW_PID',proc.pid,flush=True)
+                print('PREVIEW_LOG',log_file,flush=True)
+                return
+        elif a.action=='render':
+            output=a.output.strip() or ('out/'+a.composition+'-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'.mp4')
+            cmd+=['render',a.composition,output]
+            if a.browser:
+                if not a.browser.is_file():raise RuntimeError('Browser executable does not exist')
+                cmd+=['--browser-executable='+str(a.browser.resolve())]
+            print('OUTPUT',project/output,flush=True)
         else:
             output='out/verification-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.mp4'
             cmd+=['render',a.composition,output,'--frames=0-29','--scale=0.5','--concurrency=2']

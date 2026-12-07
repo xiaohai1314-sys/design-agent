@@ -205,7 +205,7 @@ export const App: React.FC = () => {
         return [...prev, ...withRole.filter((p) => !existing.has(p.path))]
       })
       const firstPreviewable = withRole.find((p) =>
-        /\.(dwg|dxf|skp|3dm|glb|gltf|obj|fbx|stl|pdf|xlsx|xls|docx|pptx)$/i.test(p.name)
+        /\.(dwg|dxf|skp|3dm|glb|gltf|obj|fbx|stl|ply|dae|3ds|blend|max|pdf|xlsx|xls|docx|pptx)$/i.test(p.name)
       )
       if (firstPreviewable) {
         openFilePreview(firstPreviewable.path, firstPreviewable.name)
@@ -303,7 +303,7 @@ export const App: React.FC = () => {
       return [...prev, ...items.filter((p) => !existing.has(p.path))]
     })
     const firstPreviewable = items.find((p) =>
-      /\.(dwg|dxf|skp|3dm|glb|gltf|obj|fbx|stl|pdf|xlsx|xls|docx|pptx|png|jpg|jpeg|webp)$/i.test(p.name)
+      /\.(dwg|dxf|skp|3dm|glb|gltf|obj|fbx|stl|ply|dae|3ds|blend|max|pdf|xlsx|xls|docx|pptx|png|jpg|jpeg|webp)$/i.test(p.name)
     )
     if (firstPreviewable) {
       openFilePreview(firstPreviewable.path, firstPreviewable.name)

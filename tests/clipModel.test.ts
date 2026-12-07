@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   CLIP_DEFAULT_BASE,
+  CLIP_HF_MIRROR_BASE,
   CLIP_MODEL_FILES,
   CLIP_MODEL_ID,
   CLIP_MODEL_TOTAL_BYTES,
   CLIP_VECTOR_DIM,
-  clipDownloadUrl
+  clipDownloadUrl,
+  resolveClipMirrorBase
 } from '../src/shared/clipModel'
 
 describe('clipModel 常量表', () => {
@@ -38,5 +40,16 @@ describe('clipModel 常量表', () => {
     const mirrored = clipDownloadUrl(spec.url, 'https://mirror.example.com/clip/')
     expect(mirrored).toBe(spec.url.replace(CLIP_DEFAULT_BASE, 'https://mirror.example.com/clip'))
     expect(mirrored).not.toContain('huggingface.co')
+  })
+
+  it('resolveClipMirrorBase 正确解析内置镜像与自定义前缀', () => {
+    expect(resolveClipMirrorBase('huggingface')).toBeUndefined()
+    expect(resolveClipMirrorBase('hf-mirror')).toBe(CLIP_HF_MIRROR_BASE)
+    expect(resolveClipMirrorBase('custom', 'https://my-mirror.local/')).toBe(
+      'https://my-mirror.local/Xenova/chinese-clip-vit-base-patch16/resolve/main'
+    )
+    expect(resolveClipMirrorBase('custom', 'https://my-mirror.local/repo/resolve/main/')).toBe(
+      'https://my-mirror.local/repo/resolve/main'
+    )
   })
 })

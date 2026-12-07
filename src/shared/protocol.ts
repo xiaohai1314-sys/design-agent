@@ -272,8 +272,8 @@ export interface VisionConfig {
   supportsVision?: boolean
 }
 
-/** 生图渠道连通性测试级别：probe = 轻量探活（免费）；generate = 真实出图（消耗一次出图调用） */
-export type ImageChannelTestLevel = 'probe' | 'generate'
+/** 生图渠道连通性测试级别：probe = 轻量探活；generate = 真实出图；video/mesh = 协议配置与可达性探测 */
+export type ImageChannelTestLevel = 'probe' | 'generate' | 'video' | 'mesh'
 
 export interface ImageChannelTestResult {
   ok: boolean
@@ -299,11 +299,11 @@ export interface RegulationConfig {
 /** 灵感/素材库配置：folderPath 指向含 inspiration-index.json 的本地目录（与 RegulationConfig 同构） */
 export interface InspirationConfig {
   folderPath: string
-  /**
-   * 本地向量模型（Chinese-CLIP ViT-B/16 ONNX）目录：含 model_fp16.onnx 与 vocab.txt。
-   * 缺省为 userData/models/chinese-clip-vit-b16（store 填充）；模型缺失时灵感检索自动退化为纯关键词。
-   */
+  /** 本地向量模型目录；缺失时退化为纯关键词 */
   clipModelDir?: string
+  /** CLIP 模型下载镜像：huggingface / hf-mirror / custom */
+  clipMirror?: 'huggingface' | 'hf-mirror' | 'custom'
+  clipMirrorUrl?: string
 }
 
 /** 本地向量模型文件清单中的一项（状态查询用） */

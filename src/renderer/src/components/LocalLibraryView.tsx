@@ -8,6 +8,7 @@ import {
   FolderPlus,
   Image as ImageIcon,
   Layers,
+  LayoutGrid,
   Presentation,
   RefreshCw,
   Search,
@@ -21,6 +22,7 @@ import { useWorkspaceStore, type ThreadSlice } from '../store/useWorkspaceStore'
 import { EmptyState } from './ui/EmptyState'
 import { Button } from './ui/Button'
 import { Badge } from './ui/Badge'
+import { InspirationGallery } from './InspirationGallery'
 
 const EMPTY_SLICES: Record<string, ThreadSlice> = {}
 
@@ -35,7 +37,7 @@ interface LocalLibraryViewProps {
 function classifyLibraryFile(filePath: string, kindHint?: string): 'image' | 'cad3d' | 'doc' {
   const lower = filePath.toLowerCase()
   if (kindHint === 'image' || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(lower)) return 'image'
-  if (/\.(dwg|dxf|skp|3dm|glb|gltf|obj|fbx|stl)$/i.test(lower)) return 'cad3d'
+  if (/\.(dwg|dxf|skp|3dm|glb|gltf|obj|fbx|stl|ply|dae|3ds|blend|max)$/i.test(lower)) return 'cad3d'
   return 'doc'
 }
 
@@ -126,6 +128,7 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
 }) => {
   // 仅在可见时订阅 slices：隐藏时返回稳定空对象，避免随流式 token 空转重渲染
   const slices = useWorkspaceStore((s) => (active ? s.slices : EMPTY_SLICES))
+  const [section, setSection] = useState<'workspace' | 'inspiration'>('workspace')
   const [filter, setFilter] = useState<'all' | 'image' | 'cad3d' | 'doc'>('all')
   const [query, setQuery] = useState('')
   const [snapshot, setSnapshot] = useState<LocalLibrarySnapshot | null>(null)
@@ -248,13 +251,33 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
     <div className="flex-1 overflow-y-auto px-6 py-6 bg-canvas">
       <div className="max-w-6xl mx-auto space-y-4">
         <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
+          <div className="space-y-2">
             <h1 className="text-[20px] font-semibold tracking-tight text-ink">本地资料库</h1>
-            <p className="text-[13px] text-muted-ink mt-1">
-              自动汇总本机工作区与会话中生成的效果图、CAD/三维模型、汇报 PPT 与规范文档，支持直接看图与一键引用
-            </p>
+            <div className="inline-flex rounded-full border border-line bg-surface p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setSection('workspace')}
+                className={clsx(
+                  'px-3 py-1 rounded-full cursor-pointer transition-colors',
+                  section === 'workspace' ? 'bg-brand text-white font-medium' : 'text-secondary-ink hover:text-ink'
+                )}
+              >
+                工作区资料
+              </button>
+              <button
+                type="button"
+                onClick={() => setSection('inspiration')}
+                className={clsx(
+                  'px-3 py-1 rounded-full cursor-pointer transition-colors',
+                  section === 'inspiration' ? 'bg-brand text-white font-medium' : 'text-secondary-ink hover:text-ink'
+                )}
+              >
+                灵感 / 语义图库
+              </button>
+            </div>
           </div>
 
+          {section === 'workspace' && (
           <div className="flex items-center gap-2 shrink-0">
             <Button
               variant="secondary"
@@ -276,7 +299,13 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
               <span>刷新</span>
             </Button>
           </div>
+          )}
         </div>
+
+        {section === 'inspiration' ? (
+          <InspirationGallery onPreview={onPreview} onAttachToNewTask={onAttachToNewTask} />
+        ) : (
+        <>
 
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -469,6 +498,23 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
                     <Button
                       variant="secondary"
                       size="xs"
+                      onClick={() => {
+                        const store = useWorkspaceStore.getState()
+                        store.setPendingCanvasAsset({
+                          path: item.path,
+                          name: item.name,
+                          kind: item.group === 'image' ? 'image' : 'file'
+                        })
+                        store.setActiveView('canvas')
+                      }}
+                      className="whitespace-nowrap shrink-0"
+                    >
+                      <LayoutGrid className="w-3 h-3 shrink-0" />
+                      <span>发到画布</span>
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="xs"
                       onClick={() =>
                         onAttachToNewTask({
                           path: item.path,
@@ -487,6 +533,8 @@ export const LocalLibraryView: React.FC<LocalLibraryViewProps> = ({
               )
             })}
           </div>
+        )}
+        </>
         )}
       </div>
     </div>

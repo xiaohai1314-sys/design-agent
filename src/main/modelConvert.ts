@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import type { ModelPreviewResult } from '@shared/ipc'
 import { isPathWithinRoot } from '@shared/workspacePaths'
@@ -256,6 +256,48 @@ function findLocalBlenderExe(): string | null {
 }
 
 const ASSIMP_EXTS = new Set(['fbx', 'obj', 'dae', '3ds', 'stl', 'ply'])
+const MODEL_CACHE_MAX_BYTES = 1024 * 1024 * 1024
+const MODEL_CACHE_TARGET_BYTES = 800 * 1024 * 1024
+
+export function planModelCacheEviction(
+  files: Array<{ name: string; size: number; mtimeMs: number }>,
+  maxBytes = MODEL_CACHE_MAX_BYTES,
+  targetBytes = MODEL_CACHE_TARGET_BYTES,
+  keepName?: string
+): string[] {
+  let total = files.reduce((s, f) => s + f.size, 0)
+  if (total <= maxBytes) return []
+  const doomed: string[] = []
+  for (const f of [...files].sort((a, b) => a.mtimeMs - b.mtimeMs)) {
+    if (total <= targetBytes) break
+    if (f.name === keepName) continue
+    doomed.push(f.name)
+    total -= f.size
+  }
+  return doomed
+}
+
+function writeModelCacheAndEvict(cacheDir: string, targetPath: string, data: Uint8Array): void {
+  writeFileSync(targetPath, data)
+  try {
+    const files = readdirSync(cacheDir)
+      .filter((n) => n.endsWith('.glb'))
+      .map((name) => {
+        try {
+          const st = statSync(join(cacheDir, name))
+          return { name, size: st.size, mtimeMs: st.mtimeMs }
+        } catch {
+          return null
+        }
+      })
+      .filter((x): x is { name: string; size: number; mtimeMs: number } => x !== null)
+    for (const name of planModelCacheEviction(files, MODEL_CACHE_MAX_BYTES, MODEL_CACHE_TARGET_BYTES, basename(targetPath))) {
+      rmSync(join(cacheDir, name), { force: true })
+    }
+  } catch {
+    // 清理失败不影响主转换结果
+  }
+}
 
 export async function convertModelToGlb(
   filePath: string,
@@ -293,6 +335,7 @@ export async function convertModelToGlb(
     const cachedGlbPath = join(cacheDir, `${key}.glb`)
 
     if (existsSync(cachedGlbPath) && statSync(cachedGlbPath).size > 32) {
+      try { const now = new Date(); utimesSync(cachedGlbPath, now, now) } catch { /* ignore */ }
       return {
         ok: true,
         glbPath: cachedGlbPath,
@@ -311,7 +354,7 @@ export async function convertModelToGlb(
         textures: true
       })
       const fixed = flipGlbTexcoordV(raw)
-      writeFileSync(cachedGlbPath, fixed)
+      writeModelCacheAndEvict(cacheDir, cachedGlbPath, fixed)
       return { ok: true, glbPath: cachedGlbPath, ...withBase64(fixed), detail: 'openskp' }
     }
 
@@ -607,7 +650,7 @@ export async function convertModelToGlb(
         }
         const glb = buildGlbFromMeshes(outMeshes, outMats)
         const detail = instanceExpanded > 0 ? `rhino3dm (${outMeshes.length} nodes, ${instanceExpanded} instance meshes)` : `rhino3dm (${outMeshes.length} nodes)`
-        writeFileSync(cachedGlbPath, glb)
+        writeModelCacheAndEvict(cacheDir, cachedGlbPath, glb)
         return { ok: true, glbPath: cachedGlbPath, ...withBase64(glb), detail }
       } finally {
         // 释放全部内层句柄：残留任一 obj.geometry()/layers.get() 等句柄都会把整份
@@ -709,7 +752,7 @@ export async function convertModelToGlb(
         throw new Error(`Assimp 转换失败：${res.GetErrorCode() || '不支持的子格式'}`)
       }
       const glbContent: Uint8Array = res.GetFile(0).GetContent()
-      writeFileSync(cachedGlbPath, glbContent)
+      writeModelCacheAndEvict(cacheDir, cachedGlbPath, glbContent)
       return { ok: true, glbPath: cachedGlbPath, ...withBase64(glbContent), detail: 'assimpjs' }
     }
 

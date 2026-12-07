@@ -562,7 +562,11 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
       setClipDownloadPct(Math.round(p.overallRatio * 100))
     )
     try {
-      const status = await window.designAgent.models.downloadClipModel(dir)
+      const status = await window.designAgent.models.downloadClipModel({
+        modelDir: dir,
+        mirror: draft?.inspiration?.clipMirror,
+        customUrl: draft?.inspiration?.clipMirrorUrl
+      })
       setClipStatus(status)
     } catch (err) {
       setClipError(err instanceof Error ? err.message : String(err))
@@ -570,6 +574,10 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
       off()
       setClipDownloading(false)
     }
+  }
+
+  const handleCancelClipDownload = async (): Promise<void> => {
+    await window.designAgent.models.cancelClipModelDownload().catch(() => undefined)
   }
 
   const handleRebuildInspirationIndex = async (): Promise<void> => {
@@ -844,6 +852,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
             onPickInspirationFolder={() => void handlePickInspirationFolder()}
             onPickClipModelDir={() => void handlePickClipModelDir()}
             onDownloadClipModel={() => void handleDownloadClipModel()}
+            onCancelClipModelDownload={() => void handleCancelClipDownload()}
             onRebuildIndex={() => void handleRebuildInspirationIndex()}
           />
         ) : tab === 'vision' ? (

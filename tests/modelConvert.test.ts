@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { convertModelToGlb } from '../src/main/modelConvert'
+import { convertModelToGlb, planModelCacheEviction } from '../src/main/modelConvert'
 
 const OBJ_TRIANGLE = ['v 0 0 0', 'v 1 0 0', 'v 0 1 0', 'f 1 2 3', ''].join('\n')
 
@@ -96,5 +96,19 @@ describe('convertModelToGlb', () => {
 
     expect(res.ok).toBe(false)
     expect(res.error).toContain('3ds Max')
+  })
+
+  it('planModelCacheEviction 超上限按最旧 mtime 回收并保留当前文件', () => {
+    const doomed = planModelCacheEviction(
+      [
+        { name: 'a.glb', size: 600, mtimeMs: 10 },
+        { name: 'b.glb', size: 400, mtimeMs: 20 },
+        { name: 'c.glb', size: 300, mtimeMs: 30 }
+      ],
+      1000,
+      700,
+      'a.glb'
+    )
+    expect(doomed).toEqual(['b.glb', 'c.glb'])
   })
 })

@@ -6,6 +6,18 @@ import type {
 import { normalizeOpenAiBaseUrl, runImageOnChannel } from '../runtime/tools/imageChannelExec'
 import { normalizeArkBaseUrl } from '../runtime/tools/arkImageChannel'
 import { normalizeComfyBaseUrl } from '../runtime/tools/comfyImageChannel'
+import {
+  buildMeshPollUrl,
+  resolveMeshBaseUrl,
+  resolveMeshGenProtocol
+} from '../runtime/tools/meshChannelExec'
+import {
+  buildSubmitUrl as buildVideoSubmitUrl,
+  buildVideoHeaders,
+  resolveVideoBaseUrl,
+  resolveVideoProtocol
+} from '../runtime/tools/videoChannelExec'
+import { getVideoVendorMeta } from '@shared/videoPresets'
 
 /**
  * 生图渠道连通性测试（设置页渠道卡片「测试」/「真实出图测试」按钮的后端）。
@@ -221,9 +233,74 @@ async function generateImageChannelTest(
   }
 }
 
+async function probeVideoOrMeshProtocol(
+  channel: ImageGenChannel,
+  level: 'video' | 'mesh'
+): Promise<ImageChannelTestResult> {
+  const started = Date.now()
+  const done = (partial: Omit<ImageChannelTestResult, 'level' | 'latencyMs'>): ImageChannelTestResult => ({
+    level,
+    latencyMs: Date.now() - started,
+    ...partial
+  })
+
+  try {
+    let targetUrl: string
+    let summary: string
+    let headers: Record<string, string> = {}
+    if (level === 'video') {
+      const proto = resolveVideoProtocol(channel)
+      if (!proto) return done({ ok: false, error: '尚未启用视频协议' })
+      if (!proto.model) return done({ ok: false, error: '未配置视频模型名' })
+      const baseUrl = resolveVideoBaseUrl(channel, proto)
+      targetUrl = buildVideoSubmitUrl(baseUrl, proto)
+      const meta = getVideoVendorMeta(proto.preset)
+      headers = buildVideoHeaders(channel, meta).pollHeaders
+      summary = `提交端点：${targetUrl}，模型：${proto.model}`
+    } else {
+      const proto = resolveMeshGenProtocol(channel.meshGen, channel.model)
+      if (!proto) return done({ ok: false, error: '尚未启用图生 3D 协议' })
+      const baseUrl = resolveMeshBaseUrl(channel.baseUrl, proto)
+      targetUrl = buildMeshPollUrl(baseUrl, proto, 'probe-check')
+      headers = channel.apiKey.trim() ? { Authorization: `Bearer ${channel.apiKey.trim()}` } : {}
+      summary = `轮询端点：${targetUrl}${proto.preset ? `（预设 ${proto.preset}）` : ''}`
+    }
+    if (!channel.apiKey.trim() && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(targetUrl)) {
+      return done({ ok: false, error: '未填写 API Key，无法测试云端服务' })
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
+    try {
+      const resp = await fetch(targetUrl, {
+        method: 'GET',
+        headers,
+        signal: controller.signal
+      })
+      if (resp.status === 401 || resp.status === 403) {
+        return done({
+          ok: false,
+          error: `鉴权失败（HTTP ${resp.status}），请核对 API Key 或鉴权方式（${summary}）`
+        })
+      }
+      return done({
+        ok: true,
+        detail: `网络可达（HTTP ${resp.status}），未产生真实扣费任务；${summary}`
+      })
+    } catch (err) {
+      return done({ ok: false, error: describeProbeFetchFailure(err) })
+    } finally {
+      clearTimeout(timer)
+    }
+  } catch (err) {
+    return done({ ok: false, error: err instanceof Error ? err.message : String(err) })
+  }
+}
+
 export async function testImageChannelConnection(
   channel: ImageGenChannel,
   level: ImageChannelTestLevel
 ): Promise<ImageChannelTestResult> {
-  return level === 'generate' ? generateImageChannelTest(channel) : probeImageChannel(channel)
+  if (level === 'generate') return generateImageChannelTest(channel)
+  if (level === 'video' || level === 'mesh') return probeVideoOrMeshProtocol(channel, level)
+  return probeImageChannel(channel)
 }

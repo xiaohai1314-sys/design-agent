@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import type { ImageGenConfig } from '@shared/protocol'
@@ -7,9 +7,52 @@ import type { GenerateVideoToolData } from '@shared/videoTypes'
 import { resolveImageChannels } from '@shared/imageChannels'
 import { resolveToolCallId } from './callId'
 import { mimeForExt } from './imageChannelExec'
+import { compressImageUnderLimit } from './imageResize'
 import { TOOL_NAMES } from './toolNames'
 import { resolveVideoProtocol, runVideoGeneration } from './videoChannelExec'
 import { resolveTarget, type ApprovalGate } from './workspaceTools'
+
+const MAX_VIDEO_FRAME_BYTES = 6 * 1024 * 1024
+
+interface PersistedVideoTask {
+  taskId: string
+  channelName: string
+  preset?: string
+  model: string
+  pollUrl: string
+  prompt: string
+  status: 'pending' | 'succeeded' | 'failed'
+  createdAt: string
+  updatedAt: string
+  videoPath?: string
+  error?: string
+}
+
+function upsertVideoTaskLedger(rootDir: string, entry: PersistedVideoTask): void {
+  try {
+    const ledgerPath = join(rootDir, 'renders', '.video_tasks.json')
+    mkdirSync(dirname(ledgerPath), { recursive: true })
+    let list: PersistedVideoTask[] = []
+    if (existsSync(ledgerPath)) {
+      const parsed = JSON.parse(readFileSync(ledgerPath, 'utf8'))
+      if (Array.isArray(parsed)) list = parsed as PersistedVideoTask[]
+    }
+    const idx = list.findIndex((x) => x.taskId === entry.taskId && x.pollUrl === entry.pollUrl)
+    if (idx >= 0) list[idx] = { ...list[idx], ...entry }
+    else list.unshift(entry)
+    writeFileSync(ledgerPath, JSON.stringify(list.slice(0, 50), null, 2), 'utf8')
+  } catch {
+    // 台账落盘失败不阻断视频主流程
+  }
+}
+
+function encodeFrameDataUrl(filePath: string): string {
+  const raw = readFileSync(filePath)
+  const mime = mimeForExt(filePath)
+  const compressed = compressImageUnderLimit(raw, mime, MAX_VIDEO_FRAME_BYTES, 2048)
+  const final = compressed ?? { buf: raw, mime }
+  return `data:${final.mime};base64,${final.buf.toString('base64')}`
+}
 
 function resolveVideoLocalFile(
   rootDir: string,
@@ -84,14 +127,13 @@ export function createVideoTools(params: {
         if (!existsSync(firstFramePath)) {
           throw new Error(`首帧图不存在：${firstFramePath}`)
         }
-        const buf = readFileSync(firstFramePath)
-        firstFrameDataUrl = `data:${mimeForExt(firstFramePath)};base64,${buf.toString('base64')}`
+        firstFrameDataUrl = encodeFrameDataUrl(firstFramePath)
       }
       let lastFrameDataUrl: string | undefined
       if (last_frame_image_path) {
         const p = resolveVideoLocalFile(params.rootDir, last_frame_image_path, params.allowedReadPaths)
         if (!existsSync(p)) throw new Error(`尾帧图不存在：${p}`)
-        lastFrameDataUrl = `data:${mimeForExt(p)};base64,${readFileSync(p).toString('base64')}`
+        lastFrameDataUrl = encodeFrameDataUrl(p)
       }
       // 用户可能连扩展名一起传（video_name: 'a.mp4'）：先剥掉再拼，避免 a.mp4.mp4
       const safeName = (video_name || `video_${Date.now()}`)
@@ -104,8 +146,12 @@ export function createVideoTools(params: {
       )
       const failures: string[] = []
       for (const channel of channels) {
+        const proto = resolveVideoProtocol(channel)
+        let activeTaskId = ''
+        let activePollUrl = ''
+        const createdAt = new Date().toISOString()
         try {
-          const { buf, model } = await runVideoGeneration({
+          const { buf, model, taskId } = await runVideoGeneration({
             channel,
             prompt,
             firstFrameDataUrl,
@@ -113,7 +159,24 @@ export function createVideoTools(params: {
             duration: duration_seconds,
             ratio,
             resolution,
-            signal: params.signal
+            signal: params.signal,
+            onProgress: (ev) => {
+              activeTaskId = ev.taskId
+              activePollUrl = ev.pollUrl
+              if (ev.phase === 'submitted') {
+                upsertVideoTaskLedger(params.rootDir, {
+                  taskId: ev.taskId,
+                  channelName: channel.name,
+                  preset: proto?.preset,
+                  model: proto?.model || channel.model,
+                  pollUrl: ev.pollUrl,
+                  prompt: prompt.slice(0, 300),
+                  status: 'pending',
+                  createdAt,
+                  updatedAt: createdAt
+                })
+              }
+            }
           })
           // 校验文件魔数：结果地址返回 HTML 错误页时不能当 .mp4 存下来
           const ext = videoExtFromMagic(buf)
@@ -123,6 +186,18 @@ export function createVideoTools(params: {
           const outPath = join(params.rootDir, 'renders', `${safeName}.${ext}`)
           mkdirSync(dirname(outPath), { recursive: true })
           writeFileSync(outPath, buf)
+          upsertVideoTaskLedger(params.rootDir, {
+            taskId,
+            channelName: channel.name,
+            preset: proto?.preset,
+            model,
+            pollUrl: activePollUrl,
+            prompt: prompt.slice(0, 300),
+            status: 'succeeded',
+            createdAt,
+            updatedAt: new Date().toISOString(),
+            videoPath: outPath
+          })
           params.recordToolData(callId, {
             kind: 'generate_video',
             prompt,
@@ -133,8 +208,23 @@ export function createVideoTools(params: {
           })
           return `视频已生成并保存至：${outPath.replace(/\\/g, '/')}（${buf.byteLength} bytes，出视频渠道：${channel.name} / ${model}）。如需作为最终成果展示给用户，请调用 deliver 工具交付该路径。`
         } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          if (activeTaskId) {
+            upsertVideoTaskLedger(params.rootDir, {
+              taskId: activeTaskId,
+              channelName: channel.name,
+              preset: proto?.preset,
+              model: proto?.model || channel.model,
+              pollUrl: activePollUrl,
+              prompt: prompt.slice(0, 300),
+              status: 'failed',
+              createdAt,
+              updatedAt: new Date().toISOString(),
+              error: msg.slice(0, 200)
+            })
+          }
           if (params.signal.aborted) throw err
-          failures.push(`${channel.name}：${err instanceof Error ? err.message : String(err)}`)
+          failures.push(`${channel.name}：${msg}`)
         }
       }
       throw new Error(

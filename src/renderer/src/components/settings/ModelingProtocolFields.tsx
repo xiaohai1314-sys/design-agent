@@ -1,14 +1,9 @@
-import React from 'react'
-import type { DepthEstimationProtocol, MeshGenProtocol } from '@shared/modelingTypes'
-import type { ImageGenChannel } from '@shared/protocol'
+import React, { useState } from 'react'
+import { LoaderCircle, Play } from 'lucide-react'
+import { getMeshVendorMeta, MESH_VENDOR_PRESET_OPTIONS } from '@shared/modelingPresets'
+import type { DepthEstimationProtocol, MeshGenProtocol, MeshVendorPreset } from '@shared/modelingTypes'
+import type { ImageChannelTestResult, ImageGenChannel } from '@shared/protocol'
 
-/**
- * 渠道深度估计协议字段组（建模真实度第 3 项）：与 VideoProtocolFields 同范式——
- * 全部显式配置（提交端点、原图字段、结果字段路径），留空用运行时默认值
- * （/depth、image、depth_image）。未启用时该渠道不进深度降级链，
- * estimate_depth 工具也不会因它而注册，反推管线据此明示跳过深度步。
- * 第 4 项的图生 3D 毛坯协议字段组（MeshGenProtocolFields）在本文件下半部分。
- */
 export const DepthProtocolFields: React.FC<{
   channel: ImageGenChannel
   onUpdateChannel: (id: string, patch: Partial<ImageGenChannel>) => void
@@ -63,19 +58,39 @@ export const DepthProtocolFields: React.FC<{
 }
 
 /**
- * 渠道图生 3D（网格毛坯）协议字段组（建模真实度第 4 项）：与 VideoProtocolFields
- * 同范式——异步任务「提交 → 轮询 → 取回文件」，端点与字段路径全部显式配置，
- * 留空用运行时默认值（/mesh-generations、/mesh-generations/{taskId}、id、
- * status、model_url、image）。未启用时 generate_mesh_draft 工具不注册，
- * 毛坯功能明示不可用。毛坯只作参考层，永不直接交付。
+ * 渠道图生 3D（网格毛坯）协议字段组（建模真实度第 4 项）：支持 Tripo / Meshy / 混元 3D 预设
+ * 及自定义端点配置。毛坯只作参考层，永不直接交付。
  */
 export const MeshGenProtocolFields: React.FC<{
   channel: ImageGenChannel
   onUpdateChannel: (id: string, patch: Partial<ImageGenChannel>) => void
 }> = ({ channel, onUpdateChannel }) => {
   const meshGen: MeshGenProtocol = channel.meshGen ?? {}
-  const patch = (p: Partial<MeshGenProtocol>): void =>
+  const meta = getMeshVendorMeta(meshGen.preset)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState<ImageChannelTestResult | null>(null)
+  const patch = (p: Partial<MeshGenProtocol>): void => {
+    setTestResult(null)
     onUpdateChannel(channel.id, { meshGen: { ...meshGen, ...p } })
+  }
+
+  const runTest = async (): Promise<void> => {
+    setTesting(true)
+    setTestResult(null)
+    try {
+      const res = await window.designAgent.models.testImageChannel(channel, 'mesh')
+      setTestResult(res)
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        level: 'mesh',
+        latencyMs: 0,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setTesting(false)
+    }
+  }
 
   const textField = (
     label: string,
@@ -96,28 +111,68 @@ export const MeshGenProtocolFields: React.FC<{
 
   return (
     <div className="rounded-xl border border-line p-3 space-y-3">
-      <label className="flex items-center gap-2 cursor-pointer">
-        <input
-          type="checkbox"
-          checked={Boolean(meshGen.enabled)}
-          onChange={(e) => patch({ enabled: e.target.checked })}
-          className="w-4 h-4 rounded accent-[#1F4E5F]"
-        />
-        <span className="font-medium text-secondary-ink">启用本渠道的图生 3D（网格毛坯，异步任务）</span>
-      </label>
-      <div className="text-xs text-subtle-ink">
-        毛坯走「提交 → 轮询 → 取回网格文件」：取回的网格只作参考层，照它重建干净模型，
-        毛坯本身不进交付。各家图生 3D 接口字段差异大，配错时报错会提示核对字段路径。
+      <div className="flex items-center justify-between gap-2">
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(meshGen.enabled)}
+            onChange={(e) => patch({ enabled: e.target.checked })}
+            className="w-4 h-4 rounded accent-[#1F4E5F]"
+          />
+          <span className="font-medium text-secondary-ink">启用本渠道的图生 3D（网格毛坯，异步任务）</span>
+        </label>
+        {meshGen.enabled && (
+          <button
+            type="button"
+            disabled={testing}
+            onClick={() => void runTest()}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-xs text-secondary-ink disabled:opacity-50 cursor-pointer"
+          >
+            {testing ? <LoaderCircle className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+            <span>{testing ? '测试中…' : '测试 3D 协议'}</span>
+          </button>
+        )}
       </div>
+      <div className="text-xs text-subtle-ink">
+        毛坯走「提交 → 轮询 → 取回网格文件」：取回的网格只作参考层，照它重建干净模型。
+        {meta ? ` 当前预设默认域名：${meta.defaultBaseUrl}（Base URL 留空时自动使用）。` : ''}
+      </div>
+      {testResult && (
+        <div
+          className={`rounded-lg px-2.5 py-1.5 text-xs border ${
+            testResult.ok
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          {testResult.ok
+            ? `✅ ${testResult.detail ?? '图生 3D 协议测试通过'}（${testResult.latencyMs}ms）`
+            : `❌ ${testResult.error ?? '测试失败'}`}
+        </div>
+      )}
       {meshGen.enabled && (
         <div className="grid grid-cols-2 gap-3">
-          {textField('图生 3D 模型（留空用渠道模型）', 'model', '如 tripo-v2 / meshy-5')}
-          {textField('原图字段名', 'imageField', 'image')}
-          {textField('提交端点', 'submitPath', '/mesh-generations')}
-          {textField('轮询端点模板', 'pollPath', '/mesh-generations/{taskId}')}
-          {textField('任务 ID 字段路径', 'taskIdField', 'id（可写 data.id）')}
-          {textField('状态字段路径', 'statusField', 'status')}
-          {textField('结果网格 URL 字段路径', 'resultField', 'model_url（可写 data.model_url）')}
+          <label className="block col-span-2">
+            <span className="block text-xs text-subtle-ink mb-1">
+              图生 3D 厂商预设（自动适配 Tripo 上传 / Meshy / 混元 POST 轮询）
+            </span>
+            <select
+              value={meshGen.preset ?? 'custom'}
+              onChange={(e) => patch({ preset: e.target.value as MeshVendorPreset })}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface outline-none focus:border-brand text-sm"
+            >
+              {MESH_VENDOR_PRESET_OPTIONS.map((p) => (
+                <option key={p.value} value={p.value}>{p.label}</option>
+              ))}
+            </select>
+          </label>
+          {textField('图生 3D 模型（留空用渠道模型）', 'model', '如 v2.5-20250123 / meshy-5')}
+          {textField('原图字段名', 'imageField', meta?.imageField ?? 'image')}
+          {textField('提交端点', 'submitPath', meta?.submitPath ?? '/mesh-generations')}
+          {textField('轮询端点模板', 'pollPath', meta?.pollPath ?? '/mesh-generations/{taskId}')}
+          {textField('任务 ID 字段路径', 'taskIdField', meta?.taskIdField ?? 'id（可写 data.id）')}
+          {textField('状态字段路径', 'statusField', meta?.statusField ?? 'status')}
+          {textField('结果网格 URL 字段路径', 'resultField', meta?.resultField ?? 'model_url')}
         </div>
       )}
     </div>

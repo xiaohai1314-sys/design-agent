@@ -95,9 +95,15 @@ export interface EstimateDepthToolData {
  * 相对路径基于渠道 baseUrl。执行见 runtime/tools/meshChannelExec.ts。
  * 毛坯定位是「参考层」：导入宿主后锁定，只作重建参照，永不直接交付。
  */
+export type MeshVendorPreset = 'custom' | 'tripo' | 'meshy' | 'hunyuan3d'
+
 export interface MeshGenProtocol {
   /** 是否启用该渠道的图生 3D（未启用不进毛坯降级链，generate_mesh_draft 工具也不会因它注册） */
   enabled?: boolean
+  /** 主流图生 3D 厂商预设：custom / tripo / meshy / hunyuan3d */
+  preset?: MeshVendorPreset
+  /** 轮询 HTTP 方法：默认 GET，混元 3D 等走 POST */
+  pollMethod?: 'GET' | 'POST'
   /** 图生 3D 模型名（缺省回落渠道的 model） */
   model?: string
   /** 提交端点（默认 /mesh-generations） */

@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { isAbsolute, resolve } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { resolveToolCallId } from './callId'
@@ -12,158 +12,25 @@ import type {
 import { runWebSearch } from '@shared/webSearch'
 import { getClipEngine } from './clipEngine'
 import { cosine, decodeVector, isClipModelReady } from './clipVectors'
+import {
+  INSPIRATION_INDEX_FILES,
+  loadInspirationIndex,
+  scoreInspirationRecord,
+  toInspirationHit,
+  tokenizeInspirationQuery
+} from './inspirationSearchCore'
 import { TOOL_NAMES } from './toolNames'
 
-/**
- * search_inspiration —— C1.1「搜索」的后端工具。
- * 检索顺序：本地配方库（参考图 + 生图提示词）→ 本地素材库（模型/贴图/HDRI）；
- * 联网检索只在用户明确同意（web_fallback=true）时执行，不自动触发。
- * 本地两库合并在一份统一索引里：<灵感库目录>/inspiration-index.json（或 -v2.json），
- * 记录字段见 @shared/protocol 的 InspirationIndexRecord；localPath 相对索引目录解析。
- * 索引可由 build-inspiration-index(-v2).mjs 离线生成，或在设置页用「重建索引」应用内生成。
- *
- * 打分 = 关键词分（与规范检索同款切分加权）+ 向量分（本地 Chinese-CLIP，索引 v2 字段）：
- * 查询文本向量与记录 textVector / imageVector 做余弦（跨模态），传入 image_path 时再与
- * imageVector 做图→图余弦。向量模型未下载/索引无向量时自动退化为纯关键词，绝不硬失败。
- */
-
-const INDEX_FILES = ['inspiration-index.json', 'inspiration-index-v2.json']
+const INDEX_FILES = INSPIRATION_INDEX_FILES
 const MAX_HITS = 8
-/** 向量权重：关键词分量级为整串命中 +20/+12、词元命中个位数，向量余弦（0~0.6）乘权重后与之可比 */
 const TEXT_VECTOR_WEIGHT = 25
 const IMAGE_VECTOR_WEIGHT = 30
-/** 纯语义命中（关键词分=0）的入选下限：低于此余弦视为不相关 */
 const SEMANTIC_MIN_COS = 0.24
 const IMAGE_MIN_COS = 0.5
-
-interface LoadedIndex {
-  file: string
-  mtimeMs: number
-  records: InspirationIndexRecord[]
-}
-
-let indexCache: LoadedIndex | null = null
-
-function parseIndexFile(indexPath: string): InspirationIndexRecord[] {
-  const parsed = JSON.parse(readFileSync(indexPath, 'utf8')) as {
-    records?: InspirationIndexRecord[]
-  }
-  return Array.isArray(parsed.records)
-    ? parsed.records.filter(
-        (r) => r && typeof r.title === 'string' && (r.kind === 'recipe' || r.kind === 'asset')
-      )
-    : []
-}
-
-function loadIndex(folder: string): InspirationIndexRecord[] | null {
-  const candidates = INDEX_FILES.map((name) => join(folder, name)).filter((p) => existsSync(p))
-  if (candidates.length === 0) return null
-  try {
-    // 只有一个候选时走 mtime 缓存快路径
-    if (candidates.length === 1) {
-      const indexPath = candidates[0]
-      const mtimeMs = statSync(indexPath).mtimeMs
-      if (indexCache && indexCache.file === indexPath && indexCache.mtimeMs === mtimeMs) {
-        return indexCache.records
-      }
-      const records = parseIndexFile(indexPath)
-      indexCache = { file: indexPath, mtimeMs, records }
-      return records
-    }
-    // 两个候选都在（如离线生成的 v1 + v2 并存）：选带向量记录更多的那份；
-    // 向量数相同则选 inspiration-index.json（应用内重建的落盘名，视为更新）
-    let best: { file: string; mtimeMs: number; records: InspirationIndexRecord[]; vecCount: number } | null =
-      null
-    for (const indexPath of candidates) {
-      const mtimeMs = statSync(indexPath).mtimeMs
-      if (indexCache && indexCache.file === indexPath && indexCache.mtimeMs === mtimeMs) {
-        const vecCount = indexCache.records.filter((r) => r.textVector || r.imageVector).length
-        if (!best || vecCount > best.vecCount) {
-          best = { file: indexPath, mtimeMs, records: indexCache.records, vecCount }
-        }
-        continue
-      }
-      const records = parseIndexFile(indexPath)
-      const vecCount = records.filter((r) => r.textVector || r.imageVector).length
-      if (!best || vecCount > best.vecCount) best = { file: indexPath, mtimeMs, records, vecCount }
-    }
-    if (!best) return null
-    indexCache = { file: best.file, mtimeMs: best.mtimeMs, records: best.records }
-    return best.records
-  } catch {
-    return null
-  }
-}
-
-/** 与规范检索同款的查询切分：英文/数字按词，中文短语补 2-gram 与 3-gram 提高召回 */
-function tokenizeQuery(query: string): string[] {
-  const cleaned = query
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\-./]/gu, ' ')
-    .trim()
-  const words = cleaned.split(/\s+/).filter(Boolean)
-  const grams = new Set<string>(words)
-  for (const w of words) {
-    if (/[\u4e00-\u9fff]/.test(w) && w.length >= 2) {
-      for (let i = 0; i <= w.length - 2; i++) grams.add(w.slice(i, i + 2))
-      if (w.length >= 3) {
-        for (let i = 0; i <= w.length - 3; i++) grams.add(w.slice(i, i + 3))
-      }
-    }
-  }
-  return [...grams]
-}
-
-function scoreRecord(rec: InspirationIndexRecord, tokens: string[], rawQuery: string): number {
-  const title = rec.title.toLowerCase()
-  const tags = (rec.tags ?? []).join(' ').toLowerCase()
-  const meta = `${rec.style ?? ''} ${rec.buildingType ?? ''}`.toLowerCase()
-  const prompt = (rec.prompt ?? '').toLowerCase()
-  let score = 0
-  const q = rawQuery.toLowerCase()
-  if (title.includes(q)) score += 20
-  if (tags.includes(q)) score += 12
-  for (const t of tokens) {
-    const w = t.length >= 3 ? 3 : 1
-    if (title.includes(t)) score += w * 2
-    if (tags.includes(t)) score += w * 2
-    if (meta.includes(t)) score += w
-    if (prompt.includes(t)) score += w
-  }
-  return score
-}
-
-function toHit(folder: string, rec: InspirationIndexRecord, score: number): InspirationHit {
-  let filePath: string | undefined
-  if (rec.localPath) {
-    const abs = resolve(folder, rec.localPath)
-    if (existsSync(abs)) filePath = abs
-  }
-  let channels: Record<string, string> | undefined
-  if (rec.channels && filePath) {
-    const resolved: Record<string, string> = {}
-    for (const [name, relPath] of Object.entries(rec.channels)) {
-      const abs = resolve(filePath, relPath)
-      if (existsSync(abs)) resolved[name] = abs
-    }
-    if (Object.keys(resolved).length > 0) channels = resolved
-  }
-  return {
-    id: rec.id,
-    kind: rec.kind,
-    title: rec.title,
-    score: Math.round(score * 10) / 10,
-    ...(rec.style ? { style: rec.style } : {}),
-    ...(rec.buildingType ? { buildingType: rec.buildingType } : {}),
-    ...(rec.prompt ? { prompt: rec.prompt.slice(0, 600) } : {}),
-    ...(filePath ? { filePath } : {}),
-    ...(channels ? { channels } : {}),
-    ...(rec.resolutions && rec.resolutions.length > 0 ? { resolutions: rec.resolutions } : {}),
-    ...(rec.sourceUrl ? { sourceUrl: rec.sourceUrl } : {}),
-    source: rec.source,
-    tags: rec.tags ?? []
-  }
-}
+const loadIndex = loadInspirationIndex
+const tokenizeQuery = tokenizeInspirationQuery
+const scoreRecord = scoreInspirationRecord
+const toHit = toInspirationHit
 
 export function createSearchInspirationTool(params: {
   inspirationFolder?: string

@@ -19,7 +19,13 @@ import {
   testVisionProfileConnection
 } from '../ccSwitchService'
 import { testImageChannelConnection } from '../imageChannelTestService'
-import { downloadClipModel, getClipModelStatus, rebuildInspirationIndex } from '../inspirationModelService'
+import {
+  cancelClipModelDownload,
+  downloadClipModel,
+  getClipModelStatus,
+  rebuildInspirationIndex
+} from '../inspirationModelService'
+import { searchLocalInspiration } from '../inspirationSearchService'
 import { isMaskedKey, maskSecrets, restoreSecrets } from '../security'
 import { runWebSearch } from '@shared/webSearch'
 import type { MainIpcDeps } from './types'
@@ -264,15 +270,47 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
       assertAuthorizedModelFolder(modelDir, store.getModelSettings().inspiration?.clipModelDir)
     )
   )
-  ipcMain.handle(IPC_CHANNELS.ModelsDownloadClipModel, (e, modelDir: string) =>
-    downloadClipModel(
-      assertAuthorizedModelFolder(modelDir, store.getModelSettings().inspiration?.clipModelDir),
-      (p) => {
-        if (!e.sender.isDestroyed()) {
-          e.sender.send(IPC_CHANNELS.ModelsClipModelDownloadProgress, p)
+  ipcMain.handle(
+    IPC_CHANNELS.ModelsDownloadClipModel,
+    (
+      e,
+      payload:
+        | string
+        | { modelDir: string; mirror?: 'huggingface' | 'hf-mirror' | 'custom'; customUrl?: string }
+    ) => {
+      const modelDir = typeof payload === 'string' ? payload : payload.modelDir
+      const mirror = typeof payload === 'string' ? store.getModelSettings().inspiration?.clipMirror : payload.mirror
+      const customUrl =
+        typeof payload === 'string' ? store.getModelSettings().inspiration?.clipMirrorUrl : payload.customUrl
+      return downloadClipModel(
+        {
+          modelDir: assertAuthorizedModelFolder(modelDir, store.getModelSettings().inspiration?.clipModelDir),
+          mirror,
+          customUrl
+        },
+        (p) => {
+          if (!e.sender.isDestroyed()) {
+            e.sender.send(IPC_CHANNELS.ModelsClipModelDownloadProgress, p)
+          }
         }
-      }
-    )
+      )
+    }
+  )
+  ipcMain.handle(IPC_CHANNELS.ModelsCancelClipModel, () => ({
+    cancelled: cancelClipModelDownload()
+  }))
+  ipcMain.handle(
+    IPC_CHANNELS.ModelsSearchInspiration,
+    (_e, payload: { query?: string; kind?: 'recipe' | 'asset'; limit?: number } = {}) => {
+      const insp = store.getModelSettings().inspiration
+      return searchLocalInspiration({
+        folder: insp?.folderPath,
+        clipModelDir: insp?.clipModelDir,
+        query: payload.query ?? '',
+        kind: payload.kind,
+        limit: payload.limit
+      })
+    }
   )
   ipcMain.handle(
     IPC_CHANNELS.ModelsRebuildInspirationIndex,

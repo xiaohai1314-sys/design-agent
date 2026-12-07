@@ -88,6 +88,53 @@ describe('meshChannelExec resolve / body / parse', () => {
     expect(meshExtFromUrl('https://x/m.OBJ')).toBe('obj')
     expect(meshExtFromUrl('https://x/download')).toBe('glb')
   })
+
+  test('Tripo / Meshy / Hunyuan3D 厂商预设与白名单清洗', async () => {
+    expect(sanitizeMeshGenProtocol({ enabled: true, preset: 'tripo' })?.preset).toBe('tripo')
+    expect(sanitizeMeshGenProtocol({ enabled: true, preset: 'bad' })?.preset).toBeUndefined()
+
+    // Tripo: 先 upload 拿 file_token 再提交
+    const tripoProto = resolveMeshGenProtocol({ enabled: true, preset: 'tripo' }, 'v2.5')!
+    const tripoCalls: string[] = []
+    const tripoOut = await runMeshGeneration({
+      baseUrl: '',
+      apiKey: 'tk',
+      proto: tripoProto,
+      imageDataUrl: 'data:image/png;base64,AA==',
+      deps: {
+        sleep: async () => {},
+        fetchFn: (async (url: string, init?: { body?: unknown }) => {
+          const u = String(url)
+          tripoCalls.push(u)
+          if (u.endsWith('/v2/openapi/upload')) {
+            return new Response(JSON.stringify({ data: { image_token: 'tok-9' } }), { status: 200 })
+          }
+          if (u.endsWith('/v2/openapi/task')) {
+            const body = JSON.parse(String(init?.body ?? '{}'))
+            expect(body.type).toBe('image_to_model')
+            expect(body.file.file_token).toBe('tok-9')
+            return new Response(JSON.stringify({ data: { task_id: 'tp-1' } }), { status: 200 })
+          }
+          if (u.endsWith('/v2/openapi/task/tp-1')) {
+            return new Response(
+              JSON.stringify({ data: { status: 'success', output: { pbr_model: 'https://cdn.example.com/a.glb' } } }),
+              { status: 200 }
+            )
+          }
+          return new Response(new Uint8Array([1, 2, 3]), { status: 200 })
+        }) as unknown as typeof fetch
+      }
+    })
+    expect(tripoCalls[0]).toBe('https://api.tripo3d.ai/v2/openapi/upload')
+    expect(tripoOut.buf.byteLength).toBe(3)
+
+    // Hunyuan3D: 纯 base64 + POST 轮询
+    const hyProto = resolveMeshGenProtocol({ enabled: true, preset: 'hunyuan3d' }, '')!
+    expect(hyProto.pollMethod).toBe('POST')
+    const hyBody = buildMeshSubmitBody({ proto: hyProto, imageDataUrl: 'data:image/jpeg;base64,XYZ', prompt: 'chair' })
+    expect(hyBody.ImageBase64).toBe('XYZ')
+    expect(hyBody.Prompt).toBe('chair')
+  })
 })
 
 describe('meshChannelExec run（注入 fetch/sleep）', () => {
