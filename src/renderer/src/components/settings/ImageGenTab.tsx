@@ -439,6 +439,29 @@ export function ImageGenTab({
               张（≥2 才能注册 render_with_structure 结构锁定出图）
             </span>
           </div>
+          {imageChannelsOf(draft.imageGen)[0]?.protocol === 'controlnet' && (
+            <div className="space-y-1.5">
+              <label className="block font-medium text-secondary-ink">
+                自定义 ComfyUI Workflow（可选，API 格式 JSON）
+              </label>
+              <textarea
+                rows={5}
+                value={imageChannelsOf(draft.imageGen)[0]?.comfyWorkflow ?? ''}
+                onChange={(e) => {
+                  const primary = imageChannelsOf(draft.imageGen)[0]
+                  if (primary) onUpdateChannel(primary.id, { comfyWorkflow: e.target.value })
+                }}
+                spellCheck={false}
+                placeholder={'{\n  "1": { "class_type": "...", "inputs": { "text": "{{prompt}}" } }\n}'}
+                className="w-full px-2.5 py-2 rounded-lg border border-line font-mono text-xs outline-none focus:border-brand resize-y"
+              />
+              <div className="text-[11px] text-subtle-ink">
+                留空用内置 ControlNet 工作流。占位符：{'{{prompt}}'} / {'{{negative_prompt}}'} /{' '}
+                {'{{image}}'} / {'{{checkpoint}}'} / {'{{controlnet_model}}'} /{' '}
+                {'{{width}}'} / {'{{height}}'} / {'{{seed}}'}（字符串写在引号内）。
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -643,6 +666,33 @@ export function ImageGenTab({
               <VideoProtocolFields channel={channel} onUpdateChannel={onUpdateChannel} />
               <DepthProtocolFields channel={channel} onUpdateChannel={onUpdateChannel} />
               <MeshGenProtocolFields channel={channel} onUpdateChannel={onUpdateChannel} />
+              {channel.protocol === 'controlnet' && (
+                <div className="space-y-1.5">
+                  <label className="block font-medium text-secondary-ink">
+                    自定义 ComfyUI Workflow（可选，API 格式 JSON）
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={channel.comfyWorkflow ?? ''}
+                    onChange={(e) =>
+                      onUpdateChannel(channel.id, { comfyWorkflow: e.target.value })
+                    }
+                    placeholder={'{\n  "1": { "class_type": "...", "inputs": { "text": "{{prompt}}" } }\n}'}
+                    spellCheck={false}
+                    className="w-full px-2.5 py-2 rounded-lg border border-line font-mono text-xs outline-none focus:border-brand resize-y"
+                  />
+                  <div className="text-[11px] text-subtle-ink leading-relaxed">
+                    留空使用内置 ControlNet 工作流。可用占位符：{' '}
+                    <code className="font-mono">{'{{prompt}}'}</code>、{' '}
+                    <code className="font-mono">{'{{negative_prompt}}'}</code>、{' '}
+                    <code className="font-mono">{'{{image}}'}</code>、{' '}
+                    <code className="font-mono">{'{{checkpoint}}'}</code>、{' '}
+                    <code className="font-mono">{'{{controlnet_model}}'}</code>、{' '}
+                    <code className="font-mono">{'{{width}}'}/{'{{height}}'}/{'{{seed}}'}</code>
+                    。字符串占位符请写在引号内。
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-2">
                 {renderTestButtons(channel)}

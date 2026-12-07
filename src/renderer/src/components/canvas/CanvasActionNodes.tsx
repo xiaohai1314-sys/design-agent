@@ -28,6 +28,7 @@ import {
 import { findFreeNodePlacement } from './canvasPlacement'
 import { buildReusePlan, splitExistingRefs, type ImageRecipe } from '../../imageRecipes'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
+import { topologicalRunOrder } from './canvasWorkflow'
 import {
   ensureRecipeTracker,
   markRecipeFailed,
@@ -75,6 +76,8 @@ export interface CanvasNodeRunDeps {
   applyGraph: (nextNodes: CanvasNode[], nextEdges?: CanvasEdge[]) => void
   pushHistory: () => void
   pendingAiJobRef: React.MutableRefObject<CanvasPendingAiJob | null>
+  /** 当前选中节点集合（拓扑串联起点） */
+  selectionRef: React.MutableRefObject<Set<string>>
   deliverables: Array<{ path: string }>
   setNotice: (v: string | null) => void
   setSelection: (s: Set<string>) => void
@@ -89,6 +92,8 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   addActionNode: (type: 'generate' | 'agent' | 'videoGen') => void
   updateNodeData: (id: string, patch: Partial<CanvasNode>) => void
   reuseRecipe: (recipe: ImageRecipe) => Promise<string>
+  /** 从当前选中节点起，按拓扑顺序依次运行下游动作节点 */
+  runSelectedWorkflow: () => void
 } {
   const {
     onRunAiPrompt,
@@ -97,6 +102,7 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     applyGraph,
     pushHistory,
     pendingAiJobRef,
+    selectionRef,
     deliverables,
     setNotice,
     setSelection,
@@ -296,6 +302,23 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   )
 
   const switchChannel = useRecipeChannelSwitch()
+  const runSelectedWorkflow = useCallback((): void => {
+    const first = nodesRef.current.find(
+      (n) => selectionRef.current.has(n.id) && ['generate', 'agent', 'videoGen'].includes(n.type)
+    )
+    if (!first) {
+      setNotice('先选中一个生图/建模/视频节点')
+      return
+    }
+    const ids = topologicalRunOrder(nodesRef.current, edgesRef.current, first.id)
+    void (async () => {
+      for (const id of ids) {
+        const target = nodesRef.current.find((n) => n.id === id)
+        if (target) await runActionNode(target)
+      }
+      if (ids.length > 1) setNotice(`已按拓扑顺序运行 ${ids.length} 个节点`)
+    })()
+  }, [nodesRef, edgesRef, selectionRef, runActionNode, setNotice])
   /**
    * 功能一 · 一键同款（画布侧）：按配方新建一个生图节点（提示词/模版名回填），
    * 参考图里仍在画布上的自动连线、已失效的在提示里明示；渠道切回配方渠道。
@@ -340,7 +363,7 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     [applyGraph, edgesRef, nodesRef, placeCenter, pushHistory, setSelection, switchChannel]
   )
 
-  return { runActionNode, addActionNode, updateNodeData, reuseRecipe }
+  return { runActionNode, addActionNode, updateNodeData, reuseRecipe, runSelectedWorkflow }
 }
 
 /** generate / agent 节点卡片：头部（类型+标题）+ 文本域 + 底部（参考图计数 + 运行按钮） */

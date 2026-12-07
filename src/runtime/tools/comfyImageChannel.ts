@@ -115,6 +115,47 @@ export function parseComfySize(size?: string): { width: number; height: number }
   return { width: 1024, height: 1024 }
 }
 
+/**
+ * 自定义 workflow 占位符替换：字符串类占位符需写在引号内（按 JSON 字符串转义），
+ * 数字类（width/height/seed）直接替换为数字。
+ */
+export function renderCustomComfyWorkflow(
+  template: string,
+  vars: {
+    prompt: string
+    negativePrompt: string
+    image: string
+    checkpoint: string
+    controlnetModel: string
+    width: number
+    height: number
+    seed: number
+  }
+): Record<string, unknown> {
+  const esc = (v: string): string => JSON.stringify(v).slice(1, -1)
+  const rendered = template
+    .replace(/\{\{\s*prompt\s*\}\}/g, esc(vars.prompt))
+    .replace(/\{\{\s*negative_prompt\s*\}\}/g, esc(vars.negativePrompt))
+    .replace(/\{\{\s*image\s*\}\}/g, esc(vars.image))
+    .replace(/\{\{\s*checkpoint\s*\}\}/g, esc(vars.checkpoint))
+    .replace(/\{\{\s*controlnet_model\s*\}\}/g, esc(vars.controlnetModel))
+    .replace(/\{\{\s*width\s*\}\}/g, String(vars.width))
+    .replace(/\{\{\s*height\s*\}\}/g, String(vars.height))
+    .replace(/\{\{\s*seed\s*\}\}/g, String(vars.seed))
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rendered)
+  } catch (err) {
+    throw new Error(
+      `自定义 ComfyUI workflow 不是有效 JSON：${err instanceof Error ? err.message : String(err)}`
+    )
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('自定义 ComfyUI workflow 必须是 node id → { class_type, inputs } 的 JSON 对象')
+  }
+  return parsed as Record<string, unknown>
+}
+
 function withTimeout(parentSignal: AbortSignal, timeoutMs: number): AbortSignal {
   const timeoutSignal = AbortSignal.timeout(timeoutMs)
   if (typeof AbortSignal.any === 'function') return AbortSignal.any([parentSignal, timeoutSignal])
@@ -191,55 +232,83 @@ export async function runImageOnComfyChannel(params: {
 }): Promise<{ buf: Buffer; model: string }> {
   const { channel, req, signal } = params
   const baseUrl = normalizeComfyBaseUrl(channel.baseUrl)
+  const custom = channel.comfyWorkflow?.trim() ?? ''
   const controlPath = req.refPaths?.[0]
-  if (!controlPath) {
-    throw new Error('ComfyUI ControlNet 渠道需要一张控制图（深度图或线稿）')
-  }
   const checkpoint = channel.model.trim()
   // editModel 是独立的 ControlNet 模型名，不能回退到 checkpoint（底模名传给
   // ControlNetLoader 必崩）；此前 `||` 回退使下面的空值校验沦为死代码
   const controlnetModel = (channel.editModel || '').trim()
-  if (!checkpoint) throw new Error('ComfyUI 渠道未填写 checkpoint 名称（model 字段）')
-  if (!controlnetModel) {
-    throw new Error('ComfyUI 渠道未填写 ControlNet 模型名称（editModel 字段），不能拿底模 checkpoint 当 ControlNet 模型')
+  if (!custom) {
+    if (!controlPath) {
+      throw new Error('ComfyUI ControlNet 渠道需要一张控制图（深度图或线稿）')
+    }
+    if (!checkpoint) throw new Error('ComfyUI 渠道未填写 checkpoint 名称（model 字段）')
+    if (!controlnetModel) {
+      throw new Error('ComfyUI 渠道未填写 ControlNet 模型名称（editModel 字段），不能拿底模 checkpoint 当 ControlNet 模型')
+    }
   }
 
-  const uploaded = await uploadImage(baseUrl, controlPath, signal)
+  const uploaded = controlPath ? await uploadImage(baseUrl, controlPath, signal) : ''
   const { width, height } = parseComfySize(req.size || channel.defaultSize || params.fallbackDefaultSize)
+  const seed = Math.floor(Math.random() * 1_000_000)
+  const negativePrompt = 'low quality, blurry, distorted structure, watermark, text'
+  const workflow = custom
+    ? renderCustomComfyWorkflow(custom, {
+        prompt: req.prompt,
+        negativePrompt,
+        image: uploaded,
+        checkpoint,
+        controlnetModel,
+        width,
+        height,
+        seed
+      })
+    : buildComfyWorkflow({
+        checkpoint,
+        controlnetModel,
+        controlImage: uploaded,
+        prompt: req.prompt,
+        width,
+        height,
+        seed
+      })
 
-  const workflow = buildComfyWorkflow({
-    checkpoint,
-    controlnetModel,
-    controlImage: uploaded,
-    prompt: req.prompt,
-    width,
-    height
-  })
-
-  const queued = await fetch(`${baseUrl}/prompt`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt: workflow, client_id: `design-agent-${Date.now()}` }),
-    signal: withTimeout(signal, 30000)
-  })
-  if (!queued.ok) {
-    const detail = (await queued.text().catch(() => '')).slice(0, 220)
-    throw new Error(`ComfyUI 提交任务失败：HTTP ${queued.status}${detail ? `：${detail}` : ''}`)
+  // 取消时通知 ComfyUI 中断当前任务，避免它继续占用显存
+  const onAbort = (): void => {
+    void fetch(`${baseUrl}/interrupt`, { method: 'POST' }).catch(() => undefined)
   }
-  const queuedJson = (await queued.json()) as { prompt_id?: string; error?: unknown }
-  if (!queuedJson.prompt_id) {
-    throw new Error(`ComfyUI 未返回 prompt_id：${JSON.stringify(queuedJson.error ?? queuedJson)}`)
-  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    const queued = await fetch(`${baseUrl}/prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: workflow, client_id: `design-agent-${Date.now()}` }),
+      signal: withTimeout(signal, 30000)
+    })
+    if (!queued.ok) {
+      const detail = (await queued.text().catch(() => '')).slice(0, 220)
+      throw new Error(`ComfyUI 提交任务失败：HTTP ${queued.status}${detail ? `：${detail}` : ''}`)
+    }
+    const queuedJson = (await queued.json()) as { prompt_id?: string; error?: unknown }
+    if (!queuedJson.prompt_id) {
+      throw new Error(`ComfyUI 未返回 prompt_id：${JSON.stringify(queuedJson.error ?? queuedJson)}`)
+    }
 
-  const result = await waitForResult(baseUrl, queuedJson.prompt_id, signal)
-  const query = new URLSearchParams({
-    filename: result.filename,
-    subfolder: result.subfolder,
-    type: result.type
-  })
-  const download = await fetch(`${baseUrl}/view?${query.toString()}`, {
-    signal: withTimeout(signal, 60000)
-  })
-  if (!download.ok) throw new Error(`下载 ComfyUI 出图失败：HTTP ${download.status}`)
-  return { buf: Buffer.from(await download.arrayBuffer()), model: `${checkpoint}+${controlnetModel}` }
+    const result = await waitForResult(baseUrl, queuedJson.prompt_id, signal)
+    const query = new URLSearchParams({
+      filename: result.filename,
+      subfolder: result.subfolder,
+      type: result.type
+    })
+    const download = await fetch(`${baseUrl}/view?${query.toString()}`, {
+      signal: withTimeout(signal, 60000)
+    })
+    if (!download.ok) throw new Error(`下载 ComfyUI 出图失败：HTTP ${download.status}`)
+    return {
+      buf: Buffer.from(await download.arrayBuffer()),
+      model: `${checkpoint || 'custom'}+${controlnetModel || 'workflow'}`
+    }
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
 }

@@ -39,6 +39,8 @@ export const CalibrationHeader: React.FC<
     onExportDxf: () => void
     onExportGlb: () => void
     onSendToAI: () => void
+    /** 取消当前正在运行的校准任务 */
+    onCancel?: () => void
     /** 把校准后的白模线稿送入 AI 画布（可选：仅在拿到校准结果时提供） */
     onSendToCanvas?: () => void
     /** 以校准后的白模线稿做结构锁定出图（可选） */
@@ -58,6 +60,7 @@ export const CalibrationHeader: React.FC<
   onExportDxf,
   onExportGlb,
   onSendToAI,
+  onCancel,
   onSendToCanvas,
   onSendToStructureRender
 }) => (
@@ -198,7 +201,17 @@ export const CalibrationHeader: React.FC<
     {busyText && (
       <div className="px-4 py-1.5 bg-brand-soft border-b border-brand-border text-xs text-brand flex items-center gap-2 shrink-0">
         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-        <span>{busyText}</span>
+        <span className="flex-1 truncate">{busyText}</span>
+        {onCancel && (
+          <button
+            type="button"
+            onClick={onCancel}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-brand-border bg-surface text-xs text-secondary-ink hover:text-rose-600 hover:border-rose-200 cursor-pointer shrink-0"
+          >
+            <XCircle className="w-3.5 h-3.5" />
+            <span>取消</span>
+          </button>
+        )}
       </div>
     )}
   </>

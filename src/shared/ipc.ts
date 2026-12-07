@@ -134,6 +134,7 @@ export const IPC_CHANNELS = {
   CalibrationReextractFloor: 'calibration:reextract-floor',
   CalibrationExportDxf: 'calibration:export-dxf',
   CalibrationExportGlb: 'calibration:export-glb',
+  CalibrationCancel: 'calibration:cancel',
 
   FilesListWorkspace: 'files:list-workspace',
   FilesListLibrary: 'files:list-library',
@@ -985,6 +986,8 @@ export interface DesignAgentBridgeApi {
     }) => Promise<{ ok: boolean; prepPath: string; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }>
     exportDxf: (payload: { outputPath: string; levels?: string }) => Promise<CalibrationExportDxfResult>
     exportGlb: (payload: { sourcePath: string }) => Promise<CalibrationExportGlbResult>
+    /** 取消正在运行的校准 Python 任务；返回被终止的进程数 */
+    cancel: () => Promise<{ ok: boolean; cancelled: number }>
   }
   modelPreview: {
     prepare: (filePath: string) => Promise<ModelPreviewResult>

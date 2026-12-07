@@ -103,9 +103,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   useEffect(() => {
     void window.designAgent.calibration.listTemplates().then(setTemplates).catch(() => {})
   }, [])
-
-  // 异步载入图幅缩略图
-  // thumbs 用 ref 读取：若放进依赖，每返回一张缩略图就会 cancel 其余并行请求
+  // 异步载入图幅缩略图：thumbs 用 ref 读取，放进依赖会 cancel 其余并行请求
   const thumbsRef = useRef(thumbs)
   thumbsRef.current = thumbs
   useEffect(() => {
@@ -597,15 +595,11 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
     report, buildResult, activeReviewFloor,
     onSendToModeling, onSendToCanvas, onSendToStructureRender
   })
-  const stepCommon: CalibrationStepProps = {
-    rootDir,
-    busyText,
-    error,
-    setError,
-    flashToast,
-    templates
+  const cancelCalibration = (): void => {
+    void window.designAgent.calibration.cancel()
+    flashToast('已请求取消当前校准任务')
   }
-
+  const stepCommon: CalibrationStepProps = { rootDir, busyText, error, setError, flashToast, templates }
   return (
     <div className="relative flex-1 min-w-0 h-full flex flex-col bg-canvas text-ink overflow-hidden select-none">
       {/* flashToast 的提示此前从未渲染（7 处调用全部隐身），这里统一挂全局 toast */}
@@ -628,6 +622,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
         onSendToAI={sendActions.toModeling}
         onSendToCanvas={sendActions.toCanvas}
         onSendToStructureRender={sendActions.toStructureRender}
+        onCancel={cancelCalibration}
       />
 
       {step === 1 && (

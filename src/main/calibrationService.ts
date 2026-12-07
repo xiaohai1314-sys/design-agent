@@ -1,5 +1,4 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { execFile, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -16,7 +15,6 @@ import type {
   CalibrationLayerVectorsResult
 } from '@shared/ipc'
 
-const execFileAsync = promisify(execFile)
 
 const BUILTIN_TEMPLATES: CalibrationLayerTemplate[] = [
   {
@@ -99,6 +97,7 @@ export class CalibrationService {
   private readonly pythonExe: string
   private readonly scriptsDir: string
   private readonly templatesFile: string
+  private readonly running = new Set<ChildProcess>()
 
   constructor(options: { pythonExe: string; skillsRoot: string; userDataDir: string }) {
     this.pythonExe = options.pythonExe
@@ -106,23 +105,46 @@ export class CalibrationService {
     this.templatesFile = join(options.userDataDir, 'layer-templates.json')
   }
 
+  /** 取消所有正在运行的校准 Python 子进程（长任务常需数分钟） */
+  cancelAll(): number {
+    let n = 0
+    for (const child of this.running) {
+      if (child.killed || child.exitCode !== null) continue
+      child.kill()
+      n += 1
+    }
+    return n
+  }
+
   private async runPy(script: string, args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
     try {
-      const { stdout, stderr } = await execFileAsync(this.pythonExe, [join(this.scriptsDir, script), ...args], {
-        cwd,
-        encoding: 'utf8',
-        windowsHide: true,
-        maxBuffer: 32 * 1024 * 1024,
-        timeout: 300000,
-        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+      const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+        const child = execFile(
+          this.pythonExe,
+          [join(this.scriptsDir, script), ...args],
+          {
+            cwd,
+            encoding: 'utf8',
+            windowsHide: true,
+            maxBuffer: 32 * 1024 * 1024,
+            timeout: 300000,
+            env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+          },
+          (err, out, errOut) => {
+            this.running.delete(child)
+            if (err) reject(err)
+            else resolve({ stdout: out ?? '', stderr: errOut ?? '' })
+          }
+        )
+        this.running.add(child)
       })
       return { code: 0, stdout: stdout ?? '', stderr: stderr ?? '' }
     } catch (err) {
-      const e = err as { code?: number | string; stdout?: string; stderr?: string; message?: string }
+      const e = err as { code?: number | string; stdout?: string; stderr?: string; message?: string; killed?: boolean }
       return {
         code: typeof e.code === 'number' ? e.code : 1,
         stdout: e.stdout ?? '',
-        stderr: e.stderr ?? e.message ?? '脚本执行失败'
+        stderr: e.killed ? '校准任务已取消' : (e.stderr ?? e.message ?? '脚本执行失败')
       }
     }
   }

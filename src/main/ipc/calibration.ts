@@ -151,4 +151,10 @@ export function registerCalibrationIpc(deps: MainIpcDeps): void {
       return calibrationService.exportGlb(source, workRootFromProduct(source))
     }
   )
+
+  // 取消正在运行的校准 Python 任务（inspect / build / 导出等共用同一进程集合）
+  ipcMain.handle(IPC_CHANNELS.CalibrationCancel, () => ({
+    ok: true,
+    cancelled: calibrationService.cancelAll()
+  }))
 }

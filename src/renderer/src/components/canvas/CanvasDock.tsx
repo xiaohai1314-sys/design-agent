@@ -5,6 +5,7 @@ import {
   LayoutGrid,
   Maximize,
   MoreHorizontal,
+  Play,
   Plus,
   Search,
   Sparkles,
@@ -32,6 +33,8 @@ export interface CanvasDockProps {
   onCaptureHost: (hostId: ViewportCaptureHostId) => void
   onOpenSearch: () => void
   onAutoLayout: () => void
+  /** 按拓扑顺序运行选中节点及其下游 */
+  onRunWorkflow: () => void
   onFitView: () => void
   /** 坞与小地图重叠时需要小地图上移的像素数（0 = 不重叠），由 Board 转交 CanvasMinimap */
   onMinimapLiftChange?: (lift: number) => void
@@ -108,6 +111,7 @@ export const CanvasDock: React.FC<CanvasDockProps> = ({
   onCaptureHost,
   onOpenSearch,
   onAutoLayout,
+  onRunWorkflow,
   onFitView,
   onMinimapLiftChange
 }) => {
@@ -267,6 +271,11 @@ export const CanvasDock: React.FC<CanvasDockProps> = ({
         style={{ bottom: MINIMAP_EDGE + MINIMAP_HEIGHT + VIEW_GROUP_GAP + minimapLift }}
         className="absolute right-3 z-30 flex items-center gap-0.5 rounded-full border border-line bg-surface/92 px-1 py-1 shadow-modal backdrop-blur transition-[bottom] duration-300 ease-out"
       >
+        <ViewButton
+          icon={<Play className="w-3.5 h-3.5" />}
+          title="按拓扑顺序运行所选节点及下游"
+          onClick={onRunWorkflow}
+        />
         <ViewButton
           icon={<Search className="w-3.5 h-3.5" />}
           title="搜索 (Ctrl+F)"

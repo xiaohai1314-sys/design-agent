@@ -239,6 +239,8 @@ export interface ImageGenChannel {
   depth?: import('./modelingTypes').DepthEstimationProtocol
   /** 图生 3D 毛坯协议配置（建模真实度第 4 项，类型在 modelingTypes.ts）；未启用时毛坯功能明示不可用 */
   meshGen?: import('./modelingTypes').MeshGenProtocol
+  /** 自定义 ComfyUI workflow（API JSON，protocol=controlnet 生效；占位符 {{prompt}}/{{negative_prompt}}/{{image}}/{{checkpoint}}/{{controlnet_model}}/{{width}}/{{height}}/{{seed}}） */
+  comfyWorkflow?: string
 }
 
 export interface ImageGenConfig {

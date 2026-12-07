@@ -163,7 +163,8 @@ const api: DesignAgentBridgeApi = {
     reviseFloor: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationReviseFloor, payload),
     reextractFloor: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationReextractFloor, payload),
     exportDxf: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationExportDxf, payload),
-    exportGlb: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationExportGlb, payload)
+    exportGlb: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationExportGlb, payload),
+    cancel: () => ipcRenderer.invoke(IPC_CHANNELS.CalibrationCancel)
   },
   modelPreview: {
     prepare: (filePath) => ipcRenderer.invoke(IPC_CHANNELS.ModelPreviewPrepare, filePath)

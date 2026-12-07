@@ -1192,18 +1192,15 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     },
     [applyGraph, clientToWorld, deliverables, onRunAiPrompt]
   )
-
-  // 可执行节点（generate 生图 / agent 建模）：任务组装与占位卡在 useCanvasNodeRun，
-  // 成果落位仍走上方 pendingAiJob 交付物监听，与 AI 输入栏同一条链路
-  const { runActionNode, addActionNode, updateNodeData, reuseRecipe } = useCanvasNodeRun({
+  // 可执行节点：任务组装与占位卡在 useCanvasNodeRun，成果落位走 pendingAiJob 交付监听
+  const { runActionNode, addActionNode, updateNodeData, reuseRecipe, runSelectedWorkflow } = useCanvasNodeRun({
     onRunAiPrompt, nodesRef, edgesRef, applyGraph, pushHistory, pendingAiJobRef,
-    deliverables, setNotice, setSelection, activeTaskId,
+    selectionRef, deliverables, setNotice, setSelection, activeTaskId,
     placeCenter: () => {
       const rect = viewportRef.current?.getBoundingClientRect()
       return rect ? clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2) : { x: 120, y: 120 }
     }
   })
-
   const makeCompare = useCallback(() => {
     const images = nodesRef.current.filter(
       (node) => selectionRef.current.has(node.id) && node.type === 'image' && node.path && !node.compare
@@ -1402,7 +1399,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   })
   return (
     <div className="flex flex-col h-full min-h-0 bg-canvas">
-      {/* 顶栏（方案 B 瘦身：仅左簇 + 输出组，创建/视图按钮见底部 CanvasDock） */}
+      {/* 顶栏（创建/视图按钮见底部 CanvasDock） */}
       <CanvasToolbar
         activeTaskId={activeTaskId}
         activeTaskTitle={activeTaskTitle}
@@ -1638,10 +1635,10 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
           onCaptureHost={(hostId) => void runCapture(hostId)}
           onOpenSearch={() => setSearchOpen(true)}
           onAutoLayout={autoLayout}
+          onRunWorkflow={runSelectedWorkflow}
           onFitView={fitView}
           onMinimapLiftChange={setMinimapLift}
         />
-
         {/* 右下角交互式小地图 */}
         <CanvasMinimap
           nodes={nodes}
