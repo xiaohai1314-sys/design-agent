@@ -24,10 +24,13 @@ function isDirectoryPath(p?: string): boolean {
   return Boolean(p && !/\.[a-z0-9]+$/i.test(p))
 }
 
-function openExternally(p: string): void {
-  void window.designAgent.shell.openPath(p).catch(() => {
-    void window.designAgent.shell.showItemInFolder(p).catch(() => undefined)
-  })
+async function openExternally(p: string): Promise<void> {
+  try {
+    const err = await window.designAgent.shell.openPath(p)
+    if (err) await window.designAgent.shell.showItemInFolder(p)
+  } catch {
+    await window.designAgent.shell.showItemInFolder(p).catch(() => undefined)
+  }
 }
 
 function firstMaterialImage(h: InspirationHit): string | undefined {
@@ -209,8 +212,8 @@ export const InspirationGallery: React.FC<{
               : undefined
             return (
               <div key={h.id} className="rounded-card da-card-surface p-3.5 flex flex-col gap-2.5 min-w-0">
-                {previewPath ? (
-                  <InspirationThumb path={imgPath ?? previewPath} title={h.title} onClick={() => onPreview(previewPath, h.title)} />
+                {imgPath ? (
+                  <InspirationThumb path={imgPath} title={h.title} onClick={() => onPreview(previewPath!, h.title)} />
                 ) : (
                   <div className="w-full h-24 rounded-xl bg-surface-muted border border-line/80 px-3 flex items-center justify-between text-xs text-muted-ink">
                     <span>{h.kind === 'recipe' ? '配方记录' : '3D/材质素材'}</span>
@@ -238,7 +241,7 @@ export const InspirationGallery: React.FC<{
                         <span>{imgPath ? (isInspirationImagePath(h.filePath) ? '预览' : '预览贴图') : '预览模型'}</span>
                       </Button>
                     ) : externalPath ? (
-                      <Button variant="secondary" size="xs" onClick={() => openExternally(externalPath)}>
+                      <Button variant="secondary" size="xs" onClick={() => void openExternally(externalPath)}>
                         <Eye className="w-3 h-3" />
                         <span>{isDirectoryPath(externalPath) ? '打开目录' : '外部打开'}</span>
                       </Button>

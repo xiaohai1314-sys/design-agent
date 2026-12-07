@@ -143,31 +143,24 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
     // 只有请求的 baseUrl 与可信来源同源时才回填真实 Key，防止把 Key 发往任意地址。
     // 可信来源除已保存配置外还包括 CC Switch 候选本身：导入弹窗里点「测试连接」时
     // 候选尚未保存（savedSource 为 undefined），不放行会拿着空 Key 必然失败。
-    let candidateBaseUrl: string | undefined
-    if (!savedSource && profile.ccUid) {
-      candidateBaseUrl = (await findCcSwitchCandidate(deps.pythonExe, profile.ccUid))?.baseUrl
-    }
+    // 已保存档案且请求地址同源时先把真实 Key 回填到 target；CC Switch 的 Key 只在
+    // 仍需补 Key 时按候选地址同源校验后取，不能让已保存档案因 ccUid 被误清空。
+    const savedOriginOk = savedSource ? sameOrigin(profile.baseUrl, savedSource.baseUrl) : false
+    let target = savedOriginOk ? restoreSecrets(profile, savedSource) : profile
     if (
-      !keyBackfillAllowed({
-        requestedBaseUrl: profile.baseUrl,
-        savedBaseUrl: savedSource?.baseUrl,
-        candidateBaseUrl,
-        requireCandidateOrigin: Boolean(profile.ccUid)
-      })
+      profile.ccUid &&
+      (!target.apiKey || isMaskedKey(target.apiKey))
     ) {
-      return { ...profile, ...(isMaskedKey(profile.apiKey) ? { apiKey: '' } : {}) }
-    }
-
-    let target = profile
-    if (profile.ccUid && (!profile.apiKey || isMaskedKey(profile.apiKey))) {
-      if (!candidateBaseUrl || !sameOrigin(profile.baseUrl, candidateBaseUrl)) {
-        return { ...profile, apiKey: '' }
+      const candidate = await findCcSwitchCandidate(deps.pythonExe, profile.ccUid)
+      const candidateBaseUrl = candidate?.baseUrl
+      if (candidate?.apiKey && sameOrigin(profile.baseUrl, candidateBaseUrl)) {
+        const key = await deps.ccSwitch.resolveKey(profile.ccUid)
+        if (key) target = { ...target, apiKey: key }
+      } else {
+        target = { ...target, apiKey: '' }
       }
-      const key = await deps.ccSwitch.resolveKey(profile.ccUid)
-      if (key) target = { ...profile, apiKey: key }
     }
-    const restored = savedSource ? restoreSecrets(target, savedSource) : target
-    return isMaskedKey(restored.apiKey) ? { ...restored, apiKey: '' } : restored
+    return isMaskedKey(target.apiKey) ? { ...target, apiKey: '' } : target
   }
   ipcMain.handle(
     IPC_CHANNELS.ModelsTestConnection,

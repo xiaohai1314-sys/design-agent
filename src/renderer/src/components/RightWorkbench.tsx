@@ -27,11 +27,13 @@ import { BeforeAfterDiffView } from './BeforeAfterDiffView'
 import { ErrorBoundary } from './ErrorBoundary'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { EmptyState, SkeletonLines } from './ui/EmptyState'
-import { loadPanoramaDataUrl, PanoramaViewer } from './PanoramaViewer'
 import { buildPerspectiveCalibrationPrompt } from './modeling/calibrationPrompt'
 
 // 重型预览器按需加载：只有真正打开对应文件时才拉取 three/pdfjs/office 等 chunk
 const CadViewerPanel = React.lazy(() => import('./CadViewerPanel').then((m) => ({ default: m.CadViewerPanel })))
+const PanoramaViewer = React.lazy(() => import('./PanoramaViewer').then((m) => ({ default: m.PanoramaViewer })))
+const loadPanoramaDataUrl = (path: string): Promise<string> =>
+  import('./PanoramaViewer').then((m) => m.loadPanoramaDataUrl(path))
 const ModelViewerPanel = React.lazy(() => import('./ModelViewerPanel').then((m) => ({ default: m.ModelViewerPanel })))
 const PptWorkbenchPanel = React.lazy(() => import('./PptWorkbenchPanel').then((m) => ({ default: m.PptWorkbenchPanel })))
 const PdfPreviewPanel = React.lazy(() => import('./OfficePreviewPanels').then((m) => ({ default: m.PdfPreviewPanel })))
@@ -252,7 +254,11 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
     if (!previewTarget) return
     setPanoramaError(null)
     try {
-      const dataUrl = await loadPanoramaDataUrl(previewTarget.path)
+      const targetPath = previewTarget.path
+      const dataUrl = previewState.kind === 'image' && previewState.content
+        ? previewState.content
+        : await loadPanoramaDataUrl(targetPath)
+      if (!previewTarget || previewTarget.path !== targetPath) return
       setPanoramaDataUrl(dataUrl)
       setPanoramaOpen(true)
     } catch (err) {
@@ -1076,11 +1082,13 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
       </div>
 
       {panoramaOpen && panoramaDataUrl && previewTarget && (
-        <PanoramaViewer
-          dataUrl={panoramaDataUrl}
-          title={previewTarget.title}
-          onClose={() => setPanoramaOpen(false)}
-        />
+        <React.Suspense fallback={null}>
+          <PanoramaViewer
+            dataUrl={panoramaDataUrl}
+            title={previewTarget.title}
+            onClose={() => setPanoramaOpen(false)}
+          />
+        </React.Suspense>
       )}
 
       {calibratorOpen && previewTarget && previewState.kind === 'image' && previewState.content && (

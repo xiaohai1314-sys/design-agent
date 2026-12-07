@@ -103,7 +103,8 @@ describe('convertModelToGlb', () => {
     const dir = makeDir()
     const objPath = join(dir, 'model.obj')
     const texName = 'wood grain 2k.png'
-    writeFileSync(join(dir, 'sub'), 'not a file')
+    mkdirSync(join(dir, 'sub'))
+    writeFileSync(join(dir, 'sub', 'placeholder.txt'), 'placeholder')
     writeFileSync(objPath, ['mtllib ./materials/set.mtl', 'f 1 2 3'].join('\n'))
     const mtlDir = join(dir, 'materials')
     mkdirSync(mtlDir)
@@ -115,9 +116,29 @@ describe('convertModelToGlb', () => {
       { AddFile: (name) => added.push(name) },
       { mainPath: objPath, ext: 'obj', mainBytes: new Uint8Array(Buffer.from('mtllib ./materials/set.mtl')) }
     )
-    expect(added.some((n) => n.includes('wood grain 2k.png'))).toBe(true)
     expect(added.some((n) => n.endsWith('set.mtl'))).toBe(true)
-    expect(added.some((n) => n.endsWith('/sub'))).toBe(false)
+    expect(added.filter((n) => n.endsWith(texName))).toEqual(['materials/wood grain 2k.png'])
+    expect(added.some((n) => n.endsWith('/sub/placeholder.txt'))).toBe(false)
+  })
+
+  it('外部资源：glTF 只从 buffers/images 的 uri 取引用，不读 extras', () => {
+    const dir = makeDir()
+    const gltfPath = join(dir, 'model.gltf')
+    writeFileSync(join(dir, 'mesh.bin'), 'bin')
+    writeFileSync(join(dir, 'tex.png'), 'tex')
+    writeFileSync(join(dir, 'note.txt'), 'secret')
+    writeFileSync(gltfPath, JSON.stringify({
+      buffers: [{ uri: 'mesh.bin' }],
+      images: [{ uri: 'tex.png' }],
+      extras: { uri: 'note.txt' }
+    }))
+    const added: string[] = []
+    addExternalResources(
+      { AddFile: (name) => added.push(name) },
+      { mainPath: gltfPath, ext: 'gltf', mainBytes: new Uint8Array(readFileSync(gltfPath)) }
+    )
+    expect(added).toEqual(expect.arrayContaining(['mesh.bin', 'tex.png']))
+    expect(added).not.toContain('note.txt')
   })
 
   it('planModelCacheEviction 超上限按最旧 mtime 回收并保留当前文件', () => {

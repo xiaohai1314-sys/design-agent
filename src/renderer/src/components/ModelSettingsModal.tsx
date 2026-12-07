@@ -41,7 +41,7 @@ import type {
   InspirationRebuildResult,
   ModelProviderProfile
 } from '@shared/protocol'
-import { normalizeImageGenConfig } from '@shared/imageChannels'
+import { isProtocolOnlyChannel, normalizeImageGenConfig } from '@shared/imageChannels'
 import {
   candidateToProfile,
   ccCandidateProfileId,
@@ -114,6 +114,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   // 记忆与资料页注册上来的统一保存（偏好 + 单价库元信息）。
   // 回调必须稳定引用：内联箭头会让 MemoryTab 的注册 effect 每次渲染重跑
   const memorySaveRef = useRef<(() => Promise<{ ok: boolean; error?: string }>) | null>(null)
+  const cancelClipDownloadRequested = useRef(false)
+  const downloadSeqRef = useRef(0)
   const registerMemorySave = useCallback((fn: () => Promise<{ ok: boolean; error?: string }>) => {
     memorySaveRef.current = fn
   }, [])
@@ -552,7 +554,6 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     }
   }
 
-  const cancelClipDownloadRequested = useRef(false)
   const handleDownloadClipModel = async (): Promise<void> => {
     const dir = draft?.inspiration?.clipModelDir?.trim()
     if (!dir || clipDownloading) return
@@ -646,11 +647,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
       (c) =>
         c.enabled &&
         (c.protocol === 'controlnet' || c.apiKey.trim()) &&
-        !(
-          !c.baseUrl.trim() &&
-          !c.model.trim() &&
-          (c.video?.enabled === true || c.meshGen?.enabled === true)
-        )
+        !isProtocolOnlyChannel(c)
     )
     if (targets.length === 0) return []
     const warnings: string[] = []

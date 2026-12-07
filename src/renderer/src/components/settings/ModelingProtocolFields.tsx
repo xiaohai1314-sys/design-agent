@@ -155,7 +155,9 @@ export const MeshGenProtocolFields: React.FC<{
       </div>
       <div className="text-xs text-subtle-ink">
         毛坯走「提交 → 轮询 → 取回网格文件」：取回的网格只作参考层，照它重建干净模型。
-        {meta ? ` 当前预设默认域名：${meta.defaultBaseUrl}（Base URL 留空时自动使用）。` : ''}
+        {meta?.defaultBaseUrl
+          ? ` 当前预设默认域名：${meta.defaultBaseUrl}（Base URL 留空时自动使用）。`
+          : ' 当前预设未内置默认域名：请填写兼容中转 Base URL。'}
       </div>
       {testResult && (
         <div

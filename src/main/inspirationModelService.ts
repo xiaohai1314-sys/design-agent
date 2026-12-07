@@ -57,16 +57,17 @@ let downloadState: DownloadState | null = null
 let downloadInFlight: Promise<ClipModelStatus> | null = null
 let downloadAbort: AbortController | null = null
 let downloadGeneration = 0
+let downloadAborted = false
 let rebuildInFlight: Promise<InspirationRebuildResult> | null = null
 let vectorFailureCount = 0
 
 export function cancelClipModelDownload(): boolean {
   if (!downloadAbort) return false
   downloadGeneration += 1
+  downloadAborted = true
   downloadAbort.abort()
   downloadAbort = null
   downloadState = null
-  downloadInFlight = null
   return true
 }
 
@@ -147,8 +148,12 @@ export async function downloadClipModel(
   const opts = typeof input === 'string' ? { modelDir: input } : input
   const dir = opts.modelDir?.trim() ?? ''
   if (!dir) throw new Error('向量模型目录为空')
-  if (downloadInFlight) return downloadInFlight
+  if (downloadInFlight) {
+    if (downloadAborted) await downloadInFlight.catch(() => undefined)
+    else return downloadInFlight
+  }
   const generation = downloadGeneration
+  downloadAborted = false
   const masterAbort = new AbortController()
   downloadAbort = masterAbort
   const customBase =
@@ -326,9 +331,12 @@ export async function downloadClipModel(
         completedBytes += total
       }
     } finally {
-      if (downloadState?.dir === dir) downloadState = null
+      if (generation === downloadGeneration) {
+        downloadState = null
+        downloadInFlight = null
+        downloadAborted = false
+      }
       if (downloadAbort === masterAbort) downloadAbort = null
-      if (generation === downloadGeneration) downloadInFlight = null
     }
     return getClipModelStatus(dir)
   })()
@@ -411,6 +419,7 @@ async function doRebuildInspirationIndex(params: {
       const img = imagePaths[i]
       try {
         const both = await clipEmbedBoth(clipDir, textForRecord(rec), img ?? undefined)
+        vectorFailureCount = 0
         if (both.text) {
           rec.textVector = encodeVector(both.text)
           textVectorCount += 1

@@ -240,6 +240,8 @@ function joinEndpoint(baseUrl: string, pathOrUrl: string): string {
     '/v1',
     '/v2',
     '/v3',
+    '/v1beta',
+    '/ent/v2',
     '/openapi'
   ]
   const baseTail = versionPrefixes.find((prefix) => base.toLowerCase().endsWith(prefix.toLowerCase()))

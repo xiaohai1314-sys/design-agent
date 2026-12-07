@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
@@ -276,7 +277,7 @@ function createCacheWriteHelper(): (
   data: Uint8Array
 ) => void {
   return (cacheDir, targetPath, data) => {
-    const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`
+    const tmpPath = `${targetPath}.${process.pid}.${randomUUID()}.tmp`
     try {
       writeFileSync(tmpPath, data)
       renameSync(tmpPath, targetPath)
@@ -717,7 +718,7 @@ export async function convertModelToGlb(
         return { ok: false, error: '预览 .blend 需要本机已安装 Blender' }
       }
       const expr = ['import bpy, sys', "out = sys.argv[sys.argv.index('--') + 1]", "bpy.ops.export_scene.gltf(filepath=out, export_format='GLB', export_apply=True, export_cameras=False, export_lights=False)"].join('\n')
-      const glbPath = join(dirname(cachedGlbPath), `${basename(cachedGlbPath, '.glb')}.${process.pid}.${Date.now()}.blend.tmp.glb`)
+      const glbPath = join(dirname(cachedGlbPath), `${basename(cachedGlbPath, '.glb')}.${process.pid}.${randomUUID()}.blend.tmp`)
       let glbContent: Buffer
       try {
         await new Promise<void>((resB, rejB) => {

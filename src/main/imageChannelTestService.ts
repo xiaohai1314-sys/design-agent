@@ -3,6 +3,7 @@ import type {
   ImageChannelTestResult,
   ImageGenChannel
 } from '@shared/protocol'
+import { isProtocolOnlyChannel } from '@shared/imageChannels'
 import { normalizeOpenAiBaseUrl, runImageOnChannel } from '../runtime/tools/imageChannelExec'
 import { normalizeArkBaseUrl } from '../runtime/tools/arkImageChannel'
 import { normalizeComfyBaseUrl } from '../runtime/tools/comfyImageChannel'
@@ -86,10 +87,7 @@ async function probeImageChannel(channel: ImageGenChannel): Promise<ImageChannel
     ...partial
   })
 
-  if (
-    !channel.baseUrl.trim() &&
-    (channel.video?.enabled || channel.meshGen?.enabled)
-  ) {
+  if (isProtocolOnlyChannel(channel)) {
     return done({
       ok: false,
       error: '该渠道未填写 Base URL，且启用了视频/图生 3D 预设；请使用对应协议测试，不要用生图探活发 Key'
@@ -210,10 +208,7 @@ async function generateImageChannelTest(
     })
   }
 
-  if (
-    !channel.baseUrl.trim() &&
-    (channel.video?.enabled || channel.meshGen?.enabled)
-  ) {
+  if (isProtocolOnlyChannel(channel)) {
     return done({
       ok: false,
       error: '该渠道未填写 Base URL，且启用了视频/图生 3D 预设；不能回落到默认生图域名发送 Key'

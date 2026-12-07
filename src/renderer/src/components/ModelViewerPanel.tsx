@@ -103,6 +103,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
 
   const mountRef = useRef<HTMLDivElement | null>(null)
   const sceneRef = useRef<THREE.Scene | null>(null)
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
   const envTexRef = useRef<{ texture: THREE.Texture; dispose: () => void } | null>(null)
   const sceneObjectsMapRef = useRef<Map<string, THREE.Object3D>>(new Map())
   const gridRef = useRef<THREE.GridHelper | null>(null)
@@ -126,6 +127,8 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   showGridRef.current = showGrid
   const clipStateRef = useRef({ clipEnabled, clipAxis, clipFlip, clipOffset })
   clipStateRef.current = { clipEnabled, clipAxis, clipFlip, clipOffset }
+  const clipEnabledRef = useRef(clipEnabled)
+  clipEnabledRef.current = clipEnabled
   const renderDirtyRef = useRef(true)
 
   useEffect(() => {
@@ -193,7 +196,8 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     renderer.setSize(w0, h0)
     renderer.outputColorSpace = THREE.SRGBColorSpace
-    renderer.localClippingEnabled = true
+    renderer.localClippingEnabled = clipEnabledRef.current
+    rendererRef.current = renderer
     container.innerHTML = ''
     container.appendChild(renderer.domElement)
 
@@ -413,6 +417,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         }
         const mat = (hit.object as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
         const mats = Array.isArray(mat) ? mat : mat ? [mat] : []
+        if (!clipEnabledRef.current) return true
         return !mats.some((m) =>
           m.clippingPlanes?.some((plane) => plane.distanceToPoint(hit.point) < 0)
         )
@@ -475,6 +480,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       disposeSceneResources(scene)
       controls.dispose()
       renderer.dispose()
+      if (rendererRef.current === renderer) rendererRef.current = null
     }
   }, [modelSource])
 
@@ -532,6 +538,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
 
   useEffect(() => {
     const plane = clipPlaneRef.current
+    if (rendererRef.current) rendererRef.current.localClippingEnabled = clipEnabled
     if (!clipEnabled || !modelBoundsRef.current) {
       plane.set(new THREE.Vector3(0, -1, 0), 1e6)
       renderDirtyRef.current = true
@@ -548,6 +555,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     const c = modelBoundsRef.current.center[idx]
     const s = Math.max(modelBoundsRef.current.size[idx], 0.5)
     plane.set(normal, -sign * (c + clipOffset * (s * 0.55)))
+    if (rendererRef.current) rendererRef.current.localClippingEnabled = true
     renderDirtyRef.current = true
   }, [clipEnabled, clipAxis, clipFlip, clipOffset, modelSource, stats])
 

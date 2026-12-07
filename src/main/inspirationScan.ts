@@ -181,32 +181,36 @@ function mergeTextureCandidates(
   }
   const out: MergedTexture[] = []
   for (const [rawGroupAbs, list] of groups) {
-    // 分组落在库根目录时退回候选目录本身，避免 localPath 为空
-    const groupAbs = relative(folder, rawGroupAbs) === '' ? list[0].dirAbs : rawGroupAbs
-    // 按分辨率从低到高写入，最终保留分辨率最高的那份通道文件
     const ordered = [...list].sort(
       (a, b) => Math.max(0, ...a.info.resolutions) - Math.max(0, ...b.info.resolutions)
     )
-    const channels: Record<string, string> = {}
-    const resolutions = new Set<number>()
-    let preview: string | null = null
-    for (const c of ordered) {
-      const prefix = relative(groupAbs, c.dirAbs).split('\\').join('/')
-      for (const r of c.info.resolutions) resolutions.add(r)
-      for (const [ch, relPath] of Object.entries(c.info.channels)) {
-        channels[ch] = prefix ? `${prefix}/${relPath}` : relPath
+    // 库根直接放 1K/2K 时 rawGroupAbs 就是库根：按候选独立输出，不合并成 ../2K/ 越界路径
+    const groupPaths = relative(folder, rawGroupAbs) === ''
+      ? ordered.map((c) => c.dirAbs)
+      : [rawGroupAbs]
+    for (const groupAbs of groupPaths) {
+      const members = groupPaths.length === 1 ? ordered : ordered.filter((c) => c.dirAbs === groupAbs)
+      const channels: Record<string, string> = {}
+      const resolutions = new Set<number>()
+      let preview: string | null = null
+      for (const c of members) {
+        const prefix = relative(groupAbs, c.dirAbs).split('\\').join('/')
+        for (const r of c.info.resolutions) resolutions.add(r)
+        for (const [ch, relPath] of Object.entries(c.info.channels)) {
+          channels[ch] = prefix ? `${prefix}/${relPath}` : relPath
+        }
+        if (c.info.preview) preview = c.info.preview
       }
-      if (c.info.preview) preview = c.info.preview
+      let title = basename(groupAbs)
+      if (GENERIC_TEXTURE_DIRS.has(title.toLowerCase())) title = basename(dirname(groupAbs)) || title
+      out.push({
+        title,
+        localPath: relative(folder, groupAbs).split('\\').join('/'),
+        channels,
+        resolutions: [...resolutions].sort((a, b) => a - b),
+        preview
+      })
     }
-    let title = basename(groupAbs)
-    if (GENERIC_TEXTURE_DIRS.has(title.toLowerCase())) title = basename(dirname(groupAbs)) || title
-    out.push({
-      title,
-      localPath: relative(folder, groupAbs).split('\\').join('/'),
-      channels,
-      resolutions: [...resolutions].sort((a, b) => a - b),
-      preview
-    })
   }
   return out
 }

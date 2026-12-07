@@ -84,7 +84,10 @@ export function createSearchInspirationTool(params: {
       let queryVec: Float32Array | null = null
       let imageVec: Float32Array | null = null
       let vectorUsed = false
-      if (records && records.length > 0 && clipDir) {
+      const hasVectors = Boolean(
+        records?.some((rec) => Boolean(decodeVector(rec.textVector) || decodeVector(rec.imageVector)))
+      )
+      if (hasVectors && records && records.length > 0 && clipDir) {
         const engine = await getClipEngine(clipDir)
         if (engine) {
           try {

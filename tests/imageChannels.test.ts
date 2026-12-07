@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeImageGenConfig, resolveImageGenChannels, sortChannelsForRole } from '@shared/imageChannels'
+import { isProtocolOnlyChannel, normalizeImageGenConfig, resolveImageGenChannels, sortChannelsForRole } from '@shared/imageChannels'
 import { channelMaxRefImages } from '../src/runtime/tools/imageChannelExec'
 import {
   buildComfyWorkflow,
@@ -146,7 +146,7 @@ describe('渠道能力', () => {
 })
 
 describe('resolveImageGenChannels', () => {
-  it('纯视频/3D 空 baseUrl 渠道不进入生图降级链', () => {
+  it('纯视频/3D 空 baseUrl 渠道不进入生图降级链（即使 model 有预填值）', () => {
     const cfg = {
       enabled: true,
       baseUrl: 'https://api.openai.com/v1',
@@ -157,19 +157,20 @@ describe('resolveImageGenChannels', () => {
         channel({
           id: 'video-only',
           baseUrl: '',
-          model: '',
+          model: 'Kwai-Kolors/Kolors',
           apiKey: 'sk-kling',
           video: { enabled: true, preset: 'kling' }
         }),
         channel({
           id: 'mesh-only',
           baseUrl: '',
-          model: '',
+          model: 'Kwai-Kolors/Kolors',
           apiKey: 'sk-tripo',
           meshGen: { enabled: true, preset: 'tripo' }
         })
       ]
     } as never
+    expect(isProtocolOnlyChannel(channel({ baseUrl: '', model: 'Kwai-Kolors/Kolors', video: { enabled: true, preset: 'kling' } }))).toBe(true)
     expect(resolveImageGenChannels(cfg).map((c) => c.id)).toEqual(['primary'])
   })
 })

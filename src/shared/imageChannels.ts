@@ -213,13 +213,9 @@ export function resolveImageChannels(config?: ImageGenConfig): ImageGenChannel[]
   )
 }
 
-/** 纯视频 / 3D 预设渠道允许 baseUrl 与 model 留空，不能作为生图降级渠道（会把 Key 回落发给 OpenAI）。 */
+/** 纯视频 / 3D 预设渠道允许 baseUrl 留空（model 可能是 UI 预填的生图模型），不能作为生图降级渠道。 */
 export function isProtocolOnlyChannel(c: ImageGenChannel): boolean {
-  return (
-    !c.baseUrl.trim() &&
-    !c.model.trim() &&
-    (c.video?.enabled === true || c.meshGen?.enabled === true)
-  )
+  return !c.baseUrl.trim() && (c.video?.enabled === true || c.meshGen?.enabled === true)
 }
 
 /** 生图工具/策略专用渠道解析：在通用解析基础上剔除纯视频/3D 渠道。 */

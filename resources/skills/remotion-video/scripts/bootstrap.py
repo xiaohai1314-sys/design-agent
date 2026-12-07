@@ -60,17 +60,19 @@ def scaffold(project):
         path=project/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content,encoding='utf-8')
     print('SCAFFOLDED', project, flush=True)
 
-def runtime(node):
+def runtime(node, need_npm=False):
     node=node.resolve()
     if not node.is_file(): raise RuntimeError('Node.js executable not found: '+str(node))
-    if os.name=='nt':
-        npm=node.parent/'node_modules/npm/bin/npm-cli.js'
-        if not npm.is_file(): raise RuntimeError('Bundled npm missing: '+str(npm))
-        npm_cmd=[str(node),str(npm)]
-    else:
-        npm=shutil.which('npm',path=str(node.parent)+os.pathsep+os.environ.get('PATH',''))
-        if not npm: raise RuntimeError('npm executable not found in PATH')
-        npm_cmd=[npm]
+    npm_cmd=[]
+    if need_npm:
+        if os.name=='nt':
+            npm=node.parent/'node_modules/npm/bin/npm-cli.js'
+            if not npm.is_file(): raise RuntimeError('Bundled npm missing: '+str(npm))
+            npm_cmd=[str(node),str(npm)]
+        else:
+            npm=shutil.which('npm',path=str(node.parent)+os.pathsep+os.environ.get('PATH',''))
+            if not npm: raise RuntimeError('npm executable not found in PATH')
+            npm_cmd=[npm]
     ver=subprocess.check_output([str(node),'--version'],text=True).strip().lstrip('v')
     nums=tuple(int(n) for n in ver.split('.')[:3])
     if not ((nums[0]==20 and nums>=(20,19,0)) or (nums[0]==22 and nums>=(22,13,0)) or nums[0]>=24):
@@ -92,7 +94,7 @@ def main():
     project=a.project.resolve()
     if a.action=='scaffold': scaffold(project);return
     if not a.node: ap.error('--node is required')
-    node,npm_cmd,env=runtime(a.node)
+    node,npm_cmd,env=runtime(a.node,need_npm=(a.action=='prepare'))
     if a.action=='prepare':
         if not project.exists(): project.parent.mkdir(parents=True,exist_ok=True)
         if shutil.disk_usage(project if project.exists() else project.parent).free < 2*1024**3:
