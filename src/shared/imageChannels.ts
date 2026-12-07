@@ -118,7 +118,11 @@ function sanitizeChannel(raw: Partial<ImageGenChannel>, index: number): ImageGen
     // 深度估计协议（建模真实度第 3 项）：同上，不清洗就会被剥掉
     ...(raw.depth ? { depth: sanitizeDepthProtocol(raw.depth) } : {}),
     // 图生 3D 毛坯协议（建模真实度第 4 项）：同上
-    ...(raw.meshGen ? { meshGen: sanitizeMeshGenProtocol(raw.meshGen) } : {})
+    ...(raw.meshGen ? { meshGen: sanitizeMeshGenProtocol(raw.meshGen) } : {}),
+    // 自定义 ComfyUI API Workflow JSON（protocol=controlnet 生效）：不保留会被全链路剥离
+    ...(typeof raw.comfyWorkflow === 'string' && raw.comfyWorkflow
+      ? { comfyWorkflow: raw.comfyWorkflow }
+      : {})
   }
 }
 

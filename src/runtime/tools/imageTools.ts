@@ -29,7 +29,7 @@ function normalizeWinPath(raw: string): string {
   return /^\/[a-zA-Z]:[\\/]/.test(t) ? t.slice(1) : t
 }
 
-function resolveLocalFile(
+export function resolveLocalFile(
   rootDir: string,
   input: string,
   allowedReadPaths: string[] = [],
@@ -139,6 +139,8 @@ export function createImageTools(params: {
   requireApproval: ApprovalGate
   waitForImageEdit: (toolCallId: string, imagePath: string, hint: string) => Promise<ImageEditAnswer>
   recordToolData: (toolCallId: string, data: AskImageEditToolData | GenerateImageToolData) => void
+  /** 新图写盘（含同名覆盖重出）后通知上层：用于清空该路径的旧审图裁决 */
+  onImageWritten?: (path: string) => void
 }): DynamicStructuredTool[] {
   const tools: DynamicStructuredTool[] = []
 
@@ -194,10 +196,15 @@ export function createImageTools(params: {
   })
 
   const configuredChannels = resolveImageChannels(params.imageGenConfig)
-  // 非主渠道要求字段完整（baseUrl + model），残缺的备用渠道直接跳过、不进降级链
-  const usableConfigured = configuredChannels.filter(
-    (c, i) => i === 0 || (c.baseUrl.trim() && c.model.trim())
-  )
+  // 非主渠道要求字段完整，残缺备用渠道跳过；本地 ComfyUI（controlnet）允许空 baseUrl（默认 127.0.0.1:8188），
+  // 且填了自定义 comfyWorkflow 时允许空 model
+  const usableConfigured = configuredChannels.filter((c, i) => {
+    if (i === 0) return true
+    if (c.protocol === 'controlnet') {
+      return Boolean(c.comfyWorkflow?.trim() || c.model.trim())
+    }
+    return Boolean(c.baseUrl.trim() && c.model.trim())
+  })
   const profileChannel: ImageGenChannel | null =
     params.modelProfile?.apiKey?.trim() && profileGeneratesImages(params.modelProfile)
       ? {
@@ -210,19 +217,14 @@ export function createImageTools(params: {
           protocol: 'auto'
         }
       : null
-  const candidateChannels: ImageGenChannel[] = (() => {
-    const base = usableConfigured.length > 0 ? usableConfigured : profileChannel ? [profileChannel] : []
-    const preferred = params.preferredImageChannelId
-      ? base.find((c) => c.id === params.preferredImageChannelId)
-      : undefined
-    // 单次覆盖：把模板/一键同款选中的渠道提到降级链最前，其余顺序不变
-    return preferred ? [preferred, ...base.filter((c) => c.id !== preferred.id)] : base
-  })()
+  const candidateChannels: ImageGenChannel[] =
+    usableConfigured.length > 0 ? usableConfigured : profileChannel ? [profileChannel] : []
 
   if (candidateChannels.length > 0) {
     const saveImageBuffer = (buf: Buffer, outPath: string): number => {
       mkdirSync(dirname(outPath), { recursive: true })
       writeFileSync(outPath, buf)
+      params.onImageWritten?.(outPath)
       return buf.byteLength
     }
 
@@ -238,17 +240,23 @@ export function createImageTools(params: {
         fallbackDefaultSize: params.imageGenConfig?.defaultSize
       })
 
-    // 降级链：按任务路由偏好排序渠道，逐个尝试；全部失败后才报错，
-    // 报错语义保持不变——如实告知用户，严禁用假图/脚本渲染顶替。
+    // 降级链：先按任务路由偏好排序，再把用户显式指定的单次渠道置顶（不被 sortChannelsForRole 推翻）；
+    // 全部失败后才报错，严禁用假图/脚本渲染顶替。
     const runWithChannelChain = async (
       req: ImageRunRequest,
       role?: ImageChannelRole,
       pool: ImageGenChannel[] = candidateChannels
     ): Promise<{ buf: Buffer; channel: ImageGenChannel; model: string }> => {
-      const ordered = sortChannelsForRole(
+      const roleOrdered = sortChannelsForRole(
         pool,
         role ?? taskRoute?.preferRole ?? req.kind
       )
+      const preferred = params.preferredImageChannelId
+        ? roleOrdered.find((c) => c.id === params.preferredImageChannelId)
+        : undefined
+      const ordered = preferred
+        ? [preferred, ...roleOrdered.filter((c) => c.id !== preferred.id)]
+        : roleOrdered
       const failures: string[] = []
       for (const channel of ordered) {
         try {

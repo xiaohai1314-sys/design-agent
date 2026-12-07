@@ -122,6 +122,14 @@ export function createTurnTools(params: TurnToolsParams): {
     recordToolData: params.recordToolData
   })
 
+  // 本轮审图裁决：deliver 用它做硬闸门（未通过的图片禁止交付，未审图的只提醒）。
+  // Windows 盘符与路径大小写不敏感，统一规范化 key；覆盖写入同名文件时清掉旧裁决。
+  const reviewKey = (p: string): string => {
+    const norm = p.replace(/\\/g, '/')
+    return process.platform === 'win32' ? norm.toLowerCase() : norm
+  }
+  const reviewVerdicts = new Map<string, { pass: boolean; issues: string[] }>()
+
   const imageTools = createImageTools({
     rootDir,
     allowedReadPaths,
@@ -133,7 +141,8 @@ export function createTurnTools(params: TurnToolsParams): {
     signal,
     requireApproval: params.requireApproval,
     waitForImageEdit: params.waitForImageEdit as never,
-    recordToolData: params.recordToolData
+    recordToolData: params.recordToolData,
+    onImageWritten: (path) => reviewVerdicts.delete(reviewKey(path))
   })
 
   // 视频工具（功能三）：仅当有渠道显式启用视频协议时才注册（createVideoTools 内部判定）
@@ -209,23 +218,23 @@ export function createTurnTools(params: TurnToolsParams): {
     allowedReadPaths,
     waitForPlanReview: params.waitForPlanReview as never
   })
-  // 本轮审图裁决：deliver 用它做硬闸门（未通过的图片禁止交付，未审图的只提醒）
-  const reviewVerdicts = new Map<string, { pass: boolean; issues: string[] }>()
   const imageReviewTool = params.visionProfile
     ? createImageReviewTool({
         rootDir,
         modelProfile: params.visionProfile,
         profilePath: params.projectProfileFile,
+        allowedReadPaths,
+        readOnlyRoots,
         signal,
         recordToolData: params.recordToolData,
-        onReviewed: (path, verdict) => reviewVerdicts.set(path.replace(/\\/g, '/'), verdict)
+        onReviewed: (path, verdict) => reviewVerdicts.set(reviewKey(path), verdict)
       })
     : null
 
   const deliverTool = createDeliverTool({
     rootDir,
     onDeliver: params.onDeliver as never,
-    getReviewVerdict: (path) => reviewVerdicts.get(path.replace(/\\/g, '/'))
+    getReviewVerdict: (path) => reviewVerdicts.get(reviewKey(path))
   })
 
   // 子智能体可能换了模型（subagentModel），能不能看图要按它自己的模型判断，不能沿用主模型的结论。

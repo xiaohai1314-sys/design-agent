@@ -161,8 +161,10 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
   )
 
   const pendingChannel =
-    pendingImageChannelId && modelSettings?.imageGen
-      ? imageChannelsOf(modelSettings.imageGen).find((c) => c.id === pendingImageChannelId)
+    pendingImageChannelId && modelSettings?.imageGen?.enabled
+      ? imageChannelsOf(modelSettings.imageGen).find(
+          (c) => c.enabled && c.id === pendingImageChannelId
+        )
       : undefined
 
   const {

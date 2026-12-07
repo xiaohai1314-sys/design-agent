@@ -260,12 +260,14 @@ export async function runImageOnChannel(params: {
     })
   }
 
-  let resp: Response | null = null
+  let imagesStatus: number | null = null
   let imgBuf: Buffer | null = null
-  let imgErrText = ''
+  let imagesErr = ''
+  let chatErr = ''
 
   const tryImagesApi = async (): Promise<void> => {
     try {
+      let resp: Response
       if (req.kind === 'edit') {
         const form = new FormData()
         const paths = refPaths.length > 0 ? refPaths : req.refPath ? [req.refPath] : []
@@ -312,14 +314,16 @@ export async function runImageOnChannel(params: {
           signal: withRequestTimeout(signal, IMAGE_REQUEST_TIMEOUT_MS)
         })
       }
+      imagesStatus = resp.status
       if (resp.ok) {
         imgBuf = await extractFromImagesResp(resp)
       } else {
-        imgErrText = (await resp.text().catch(() => '')).slice(0, 220)
+        const body = (await resp.text().catch(() => '')).slice(0, 220)
+        imagesErr = `HTTP ${resp.status}${body ? `：${body}` : ''}`
       }
     } catch (err) {
       if (signal.aborted) throw err
-      imgErrText = formatFetchError(err, signal, IMAGE_REQUEST_TIMEOUT_MS / 1000)
+      imagesErr = formatFetchError(err, signal, IMAGE_REQUEST_TIMEOUT_MS / 1000)
     }
   }
 
@@ -334,12 +338,12 @@ export async function runImageOnChannel(params: {
         size,
         signal,
         onError: (msg) => {
-          imgErrText = msg
+          chatErr = msg
         }
       })
     } catch (err) {
       if (signal.aborted) throw err
-      imgErrText = formatFetchError(err, signal, IMAGE_REQUEST_TIMEOUT_MS / 1000)
+      chatErr = formatFetchError(err, signal, IMAGE_REQUEST_TIMEOUT_MS / 1000)
     }
   }
 
@@ -352,10 +356,12 @@ export async function runImageOnChannel(params: {
   }
 
   if (!imgBuf) {
-    const statusNote = resp ? `HTTP ${(resp as Response).status}` : '请求异常/超时'
-    throw new Error(
-      `模型（${targetModel}）或所在中转渠道${unsupportedLabel}（${statusNote}${imgErrText ? `：${imgErrText}` : ''}）`
-    )
+    // 主协议错误优先展示，避免兜底协议的 404 把主协议的 401/429/审核拒绝覆盖掉
+    const primaryErr = chatFirst ? chatErr : imagesErr
+    const fallbackErr = chatFirst ? imagesErr : chatErr
+    const parts = [primaryErr, fallbackErr && fallbackErr !== primaryErr ? `兜底：${fallbackErr}` : ''].filter(Boolean)
+    const detail = parts.join('；') || (imagesStatus ? `HTTP ${imagesStatus}` : '请求异常/超时')
+    throw new Error(`模型（${targetModel}）或所在中转渠道${unsupportedLabel}（${detail}）`)
   }
   return { buf: imgBuf, model: targetModel }
 }

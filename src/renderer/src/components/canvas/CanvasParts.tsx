@@ -167,11 +167,13 @@ export const CompareSliderCard: React.FC<{
     const onUp = (): void => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
       dragCleanupRef.current = null
     }
     dragCleanupRef.current = onUp
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
   }
 
   const pct = `${(ratio * 100).toFixed(2)}%`

@@ -570,7 +570,7 @@ export const App: React.FC = () => {
           }}
           onSendToCanvas={({ path, name }) => {
             useWorkspaceStore.getState().setPendingCanvasAsset({ path, name, kind: 'image' })
-            setActiveView('canvas')
+            openPage('canvas')
           }}
           onSendToStructureRender={({ imagePath, name, summary }) => {
             setComposerMode('image')

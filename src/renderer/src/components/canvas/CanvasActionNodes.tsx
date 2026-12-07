@@ -61,6 +61,14 @@ export interface CanvasPendingAiJob {
   anchorY?: number
   /** 已落位交付数：>0 时回合结束不再补「纯文字」便签 */
   placedCount?: number
+  /** 本轮已落位的全部节点（跨多批交付累积，供拓扑串联传给下游节点） */
+  createdNodes?: CanvasNode[]
+}
+
+export type CanvasJobFinishedPayload = {
+  ok: boolean
+  createdNodes: CanvasNode[]
+  sourceIds: string[]
 }
 
 /** 节点任务迟迟没有进入 running 时移除占位卡（与 CanvasBoard AI 栏同一口径） */
@@ -85,15 +93,24 @@ export interface CanvasNodeRunDeps {
   placeCenter: () => { x: number; y: number }
   /** 当前任务 id（配方登记与对账用） */
   activeTaskId?: string | null
+  /** 画布当前是否可见 + 磁盘异步加载是否已落地（防 StrictMode 双写与 load 覆盖） */
+  active?: boolean
+  boardLoaded?: boolean
+  /** usePendingAiJob 回合终态回调 ref：驱动拓扑串联下一步 */
+  onJobFinishedRef?: React.MutableRefObject<((res: CanvasJobFinishedPayload) => void) | null>
+  /** 点占位卡「停止」时清理 CanvasBoard 自己的启动定时器 */
+  onClearBoardStartTimer?: () => void
 }
 
 export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
-  runActionNode: (node: CanvasNode) => Promise<void>
+  runActionNode: (node: CanvasNode) => Promise<boolean>
   addActionNode: (type: 'generate' | 'agent' | 'videoGen') => void
   updateNodeData: (id: string, patch: Partial<CanvasNode>) => void
   reuseRecipe: (recipe: ImageRecipe) => Promise<string>
   /** 从当前选中节点起，按拓扑顺序依次运行下游动作节点 */
   runSelectedWorkflow: () => void
+  /** 停止当前生成中占位卡（停任务 + 清定时器 + 标配方失败 + 清空拓扑队列 + 移除占位卡） */
+  stopGeneratingNode: (placeholderId: string) => void
 } {
   const {
     onRunAiPrompt,
@@ -107,12 +124,21 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     setNotice,
     setSelection,
     placeCenter,
-    activeTaskId
+    activeTaskId,
+    active = true,
+    boardLoaded = true,
+    onJobFinishedRef,
+    onClearBoardStartTimer
   } = deps
 
-  // 外部页面（校准台等）送入的资产：自动在视口中心落成节点并清空待处理标记
-  const pendingCanvasAsset = useWorkspaceStore((s) => s.pendingCanvasAsset)
-  const setPendingCanvasAsset = useWorkspaceStore((s) => s.setPendingCanvasAsset)
+  // 用 ref 持有最新 deliverables，避免拓扑串联异步步骤捕获点击时的旧快照
+  const deliverablesRef = useRef(deliverables)
+  deliverablesRef.current = deliverables
+  const workflowQueueRef = useRef<string[]>([])
+  const workflowTotalRef = useRef(0)
+
+  // 外部页面（校准台等）送入的资产：仅在画布可见且异步 load 落地后原子消费（立即置 null 防 StrictMode 双写）
+  const hasPendingAsset = useWorkspaceStore((s) => Boolean(s.pendingCanvasAsset))
   const startTimerRef = useRef<number | null>(null)
   // 卸载时清掉「节点任务未启动」的 120s 定时器
   useEffect(
@@ -122,32 +148,30 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     []
   )
   useEffect(() => {
-    if (!pendingCanvasAsset) return
+    if (!active || !boardLoaded || !hasPendingAsset) return
+    const asset = useWorkspaceStore.getState().pendingCanvasAsset
+    if (!asset) return
+    useWorkspaceStore.getState().setPendingCanvasAsset(null)
     const center = placeCenter()
-    const node: CanvasNode = {
-      id: newNodeId(),
-      type: pendingCanvasAsset.kind === 'image' ? 'image' : 'file',
-      x: center.x - 140,
-      y: center.y - 100,
-      w: 280,
-      h: 200,
-      z: nextZ(nodesRef.current),
-      path: pendingCanvasAsset.path,
-      title: pendingCanvasAsset.name,
-      createdAt: Date.now()
-    }
+    const node = createNodeFromPath(
+      asset.path,
+      asset.name,
+      center.x - 140,
+      center.y - 100,
+      nextZ(nodesRef.current)
+    )
     pushHistory()
     applyGraph([...nodesRef.current, node])
     setSelection(new Set([node.id]))
-    setPendingCanvasAsset(null)
   }, [
-    pendingCanvasAsset,
+    active,
+    boardLoaded,
+    hasPendingAsset,
     applyGraph,
     nodesRef,
     pushHistory,
     placeCenter,
-    setSelection,
-    setPendingCanvasAsset
+    setSelection
   ])
 
   const updateNodeData = useCallback(
@@ -171,14 +195,14 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   )
 
   const runActionNode = useCallback(
-    async (node: CanvasNode): Promise<void> => {
+    async (node: CanvasNode): Promise<boolean> => {
       if (!onRunAiPrompt) {
         setNotice('当前环境不支持画布内直接运行')
-        return
+        return false
       }
       if (pendingAiJobRef.current) {
         setNotice('已有画布 AI 任务在执行，等它完成后再运行节点')
-        return
+        return false
       }
       const all = nodesRef.current
       const refs = referenceAttachments(all, edgesRef.current, node.id)
@@ -190,23 +214,23 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       if (node.type === 'generate') {
         if (!(node.prompt ?? '').trim()) {
           setNotice('先在生图节点里填写提示词')
-          return
+          return false
         }
         text = buildGeneratePrompt(node, refs.length)
       } else if (node.type === 'videoGen') {
         if (!(node.prompt ?? '').trim()) {
           setNotice('先在视频节点里填写视频描述（画面与镜头运动）')
-          return
+          return false
         }
         text = buildVideoTaskText(node, refs)
       } else if (node.type === 'agent') {
         if (!(node.goal ?? '').trim()) {
           setNotice('先在建模节点里填写目标')
-          return
+          return false
         }
         text = buildAgentTaskText(node, refs)
       } else {
-        return
+        return false
       }
 
       const sourceIds = [node.id, ...refIds]
@@ -266,6 +290,11 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
           edgesRef.current.filter((e) => e.to !== placeholderId)
         )
         setNotice(res.error || 'AI 任务启动失败，请检查模型配置')
+        if (workflowQueueRef.current.length > 0) {
+          workflowQueueRef.current = []
+          workflowTotalRef.current = 0
+        }
+        return false
       } else if (node.type === 'generate') {
         // 功能一：生图节点发起成功 → 登记配方；完成/失败由 tracker 按回合对账回填
         ensureRecipeTracker()
@@ -287,6 +316,7 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
         const job = pendingAiJobRef.current
         if (job && job.placeholderId === placeholderId) job.recipeId = recipe.id
       }
+      return true
     },
     [
       activeTaskId,
@@ -302,7 +332,45 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   )
 
   const switchChannel = useRecipeChannelSwitch()
+  // 回合终态回调：成功则把新落位图片接入下游并推进队列；失败/中止立即清空队列
+  if (onJobFinishedRef) {
+    onJobFinishedRef.current = (res: CanvasJobFinishedPayload) => {
+      const queue = workflowQueueRef.current
+      const nextId = queue[0]
+      if (!nextId) return
+      queue.shift()
+      if (!res.ok) {
+        workflowQueueRef.current = []
+        workflowTotalRef.current = 0
+        setNotice('画布工作流已中止')
+        return
+      }
+      if (res.createdNodes.length > 0) {
+        // 把本步成图连到所有下游动作节点，作为下一步的参考图
+        const edges = edgesRef.current
+        const extra: CanvasEdge[] = []
+        for (const out of res.createdNodes) {
+          for (const src of res.sourceIds) {
+            extra.push({ id: newEdgeId(), from: src, to: out.id, kind: 'ai', label: '工作流' })
+          }
+        }
+        applyGraph(nodesRef.current, [...edges, ...extra])
+      }
+      const nextNode = nodesRef.current.find((n) => n.id === nextId)
+      if (nextNode) void runActionNode(nextNode)
+      else if (queue.length === 0) {
+        const total = workflowTotalRef.current
+        workflowTotalRef.current = 0
+        setNotice(`已按拓扑顺序运行 ${total} 个节点`)
+      }
+    }
+  }
+
   const runSelectedWorkflow = useCallback((): void => {
+    if (workflowQueueRef.current.length > 0) {
+      setNotice('已有画布工作流在执行')
+      return
+    }
     const first = nodesRef.current.find(
       (n) => selectionRef.current.has(n.id) && ['generate', 'agent', 'videoGen'].includes(n.type)
     )
@@ -311,14 +379,39 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       return
     }
     const ids = topologicalRunOrder(nodesRef.current, edgesRef.current, first.id)
-    void (async () => {
-      for (const id of ids) {
-        const target = nodesRef.current.find((n) => n.id === id)
-        if (target) await runActionNode(target)
+    if (ids.length === 0) {
+      setNotice('未找到可运行的下游动作节点')
+      return
+    }
+    const started = ids.shift()!
+    workflowQueueRef.current = ids
+    workflowTotalRef.current = ids.length + 1
+    const node = nodesRef.current.find((n) => n.id === started)
+    if (node) void runActionNode(node)
+  }, [nodesRef, edgesRef, selectionRef, runActionNode, applyGraph, setNotice])
+
+  const stopGeneratingNode = useCallback(
+    (placeholderId: string): void => {
+      const job = pendingAiJobRef.current
+      if (!job || job.placeholderId !== placeholderId) return
+      if (job.recipeId) markRecipeFailed(job.recipeId)
+      workflowQueueRef.current = []
+      workflowTotalRef.current = 0
+      if (startTimerRef.current) {
+        window.clearTimeout(startTimerRef.current)
+        startTimerRef.current = null
       }
-      if (ids.length > 1) setNotice(`已按拓扑顺序运行 ${ids.length} 个节点`)
-    })()
-  }, [nodesRef, edgesRef, selectionRef, runActionNode, setNotice])
+      onClearBoardStartTimer?.()
+      pendingAiJobRef.current = null
+      applyGraph(
+        nodesRef.current.filter((n) => n.id !== placeholderId),
+        edgesRef.current.filter((e) => e.to !== placeholderId && e.from !== placeholderId)
+      )
+      activeTaskId && void useWorkspaceStore.getState().stopTask(activeTaskId)
+      setNotice('已停止画布生成任务')
+    },
+    [pendingAiJobRef, nodesRef, edgesRef, applyGraph, activeTaskId, onClearBoardStartTimer, setNotice]
+  )
   /**
    * 功能一 · 一键同款（画布侧）：按配方新建一个生图节点（提示词/模版名回填），
    * 参考图里仍在画布上的自动连线、已失效的在提示里明示；渠道切回配方渠道。
@@ -363,7 +456,14 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     [applyGraph, edgesRef, nodesRef, placeCenter, pushHistory, setSelection, switchChannel]
   )
 
-  return { runActionNode, addActionNode, updateNodeData, reuseRecipe, runSelectedWorkflow }
+  return {
+    runActionNode,
+    addActionNode,
+    updateNodeData,
+    reuseRecipe,
+    runSelectedWorkflow,
+    stopGeneratingNode
+  }
 }
 
 /** generate / agent 节点卡片：头部（类型+标题）+ 文本域 + 底部（参考图计数 + 运行按钮） */
@@ -535,8 +635,9 @@ export function usePendingAiJob(deps: {
   pushHistory: () => void
   setSelection: (s: Set<string>) => void
   setNotice: (v: string | null) => void
+  onFinished?: (res: CanvasJobFinishedPayload) => void
 }): void {
-  const { pendingAiJobRef, running, deliverables, activeTaskId, nodesRef, edgesRef, applyGraph, pushHistory, setSelection, setNotice } = deps
+  const { pendingAiJobRef, running, deliverables, activeTaskId, nodesRef, edgesRef, applyGraph, pushHistory, setSelection, setNotice, onFinished } = deps
   const [jobTick, setJobTick] = useState(0)
 
   useEffect(() => {
@@ -566,6 +667,7 @@ export function usePendingAiJob(deps: {
       // 不能首张交付就释放 job，否则多图/审图重出的后续成图全部丢失
       for (const item of freshDeliverables) job.baselinePaths.add(item.path)
       job.placedCount = (job.placedCount ?? 0) + created.length
+      job.createdNodes = [...(job.createdNodes ?? []), ...created]
       // 占位卡已移除时，下一批交付从本批末尾继续往下排
       job.anchorX = anchorX
       job.anchorY = anchorY + created.length * 244
@@ -589,8 +691,12 @@ export function usePendingAiJob(deps: {
       applyGraph([...withoutPlaceholder, ...created], [...remainingEdges, ...newEdges])
       setSelection(new Set(created.map((n) => n.id)))
       setNotice(`AI 已生成 ${created.length} 项成果并落位连线`)
-      // 回合仍在跑：保留 job 等后续交付；已结束则收尾
-      if (!running) pendingAiJobRef.current = null
+      // 回合仍在跑：保留 job 等后续交付；已结束则收尾并通知工作流队列
+      if (!running) {
+        const finished = { ok: job.placedCount > 0 || created.length > 0, createdNodes: job.createdNodes ?? created, sourceIds: job.sourceIds }
+        pendingAiJobRef.current = null
+        onFinished?.(finished)
+      }
       return
     }
 
@@ -634,7 +740,9 @@ export function usePendingAiJob(deps: {
         )
         setSelection(new Set([noteNode.id]))
       }
+      const finished = { ok: false, createdNodes: [], sourceIds: job.sourceIds }
       pendingAiJobRef.current = null
+      onFinished?.(finished)
     }
-  }, [activeTaskId, applyGraph, deliverables, pushHistory, running, jobTick])
+  }, [activeTaskId, applyGraph, deliverables, pushHistory, running, jobTick, onFinished])
 }

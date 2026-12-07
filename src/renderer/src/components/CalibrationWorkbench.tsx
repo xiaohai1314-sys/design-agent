@@ -16,6 +16,7 @@ import { CalibrationStep2 } from './calibration/CalibrationStep2'
 import { CalibrationStep3 } from './calibration/CalibrationStep3'
 import { applyConflictDecisions } from './calibration/conflictDecisions'
 import {
+  collectHeightDecisions,
   createCalibrationSendActions,
   type CalibrationStepProps,
   type FrameSelectionItem,
@@ -452,15 +453,9 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
         floor_offsets: {},
         opening_overrides: []
       }
-      const ignoredHeights: string[] = []
+      const ignoredHeights = collectHeightDecisions(report, draftHeights, decisions)
       for (const fl of report.floors) {
         const lk = String(fl.level)
-        const nh = Number(draftHeights[lk])
-        // 夹层/设备层可能低于 1800mm：只拒绝明显填错的 <1000mm，并明确提示
-        if (Number.isFinite(nh)) {
-          if (nh < 1000) ignoredHeights.push(`${fl.name}（${nh}mm）`)
-          else if (Math.abs(nh - fl.height) > 0.5) decisions.floor_heights![lk] = nh
-        }
         const [dxS, dyS] = draftOffsets[lk] ?? ['0', '0']
         const dx = Number(dxS) || 0
         const dy = Number(dyS) || 0
@@ -468,16 +463,20 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
           decisions.floor_offsets![lk] = [dx, dy]
         }
       }
-      if (ignoredHeights.length > 0) {
-        flashToast(`层高小于 1000mm 已忽略：${ignoredHeights.join('、')}，请确认是否填错`)
-      }      if (draftParapet.trim() !== '' && Number.isFinite(Number(draftParapet))) {
+      // 先跑冲突裁决，再以用户显式修改过的手动女儿墙高覆写（否则冲突裁决会吃掉手填值）
+      applyConflictDecisions(report, conflictChoices, decisions)
+      const initialParapetStr =
+        report.facade.parapet_height != null ? String(Math.round(report.facade.parapet_height)) : ''
+      if (
+        draftParapet.trim() !== '' &&
+        Number.isFinite(Number(draftParapet)) &&
+        (draftParapet.trim() !== initialParapetStr || decisions.parapet_height === undefined)
+      ) {
         decisions.parapet_height = Number(draftParapet)
       }
       if (draftGroundElev.trim() !== '' && Number.isFinite(Number(draftGroundElev))) {
         decisions.ground_elevation = Number(draftGroundElev)
       }
-      // 冲突单条裁决（如：选择「采纳平面 900mm 窗台」回退立面校准）
-      applyConflictDecisions(report, conflictChoices, decisions)
       const nextReport = await window.designAgent.calibration.applyDecisions({
         outputPath: buildResult.outputPath,
         decisions
@@ -485,7 +484,11 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
       setReport(nextReport)
       syncDraftsFromReport(nextReport)
       setReviewReloadKey((k) => k + 1)
-      flashToast('平立剖校准已写回文件')
+      flashToast(
+        ignoredHeights.length > 0
+          ? `已写回文件（以下层高 <1000mm 已忽略：${ignoredHeights.join('、')}）`
+          : '平立剖校准已写回文件'
+      )
       if (goStep4) setStep(4)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))

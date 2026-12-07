@@ -116,8 +116,9 @@ export function parseComfySize(size?: string): { width: number; height: number }
 }
 
 /**
- * 自定义 workflow 占位符替换：字符串类占位符需写在引号内（按 JSON 字符串转义），
- * 数字类（width/height/seed）直接替换为数字。
+ * 自定义 workflow 占位符替换（单遍正则 + 函数回调）：
+ * 一次根治 `$&/$'/$` 模式展开和二次占位符替换（例如 prompt 里本身含 {{image}}）；
+ * 字符串类占位符按 JSON 字符串转义，数字类（width/height/seed）直接替为数字文本。
  */
 export function renderCustomComfyWorkflow(
   template: string,
@@ -133,15 +134,20 @@ export function renderCustomComfyWorkflow(
   }
 ): Record<string, unknown> {
   const esc = (v: string): string => JSON.stringify(v).slice(1, -1)
-  const rendered = template
-    .replace(/\{\{\s*prompt\s*\}\}/g, esc(vars.prompt))
-    .replace(/\{\{\s*negative_prompt\s*\}\}/g, esc(vars.negativePrompt))
-    .replace(/\{\{\s*image\s*\}\}/g, esc(vars.image))
-    .replace(/\{\{\s*checkpoint\s*\}\}/g, esc(vars.checkpoint))
-    .replace(/\{\{\s*controlnet_model\s*\}\}/g, esc(vars.controlnetModel))
-    .replace(/\{\{\s*width\s*\}\}/g, String(vars.width))
-    .replace(/\{\{\s*height\s*\}\}/g, String(vars.height))
-    .replace(/\{\{\s*seed\s*\}\}/g, String(vars.seed))
+  const table: Record<string, string> = {
+    prompt: esc(vars.prompt),
+    negative_prompt: esc(vars.negativePrompt),
+    image: esc(vars.image),
+    checkpoint: esc(vars.checkpoint),
+    controlnet_model: esc(vars.controlnetModel),
+    width: String(vars.width),
+    height: String(vars.height),
+    seed: String(vars.seed)
+  }
+  const rendered = template.replace(
+    /\{\{\s*(prompt|negative_prompt|image|checkpoint|controlnet_model|width|height|seed)\s*\}\}/g,
+    (_m, key: string) => table[key] ?? ''
+  )
   let parsed: unknown
   try {
     parsed = JSON.parse(rendered)
@@ -219,7 +225,21 @@ async function waitForResult(
         }
       }
     }
-    await new Promise((r) => setTimeout(r, COMFY_POLL_MS))
+    await new Promise<void>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(new Error('操作已取消'))
+        return
+      }
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      }, COMFY_POLL_MS)
+      const onAbort = (): void => {
+        clearTimeout(timer)
+        reject(new Error('操作已取消'))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
   }
   throw new Error('ComfyUI 出图超时（300 秒内未完成）')
 }
@@ -273,9 +293,21 @@ export async function runImageOnComfyChannel(params: {
         seed
       })
 
-  // 取消时通知 ComfyUI 中断当前任务，避免它继续占用显存
+  // 取消时精确中止本次 prompt_id（从队列删除 + 通知中断当前执行），避免误伤队列里别的任务
+  let activePromptId: string | null = null
   const onAbort = (): void => {
-    void fetch(`${baseUrl}/interrupt`, { method: 'POST' }).catch(() => undefined)
+    if (!activePromptId) return
+    const pid = activePromptId
+    void fetch(`${baseUrl}/queue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delete: [pid] })
+    }).catch(() => undefined)
+    void fetch(`${baseUrl}/interrupt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt_id: pid })
+    }).catch(() => undefined)
   }
   signal.addEventListener('abort', onAbort, { once: true })
   try {
@@ -292,6 +324,11 @@ export async function runImageOnComfyChannel(params: {
     const queuedJson = (await queued.json()) as { prompt_id?: string; error?: unknown }
     if (!queuedJson.prompt_id) {
       throw new Error(`ComfyUI 未返回 prompt_id：${JSON.stringify(queuedJson.error ?? queuedJson)}`)
+    }
+    activePromptId = queuedJson.prompt_id
+    if (signal.aborted) {
+      onAbort()
+      throw new Error('操作已取消')
     }
 
     const result = await waitForResult(baseUrl, queuedJson.prompt_id, signal)

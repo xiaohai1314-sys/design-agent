@@ -543,7 +543,14 @@ export interface CalibrationBuildResult {
   ok: boolean
   outputPath: string
   isBuilding: boolean
-  floorPlans: Array<{ level: number; name: string; planPath: string; prepPath: string }>
+  floorPlans: Array<{
+    level: number
+    name: string
+    planPath: string
+    prepPath: string
+    /** 审核底图 PNG 路径（来自 review.json 的 image 字段，非 review.json 本身） */
+    backdropPath: string | null
+  }>
   report: CalibrationBuildingReport
   log: string
 }
@@ -977,13 +984,27 @@ export interface DesignAgentBridgeApi {
       buildingPath?: string
       level?: number
       editedPlan: Record<string, unknown>
-    }) => Promise<{ ok: boolean; prepPath: string; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }>
+    }) => Promise<{
+      ok: boolean
+      prepPath: string
+      backdropPath: string | null
+      summary: string
+      report?: CalibrationBuildingReport
+      warnings?: string[]
+    }>
     reextractFloor: (payload: {
       planPath: string
       buildingPath?: string
       level?: number
       layers: Record<string, string[]>
-    }) => Promise<{ ok: boolean; prepPath: string; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }>
+    }) => Promise<{
+      ok: boolean
+      prepPath: string
+      backdropPath: string | null
+      summary: string
+      report?: CalibrationBuildingReport
+      warnings?: string[]
+    }>
     exportDxf: (payload: { outputPath: string; levels?: string }) => Promise<CalibrationExportDxfResult>
     exportGlb: (payload: { sourcePath: string }) => Promise<CalibrationExportGlbResult>
     /** 取消正在运行的校准 Python 任务；返回被终止的进程数 */

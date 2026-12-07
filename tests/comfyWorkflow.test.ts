@@ -32,6 +32,18 @@ describe('ComfyUI 自定义 workflow', () => {
     expect((workflow['2'] as { inputs: { width: string } }).inputs.width).toBe('1024')
   })
 
+  test('提示词含 $ 替换模式与占位符字面量时不展开、不二次替换', () => {
+    const workflow = renderCustomComfyWorkflow(
+      JSON.stringify({
+        '1': { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}', image: '{{image}}' } }
+      }),
+      { ...vars, prompt: "cost $& $' $$ {{image}}", image: 'ctrl.png' }
+    )
+    const inputs = (workflow['1'] as { inputs: { text: string; image: string } }).inputs
+    expect(inputs.text).toBe('cost $& $\' $$ {{image}}')
+    expect(inputs.image).toBe('ctrl.png')
+  })
+
   test('非法 JSON 与非法结构给出明确错误', () => {
     expect(() => renderCustomComfyWorkflow('{bad', vars)).toThrow(/不是有效 JSON/)
     expect(() => renderCustomComfyWorkflow('[1,2]', vars)).toThrow(/必须是/)
@@ -59,6 +71,12 @@ describe('topologicalRunOrder（画布拓扑串联）', () => {
       node('img', 'image')
     ]
     const edges = [edge('a', 'img'), edge('img', 'b'), edge('b', 'c')]
+    expect(topologicalRunOrder(nodes, edges, 'a')).toEqual(['a', 'b', 'c'])
+  })
+
+  test('菱形 DAG 中上游必定先于下游运行', () => {
+    const nodes = [node('a', 'generate'), node('b', 'agent'), node('c', 'videoGen')]
+    const edges = [edge('a', 'c'), edge('a', 'b'), edge('b', 'c')]
     expect(topologicalRunOrder(nodes, edges, 'a')).toEqual(['a', 'b', 'c'])
   })
 

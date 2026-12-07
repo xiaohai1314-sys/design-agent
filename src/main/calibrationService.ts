@@ -98,6 +98,9 @@ export class CalibrationService {
   private readonly scriptsDir: string
   private readonly templatesFile: string
   private readonly running = new Set<ChildProcess>()
+  /** 仅标记用户/退出触发的显式取消，避免 300s 超时杀进程被误判为「已取消」 */
+  private readonly cancelledProcs = new WeakSet<ChildProcess>()
+  private cancelEpoch = 0
 
   constructor(options: { pythonExe: string; skillsRoot: string; userDataDir: string }) {
     this.pythonExe = options.pythonExe
@@ -105,18 +108,41 @@ export class CalibrationService {
     this.templatesFile = join(options.userDataDir, 'layer-templates.json')
   }
 
-  /** 取消所有正在运行的校准 Python 子进程（长任务常需数分钟） */
+  /** 取消所有正在运行的校准 Python 子进程树（长任务常需数分钟，Windows 上需杀整棵进程树） */
   cancelAll(): number {
+    this.cancelEpoch += 1
     let n = 0
     for (const child of this.running) {
       if (child.killed || child.exitCode !== null) continue
-      child.kill()
+      this.cancelledProcs.add(child)
+      if (process.platform === 'win32' && child.pid) {
+        execFile('taskkill', ['/F', '/T', '/PID', String(child.pid)], { windowsHide: true }, () => {})
+      } else {
+        child.kill()
+      }
       n += 1
     }
     return n
   }
 
+  private assertNotCancelled(epoch: number): void {
+    if (this.cancelEpoch !== epoch) throw new Error('校准任务已取消')
+  }
+
+  private readBackdropPath(prepPath: string): string | null {
+    try {
+      const parsed = JSON.parse(readFileSync(prepPath, 'utf8')) as { image?: unknown }
+      if (typeof parsed.image === 'string' && parsed.image && existsSync(parsed.image)) {
+        return parsed.image
+      }
+    } catch {
+      // ignore invalid review json
+    }
+    return null
+  }
+
   private async runPy(script: string, args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+    let childRef: ChildProcess | null = null
     try {
       const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
         const child = execFile(
@@ -136,15 +162,21 @@ export class CalibrationService {
             else resolve({ stdout: out ?? '', stderr: errOut ?? '' })
           }
         )
+        childRef = child
         this.running.add(child)
       })
       return { code: 0, stdout: stdout ?? '', stderr: stderr ?? '' }
     } catch (err) {
       const e = err as { code?: number | string; stdout?: string; stderr?: string; message?: string; killed?: boolean }
+      const cancelled = childRef !== null && this.cancelledProcs.has(childRef)
       return {
         code: typeof e.code === 'number' ? e.code : 1,
         stdout: e.stdout ?? '',
-        stderr: e.killed ? '校准任务已取消' : (e.stderr ?? e.message ?? '脚本执行失败')
+        stderr: cancelled
+          ? '校准任务已取消'
+          : e.killed
+            ? '脚本执行超时（300 秒）'
+            : (e.stderr ?? e.message ?? '脚本执行失败')
       }
     }
   }
@@ -281,6 +313,7 @@ export class CalibrationService {
     if (!payload.planEntries?.length) {
       throw new Error('请至少勾选 1 个平面图幅后再开始提取')
     }
+    const epoch = this.cancelEpoch
     const plansDir = this.plansDir(workRoot)
     const reviewDir = join(plansDir, 'review')
     mkdirSync(reviewDir, { recursive: true })
@@ -300,9 +333,11 @@ export class CalibrationService {
       isRoof: boolean
       planPath: string
       prepPath: string
+      backdropPath: string | null
     }> = []
 
     for (const entry of payload.planEntries) {
+      this.assertNotCancelled(epoch)
       const isRoof = entry.level === 'roof'
       const levelNum = isRoof ? nextRoofLevel++ : Number(entry.level)
       const stem = basename(entry.file, extname(entry.file)).replace(/[^\w\u4e00-\u9fa5-]+/g, '_')
@@ -315,18 +350,27 @@ export class CalibrationService {
       if (payload.buildingType) extArgs.push('--building-type', payload.buildingType)
 
       const extRes = await this.runPy('plan_extract.py', extArgs, workRoot)
+      this.assertNotCancelled(epoch)
       logs.push(`[提取 ${entry.label || `L${levelNum}`}] ${extRes.stdout.trim() || extRes.stderr.trim()}`)
       if (extRes.code !== 0 || !existsSync(planPath)) {
         throw new Error(`提取「${entry.label || entry.frame}」失败：${(extRes.stderr || extRes.stdout).trim()}`)
       }
 
       const prepRes = await this.runPy('plan_review_prep.py', ['--plan', planPath, '--out-dir', reviewDir], workRoot)
+      this.assertNotCancelled(epoch)
       const planStem = basename(planPath).replace(/\.plan\.json$/i, '').replace(/\.json$/i, '')
       const prepPath = join(reviewDir, `${planStem}.review.json`)
       if (prepRes.code !== 0 || !existsSync(prepPath)) {
         throw new Error(`生成审核底图失败：${(prepRes.stderr || prepRes.stdout).trim()}`)
       }
-      resolvedPlans.push({ entry, levelNum, isRoof, planPath, prepPath })
+      resolvedPlans.push({
+        entry,
+        levelNum,
+        isRoof,
+        planPath,
+        prepPath,
+        backdropPath: this.readBackdropPath(prepPath)
+      })
     }
 
     const primaryFile = payload.planEntries[0].file
@@ -363,6 +407,7 @@ export class CalibrationService {
       for (const ef of externalElevFiles) bArgs.push('--elev-file', ef)
 
       const bRes = await this.runPy('plan_building.py', bArgs, workRoot)
+      this.assertNotCancelled(epoch)
       logs.push(`[整楼校准] ${bRes.stdout.trim() || bRes.stderr.trim()}`)
       if (bRes.code !== 0 || !existsSync(outputPath)) {
         throw new Error(`整楼合并与立面校准失败：${(bRes.stderr || bRes.stdout).trim()}`)
@@ -383,6 +428,7 @@ export class CalibrationService {
       writeFileSync(outputPath, JSON.stringify(bJson, null, 1) + '\n', 'utf8')
     }
 
+    this.assertNotCancelled(epoch)
     const diagRes = await this.runPy('plan_calibrate.py', ['diagnose-building', '--building', outputPath], workRoot)
     const report = this.parseJsonStdout<CalibrationBuildingReport>(diagRes, '平立剖体检')
 
@@ -394,7 +440,8 @@ export class CalibrationService {
         level: r.levelNum,
         name: r.entry.label || (r.isRoof ? '屋顶层' : `${r.levelNum}F`),
         planPath: r.planPath,
-        prepPath: r.prepPath
+        prepPath: r.prepPath,
+        backdropPath: r.backdropPath
       })),
       report,
       log: logs.join('\n')
@@ -460,17 +507,20 @@ export class CalibrationService {
   async reviseFloor(
     payload: { planPath: string; buildingPath?: string; level?: number; editedPlan: Record<string, unknown> },
     workRoot: string
-  ): Promise<{ ok: boolean; prepPath: string; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }> {
+  ): Promise<{ ok: boolean; prepPath: string; backdropPath: string | null; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }> {
+    const epoch = this.cancelEpoch
     const editedPath = join(dirname(payload.planPath), `${basename(payload.planPath, '.json')}.edited.json`)
     writeFileSync(editedPath, JSON.stringify(payload.editedPlan, null, 1), 'utf8')
     try {
       const revRes = await this.runPy('plan_revise.py', ['--plan', payload.planPath, '--edited', editedPath], workRoot)
+      this.assertNotCancelled(epoch)
       if (revRes.code !== 0) {
         throw new Error(`合入精修失败：${(revRes.stderr || revRes.stdout).trim()}`)
       }
       const syncWarning = this.syncFloorBackToBuilding(payload.planPath, payload.buildingPath, payload.level)
       const reviewDir = join(dirname(payload.planPath), 'review')
       const prepRes = await this.runPy('plan_review_prep.py', ['--plan', payload.planPath, '--out-dir', reviewDir], workRoot)
+      this.assertNotCancelled(epoch)
       const stem = basename(payload.planPath).replace(/\.plan\.json$/i, '').replace(/\.json$/i, '')
       const prepPath = join(reviewDir, `${stem}.review.json`)
       if (prepRes.code !== 0) {
@@ -482,7 +532,14 @@ export class CalibrationService {
       if (diagRes.code === 0) {
         report = this.parseJsonStdout<CalibrationBuildingReport>(diagRes, '刷新体检报告')
       }
-      return { ok: true, prepPath, summary: revRes.stdout.trim(), report, warnings: syncWarning ? [syncWarning] : [] }
+      return {
+        ok: true,
+        prepPath,
+        backdropPath: this.readBackdropPath(prepPath),
+        summary: revRes.stdout.trim(),
+        report,
+        warnings: syncWarning ? [syncWarning] : []
+      }
     } finally {
       try {
         unlinkSync(editedPath)
@@ -495,7 +552,8 @@ export class CalibrationService {
   async reextractFloor(
     payload: { planPath: string; buildingPath?: string; level?: number; layers: Record<string, string[]> },
     workRoot: string
-  ): Promise<{ ok: boolean; prepPath: string; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }> {
+  ): Promise<{ ok: boolean; prepPath: string; backdropPath: string | null; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }> {
+    const epoch = this.cancelEpoch
     const curPlan = JSON.parse(readFileSync(payload.planPath, 'utf8')) as {
       source?: { file?: string; frame?: string }
       storey?: { height?: number }
@@ -515,12 +573,17 @@ export class CalibrationService {
       }
     }
     const extRes = await this.runPy('plan_extract.py', args, workRoot)
+    this.assertNotCancelled(epoch)
     if (extRes.code !== 0) {
       throw new Error(`重新识别失败：${(extRes.stderr || extRes.stdout).trim()}`)
     }
     const syncWarning = this.syncFloorBackToBuilding(payload.planPath, payload.buildingPath, payload.level)
     const reviewDir = join(dirname(payload.planPath), 'review')
-    await this.runPy('plan_review_prep.py', ['--plan', payload.planPath, '--out-dir', reviewDir], workRoot)
+    const prepRes = await this.runPy('plan_review_prep.py', ['--plan', payload.planPath, '--out-dir', reviewDir], workRoot)
+    this.assertNotCancelled(epoch)
+    if (prepRes.code !== 0) {
+      throw new Error(`刷新审核视图失败：${(prepRes.stderr || prepRes.stdout).trim()}`)
+    }
     const stem = basename(payload.planPath).replace(/\.plan\.json$/i, '').replace(/\.json$/i, '')
     const prepPath = join(reviewDir, `${stem}.review.json`)
     let report: CalibrationBuildingReport | undefined
@@ -529,6 +592,13 @@ export class CalibrationService {
     if (diagRes.code === 0) {
       report = this.parseJsonStdout<CalibrationBuildingReport>(diagRes, '刷新体检报告')
     }
-    return { ok: true, prepPath, summary: extRes.stdout.trim(), report, warnings: syncWarning ? [syncWarning] : [] }
+    return {
+      ok: true,
+      prepPath,
+      backdropPath: this.readBackdropPath(prepPath),
+      summary: extRes.stdout.trim(),
+      report,
+      warnings: syncWarning ? [syncWarning] : []
+    }
   }
 }

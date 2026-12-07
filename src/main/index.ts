@@ -578,4 +578,5 @@ app.on('before-quit', (event) => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
   disposeAllComputePools()
+  calibrationService?.cancelAll()
 })

@@ -24,6 +24,8 @@ let recipes: ImageRecipe[] = loadRecipes()
 let started = false
 const listeners = new Set<() => void>()
 const seenUserTurnIds = new Set<string>()
+/** 输出补登去重：既防同一回合反复登记，也防删除配方后被下一次 store 更新复活 */
+const seenOutputTurnIds = new Set<string>()
 
 function publishRecipes(next: ImageRecipe[]): void {
   recipes = next
@@ -51,7 +53,12 @@ export function registerRecipe(
 }
 
 export function deleteRecipe(id: string): void {
-  if (!recipes.some((r) => r.id === id)) return
+  const target = recipes.find((r) => r.id === id)
+  if (!target) return
+  if (target.userTurnId) {
+    seenUserTurnIds.add(target.userTurnId)
+    seenOutputTurnIds.add(target.userTurnId)
+  }
   publishRecipes(recipes.filter((r) => r.id !== id))
 }
 
@@ -109,8 +116,21 @@ function asGenerateImageData(td: unknown): boolean {
   return d.kind === 'generate_image' && typeof d.imagePath === 'string' && Boolean(d.imagePath)
 }
 
+function markHistoricalTurnsSeen(turns: PersistedTurnItem[]): void {
+  for (let i = 0; i < turns.length; i++) {
+    const turn = turns[i]
+    if (turn.role !== 'user') continue
+    const next = turns[i + 1]
+    // 紧随其后仍在流式输出的新回合不标已见；其余历史回合全部跳过
+    if (next && next.role === 'assistant' && next.status === 'streaming') continue
+    seenUserTurnIds.add(turn.id)
+    seenOutputTurnIds.add(turn.id)
+  }
+}
+
 function detectOutputRecipes(state: ReturnType<typeof useWorkspaceStore.getState>): void {
   for (const [taskId, slice] of Object.entries(state.slices)) {
+    if (taskId !== state.activeTaskId && !slice.running) continue
     let lastUser: Extract<PersistedTurnItem, { role: 'user' }> | null = null
     for (const turn of slice.turns) {
       if (turn.role === 'user') {
@@ -121,6 +141,9 @@ function detectOutputRecipes(state: ReturnType<typeof useWorkspaceStore.getState
         if (!asGenerateImageData(tc.toolData)) continue
         const user = lastUser
         if (!user || !user.text?.trim()) continue
+        if (seenOutputTurnIds.has(user.id)) continue
+        seenOutputTurnIds.add(user.id)
+        seenUserTurnIds.add(user.id)
         if (recipes.some((r) => r.userTurnId === user.id)) continue
         registerRecipe({
           createdAt: user.createdAt ?? Date.now(),
@@ -159,14 +182,28 @@ function reconcileAll(state: ReturnType<typeof useWorkspaceStore.getState>): voi
 export function ensureRecipeTracker(): void {
   if (started) return
   started = true
-  // 首次启动时把既有回合标为已见，避免把历史对话误登记成新配方
+  // 首次启动时把既有回合与已登记配方标为已见，避免把历史对话误登记成新配方
   const state = useWorkspaceStore.getState()
   for (const slice of Object.values(state.slices)) {
     for (const turn of slice.turns) {
-      if (turn.role === 'user') seenUserTurnIds.add(turn.id)
+      if (turn.role === 'user') {
+        seenUserTurnIds.add(turn.id)
+        seenOutputTurnIds.add(turn.id)
+      }
     }
   }
-  useWorkspaceStore.subscribe((next) => {
+  for (const r of recipes) {
+    if (r.userTurnId) {
+      seenUserTurnIds.add(r.userTurnId)
+      seenOutputTurnIds.add(r.userTurnId)
+    }
+  }
+  useWorkspaceStore.subscribe((next, prev) => {
+    // 切换任务载入历史记录时，把旧的非流式回合标为已见，避免批量误登历史回合
+    if (next.activeTaskId && next.activeTaskId !== prev.activeTaskId) {
+      const turns = next.slices[next.activeTaskId]?.turns
+      if (turns) markHistoricalTurnsSeen(turns)
+    }
     detectComposerRecipes(next)
     detectOutputRecipes(next)
     reconcileAll(next)

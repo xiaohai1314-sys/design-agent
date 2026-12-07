@@ -57,11 +57,13 @@ export const CanvasMinimap: React.FC<{
         const onUp = (): void => {
           window.removeEventListener('pointermove', onMove)
           window.removeEventListener('pointerup', onUp)
+          window.removeEventListener('pointercancel', onUp)
           dragCleanupRef.current = null
         }
         dragCleanupRef.current = onUp
         window.addEventListener('pointermove', onMove)
         window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onUp)
       }}
       title="点击或拖动小地图快速定位画布"
       className="absolute right-3 z-20 rounded-card border border-line bg-surface/90 backdrop-blur-xs shadow-card overflow-hidden cursor-crosshair select-none transition-[bottom] duration-300 ease-out"

@@ -76,6 +76,8 @@ export interface CanvasNodeViewProps {
   onOpenPreview: (path: string, title: string) => void
   /** 把图片/文件加入左侧对话附件（悬停快捷栏用） */
   onSendToComposer?: (items: AgentAttachment[]) => void
+  /** 停止当前生成中占位卡（停任务 + 清定时器 + 标配方失败 + 移除占位卡） */
+  onStopGeneratingNode?: (nodeId: string) => void
   onSelectTask?: (taskId: string) => void
   sendSelected: () => void
   deleteSelected: () => void
@@ -104,7 +106,7 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
     startRename, commitRename, setRenameValue, setRenamingId,
     updateNote, updateNoteTone, pushHistory, handleImageDimensions,
     onOpenPreview, onSelectTask, allNodes, allEdges, updateNodeData, onRunNode,
-    onSendToComposer
+    onSendToComposer, onStopGeneratingNode
   } = props
   const isSelected = props.isSelected
   const toneStyle = NOTE_TONE_STYLES[node.tone ?? 'amber']
@@ -170,7 +172,8 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                       onPointerDown={(event) => event.stopPropagation()}
                       onClick={(event) => {
                         event.stopPropagation()
-                        if (activeTaskId) void stopTask(activeTaskId)
+                        if (onStopGeneratingNode) onStopGeneratingNode(node.id)
+                        else if (activeTaskId) void stopTask(activeTaskId)
                       }}
                       className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line bg-surface text-xs text-secondary-ink hover:text-rose-600 hover:border-rose-200 cursor-pointer"
                     >
@@ -275,7 +278,11 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                     />
                     {/* 悬停快捷栏：局部修改 / 发送到对话 / 工作台预览 */}
                     {node.path && (
-                      <div className="absolute top-1.5 right-1.5 z-10 flex items-center gap-1 opacity-0 group-hover/node:opacity-100 transition-opacity">
+                      <div
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onDoubleClick={(event) => event.stopPropagation()}
+                        className="absolute top-1.5 right-1.5 z-10 flex items-center gap-1 opacity-0 group-hover/node:opacity-100 transition-opacity"
+                      >
                         <button
                           type="button"
                           onPointerDown={(event) => event.stopPropagation()}

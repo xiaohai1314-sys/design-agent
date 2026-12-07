@@ -57,3 +57,27 @@ describe('applyConflictDecisions（采纳平面值）', () => {
     expect(decisions.opening_overrides).toEqual([])
   })
 })
+
+import { collectHeightDecisions } from '../src/renderer/src/components/calibration/calibrationShared'
+
+describe('collectHeightDecisions（层高输入校验）', () => {
+  const rep = { floors: [{ name: '1F', level: 1, height: 2800 }] } as never
+
+  test('空串跳过，不误报 0mm', () => {
+    const decisions = { floor_heights: {}, floor_offsets: {}, opening_overrides: [] }
+    expect(collectHeightDecisions(rep, { '1': '' }, decisions)).toEqual([])
+    expect(decisions.floor_heights).toEqual({})
+  })
+
+  test('1000~1799mm 夹层高度正常写入', () => {
+    const decisions = { floor_heights: {}, floor_offsets: {}, opening_overrides: [] }
+    expect(collectHeightDecisions(rep, { '1': '1500' }, decisions)).toEqual([])
+    expect(decisions.floor_heights).toEqual({ '1': 1500 })
+  })
+
+  test('<1000mm 记为忽略并返回原因', () => {
+    const decisions = { floor_heights: {}, floor_offsets: {}, opening_overrides: [] }
+    expect(collectHeightDecisions(rep, { '1': '800' }, decisions)).toEqual(['1F（800mm）'])
+    expect(decisions.floor_heights).toEqual({})
+  })
+})

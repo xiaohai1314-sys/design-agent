@@ -207,18 +207,31 @@ export function reconcileRecipes(
       startIdx = turns.findIndex((t) => t.id === recipe.userTurnId)
     }
     if (startIdx < 0) {
-      startIdx = turns.findIndex(
-        (t) =>
-          t.role === 'user' &&
-          t.text === recipe.prompt &&
-          (typeof t.createdAt !== 'number' || t.createdAt >= recipe.createdAt - 5000)
-      )
+      // 文本+时间近似定位时取最接近配方创建时间的一条（多条同文历史回合不能总命中最早那条）
+      startIdx = -1
+      let bestDelta = Infinity
+      turns.forEach((t, idx) => {
+        if (
+          t.role !== 'user' ||
+          t.text !== recipe.prompt ||
+          (typeof t.createdAt === 'number' && t.createdAt < recipe.createdAt - 5000)
+        ) {
+          return
+        }
+        const delta = Math.abs((t.createdAt ?? recipe.createdAt) - recipe.createdAt)
+        if (delta < bestDelta) {
+          bestDelta = delta
+          startIdx = idx
+        }
+      })
     }
     if (startIdx < 0) continue
     let matched: { td: GenerateToolDataLike; size?: string } | null = null
     let sawTerminal = false
     for (let i = startIdx + 1; i < turns.length; i++) {
       const turn = turns[i]
+      // 遇到下一条用户消息即止，避免把后续回合的出图或终态算到当前配方头
+      if (turn.role === 'user') break
       if (turn.role !== 'assistant') continue
       // 同一回合可能先出废图、审图后再重出：取该回合最后一张成图，而不是第一张
       for (const tc of turn.toolCalls ?? []) {
@@ -232,7 +245,8 @@ export function reconcileRecipes(
         break
       }
     }
-    if (matched) {
+    // 必须等到回合终态（sawTerminal）才锁定 success，避免流式态抢先锁死首张废图
+    if (matched && sawTerminal) {
       usedPaths.add(matched.td.imagePath!)
       updates.set(recipe.id, {
         ...recipe,

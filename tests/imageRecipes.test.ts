@@ -109,15 +109,46 @@ describe('imageRecipes · 回合对账', () => {
     expect(reconcileRecipes([recipe()], turns)[0].status).toBe('failed')
   })
 
-  it('回合未终态 → 保持 pending；无变化时返回原引用', () => {
+  it('回合未终态 → 保持 pending，流式态的首张废图不抢先锁定 success', () => {
     const list = [recipe()]
     const turns: RecipeTurnLike[] = [
       { id: 'u1', role: 'user', text: '画一栋玻璃幕墙办公楼', createdAt: 1000 },
-      { id: 'a1', role: 'assistant', status: 'streaming', toolCalls: [] }
+      {
+        id: 'a1',
+        role: 'assistant',
+        status: 'streaming',
+        toolCalls: [{ toolData: genTd('/renders/first-draft.png') }]
+      },
+      { id: 'u2', role: 'user', text: '下一轮', createdAt: 2000 }
     ]
     const out = reconcileRecipes(list, turns)
     expect(out).toBe(list)
     expect(out[0].status).toBe('pending')
+  })
+
+  it('下一用户回合即止，终态后才锁定最后一张成图', () => {
+    const turns: RecipeTurnLike[] = [
+      { id: 'u1', role: 'user', text: '画一栋玻璃幕墙办公楼', createdAt: 1000 },
+      {
+        id: 'a1',
+        role: 'assistant',
+        status: 'completed',
+        toolCalls: [
+          { toolData: genTd('/renders/draft.png') },
+          { toolData: genTd('/renders/final.png') }
+        ]
+      },
+      {
+        id: 'a2',
+        role: 'assistant',
+        status: 'completed',
+        toolCalls: [{ toolData: genTd('/renders/next-turn.png') }]
+      },
+      { id: 'u2', role: 'user', text: '下一轮', createdAt: 2000 }
+    ]
+    const out = reconcileRecipes([recipe()], turns)
+    expect(out[0].status).toBe('success')
+    expect(out[0].resultPaths).toEqual(['/renders/final.png'])
   })
 
   it('两条配方按顺序消费不同的出图结果，不串图', () => {

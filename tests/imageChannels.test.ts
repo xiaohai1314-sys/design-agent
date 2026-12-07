@@ -89,8 +89,30 @@ describe('渠道能力', () => {
     expect(channelMaxRefImages(channel({ protocol: 'auto', maxRefImages: 4 }))).toBe(4)
   })
 
-  it('配置规范化保留新协议、新角色与多图上限', () => {
+  it('配置规范化保留 ComfyUI 自定义 workflow（主渠道与备用渠道都不被剥离）', () => {
+    const wf = JSON.stringify({ '1': { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}' } } })
     const cfg = normalizeImageGenConfig({
+      enabled: true,
+      baseUrl: '',
+      apiKey: '',
+      model: '',
+      channels: [
+        {
+          id: 'comfy',
+          name: '本地 ComfyUI',
+          enabled: true,
+          baseUrl: '',
+          apiKey: '',
+          model: '',
+          protocol: 'controlnet',
+          comfyWorkflow: wf
+        }
+      ]
+    })
+    expect(cfg.channels?.[0]?.comfyWorkflow).toBe(wf)
+  })
+
+  it('配置规范化保留新协议、新角色与多图上限', () => {    const cfg = normalizeImageGenConfig({
       enabled: true,
       baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
       apiKey: 'k',

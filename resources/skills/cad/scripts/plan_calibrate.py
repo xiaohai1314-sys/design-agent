@@ -658,7 +658,7 @@ def cmd_apply_decisions(args):
         p_obj = _plan_of(fl)
         if lk in floor_heights:
             nh = float(floor_heights[lk])
-            if 1800 <= nh <= 15000 and abs(nh - float(fl.get("height", 2800))) > 0.5:
+            if 1000 <= nh <= 15000 and abs(nh - float(fl.get("height", 2800))) > 0.5:
                 plan_elevation.update_plan_storey_height(p_obj, nh)
                 fl["height"] = round(nh, 1)
         if lk in floor_offsets and not is_single_plan:

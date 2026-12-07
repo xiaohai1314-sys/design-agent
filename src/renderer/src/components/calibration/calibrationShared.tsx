@@ -1,6 +1,7 @@
 import type {
   CalibrationBuildResult,
   CalibrationBuildingReport,
+  CalibrationDecisionPayload,
   CalibrationFrameInfo,
   CalibrationInspectResult,
   CalibrationLayerTemplate
@@ -81,15 +82,15 @@ export function buildModelingSendPayload(
   return { outputPath: buildResult.outputPath, isBuilding: buildResult.isBuilding, summary }
 }
 
-/** 校准后白模线稿的发送载荷：画布落图与结构出图共用同一份命名与提示 */
+/** 校准后白模底图 PNG 的发送载荷：画布落图与结构出图共用（必须用 backdropPath，不能用 .review.json） */
 export function buildStructureAssetPayload(
-  floor: { name: string; prepPath: string },
+  floor: { name: string; backdropPath: string },
   buildResult: CalibrationBuildResult | null
 ): { imagePath: string; name: string; summary: string } {
   return {
-    imagePath: floor.prepPath,
+    imagePath: floor.backdropPath,
     name: `${floor.name}_白模线稿.png`,
-    summary: `请以附件这张校准后的「${floor.name}」白模/平面线稿为结构参考，调用 render_with_structure 出效果图；严格保持墙体、门窗洞口与透视关系不变。${buildResult ? `\n已校准数据文件：${buildResult.outputPath}` : ''}`
+    summary: `请以附件这张校准后的「${floor.name}」白模/平面线稿为结构参考，优先调用 render_with_structure 出效果图（若仅单图或未配多图渠道，改用 edit_image_with_ref）；严格保持墙体、门窗洞口与透视关系不变。${buildResult ? `\n已校准数据文件：${buildResult.outputPath}` : ''}`
   }
 }
 
@@ -97,7 +98,7 @@ export function buildStructureAssetPayload(
 export function createCalibrationSendActions(opts: {
   report: CalibrationBuildingReport | null
   buildResult: CalibrationBuildResult | null
-  activeReviewFloor: { name: string; prepPath: string } | null
+  activeReviewFloor: { name: string; backdropPath: string | null } | null
   onSendToModeling: (p: { outputPath: string; isBuilding: boolean; summary: string }) => void
   onSendToCanvas?: (p: { path: string; name: string }) => void
   onSendToStructureRender?: (p: { imagePath: string; name: string; summary: string }) => void
@@ -107,9 +108,11 @@ export function createCalibrationSendActions(opts: {
       opts.onSendToModeling(buildModelingSendPayload(opts.report, opts.buildResult))
     }
   }
-  const asset = opts.activeReviewFloor
-    ? buildStructureAssetPayload(opts.activeReviewFloor, opts.buildResult)
-    : null
+  const backdropPath = opts.activeReviewFloor?.backdropPath
+  const asset =
+    opts.activeReviewFloor && backdropPath
+      ? buildStructureAssetPayload({ name: opts.activeReviewFloor.name, backdropPath }, opts.buildResult)
+      : null
   const toCanvas =
     opts.onSendToCanvas && asset
       ? (): void => opts.onSendToCanvas!({ path: asset.imagePath, name: asset.name })
@@ -119,4 +122,23 @@ export function createCalibrationSendActions(opts: {
       ? (): void => opts.onSendToStructureRender!(asset)
       : undefined
   return { toModeling, toCanvas, toStructureRender }
+}
+
+/** 层高校验：空串跳过（避免 Number('') === 0 误报「0mm」），<1000mm 记为已忽略并返回原因 */
+export function collectHeightDecisions(
+  report: CalibrationBuildingReport,
+  draftHeights: Record<string, string>,
+  decisions: CalibrationDecisionPayload
+): string[] {
+  const ignored: string[] = []
+  for (const fl of report.floors) {
+    const lk = String(fl.level)
+    const raw = (draftHeights[lk] ?? '').trim()
+    if (!raw) continue
+    const nh = Number(raw)
+    if (!Number.isFinite(nh)) continue
+    if (nh < 1000) ignored.push(`${fl.name}（${nh}mm）`)
+    else if (Math.abs(nh - fl.height) > 0.5) decisions.floor_heights![lk] = nh
+  }
+  return ignored
 }

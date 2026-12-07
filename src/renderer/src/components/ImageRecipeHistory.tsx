@@ -26,7 +26,7 @@ export function useRecipeChannelSwitch(): (recipe: ImageRecipe) => Promise<strin
     if (!recipe.channelName && !recipe.model) return null
     if (!modelSettings?.imageGen?.enabled) return '生图未启用，未切换渠道'
     const imageGen = modelSettings.imageGen
-    const channels = imageChannelsOf(imageGen)
+    const channels = imageChannelsOf(imageGen).filter((c) => c.enabled)
     let matched: ImageGenChannel | null = null
     if (recipe.channelName) {
       matched = channels.find((c) => c.name === recipe.channelName) ?? null
@@ -35,9 +35,13 @@ export function useRecipeChannelSwitch(): (recipe: ImageRecipe) => Promise<strin
       matched = matchImageChannel(channels, recipe.model)
     }
     if (!matched) {
-      return `配方渠道「${recipe.channelName ?? recipe.model}」在当前配置中不存在，未切换`
+      return `配方渠道「${recipe.channelName ?? recipe.model}」未启用或不存在，未切换`
     }
-    if (channels[0]?.id === matched.id) return null
+    if (channels[0]?.id === matched.id) {
+      // 显式清空之前可能选中的备用渠道单次覆盖，避免残留
+      setPendingImageChannelId(null)
+      return null
+    }
     // 只覆盖当次生成，不改全局主渠道（一键同款不应静默改写用户设置）
     setPendingImageChannelId(matched.id)
     return `本轮将优先使用「${matched.name}」（${matched.model}），不改全局主渠道`

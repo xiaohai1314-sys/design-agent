@@ -12,7 +12,8 @@ export function registerCalibrationIpc(deps: MainIpcDeps): void {
 
   const resolveCalibrationRoot = (rootDir?: string): string => {
     if (rootDir?.trim()) return guards().assertWorkspaceRoot(rootDir)
-    const fallback = join(deps.store.getWorkspacesDir(), '_calibration')
+    // 首页无活动任务时落在默认工作区根下的 _calibration，保证仍在 workspaceRoots() 授权范围内
+    const fallback = join(deps.store.getDefaultWorkspaceRoot(), '_calibration')
     mkdirSync(fallback, { recursive: true })
     return fallback
   }

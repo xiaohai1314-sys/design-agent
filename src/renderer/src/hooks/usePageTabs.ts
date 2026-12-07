@@ -1,5 +1,7 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { PageTabView } from '../components/layout/PageTabs'
+
+const PAGE_TAB_SET = new Set<string>(['toolbox', 'library', 'projects', 'canvas'])
 
 /**
  * 轻页面 Tab 化状态（对齐知末 Tab 系统）：
@@ -15,6 +17,15 @@ export function usePageTabs(
   closePage: (view: PageTabView) => void
 } {
   const [openPages, setOpenPages] = useState<PageTabView[]>([])
+
+  // 任意入口（如交付卡「发送到画布」）直接切到轻页面时，也自动补进顶部 PageTabs
+  useEffect(() => {
+    if (PAGE_TAB_SET.has(activeView)) {
+      const tab = activeView as PageTabView
+      setOpenPages((prev) => (prev.includes(tab) ? prev : [...prev, tab]))
+    }
+  }, [activeView])
+
   const openPage = useCallback(
     (view: PageTabView): void => {
       setActiveView(view)
@@ -24,15 +35,13 @@ export function usePageTabs(
   )
   const closePage = useCallback(
     (view: PageTabView): void => {
-      setOpenPages((prev) => {
-        const next = prev.filter((v) => v !== view)
-        if (activeView === view) {
-          setActiveView(next.length > 0 ? next[next.length - 1] : 'chat')
-        }
-        return next
-      })
+      const remaining = openPages.filter((v) => v !== view)
+      setOpenPages(remaining)
+      if (activeView === view) {
+        setActiveView(remaining.length > 0 ? remaining[remaining.length - 1] : 'chat')
+      }
     },
-    [activeView, setActiveView]
+    [activeView, openPages, setActiveView]
   )
   return { openPages, openPage, closePage }
 }

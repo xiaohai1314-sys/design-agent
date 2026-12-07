@@ -53,7 +53,7 @@ import {
 import { findFreeNodePlacement } from './canvasPlacement'
 import { renderCanvasToHiResPng } from './canvasExport'
 import { CanvasNodeView } from './CanvasNodeView'
-import { useCanvasNodeRun, usePendingAiJob, type CanvasPendingAiJob } from './CanvasActionNodes'
+import { useCanvasNodeRun, usePendingAiJob, type CanvasJobFinishedPayload, type CanvasPendingAiJob } from './CanvasActionNodes'
 import { LocalEditHost } from './CanvasLocalEdit'
 import { useCanvasDrag } from './useCanvasDrag'
 import { CanvasContextMenu } from './CanvasContextMenu'
@@ -77,12 +77,10 @@ import {
   ShortcutHelpPopover,
   Thumb
 } from './CanvasParts'
-
 type Scope = 'task' | 'global'
 
 /** 画布内 AI 任务迟迟没有进入 running 时，移除占位卡，避免永远停在「生成中」 */
 const AI_JOB_START_TIMEOUT_MS = 120_000
-
 interface CanvasBoardProps {
   activeTaskId: string | null
   activeTaskTitle?: string
@@ -147,7 +145,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const [minimapLift, setMinimapLift] = useState(0)
   const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 })
   const [storageMode, setStorageMode] = useState<'disk' | 'local'>('disk')
-
+  const [boardLoaded, setBoardLoaded] = useState(false)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const layerRef = useRef<HTMLDivElement | null>(null)
   const exportMenuRef = useRef<HTMLDivElement | null>(null)
@@ -226,6 +224,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     let cancelled = false
     pendingLoadRef.current = storageKey
     loadedStateRef.current = null
+    setBoardLoaded(false)
     const generation = persistence.nextGeneration()
     const currentScope = scope
     const currentRoot = workspaceRoot
@@ -243,6 +242,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
       // 载入已落地：解除「禁止落盘」并记下这份状态的引用，供持久化 effect 跳过一次回写
       pendingLoadRef.current = null
       loadedStateRef.current = { nodes: state.nodes, edges: state.edges, view: appliedView }
+      setBoardLoaded(true)
       setSelection(new Set())
       setSelectedEdgeId(null)
       pastRef.current = []
@@ -311,7 +311,6 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
         const decision = decideCanvasLoad(null, readCanvasLocalRaw(storageKey))
         applyLoaded(decision.state ?? emptyCanvas(), false)
       })
-
     return () => {
       cancelled = true
     }
@@ -338,12 +337,12 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     }, 350)
     return () => window.clearTimeout(timer)
   }, [storageKey, nodes, edges, view, flushPersist])
-
-  // 组件卸载（返回对话/切视图）时立刻冲洗未落盘的改动，并清掉 AI 启动超时定时器
+  // 卸载时冲洗未落盘改动并清掉两个定时器
   useEffect(() => {
     return () => {
       if (persistence.isDirty()) flushPersist()
       if (aiStartTimerRef.current) window.clearTimeout(aiStartTimerRef.current)
+      window.clearTimeout(flashTimerRef.current)
     }
   }, [flushPersist])
   useEffect(() => {
@@ -423,18 +422,12 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     setHistoryCounts({ past: pastRef.current.length, future: futureRef.current.length })
   }, [applyGraph])
 
-  // 监听原地 AI 任务完成：交付物落位 / 纯文字回合转便签（effect 外移至 CanvasActionNodes 守冻结线）
+  const jobFinishedRef = useRef<((res: CanvasJobFinishedPayload) => void) | null>(null)
+  const finishJob = useCallback((res: CanvasJobFinishedPayload) => jobFinishedRef.current?.(res), [])
+  // 原地 AI 任务收尾：交付物落位 / 纯文字转便签（逻辑外移守 1700 行冻结线）
   usePendingAiJob({
-    pendingAiJobRef,
-    running,
-    deliverables,
-    activeTaskId,
-    nodesRef,
-    edgesRef,
-    applyGraph,
-    pushHistory,
-    setSelection,
-    setNotice
+    pendingAiJobRef, running, deliverables, activeTaskId, nodesRef, edgesRef,
+    applyGraph, pushHistory, setSelection, setNotice, onFinished: finishJob
   })
 
   const selectedNodes = useMemo(
@@ -1109,6 +1102,12 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   }, [onSendToComposer, selectedNodes])
 
   // 画布内原地 AI 创作：创建生成中骨架卡 + 虚线血缘连线 → 后台触发 Agent → 自动落位新图
+  const clearAiStartTimer = useCallback(() => {
+    if (aiStartTimerRef.current) {
+      window.clearTimeout(aiStartTimerRef.current)
+      aiStartTimerRef.current = null
+    }
+  }, [])
   const handleRunInCanvasAi = useCallback(
     async (prompt: string) => {
       if (!onRunAiPrompt) {
@@ -1182,6 +1181,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
 
       const res = await onRunAiPrompt(prompt, attachments)
       if (!res.ok) {
+        clearAiStartTimer()
         pendingAiJobRef.current = null
         applyGraph(
           nodesRef.current.filter((n) => n.id !== placeholderId),
@@ -1190,15 +1190,17 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
         setNotice(res.error || 'AI 生成启动失败，请检查模型配置')
       }
     },
-    [applyGraph, clientToWorld, deliverables, onRunAiPrompt]
+    [applyGraph, clientToWorld, deliverables, onRunAiPrompt, clearAiStartTimer]
   )
   // 可执行节点：任务组装与占位卡在 useCanvasNodeRun，成果落位走 pendingAiJob 交付监听
-  const { runActionNode, addActionNode, updateNodeData, reuseRecipe, runSelectedWorkflow } = useCanvasNodeRun({
+  const { runActionNode, addActionNode, updateNodeData, reuseRecipe, runSelectedWorkflow, stopGeneratingNode } = useCanvasNodeRun({
     onRunAiPrompt, nodesRef, edgesRef, applyGraph, pushHistory, pendingAiJobRef,
     selectionRef, deliverables, setNotice, setSelection, activeTaskId,
+    active, boardLoaded, onJobFinishedRef: jobFinishedRef, onClearBoardStartTimer: clearAiStartTimer,
     placeCenter: () => {
       const rect = viewportRef.current?.getBoundingClientRect()
-      return rect ? clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2) : { x: 120, y: 120 }
+      if (!rect || rect.width <= 0 || rect.height <= 0) return { x: 120, y: 120 }
+      return clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2)
     }
   })
   const makeCompare = useCallback(() => {
@@ -1517,6 +1519,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
               allEdges={edges}
               updateNodeData={updateNodeData}
               onSendToComposer={onSendToComposer}
+              onStopGeneratingNode={stopGeneratingNode}
               onRunNode={(node) => void runActionNode(node)}
               pushHistory={pushHistory}
               handleImageDimensions={handleImageDimensions}

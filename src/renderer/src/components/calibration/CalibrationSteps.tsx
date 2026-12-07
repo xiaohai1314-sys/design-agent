@@ -116,8 +116,8 @@ export const CalibrationHeader: React.FC<
               )}
             >
               {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />}
-              <span className="hidden md:inline">{s.title}</span>
-              <span className="md:hidden">{s.id}</span>
+              <span className="hidden min-[1360px]:inline">{s.title}</span>
+              <span className="min-[1360px]:hidden">{s.id}</span>
             </button>
           )
         })}

@@ -7,10 +7,10 @@ import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import type { ModelProviderProfile } from '@shared/protocol'
 import type { ImageReviewToolData } from '@shared/imageReviewTypes'
-import { resolvePathWithinRoot } from '@shared/workspacePaths'
 import { createChatModel } from '../modelFactory'
 import { loadProjectProfile, summarizeProfile } from '../projectProfile'
 import { resolveToolCallId } from './callId'
+import { resolveLocalFile } from './imageTools'
 import { TOOL_NAMES } from './toolNames'
 
 const REVIEW_PROMPT = `你是室内 / 建筑效果图的审图员。对照「出图要求」和「项目档案」检查这张图，只看图上真实可见的内容，不要脑补。
@@ -105,6 +105,8 @@ export function createImageReviewTool(params: {
   rootDir: string
   modelProfile: ModelProviderProfile
   profilePath?: string
+  allowedReadPaths?: string[]
+  readOnlyRoots?: string[]
   signal: AbortSignal
   recordToolData: (toolCallId: string, data: ImageReviewToolData) => void
   /** 把本轮裁决登记给 deliver 做硬闸门：未通过的图片禁止交付 */
@@ -125,12 +127,12 @@ export function createImageReviewTool(params: {
     }),
     func: async ({ image_path, requirements, reference_image_path }, runManager, config) => {
       const callId = resolveToolCallId(runManager, config)
-      const target = resolvePathWithinRoot(params.rootDir, image_path)
+      const target = resolveLocalFile(params.rootDir, image_path, params.allowedReadPaths, params.readOnlyRoots)
       if (!existsSync(target)) throw new Error(`图片不存在：${target}`)
       const mime = MIME[extname(target).toLowerCase()]
       if (!mime) throw new Error('只支持 png / jpg / webp 图片')
       const refPath = reference_image_path
-        ? resolvePathWithinRoot(params.rootDir, reference_image_path)
+        ? resolveLocalFile(params.rootDir, reference_image_path, params.allowedReadPaths, params.readOnlyRoots)
         : null
       if (refPath && !existsSync(refPath)) throw new Error(`参考图不存在：${refPath}`)
       const refMime = refPath ? MIME[extname(refPath).toLowerCase()] : undefined

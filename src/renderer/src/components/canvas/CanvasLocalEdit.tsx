@@ -166,6 +166,38 @@ export const LocalEditHost: React.FC<LocalEditHostDeps> = (deps) => {
   const closeSession = useLocalEditSession((s) => s.close)
   const imageGen = useWorkspaceStore((s) => s.modelSettings?.imageGen)
   const pendingPasteRef = useRef<PendingPaste | null>(null)
+  // 超时定时器放在常驻的 LocalEditHost 上：弹窗关闭卸载 LocalEditEditor 时不能把 120s 守护杀掉
+  const startTimerRef = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      if (startTimerRef.current) window.clearTimeout(startTimerRef.current)
+    },
+    []
+  )
+  const clearStartTimer = useCallback(() => {
+    if (startTimerRef.current) {
+      window.clearTimeout(startTimerRef.current)
+      startTimerRef.current = null
+    }
+  }, [])
+  const armStartTimer = useCallback(
+    (placeholderId: string) => {
+      clearStartTimer()
+      startTimerRef.current = window.setTimeout(() => {
+        startTimerRef.current = null
+        const job = deps.pendingAiJobRef.current
+        if (!job || job.placeholderId !== placeholderId || job.sawRunning) return
+        deps.pendingAiJobRef.current = null
+        pendingPasteRef.current = null
+        deps.applyGraph(
+          deps.nodesRef.current.filter((n) => n.id !== placeholderId),
+          deps.edgesRef.current.filter((e) => e.to !== placeholderId)
+        )
+        deps.setNotice('局部修改任务没有启动，已移除占位卡；请回到对话检查模型或登录状态')
+      }, RUN_START_TIMEOUT_MS)
+    },
+    [clearStartTimer, deps]
+  )
 
   // ---- 裁剪贴回 watcher：结果节点（带 aiPrompt + sourceNodeIds 血缘）落位后合成 ----
   const compositePasteBack = useCallback(
@@ -229,10 +261,16 @@ export const LocalEditHost: React.FC<LocalEditHostDeps> = (deps) => {
         n.aiPrompt === pending.prompt &&
         (n.sourceNodeIds ?? []).includes(pending.sourceId)
     )
-    if (!result) return
-    pendingPasteRef.current = null
-    void compositePasteBack(pending, result)
-  }, [deps.nodes, compositePasteBack])
+    if (result) {
+      pendingPasteRef.current = null
+      void compositePasteBack(pending, result)
+      return
+    }
+    // 任务已结束/被中止且没产出匹配成图：清掉待贴回标记，防止误贴后续无关图
+    if (!deps.pendingAiJobRef.current) {
+      pendingPasteRef.current = null
+    }
+  }, [deps.nodes, deps.pendingAiJobRef, compositePasteBack])
 
   if (!sessionNode?.path) return null
   return (
@@ -245,6 +283,8 @@ export const LocalEditHost: React.FC<LocalEditHostDeps> = (deps) => {
       registerPaste={(p) => {
         pendingPasteRef.current = p
       }}
+      armStartTimer={armStartTimer}
+      clearStartTimer={clearStartTimer}
     />
   )
 }
@@ -257,7 +297,9 @@ const LocalEditEditor: React.FC<{
   prediction: LocalEditPrediction
   onClose: () => void
   registerPaste: (p: PendingPaste) => void
-}> = ({ node, deps, prediction, onClose, registerPaste }) => {
+  armStartTimer: (placeholderId: string) => void
+  clearStartTimer: () => void
+}> = ({ node, deps, prediction, onClose, registerPaste, armStartTimer, clearStartTimer }) => {
   const [dataUrl, setDataUrl] = useState<string | null>(null)
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null)
   const [display, setDisplay] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
@@ -273,14 +315,6 @@ const LocalEditEditor: React.FC<{
   const overlayRef = useRef<HTMLCanvasElement>(null)
   const draftStrokeRef = useRef<BrushStroke | null>(null)
   const dragStartRef = useRef<{ x: number; y: number } | null>(null)
-  const startTimerRef = useRef<number | null>(null)
-  // 卸载时清掉「局部修改任务未启动」的 120s 定时器，避免卸载后仍回调 setState
-  useEffect(
-    () => () => {
-      if (startTimerRef.current) window.clearTimeout(startTimerRef.current)
-    },
-    []
-  )
 
   const { strategy, reason } = prediction
 
@@ -438,6 +472,7 @@ const LocalEditEditor: React.FC<{
     try {
       let text: string
       let attachments: AgentAttachment[]
+      let pendingPaste: PendingPaste | null = null
       if (strategy === 'mask') {
         const maskUrl = buildMaskDataUrl()
         if (!maskUrl) throw new Error('mask 生成失败')
@@ -474,7 +509,7 @@ const LocalEditEditor: React.FC<{
           imgH: natural.h
         })
         attachments = [{ path: att.path, name: att.name, kind: 'image' }]
-        registerPaste({ sourceId: node.id, sourcePath: node.path!, bbox, prompt: text })
+        pendingPaste = { sourceId: node.id, sourcePath: node.path!, bbox, prompt: text }
       }
 
       // 复用原地创作链：占位卡 + job 登记 + 交付监听落位（与生图节点同一机制）
@@ -510,20 +545,10 @@ const LocalEditEditor: React.FC<{
           { id: newEdgeId(), from: node.id, to: placeholderId, kind: 'ai', label: '局部修改' }
         ]
       )
-      if (startTimerRef.current) window.clearTimeout(startTimerRef.current)
-      startTimerRef.current = window.setTimeout(() => {
-        startTimerRef.current = null
-        const job = deps.pendingAiJobRef.current
-        if (!job || job.placeholderId !== placeholderId || job.sawRunning) return
-        deps.pendingAiJobRef.current = null
-        deps.applyGraph(
-          deps.nodesRef.current.filter((n) => n.id !== placeholderId),
-          deps.edgesRef.current.filter((e) => e.to !== placeholderId)
-        )
-        deps.setNotice('局部修改任务没有启动，已移除占位卡；请回到对话检查模型或登录状态')
-      }, RUN_START_TIMEOUT_MS)
+      armStartTimer(placeholderId)
       const res = await deps.onRunAiPrompt(text, attachments)
       if (!res.ok) {
+        clearStartTimer()
         deps.pendingAiJobRef.current = null
         deps.applyGraph(
           deps.nodesRef.current.filter((n) => n.id !== placeholderId),
@@ -531,10 +556,12 @@ const LocalEditEditor: React.FC<{
         )
         deps.setNotice(res.error || '局部修改任务启动失败，请检查模型配置')
       } else {
-        // 启动成功才关闭：发起失败时保持编辑框打开，避免 pendingPasteRef 残留到后续无关结果
+        // 确认发起成功后再登记 pendingPasteRef 并关闭编辑框，失败/抛错不泄漏
+        if (pendingPaste) registerPaste(pendingPaste)
         onClose()
       }
     } catch (err) {
+      clearStartTimer()
       setLocalNotice(err instanceof Error ? err.message : String(err))
     } finally {
       setLaunching(false)

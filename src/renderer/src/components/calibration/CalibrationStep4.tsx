@@ -13,7 +13,7 @@ import type { GlbPreviewState } from './calibrationShared'
 export const CalibrationStep4: React.FC<{
   buildResult: CalibrationBuildResult
   report: CalibrationBuildingReport | null
-  activeReviewFloor: { level: number; name: string; planPath: string; prepPath: string }
+  activeReviewFloor: { level: number; name: string; planPath: string; prepPath: string; backdropPath: string | null }
   setActiveReviewLevel: (v: number) => void
   reviewOverlayLevel: number | 'none'
   setReviewOverlayLevel: (v: number | 'none') => void
@@ -130,7 +130,9 @@ export const CalibrationStep4: React.FC<{
                 ? {
                     ...prev,
                     floorPlans: prev.floorPlans.map((fp) =>
-                      fp.level === activeReviewFloor.level ? { ...fp, prepPath: res.prepPath } : fp
+                      fp.level === activeReviewFloor.level
+                        ? { ...fp, prepPath: res.prepPath, backdropPath: res.backdropPath }
+                        : fp
                     )
                   }
                 : prev
@@ -157,7 +159,9 @@ export const CalibrationStep4: React.FC<{
                 ? {
                     ...prev,
                     floorPlans: prev.floorPlans.map((fp) =>
-                      fp.level === activeReviewFloor.level ? { ...fp, prepPath: res.prepPath } : fp
+                      fp.level === activeReviewFloor.level
+                        ? { ...fp, prepPath: res.prepPath, backdropPath: res.backdropPath }
+                        : fp
                     )
                   }
                 : prev

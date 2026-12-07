@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import type { McpConnectorInfo } from '@shared/ipc'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import { newNodeId, type CanvasEdge, type CanvasNode } from './canvasModel'
@@ -56,6 +56,13 @@ export function useCanvasCapture(deps: CanvasCaptureDeps): {
     onRunAiPrompt,
     getCenterWorld
   } = deps
+  const startTimerRef = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      if (startTimerRef.current) window.clearTimeout(startTimerRef.current)
+    },
+    []
+  )
 
   const runCapture = useCallback(
     async (hostId: ViewportCaptureHostId) => {
@@ -109,7 +116,9 @@ export function useCanvasCapture(deps: CanvasCaptureDeps): {
       setSelection(new Set([placeholderId]))
       setNotice(`正在截取 ${host.label} 视口（${host.requirement}）…`)
 
-      window.setTimeout(() => {
+      if (startTimerRef.current) window.clearTimeout(startTimerRef.current)
+      startTimerRef.current = window.setTimeout(() => {
+        startTimerRef.current = null
         const job = pendingAiJobRef.current
         if (!job || job.placeholderId !== placeholderId || job.sawRunning) return
         pendingAiJobRef.current = null
@@ -122,6 +131,10 @@ export function useCanvasCapture(deps: CanvasCaptureDeps): {
 
       const res = await onRunAiPrompt(text, [])
       if (!res.ok) {
+        if (startTimerRef.current) {
+          window.clearTimeout(startTimerRef.current)
+          startTimerRef.current = null
+        }
         if (pendingAiJobRef.current?.placeholderId === placeholderId) {
           pendingAiJobRef.current = null
         }

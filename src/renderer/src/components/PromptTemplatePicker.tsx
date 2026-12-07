@@ -27,12 +27,14 @@ export function useTemplateChannelBinding(): (t: PromptTemplate) => Promise<stri
     if (!imageGen?.enabled) {
       return `模版建议模型「${t.model}」，生图未启用，未切换渠道`
     }
-    const channels = imageChannelsOf(imageGen)
+    const channels = imageChannelsOf(imageGen).filter((c) => c.enabled)
     const matched = matchImageChannel(channels, t.model)
     if (!matched) {
-      return `模版建议模型「${t.model}」，已配置生图渠道中无同名模型，未切换渠道`
+      return `模版建议模型「${t.model}」，已启用生图渠道中无同名模型，未切换渠道`
     }
     if (channels[0]?.id === matched.id) {
+      // 显式清空之前可能选中的备用渠道单次覆盖，避免残留
+      setPendingImageChannelId(null)
       return `已填入提示词，当前主渠道「${matched.name}」即绑定模型 ${matched.model}`
     }
     // 只覆盖当次生成，不改全局主渠道（模板不应静默改写用户设置）
