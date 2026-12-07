@@ -143,7 +143,7 @@ async function extractDocx(docxPath: string): Promise<string> {
 }
 
 /** ExcelJS 单元格取值：公式/富文本/超链接是对象，String() 会变成 [object Object] */
-function cellText(v: unknown): string {
+function excelCellText(v: unknown): string {
   if (v == null) return ''
   if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v)
   if (typeof v === 'object') {
@@ -170,7 +170,7 @@ async function extractXlsx(xlsxPath: string): Promise<string> {
     sheet.eachRow((row) => {
       const cells = (row.values as unknown[])
         .slice(1)
-        .map((v) => cellText(v))
+        .map((v) => excelCellText(v))
         .join('\t')
         .trim()
       if (cells) lines.push(cells)

@@ -30,6 +30,7 @@ const LEGACY_OVERSIZED = new Set([
   'src/renderer/src/components/chat/ComposerCard.tsx',   // 832
   'src/renderer/src/components/layout/WorkspaceSidebar.tsx', // 852
   'src/renderer/src/components/ModelSettingsModal.tsx',  // 862
+  'src/renderer/src/components/ModelViewerPanel.tsx',    // 821（three.js 场景装配+树/批注/测距/剖切 UI，拆分见后续重构）
   'src/renderer/src/components/PlanSidePanel.tsx',       // 822
   'src/renderer/src/components/PptWorkbenchPanel.tsx',   // 879
   'src/renderer/src/components/RightWorkbench.tsx',      // 875

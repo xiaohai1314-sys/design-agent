@@ -11,7 +11,7 @@
  */
 import type { DepthEstimationProtocol } from '../../shared/modelingTypes'
 import { getByPath } from './videoChannelExec'
-import { assertSafeResultUrl, readLimitedBuffer } from './meshChannelExec'
+import { assertSafeResultUrl, readLimitedBuffer } from './resultDownloadGuard'
 import { withRequestTimeout } from './imageChannelExec'
 
 const DEPTH_REQUEST_TIMEOUT_MS = 60_000

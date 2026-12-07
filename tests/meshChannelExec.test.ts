@@ -6,10 +6,10 @@ import {
   meshExtFromUrl,
   parseMeshPoll,
   parseMeshTaskId,
-  assertSafeResultUrl,
   resolveMeshGenProtocol,
   runMeshGeneration
 } from '../src/runtime/tools/meshChannelExec'
+import { assertSafeResultUrl } from '../src/runtime/tools/resultDownloadGuard'
 
 describe('meshGen 协议清洗（imageChannels）', () => {
   test('enabled 必须显式 true，字段清洗', () => {

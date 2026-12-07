@@ -1,7 +1,7 @@
 import type { ImageGenChannel } from '@shared/protocol'
 import type { ImageVideoProtocol } from '@shared/videoTypes'
 import { normalizeOpenAiBaseUrl, withRequestTimeout } from './imageChannelExec'
-import { assertSafeResultUrl, readLimitedBuffer } from './meshChannelExec'
+import { assertSafeResultUrl, readLimitedBuffer } from './resultDownloadGuard'
 
 /**
  * 视频渠道执行（功能三）：异步任务型接口「提交 → 轮询 → 取回文件」。
