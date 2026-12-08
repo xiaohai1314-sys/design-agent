@@ -435,7 +435,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   // 原地 AI 任务收尾：交付物落位 / 纯文字转便签（逻辑外移守 1700 行冻结线）
   const getMountedTaskId = usePendingAiJob({
     pendingAiJobRef, running, deliverables, activeTaskId, nodesRef, edgesRef,
-    applyGraph, pushHistory, setSelection, setNotice, onFinished: finishJob
+    applyGraph, pushHistory, setSelection, setNotice, boardLoaded, onFinished: finishJob
   })
 
   const selectedNodes = useMemo(

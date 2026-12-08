@@ -3,12 +3,8 @@ import { Box, Clapperboard, Play, Sparkles } from 'lucide-react'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import { CanvasGenerateControls } from './CanvasGenerateControls'
 import { hasPanoramaSegment } from '../../panorama'
-import {
-  cancelActiveDirectImageIfTaskChanged,
-  cancelDirectImageRun,
-  isDirectImageBusy,
-  runDirectImageNode
-} from './canvasDirectImage'
+import { cancelDirectImageRun, isDirectImageBusy, runDirectImageNode } from './canvasDirectImage'
+import { useCanvasJobScope } from './useCanvasJobScope'
 import {
   baseName,
   buildAgentTaskText,
@@ -633,6 +629,8 @@ export function usePendingAiJob(deps: {
   pendingAiJobRef: React.MutableRefObject<CanvasPendingAiJob | null>
   running: boolean
   deliverables: Array<Deliverable & { turnNumber: number }>
+  /** 画布已从磁盘/本地载入完成：补位必须等载入落地，否则会写进空图被覆盖 */
+  boardLoaded: boolean
   activeTaskId: string | null
   nodesRef: React.MutableRefObject<CanvasNode[]>
   edgesRef: React.MutableRefObject<CanvasEdge[]>
@@ -643,21 +641,23 @@ export function usePendingAiJob(deps: {
   onFinished?: (res: CanvasJobFinishedPayload) => void
 }): () => string | null {
   const {
-    pendingAiJobRef, running, deliverables, activeTaskId, nodesRef, edgesRef,
+    pendingAiJobRef, running, deliverables, boardLoaded, activeTaskId, nodesRef, edgesRef,
     applyGraph, pushHistory, setSelection, setNotice, onFinished
   } = deps
   const [jobTick, setJobTick] = useState(0)
   const mountedTaskIdRef = useRef<string | null>(activeTaskId)
   mountedTaskIdRef.current = activeTaskId
-  // 切换任务：上一任务的画布任务必须脱离画布（否则并发锁永不释放，且结果会串写到新画布）
-  useEffect(() => {
-    const job = pendingAiJobRef.current
-    if (job && job.taskId && job.taskId !== activeTaskId) {
-      pendingAiJobRef.current = null
-      setNotice('已切换任务，上一任务的画布生成已脱离画布（成图仍保留在该任务对话中）')
-    }
-    cancelActiveDirectImageIfTaskChanged(activeTaskId)
-  }, [activeTaskId, pendingAiJobRef, setNotice])
+  const { advanceReconcile } = useCanvasJobScope({
+    boardLoaded, activeTaskId, deliverables, pendingAiJobRef, nodesRef,
+    detachJob: () => { pendingAiJobRef.current = null },
+    applyGraph, pushHistory, setSelection, setNotice
+  })
+  /** 任务收尾统一出口：释放并发锁 + 推进补位标记（否则用户删掉的图会在下一回合被「补」回来） */
+  const completeJob = useCallback((finished: CanvasJobFinishedPayload): void => {
+    pendingAiJobRef.current = null
+    advanceReconcile()
+    onFinished?.(finished)
+  }, [advanceReconcile, onFinished])
   useEffect(() => {
     const job = pendingAiJobRef.current
     if (!job) return
@@ -717,8 +717,7 @@ export function usePendingAiJob(deps: {
       // 回合仍在跑：保留 job 等后续交付；已结束则收尾并通知工作流队列
       if (!running) {
         const finished = { ok: job.placedCount > 0 || created.length > 0, createdNodes: job.createdNodes ?? created, sourceIds: job.sourceIds }
-        pendingAiJobRef.current = null
-        onFinished?.(finished)
+        completeJob(finished)
       }
       return
     }
@@ -746,8 +745,7 @@ export function usePendingAiJob(deps: {
           edgesRef.current.filter((e) => e.to !== job.placeholderId && e.from !== job.placeholderId)
         )
         const finished = { ok: false, createdNodes: [], sourceIds: job.sourceIds }
-        pendingAiJobRef.current = null
-        onFinished?.(finished)
+        completeJob(finished)
         return
       }
       // 已有成图落位时不再补便签，只收尾
@@ -788,9 +786,8 @@ export function usePendingAiJob(deps: {
         createdNodes: placed,
         sourceIds: job.sourceIds
       }
-      pendingAiJobRef.current = null
-      onFinished?.(finished)
+      completeJob(finished)
     }
-  }, [activeTaskId, applyGraph, deliverables, pushHistory, running, jobTick, onFinished])
+  }, [activeTaskId, applyGraph, deliverables, pushHistory, running, jobTick, completeJob, onFinished])
   return () => mountedTaskIdRef.current
 }
