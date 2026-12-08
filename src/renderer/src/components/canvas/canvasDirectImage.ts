@@ -160,7 +160,16 @@ export async function runDirectImageNode(
       [...edgesRef.current.filter((e) => e.to !== phId), ...newEdges]
     )
     setSelection(new Set(created.map((c) => c.id)))
-    setNotice(`已出图 ${created.length} 张（${r.channelName ?? ''}${r.model ? ' · ' + r.model : ''}）`)
+    // 参考图能力降级要如实告知：渠道吃不下全部参考图时只送了前 N 张
+    const refNote =
+      r.requestedRefCount !== undefined &&
+      r.usedRefCount !== undefined &&
+      r.usedRefCount < r.requestedRefCount
+        ? `，参考图仅用 ${r.usedRefCount}/${r.requestedRefCount} 张`
+        : ''
+    setNotice(
+      `已出图 ${created.length} 张（${r.channelName ?? ''}${r.model ? ' · ' + r.model : ''}${refNote}）`
+    )
     return { ok: true, created }
   } catch (err) {
     removePh()

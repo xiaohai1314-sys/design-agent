@@ -646,6 +646,9 @@ export type RuntimeOutbound =
       paths?: string[]
       channelName?: string
       model?: string
+      /** 实际送出的参考图张数（小于 requestedRefCount 即发生能力降级） */
+      usedRefCount?: number
+      requestedRefCount?: number
       error?: string
     }
   | { type: 'distill_done'; requestId: string; projectId: string; ok: boolean; updated: boolean } | { type: 'force_compact_done'; requestId: string; threadId: string; ok: boolean; compacted: boolean; archivePath?: string; reason?: string } | { type: 'side_answer'; requestId: string; threadId: string; ok: boolean; text?: string; error?: string }

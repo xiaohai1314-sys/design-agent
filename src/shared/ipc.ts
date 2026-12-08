@@ -819,6 +819,9 @@ export interface DirectImageResult {
   paths?: string[]
   channelName?: string
   model?: string
+  /** 实际送出的参考图张数（小于 requestedRefCount 即发生能力降级） */
+  usedRefCount?: number
+  requestedRefCount?: number
   error?: string
   /** 默认权限模式且未确认：需渲染端先弹审批 */
   needsApproval?: boolean

@@ -56,6 +56,8 @@ describe('图生图多参考图降级', () => {
     })
 
     expect(hit.buf.length).toBeGreaterThan(0)
+    // 降级后如实回传实际使用张数，供上层提示「参考图仅用 1/3 张」
+    expect(hit.usedRefCount).toBe(1)
     expect(forms).toHaveLength(2)
     // 首次：三张参考图走 image[]
     expect(forms[0].getAll('image[]')).toHaveLength(3)

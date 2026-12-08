@@ -55,12 +55,32 @@ export async function runImageWithChannelChain(params: {
    * 工具层不走此分支（其参考图数量由工具 schema 与渠道能力共同约束）。
    */
   clampRefsToChannel?: boolean
-}): Promise<{ buf: Buffer; bufs: Buffer[]; channel: ImageGenChannel; model: string }> {
+}): Promise<{
+  buf: Buffer
+  bufs: Buffer[]
+  channel: ImageGenChannel
+  model: string
+  /** 该渠道实际送出的参考图张数（小于请求数即发生了能力降级） */
+  usedRefCount: number
+}> {
   const roleOrdered = sortChannelsForRole(params.channels, (params.role ?? params.req.kind) as never)
   const preferred = params.preferredChannelId
     ? roleOrdered.find((c) => c.id === params.preferredChannelId)
     : undefined
-  const ordered = preferred ? [preferred, ...roleOrdered.filter((c) => c.id !== preferred.id)] : roleOrdered
+  // 用户显式指定的单次渠道始终置顶（明确意图优先，即便其参考图能力不足）
+  const head = preferred ? [preferred] : []
+  const body = preferred ? roleOrdered.filter((c) => c.id !== preferred.id) : roleOrdered
+  // 多参考图：先走「能一次吃下全部参考图」的渠道，避免首选渠道裁成 1 张导致参考信息丢失；
+  // 能力不足的渠道仍留在队尾兜底（届时按 maxRefImages 裁剪）
+  const refCount = params.req.refPaths?.length ?? 0
+  const ordered =
+    refCount >= 2
+      ? [
+          ...head,
+          ...body.filter((c) => channelMaxRefImages(c) >= refCount),
+          ...body.filter((c) => channelMaxRefImages(c) < refCount)
+        ]
+      : [...head, ...body]
   const failures: string[] = []
   for (const channel of ordered) {
     try {
@@ -75,7 +95,13 @@ export async function runImageWithChannelChain(params: {
         signal: params.signal,
         fallbackDefaultSize: params.fallbackDefaultSize
       })
-      return { buf: hit.buf, bufs: hit.bufs, channel, model: hit.model }
+      return {
+        buf: hit.buf,
+        bufs: hit.bufs,
+        channel,
+        model: hit.model,
+        usedRefCount: hit.usedRefCount
+      }
     } catch (err) {
       if (params.signal.aborted) throw err
       failures.push(`${channel.name}：${err instanceof Error ? err.message : String(err)}`)

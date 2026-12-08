@@ -243,8 +243,9 @@ export async function runImageOnChannel(params: {
   signal: AbortSignal
   /** 渠道未设 defaultSize 时的兜底尺寸（运行时传入全局配置的 defaultSize） */
   fallbackDefaultSize?: string
-}): Promise<{ buf: Buffer; bufs: Buffer[]; model: string }> {
+}): Promise<{ buf: Buffer; bufs: Buffer[]; model: string; usedRefCount: number }> {
   const { channel, req, signal } = params
+  const allRefs = req.refPaths ?? (req.refPath ? [req.refPath] : [])
   if (channel.protocol === 'controlnet') {
     const hit = await runImageOnComfyChannel({
       channel,
@@ -256,7 +257,8 @@ export async function runImageOnChannel(params: {
       signal,
       fallbackDefaultSize: params.fallbackDefaultSize
     })
-    return { ...hit, bufs: [hit.buf] }
+    // ComfyUI 内置工作流只吃一张控制图
+    return { ...hit, bufs: [hit.buf], usedRefCount: Math.min(1, allRefs.length) }
   }
   if (channel.protocol === 'ark') {
     const hit = await runImageOnArkChannel({
@@ -271,7 +273,8 @@ export async function runImageOnChannel(params: {
       signal,
       fallbackDefaultSize: params.fallbackDefaultSize
     })
-    return { ...hit, bufs: [hit.buf] }
+    // 方舟硬上限 10 张（见 ARK_MAX_REF_IMAGES）
+    return { ...hit, bufs: [hit.buf], usedRefCount: Math.min(allRefs.length, 10) }
   }
   const baseUrl = normalizeOpenAiBaseUrl(channel.baseUrl)
   const targetModel = (
@@ -311,6 +314,10 @@ export async function runImageOnChannel(params: {
 
   let imagesStatus: number | null = null
   let imgBufs: Buffer[] | null = null
+  /** images/edits 实际提交的参考图张数（多图被 400 拒绝退化为首图时记为 1） */
+  let submittedEditRefs = allRefs.length
+  /** 成图来源：images 路径的参考图数需按实际提交值回传，chat 路径则全部送出 */
+  let bufsFrom: 'images' | 'chat' | null = null
   let imagesErr = ''
   let chatErr = ''
   const count = Math.min(4, Math.max(1, Math.trunc(req.count ?? 1)))
@@ -360,6 +367,7 @@ export async function runImageOnChannel(params: {
         }
         resp = await sendEdit(paths)
         if (!resp.ok && resp.status === 400 && paths.length > 1) {
+          submittedEditRefs = 1
           // 部分兼容层只认单图 image 字段、不认 image[]：退化为首图重试，
           // 避免多图请求被 400 拒绝后整条渠道作废（参考图能力差异在此吸收）
           resp = await sendEdit(paths.slice(0, 1))
@@ -390,6 +398,7 @@ export async function runImageOnChannel(params: {
       imagesStatus = resp.status
       if (resp.ok) {
         imgBufs = await extractFromImagesResp(resp)
+        bufsFrom = 'images'
       } else {
         const body = (await resp.text().catch(() => '')).slice(0, 220)
         imagesErr = `HTTP ${resp.status}${body ? `：${body}` : ''}`
@@ -415,6 +424,7 @@ export async function runImageOnChannel(params: {
         }
       })
       imgBufs = single ? [single] : null
+      if (single) bufsFrom = 'chat'
     } catch (err) {
       if (signal.aborted) throw err
       chatErr = formatFetchError(err, signal, IMAGE_REQUEST_TIMEOUT_MS / 1000)
@@ -437,5 +447,7 @@ export async function runImageOnChannel(params: {
     const detail = parts.join('；') || (imagesStatus ? `HTTP ${imagesStatus}` : '请求异常/超时')
     throw new Error(`模型（${targetModel}）或所在中转渠道${unsupportedLabel}（${detail}）`)
   }
-  return { buf: imgBufs[0], bufs: imgBufs, model: targetModel }
+  const usedRefCount =
+    bufsFrom === 'images' && req.kind === 'edit' ? submittedEditRefs : allRefs.length
+  return { buf: imgBufs[0], bufs: imgBufs, model: targetModel, usedRefCount }
 }

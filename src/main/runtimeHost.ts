@@ -177,7 +177,15 @@ export class AgentRuntimeHost extends EventEmitter {
         clearTimeout(timer)
         this.directImageInFlight.delete(threadId)
         if (msg.type === 'direct_image_done') {
-          resolveReply({ ok: msg.ok, paths: msg.paths, channelName: msg.channelName, model: msg.model, error: msg.error })
+          resolveReply({
+            ok: msg.ok,
+            paths: msg.paths,
+            channelName: msg.channelName,
+            model: msg.model,
+            usedRefCount: msg.usedRefCount,
+            requestedRefCount: msg.requestedRefCount,
+            error: msg.error
+          })
         } else {
           resolveReply({ ok: false, error: '智能体进程已退出' })
         }

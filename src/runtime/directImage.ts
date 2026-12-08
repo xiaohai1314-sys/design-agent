@@ -16,7 +16,13 @@ export const directImageJobs = new Map<string, AbortController>()
 export async function runDirectImage(
   msg: Extract<RuntimeInbound, { type: 'direct_image' }>,
   signal: AbortSignal
-): Promise<{ paths: string[]; channelName: string; model: string }> {
+): Promise<{
+  paths: string[]
+  channelName: string
+  model: string
+  usedRefCount: number
+  requestedRefCount: number
+}> {
   const channels = resolveCandidateImageChannels({
     imageGenConfig: msg.imageGenConfig,
     modelProfile: msg.modelProfile
@@ -25,7 +31,7 @@ export async function runDirectImage(
   // 有参考图即走图生图（与 edit_image_with_ref 同口径：kind=edit，走各渠道的改图端点/模型）
   const refPaths = (msg.refPaths ?? []).filter(Boolean)
   const isEdit = refPaths.length > 0
-  const { bufs, channel, model } = await runImageWithChannelChain({
+  const { bufs, channel, model, usedRefCount } = await runImageWithChannelChain({
     channels,
     req: {
       kind: isEdit ? 'edit' : 'generate',
@@ -49,5 +55,11 @@ export async function runDirectImage(
     prompt: msg.prompt,
     sourceTool: isEdit ? 'edit_image_with_ref' : 'generate_image'
   })
-  return { paths, channelName: channel.name, model }
+  return {
+    paths,
+    channelName: channel.name,
+    model,
+    usedRefCount,
+    requestedRefCount: refPaths.length
+  }
 }
