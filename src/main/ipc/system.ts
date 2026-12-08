@@ -233,7 +233,12 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       preferredImageChannelId: payload.imageChannelId,
       imageGenConfig: modelSettings.imageGen,
       modelProfile
-    })
+    }, payload.threadId)
+  })
+
+  // 画布直连出图「停止」：按 threadId 找到在飞请求并下发取消
+  ipcMain.handle(IPC_CHANNELS.AgentCancelDirectImage, (_e, payload: { threadId?: string }) => {
+    if (payload?.threadId) runtimeHost.cancelDirectImage(payload.threadId)
   })
 
   const dispatchSuspendedResume = async (

@@ -14,6 +14,21 @@ import { markRecipeDone, registerRecipe } from '../../imageRecipeTracker'
 
 /** 直连出图进行中（不占 pendingAiJobRef，避免交付物监听误认领；单独防并发） */
 let directImageBusy = false
+/** 在飞请求的占位卡与任务 id，供占位卡「停止」按钮定位取消 */
+let activeRun: { placeholderId: string; taskId: string } | null = null
+
+/** 是否有直连出图在执行（板内并发锁需与 pendingAiJobRef 一并判断） */
+export function isDirectImageBusy(): boolean {
+  return directImageBusy
+}
+
+/** 占位卡「停止」：命中在飞请求则下发取消，返回是否命中 */
+export function cancelDirectImageRun(placeholderId: string): boolean {
+  if (!activeRun || activeRun.placeholderId !== placeholderId) return false
+  const cancel = window.designAgent?.agent?.cancelDirectImage
+  if (typeof cancel === 'function') void cancel({ threadId: activeRun.taskId }).catch(() => {})
+  return true
+}
 
 export interface DirectImageNodeDeps {
   node: CanvasNode
@@ -43,6 +58,7 @@ export async function runDirectImageNode(
   }
   directImageBusy = true
   const phId = newNodeId()
+  activeRun = { placeholderId: phId, taskId: activeTaskId }
   const ph: CanvasNode = {
     id: phId,
     type: 'image',
@@ -149,5 +165,6 @@ export async function runDirectImageNode(
     return { ok: false, created: [] }
   } finally {
     directImageBusy = false
+    activeRun = null
   }
 }

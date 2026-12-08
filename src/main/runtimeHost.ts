@@ -8,6 +8,8 @@ import type { DirectImageResult, ForceCompactResult, SideAskPayload, SideAskResu
 
 export class AgentRuntimeHost extends EventEmitter {
   private child: UtilityProcess | null = null
+  /** 在飞的直连出图：threadId → requestId（供「停止」定位） */
+  private directImageInFlight = new Map<string, string>()
   private ready = false
   private queue: RuntimeInbound[] = []
   private disposing = false
@@ -159,17 +161,21 @@ export class AgentRuntimeHost extends EventEmitter {
 
   /** 画布直连出图（与 mcp_check 同款请求-回执）；超时 5 分钟后发取消 */
   directImage(
-    payload: Omit<Extract<RuntimeInbound, { type: 'direct_image' }>, 'type' | 'requestId'>
+    payload: Omit<Extract<RuntimeInbound, { type: 'direct_image' }>, 'type' | 'requestId'>,
+    threadId: string
   ): Promise<DirectImageResult> {
     const requestId = randomUUID()
+    this.directImageInFlight.set(threadId, requestId)
     return new Promise((resolveReply) => {
       const timer = setTimeout(() => {
         this.pendingReplies.delete(requestId)
+        this.directImageInFlight.delete(threadId)
         this.send({ type: 'direct_image_cancel', requestId })
         resolveReply({ ok: false, error: '直连出图超时（5 分钟）' })
       }, 300000)
       this.pendingReplies.set(requestId, (msg) => {
         clearTimeout(timer)
+        this.directImageInFlight.delete(threadId)
         if (msg.type === 'direct_image_done') {
           resolveReply({ ok: msg.ok, paths: msg.paths, channelName: msg.channelName, model: msg.model, error: msg.error })
         } else {
@@ -178,6 +184,13 @@ export class AgentRuntimeHost extends EventEmitter {
       })
       this.send({ type: 'direct_image', requestId, ...payload })
     })
+  }
+
+  /** 用户点「停止」：给运行时下发取消，回执由 pendingReplies 正常结算 */
+  cancelDirectImage(threadId: string): void {
+    const requestId = this.directImageInFlight.get(threadId)
+    if (!requestId) return
+    this.send({ type: 'direct_image_cancel', requestId })
   }
 
   /** 手动强制压缩某任务的上下文（运行时既有压缩机制，force 触发）；超时 70 秒（摘要生成较慢） */

@@ -53,6 +53,7 @@ export const IPC_CHANNELS = {
   AgentForceCompact: 'agent:force-compact',
   AgentSideAsk: 'agent:side-ask',
   AgentDirectImage: 'agent:direct-image',
+  AgentCancelDirectImage: 'agent:cancel-direct-image',
   AgentGetPermissionMode: 'agent:get-permission-mode',
   AgentSetPermissionMode: 'agent:set-permission-mode',
   AgentPickFiles: 'agent:pick-files',
@@ -903,6 +904,8 @@ export interface DesignAgentBridgeApi {
     sideAsk: (payload: SideAskPayload) => Promise<SideAskResult>
     /** 画布 AI 节点直连出图；审批跟随当前权限模式 */
     directImage: (payload: DirectImagePayload) => Promise<DirectImageResult>
+    /** 取消该任务进行中的直连出图（占位卡「停止」按钮） */
+    cancelDirectImage: (payload: { threadId: string }) => Promise<void>
     getPermissionMode: () => Promise<PermissionMode>
     setPermissionMode: (mode: PermissionMode) => Promise<PermissionMode>
     pickFiles: () => Promise<AgentAttachment[]>

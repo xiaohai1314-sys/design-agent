@@ -3,7 +3,7 @@ import { Box, Clapperboard, Play, Sparkles } from 'lucide-react'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import { CanvasGenerateControls } from './CanvasGenerateControls'
 import { hasPanoramaSegment } from '../../panorama'
-import { runDirectImageNode } from './canvasDirectImage'
+import { cancelDirectImageRun, isDirectImageBusy, runDirectImageNode } from './canvasDirectImage'
 import {
   baseName,
   buildAgentTaskText,
@@ -179,7 +179,7 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
         setNotice('当前环境不支持画布内直接运行')
         return false
       }
-      if (pendingAiJobRef.current) {
+      if (pendingAiJobRef.current || isDirectImageBusy()) {
         setNotice('已有画布 AI 任务在执行，等它完成后再运行节点')
         return false
       }
@@ -397,7 +397,8 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     if (
       workflowQueueRef.current.length > 0 ||
       workflowTotalRef.current > 0 ||
-      pendingAiJobRef.current
+      pendingAiJobRef.current ||
+      isDirectImageBusy()
     ) {
       setNotice('已有画布工作流或 AI 任务在执行')
       return
@@ -432,6 +433,13 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   }, [nodesRef, edgesRef, selectionRef, runActionNode, applyGraph, setNotice])
   const stopGeneratingNode = useCallback(
     (placeholderId: string): void => {
+      // 直连出图不占 pendingAiJobRef：命中在飞请求时下发取消，结果回执走失败分支自行移除占位卡
+      if (cancelDirectImageRun(placeholderId)) {
+        workflowQueueRef.current = []
+        workflowTotalRef.current = 0
+        setNotice('已取消出图')
+        return
+      }
       const job = pendingAiJobRef.current
       if (!job || job.placeholderId !== placeholderId) return
       if (job.recipeId) markRecipeFailed(job.recipeId)

@@ -54,6 +54,7 @@ import { findFreeNodePlacement } from './canvasPlacement'
 import { renderCanvasToHiResPng } from './canvasExport'
 import { CanvasNodeView } from './CanvasNodeView'
 import { useCanvasNodeRun, usePendingAiJob, type CanvasJobFinishedPayload, type CanvasPendingAiJob } from './CanvasActionNodes'
+import { isDirectImageBusy } from './canvasDirectImage'
 import { LocalEditHost } from './CanvasLocalEdit'
 import { createStartConnect, useCanvasDrag, type ConnectingState } from './useCanvasDrag'
 import { CanvasContextMenu } from './CanvasContextMenu'
@@ -1112,8 +1113,8 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
         setNotice('当前环境不支持画布内直接生成')
         return
       }
-      // 与节点运行共用同一把并发锁：不能直接覆盖进行中的 job
-      if (pendingAiJobRef.current) {
+      // 与节点运行共用同一把并发锁：不能直接覆盖进行中的 job（含直连出图）
+      if (pendingAiJobRef.current || isDirectImageBusy()) {
         setNotice('已有画布 AI 任务在执行，等它完成后再运行节点')
         return
       }
