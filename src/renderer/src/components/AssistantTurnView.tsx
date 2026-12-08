@@ -1093,6 +1093,21 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({
                   >
                     发送到画布
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      // 直达全景：先让右侧面板显示该图（非全景时错误提示有处可显示），
+                      // 再请工作台按 2:1 校验后打开全景，避免普通图片被硬撑成球面
+                      onPreview?.(item.path, item.title)
+                      window.dispatchEvent(
+                        new CustomEvent('design-agent:open-panorama', { detail: { path: item.path } })
+                      )
+                    }}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                  >
+                    全景查看
+                  </button>
                 </>
               )}
               <button

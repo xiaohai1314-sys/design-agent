@@ -34,6 +34,15 @@ const CadViewerPanel = React.lazy(() => import('./CadViewerPanel').then((m) => (
 const PanoramaViewer = React.lazy(() => import('./PanoramaViewer').then((m) => ({ default: m.PanoramaViewer })))
 const loadPanoramaDataUrl = (path: string): Promise<string> =>
   import('./PanoramaViewer').then((m) => m.loadPanoramaDataUrl(path))
+
+/** 读 data URL 的像素尺寸（仅用于「是不是 2:1 全景」判定） */
+const loadImageSize = (dataUrl: string): Promise<{ w: number; h: number }> =>
+  new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight })
+    img.onerror = () => reject(new Error('图片解码失败，无法判断是否为全景'))
+    img.src = dataUrl
+  })
 const ModelViewerPanel = React.lazy(() => import('./ModelViewerPanel').then((m) => ({ default: m.ModelViewerPanel })))
 const PptWorkbenchPanel = React.lazy(() => import('./PptWorkbenchPanel').then((m) => ({ default: m.PptWorkbenchPanel })))
 const PdfPreviewPanel = React.lazy(() => import('./OfficePreviewPanels').then((m) => ({ default: m.PdfPreviewPanel })))
@@ -252,21 +261,44 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
     naturalWidth: previewState.naturalWidth,
     naturalHeight: previewState.naturalHeight
   })
-  const openPanorama = async (): Promise<void> => {
-    if (!previewTarget) return
+  /**
+   * 打开全景。explicitPath 供对话流交付卡直达使用（此时右侧面板可能还没打开该图）；
+   * 显式路径下先按比例校验，避免把普通图片当全景撑成球面。
+   */
+  const openPanorama = async (explicitPath?: string): Promise<void> => {
+    const targetPath = explicitPath ?? previewTarget?.path
+    if (!targetPath) return
     setPanoramaError(null)
     try {
-      const targetPath = previewTarget.path
-      const dataUrl = previewState.kind === 'image' && previewState.content
-        ? previewState.content
-        : await loadPanoramaDataUrl(targetPath)
-      if (!previewTarget || previewTarget.path !== targetPath) return
+      const dataUrl =
+        !explicitPath && previewState.kind === 'image' && previewState.content
+          ? previewState.content
+          : await loadPanoramaDataUrl(targetPath)
+      if (explicitPath) {
+        const size = await loadImageSize(dataUrl)
+        if (!looksLikePanorama({ naturalWidth: size.w, naturalHeight: size.h })) {
+          setPanoramaError('该图不是 2:1 等距全景，未打开全景视图')
+          return
+        }
+      }
+      if (!explicitPath && (!previewTarget || previewTarget.path !== targetPath)) return
       setPanoramaDataUrl(dataUrl)
       setPanoramaOpen(true)
     } catch (err) {
       setPanoramaError(err instanceof Error ? err.message : String(err))
     }
   }
+
+  useEffect(() => {
+    const onOpenPanorama = (event: Event): void => {
+      const path = (event as CustomEvent<{ path?: string }>).detail?.path
+      if (path) void openPanorama(path)
+    }
+    window.addEventListener('design-agent:open-panorama', onOpenPanorama)
+    return () => window.removeEventListener('design-agent:open-panorama', onOpenPanorama)
+    // openPanorama 依赖 previewTarget/previewState，事件回调里再取最新值即可
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewTarget?.path, previewState.kind, previewState.content])
 
   useEffect(() => {
     if (!previewTarget) {
