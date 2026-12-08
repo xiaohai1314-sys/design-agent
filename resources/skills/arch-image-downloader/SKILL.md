@@ -23,6 +23,8 @@ python <技能目录>/scripts/download.py "<文章链接>" --output "<工作区>
 python <技能目录>/scripts/download.py --batch "<工作区>/urls.txt" --output "<工作区>/references/gallery" --workers 3 --min-size 30
 ```
 
+输出目录下会为每篇文章建独立子目录（`序号_标题`），不同文章的同名图片不会互相覆盖或被跳过。
+
 ## 常用参数
 
 | 参数 | 默认值 | 说明 |
@@ -40,9 +42,9 @@ python <技能目录>/scripts/download.py --batch "<工作区>/urls.txt" --outpu
 
 ## 三大站点自动高清规则
 
-- **ArchDaily (`archdaily.cn`)**：自动把 `/thumb_jpg/`、`/newsletter/` 升级为 `/large_jpg/` 原图；若失败自动回退 `/slideshow/`，兼容 `data-src` 懒加载。
-- **谷德 (`gooood.cn`)**：自动剥离图片 URL 水印/缩放查询参数取无损原图，兼容 `lazy-src` / `data-lazy`。
-- **有方 (`archiposition.com`)**：自动携带文章 `Referer` 头避免 403 防盗链并剥离查询参数取原图。
+- **ArchDaily (`archdaily.cn`)**：自动把 `/thumb_jpg/`、`/newsletter/` 升级为 `/large_jpg/` 原图，兼容 `data-src` 懒加载。
+- **谷德 (`gooood.cn`)**：升级图片路径取原图，查询串原样保留（兼容带签名的 CDN 链接），兼容 `lazy-src` / `data-lazy`。
+- **有方 (`archiposition.com`)**：自动携带文章 `Referer` 头避免 403 防盗链；查询串保留，避免截断签名参数。
 
 ## 与灵感库联动
 

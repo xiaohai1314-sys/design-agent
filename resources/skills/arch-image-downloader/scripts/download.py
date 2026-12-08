@@ -32,6 +32,8 @@ import requests
 from bs4 import BeautifulSoup
 
 MAX_BYTES = 40 * 1024 * 1024
+# 重定向最多跟 3 跳；每一跳都必须重新通过公网校验（防被引到本机/内网/云元数据地址）
+MAX_REDIRECTS = 3
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -82,6 +84,15 @@ def find_rule(host: str) -> SiteRule | None:
         if rule.accepts(host):
             return rule
     return None
+
+
+def upgrade_image_url(rule: SiteRule, url: str) -> str:
+    """只升级路径段、保留查询串：带签名的 CDN 地址丢掉 ?token=... 会直接 403。"""
+    parsed = urlparse(url)
+    upgraded = rule.upgrade(parsed.path)
+    if upgraded == parsed.path:
+        return url
+    return parsed._replace(path=upgraded).geturl()
 
 
 # ---------------------------------------------------------------- 地址安全检查
@@ -142,16 +153,33 @@ def safe_filename(index: int, url: str, limit: int = 80) -> str:
 
 
 def _get(session: requests.Session, url: str, referer: str, timeout: int) -> requests.Response | None:
-    try:
-        return session.get(
-            url,
-            headers={"User-Agent": USER_AGENT, "Referer": referer},
-            timeout=timeout,
-            stream=True,
-            allow_redirects=True,
-        )
-    except requests.RequestException:
-        return None
+    """手动跟跳转：每一跳都重新做公网校验，避免被 30x 引到本机、内网或云元数据地址。"""
+    target = url
+    headers = {"User-Agent": USER_AGENT}
+    if referer:
+        headers["Referer"] = referer
+    for _ in range(MAX_REDIRECTS + 1):
+        if not is_fetchable(target):
+            return None
+        try:
+            resp = session.get(
+                target,
+                headers=headers,
+                timeout=timeout,
+                stream=True,
+                allow_redirects=False,
+            )
+        except requests.RequestException:
+            return None
+        if resp.is_redirect:
+            location = (resp.headers.get("Location") or "").strip()
+            resp.close()
+            if not location:
+                return None
+            target = urljoin(target, location)
+            continue
+        return resp
+    return None
 
 
 def collect_image_urls(session: requests.Session, article_url: str, rule: SiteRule, timeout: int) -> list[str]:
@@ -173,7 +201,7 @@ def collect_image_urls(session: requests.Session, article_url: str, rule: SiteRu
         absolute = urljoin(article_url, raw.strip())
         if any(token in absolute.lower() for token in SKIP_TOKENS):
             continue
-        cleaned = rule.upgrade(absolute.split("?")[0])
+        cleaned = upgrade_image_url(rule, absolute)
         if cleaned in seen or not is_fetchable(cleaned):
             continue
         seen.add(cleaned)
@@ -326,6 +354,14 @@ def _read_batch(path: Path) -> list[str]:
     return [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
 
 
+def article_dir_name(index: int, url: str, limit: int = 60) -> str:
+    """批量模式给每篇文章一个独立子目录：不同文章的同名图不再互相顶掉或被误跳过。"""
+    parsed = urlparse(url)
+    stem = parsed.path.rstrip("/").rsplit("/", 1)[-1] or parsed.netloc
+    stem = re.sub(r"[^0-9A-Za-z一-鿿_-]+", "_", stem).strip("_")[:limit]
+    return f"{index:03d}_{stem or 'article'}"
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -353,8 +389,10 @@ def main() -> int:
     try:
         for i, url in enumerate(targets, start=1):
             print(f"[{i}/{len(targets)}]", end="")
+            # 批量模式按文章分目录：所有文章共用 index 序号，同目录会互相覆盖/误跳过
+            article_out = out_dir / article_dir_name(i, url) if args.batch else out_dir
             got = run_article(
-                session, url, out_dir, args.workers, args.retry,
+                session, url, article_out, args.workers, args.retry,
                 args.min_size, not args.no_skip_existing, args.timeout,
             )
             total.found += got.found

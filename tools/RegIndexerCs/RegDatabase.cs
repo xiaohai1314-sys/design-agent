@@ -50,7 +50,13 @@ internal sealed record StatsResponse(
 
 internal static partial class RegDatabase
 {
-    private const long IndexSchemaVersion = 3;
+    private const long IndexSchemaVersion = 4;
+
+    /// <summary>OpenAndInit 的建表/迁移版本：与索引版本同步，避免每次打开都跑 DDL 拿写锁。</summary>
+    private const long OpenInitVersion = 4;
+
+    /// <summary>单页最多切出的条文行数：异常排版（整页表格/图签）下防止一页炸成上千行。</summary>
+    private const int MaxClauseRowsPerPage = 200;
 
     [GeneratedRegex(@"^第?\s*(\d{1,3}(?:\.\d{1,3}){1,4})\s*[条款]?")]
     private static partial Regex ClauseLineRegex();
@@ -68,6 +74,8 @@ internal static partial class RegDatabase
         string RowStdName,
         string RowStdNo,
         string RowValidity,
+        string RowSupersededBy,
+        string RowWarningText,
         string Explanation,
         bool IsMandatory,
         string Text
@@ -81,6 +89,23 @@ internal static partial class RegDatabase
         var conn = new SqliteConnection($"Data Source={dbPath}");
         conn.Open();
 
+        // 并发检索与后台重建索引同时命中同一库时等待而不是直接 SQLITE_BUSY 失败
+        ExecutePragma(conn, "PRAGMA busy_timeout = 5000;");
+
+        // 建表/迁移只在首次打开或版本落后时执行：此前每次 query 都跑一遍 DDL 与 ALTER 试探，
+        // 每次检索都要拿写锁，与并发查询互相拖累
+        long userVersion = PragmaLong(conn, "PRAGMA user_version");
+        if (userVersion < OpenInitVersion || !TableExists(conn, "reg_documents"))
+        {
+            InitSchema(conn);
+            ExecutePragma(conn, $"PRAGMA user_version = {OpenInitVersion};");
+        }
+
+        return conn;
+    }
+
+    private static void InitSchema(SqliteConnection conn)
+    {
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             PRAGMA journal_mode = WAL;
@@ -161,7 +186,9 @@ internal static partial class RegDatabase
             "cite TEXT NOT NULL DEFAULT ''",
             "row_std_name TEXT NOT NULL DEFAULT ''",
             "row_std_no TEXT NOT NULL DEFAULT ''",
-            "row_validity TEXT NOT NULL DEFAULT ''"
+            "row_validity TEXT NOT NULL DEFAULT ''",
+            "row_superseded_by TEXT NOT NULL DEFAULT ''",
+            "row_warning_text TEXT NOT NULL DEFAULT ''"
         })
         {
             try
@@ -175,8 +202,6 @@ internal static partial class RegDatabase
                 // 已存在时忽略
             }
         }
-
-        return conn;
     }
 
     internal static async Task<SyncSummary> SyncFolderAsync(SqliteConnection conn, string folder, string pythonExe)
@@ -254,10 +279,7 @@ internal static partial class RegDatabase
                     foreach (var (pno, text) in cleaned)
                     {
                         if (string.IsNullOrWhiteSpace(text)) continue;
-                        var m = ClauseLineRegex().Match(text);
-                        var cid = m.Success ? m.Groups[1].Value : $"第{pno}页";
-                        bool mand = MandatoryRegex().IsMatch(text);
-                        pageRows.Add(new ParsedPageRow(pno, cid, "", "", "", "", "", mand, text));
+                        pageRows.AddRange(SplitPageIntoClauseRows(pno, text));
                     }
                 }
                 else if (ext is "md" or "txt")
@@ -325,8 +347,8 @@ internal static partial class RegDatabase
                 insPage.Transaction = tx;
                 insFts.Transaction = tx;
                 insPage.CommandText = """
-                    INSERT INTO reg_pages (doc_id, page_no, clause_id, cite, row_std_name, row_std_no, row_validity, explanation, is_mandatory, page_text)
-                    VALUES ($di, $pn, $ci, $ct, $rsn, $rso, $rv, $ex, $im, $pt);
+                    INSERT INTO reg_pages (doc_id, page_no, clause_id, cite, row_std_name, row_std_no, row_validity, row_superseded_by, row_warning_text, explanation, is_mandatory, page_text)
+                    VALUES ($di, $pn, $ci, $ct, $rsn, $rso, $rv, $rsb, $rwt, $ex, $im, $pt);
                     SELECT last_insert_rowid();
                     """;
                 insFts.CommandText = "INSERT INTO reg_pages_fts (rowid, fts_tokens) VALUES ($id, $tok)";
@@ -338,6 +360,8 @@ internal static partial class RegDatabase
                 var pRsn = insPage.Parameters.Add("$rsn", SqliteType.Text);
                 var pRso = insPage.Parameters.Add("$rso", SqliteType.Text);
                 var pRv = insPage.Parameters.Add("$rv", SqliteType.Text);
+                var pRsb = insPage.Parameters.Add("$rsb", SqliteType.Text);
+                var pRwt = insPage.Parameters.Add("$rwt", SqliteType.Text);
                 var pEx = insPage.Parameters.Add("$ex", SqliteType.Text);
                 var pIm = insPage.Parameters.Add("$im", SqliteType.Integer);
                 var pPt = insPage.Parameters.Add("$pt", SqliteType.Text);
@@ -354,6 +378,8 @@ internal static partial class RegDatabase
                     pRsn.Value = row.RowStdName;
                     pRso.Value = row.RowStdNo;
                     pRv.Value = row.RowValidity;
+                    pRsb.Value = row.RowSupersededBy;
+                    pRwt.Value = row.RowWarningText;
                     pEx.Value = row.Explanation;
                     pIm.Value = (mandFlag == 1 || row.IsMandatory) ? 1 : 0;
                     pPt.Value = row.Text;
@@ -559,7 +585,9 @@ internal static partial class RegDatabase
         }
         if (currentOnly)
         {
-            whereParts.Add("(d.status NOT IN ('repealed', 'superseded_version') AND p.row_validity NOT LIKE '%废止%' AND p.row_validity NOT LIKE '%旧版本%')");
+            // 行级语料的效力态（如「被替代」「失效」）同样是现行性依据，
+            // 只过滤文档级状态会把明确标注被替代的条文当成现行条返回
+            whereParts.Add("(d.status NOT IN ('repealed', 'superseded_version') AND p.row_validity NOT LIKE '%废止%' AND p.row_validity NOT LIKE '%失效%' AND p.row_validity NOT LIKE '%旧版本%' AND p.row_validity NOT LIKE '%替代%')");
         }
         if (mandatoryOnly)
         {
@@ -570,6 +598,7 @@ internal static partial class RegDatabase
             SELECT d.doc_title, d.standard_code, d.status, d.status_label,
                    d.superseded_by, d.warning_text, d.file_path,
                    p.page_no, p.clause_id, p.cite, p.row_std_name, p.row_std_no, p.row_validity,
+                   p.row_superseded_by, p.row_warning_text,
                    p.explanation, p.is_mandatory, p.page_text,
                    bm25(reg_pages_fts) AS rank_score
             FROM reg_pages_fts f
@@ -599,10 +628,12 @@ internal static partial class RegDatabase
             var rowStdName = reader.GetString(10);
             var rowStdNo = reader.GetString(11);
             var rowValidity = reader.GetString(12);
-            var explanation = reader.GetString(13);
-            var isMandatory = reader.GetInt64(14) != 0;
-            var pageText = reader.GetString(15);
-            var bm25Val = reader.IsDBNull(16) ? 0.0 : reader.GetDouble(16);
+            var rowSupersededBy = reader.GetString(13);
+            var rowWarningText = reader.GetString(14);
+            var explanation = reader.GetString(15);
+            var isMandatory = reader.GetInt64(16) != 0;
+            var pageText = reader.GetString(17);
+            var bm25Val = reader.IsDBNull(18) ? 0.0 : reader.GetDouble(18);
 
             var effTitle = string.IsNullOrEmpty(rowStdName) ? docTitle : rowStdName;
             var effCode = string.IsNullOrEmpty(rowStdNo) ? docStdCode : rowStdNo;
@@ -618,20 +649,23 @@ internal static partial class RegDatabase
                 effSuperseded = docSupersededBy;
                 effWarning = docWarningText;
             }
-            else if (!string.IsNullOrEmpty(effCode) && effCode != effTitle)
-            {
-                var rm = MetadataEngine.Inspect($"{effCode} {effTitle}", pageText);
-                effStatus = rm.Status;
-                effLabel = string.IsNullOrEmpty(rowValidity) ? rm.StatusLabel : rowValidity;
-                effSuperseded = rm.SupersededBy ?? docSupersededBy;
-                effWarning = rm.WarningText ?? docWarningText;
-            }
             else
             {
-                effStatus = MetadataEngine.StatusFromDbString(docStatusStr);
-                effLabel = string.IsNullOrEmpty(rowValidity) ? docStatusLabel : rowValidity;
-                effSuperseded = docSupersededBy;
-                effWarning = docWarningText;
+                // 行级语料自带的效力态优先：JSON 语料明确给出的 validityStatus / supersededBy /
+                // warningText 不能被按页面的启发式 Inspect 覆写；启发式只填补缺失字段
+                bool hasRowValidity = !string.IsNullOrEmpty(rowValidity);
+                var rm = !hasRowValidity && !string.IsNullOrEmpty(effCode) && effCode != effTitle
+                    ? MetadataEngine.Inspect($"{effCode} {effTitle}", pageText)
+                    : null;
+                var rowStatus = hasRowValidity ? StatusFromRowValidity(rowValidity) : null;
+                effStatus = rowStatus ?? rm?.Status ?? MetadataEngine.StatusFromDbString(docStatusStr);
+                effLabel = hasRowValidity ? rowValidity : rm?.StatusLabel ?? docStatusLabel;
+                effSuperseded = !string.IsNullOrEmpty(rowSupersededBy)
+                    ? rowSupersededBy
+                    : rm?.SupersededBy ?? docSupersededBy;
+                effWarning = !string.IsNullOrEmpty(rowWarningText)
+                    ? rowWarningText
+                    : rm?.WarningText ?? docWarningText;
             }
 
             var lowerHay = $"{effTitle} {effCode} {pageText} {explanation}".ToLowerInvariant();
@@ -834,7 +868,7 @@ internal static partial class RegDatabase
                 var s = buf.ToString();
                 var m = ClauseLineRegex().Match(s);
                 var cid = m.Success ? m.Groups[1].Value : $"P{secNo}";
-                outRows.Add(new ParsedPageRow(secNo, cid, "", "", "", "", "", MandatoryRegex().IsMatch(s), s));
+                outRows.Add(new ParsedPageRow(secNo, cid, "", "", "", "", "", "", "", MandatoryRegex().IsMatch(s), s));
                 secNo++;
                 buf.Clear();
             }
@@ -847,7 +881,7 @@ internal static partial class RegDatabase
             var s = buf.ToString();
             var m = ClauseLineRegex().Match(s);
             var cid = m.Success ? m.Groups[1].Value : $"P{secNo}";
-            outRows.Add(new ParsedPageRow(secNo, cid, "", "", "", "", "", MandatoryRegex().IsMatch(s), s));
+            outRows.Add(new ParsedPageRow(secNo, cid, "", "", "", "", "", "", "", MandatoryRegex().IsMatch(s), s));
         }
 
         return outRows;
@@ -895,6 +929,8 @@ internal static partial class RegDatabase
             var cite = GetStr(item, "cite");
             if (string.IsNullOrEmpty(cite)) cite = $"{rso}-{cid}";
             var rv = GetStr(item, "validityStatus");
+            var rsb = GetStr(item, "supersededBy");
+            var rwt = GetStr(item, "warningText");
             var exp = GetStr(item, "explanation");
             bool mand = item.TryGetProperty("isMandatory", out var mProp) && mProp.ValueKind == JsonValueKind.True
                 ? true
@@ -902,7 +938,7 @@ internal static partial class RegDatabase
                     ? false
                     : MandatoryRegex().IsMatch(text));
 
-            rows.Add(new ParsedPageRow(idx, cid, cite, rsn, rso, rv, exp, mand, text));
+            rows.Add(new ParsedPageRow(idx, cid, cite, rsn, rso, rv, rsb, rwt, exp, mand, text));
         }
 
         return rows;
@@ -969,6 +1005,82 @@ internal static partial class RegDatabase
         var m = ClauseAnchorRegex().Match(compact);
         if (!m.Success) return null;
         return m.Groups[1].Value + m.Groups[2].Value.ToUpperInvariant();
+    }
+
+    /// <summary>
+    /// 按行首条文号把整页文本切成条文级行。旧实现整页只存一条：条号取页首第一条，
+    /// 整页只要出现「必须/严禁/不得/不应」就标成强条——一页里任何一处强条词都会污染
+    /// 整页判定。切分后强条判定落回条文级；页内没有条文号时退回整页一行。
+    /// </summary>
+    private static List<ParsedPageRow> SplitPageIntoClauseRows(uint pageNo, string text)
+    {
+        var rows = new List<ParsedPageRow>();
+        var buf = new StringBuilder();
+        string? cid = null;
+
+        void Flush()
+        {
+            var seg = buf.ToString().Trim();
+            buf.Clear();
+            if (seg.Length == 0) return;
+            rows.Add(new ParsedPageRow(
+                pageNo,
+                cid ?? $"第{pageNo}页",
+                "", "", "", "", "", "", "",
+                MandatoryRegex().IsMatch(seg),
+                seg
+            ));
+            cid = null;
+        }
+
+        foreach (var rawLine in text.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0) continue;
+            var m = ClauseLineRegex().Match(line);
+            if (m.Success && rows.Count < MaxClauseRowsPerPage)
+            {
+                Flush();
+                cid = m.Groups[1].Value;
+            }
+            if (buf.Length > 0) buf.Append('\n');
+            buf.Append(line);
+        }
+        Flush();
+        return rows;
+    }
+
+    /// <summary>把语料里文本化的效力态映射为枚举；映射不出的返回 null（保留文档级启发式结果）。</summary>
+    private static StandardStatus? StatusFromRowValidity(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return null;
+        if (text.Contains("废止") || text.Contains("失效")) return StandardStatus.Repealed;
+        if (text.Contains("强条") && text.Contains("替代")) return StandardStatus.PartiallySuperseded;
+        if (text.Contains("旧版本") || text.Contains("被替代")) return StandardStatus.SupersededByNewerEdition;
+        if (text.Contains("现行")) return StandardStatus.CurrentStandard;
+        return null;
+    }
+
+    private static void ExecutePragma(SqliteConnection conn, string sql)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    private static long PragmaLong(SqliteConnection conn, string sql)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        return Convert.ToInt64(cmd.ExecuteScalar() ?? 0L);
+    }
+
+    private static bool TableExists(SqliteConnection conn, string name)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name=$n LIMIT 1";
+        cmd.Parameters.AddWithValue("$n", name);
+        return cmd.ExecuteScalar() is not null;
     }
 
     private static int CountScalar(SqliteConnection conn, string sql)
