@@ -4,7 +4,7 @@ import { TemplatePickerButton, useTemplateChannelBinding } from '../PromptTempla
 import { RenderParamsButton } from '../RenderParamsPanel'
 import { composeRenderParams, countRenderSelection, emptyRenderSelection } from '../../renderParams'
 import type { CanvasNode } from './canvasModel'
-import { imageChannelsOf } from '@shared/imageChannels'
+import { channelRefCapacity, imageChannelsOf } from '@shared/imageChannels'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 
 /**
@@ -21,6 +21,8 @@ export const CanvasGenerateControls: React.FC<{
   const bindChannel = useTemplateChannelBinding()
   const imageGen = useWorkspaceStore((s) => s.modelSettings?.imageGen)
   const channels = imageGen?.enabled ? imageChannelsOf(imageGen).filter((c) => c.enabled) : []
+  // 多参考图时才提示渠道能力：单图节点标注「≤N 张」纯属噪声
+  const multiRef = (refImages?.length ?? 0) >= 2
   return (
     <div
       className="shrink-0 px-2.5 py-1.5 border-t border-line flex items-center gap-1.5 flex-wrap"
@@ -81,13 +83,18 @@ export const CanvasGenerateControls: React.FC<{
         <select
           value={node.imageChannelId ?? ''}
           onChange={(e) => updateNodeData(node.id, { imageChannelId: e.target.value || undefined })}
-          className="px-1.5 py-1 rounded-chip border border-line bg-surface text-xs text-secondary-ink outline-none cursor-pointer max-w-[9rem]"
-          title="节点单次渠道：本节点运行时置顶该渠道，失败仍按降级链兜底"
+          className="px-1.5 py-1 rounded-chip border border-line bg-surface text-xs text-secondary-ink outline-none cursor-pointer max-w-[12rem]"
+          title={
+            multiRef
+              ? '节点单次渠道：本节点运行时置顶该渠道；「≤N 张」是该渠道单次最多能接收的参考图数量，接不下的参考图会被裁掉'
+              : '节点单次渠道：本节点运行时置顶该渠道，失败仍按降级链兜底'
+          }
         >
           <option value="">主渠道</option>
           {channels.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name || c.model || c.id}
+              {multiRef ? `（≤${channelRefCapacity(c)} 张）` : ''}
             </option>
           ))}
         </select>

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { basename, extname } from 'node:path'
 import type { ImageGenChannel } from '@shared/protocol'
+import { channelRefCapacity } from '@shared/imageChannels'
 import { runImageOnArkChannel } from './arkImageChannel'
 import { runImageOnComfyChannel } from './comfyImageChannel'
 import { compressImageUnderLimit } from './imageResize'
@@ -226,11 +227,9 @@ function compressRefImage(buf: Buffer, p: string): { buf: Buffer; mime: string }
   return compressImageUnderLimit(buf, mime, MAX_REF_IMAGE_BYTES, 2048) ?? { buf, mime }
 }
 
-/** 该渠道单次最多能接受的参考图数量 */
+/** 该渠道单次最多能接受的参考图数量（口径在 @shared/imageChannels，界面与运行时共用） */
 export function channelMaxRefImages(channel: ImageGenChannel): number {
-  if (channel.maxRefImages && channel.maxRefImages > 0) return channel.maxRefImages
-  if (channel.protocol === 'ark') return 10
-  return 1
+  return channelRefCapacity(channel)
 }
 
 /**

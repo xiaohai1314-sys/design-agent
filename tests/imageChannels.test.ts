@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { isProtocolOnlyChannel, normalizeImageGenConfig, resolveImageGenChannels, sortChannelsForRole } from '@shared/imageChannels'
+import {
+  channelRefCapacity,
+  isProtocolOnlyChannel,
+  normalizeImageGenConfig,
+  resolveImageGenChannels,
+  sortChannelsForRole
+} from '@shared/imageChannels'
 import { channelMaxRefImages } from '../src/runtime/tools/imageChannelExec'
 import {
   buildComfyWorkflow,
@@ -191,5 +197,24 @@ describe('resolveImageGenChannels', () => {
     } as never
     expect(isProtocolOnlyChannel(channel({ baseUrl: '', model: 'Kwai-Kolors/Kolors', video: { enabled: true, preset: 'kling' } }))).toBe(true)
     expect(resolveImageGenChannels(cfg).map((c) => c.id)).toEqual(['primary'])
+  })
+})
+
+describe('渠道参考图能力（界面与运行时同源）', () => {
+  it('显式 maxRefImages 优先，0 / 未设按协议默认', () => {
+    expect(channelRefCapacity(channel({ maxRefImages: 6 }))).toBe(6)
+    expect(channelRefCapacity(channel({ maxRefImages: 0, protocol: 'ark' }))).toBe(10)
+    expect(channelRefCapacity(channel({ protocol: 'controlnet' }))).toBe(1)
+  })
+
+  it('与运行时 channelMaxRefImages 口径一致', () => {
+    for (const c of [
+      channel({ protocol: 'ark' }),
+      channel({ protocol: 'controlnet' }),
+      channel({ protocol: 'auto' }),
+      channel({ protocol: 'auto', maxRefImages: 4 })
+    ]) {
+      expect(channelRefCapacity(c)).toBe(channelMaxRefImages(c))
+    }
   })
 })

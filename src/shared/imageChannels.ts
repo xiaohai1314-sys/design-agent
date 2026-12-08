@@ -227,6 +227,15 @@ export function resolveImageGenChannels(config?: ImageGenConfig): ImageGenChanne
  * 按任务方向排序渠道：声明了对应 role 的渠道优先，其余保持原顺序。
  * 没有任何渠道声明该 role 时返回原顺序（单渠道用户不受影响）。
  */
+/** 该渠道单次最多能接受的参考图数量（未声明时：方舟 10 张，其余 1 张） */
+export function channelRefCapacity(
+  channel: Pick<ImageGenChannel, 'maxRefImages' | 'protocol'>
+): number {
+  if (channel.maxRefImages && channel.maxRefImages > 0) return channel.maxRefImages
+  if (channel.protocol === 'ark') return 10
+  return 1
+}
+
 export function sortChannelsForRole(
   channels: ImageGenChannel[],
   role?: ImageChannelRole
