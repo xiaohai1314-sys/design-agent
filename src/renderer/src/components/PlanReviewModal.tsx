@@ -51,7 +51,6 @@ import {
   moveRoofRidgeEnd,
   moveRoofVertex,
   moveWallEnd,
-  openingEnds,
   polygonArea,
   polygonCentroid,
   projectOnWall,

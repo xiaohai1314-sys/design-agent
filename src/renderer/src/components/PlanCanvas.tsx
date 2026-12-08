@@ -12,7 +12,7 @@ import {
   type Pt,
   type ReviewPrep,
   type Selection,
-  openingEnds,
+  openingPolyline,
   polygonCentroid,
   projectOnWall,
   roomLabelPoint,
@@ -325,7 +325,8 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = (props) => {
                 doc.openings.map((o) => {
                   const w = wallsById.get(o.wall)
                   if (!w) return null
-                  const [p0, p1] = openingEnds(o, w).map(S) as [Pt, Pt]
+                  // 弧形墙上的门洞必须按弧采样，直线画会把洞口画成横穿弧线的弦
+                  const pts = openingPolyline(o, w).map(S).map((p) => p.join(',')).join(' ')
                   const selected = sel?.kind === 'opening' && sel.id === o.id
                   const color = OPENING_COLORS[o.type] ?? '#ea580c'
                   return (
@@ -337,9 +338,9 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = (props) => {
                         onPick(e, { kind: 'opening', id: o.id }, { kind: 'opening', id: o.id, grabT: t, base: doc })
                       }}
                     >
-                      <line x1={p0[0]} y1={p0[1]} x2={p1[0]} y2={p1[1]} stroke="#ffffff" strokeWidth={w.thickness + 2 * px} />
-                      <line x1={p0[0]} y1={p0[1]} x2={p1[0]} y2={p1[1]} stroke={color} strokeWidth={Math.max(w.thickness * 0.45, 3 * px)} strokeOpacity={selected ? 1 : 0.85} />
-                      {selected && <line x1={p0[0]} y1={p0[1]} x2={p1[0]} y2={p1[1]} stroke="#111827" strokeWidth={w.thickness + 6 * px} strokeOpacity={0.18} />}
+                      <polyline points={pts} fill="none" stroke="#ffffff" strokeWidth={w.thickness + 2 * px} />
+                      <polyline points={pts} fill="none" stroke={color} strokeWidth={Math.max(w.thickness * 0.45, 3 * px)} strokeOpacity={selected ? 1 : 0.85} />
+                      {selected && <polyline points={pts} fill="none" stroke="#111827" strokeWidth={w.thickness + 6 * px} strokeOpacity={0.18} />}
                     </g>
                   )
                 })}

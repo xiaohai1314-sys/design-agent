@@ -23,8 +23,16 @@ export interface PriceLibraryFile {
   fees?: Array<{ name: string; rate: number }>
 }
 
-function inferBasis(name: string, category = ''): string {
+/**
+ * 按条目名推断工程量口径（与 plan_quantity.py 的键一一对应）。
+ * 顺序敏感：更具体的先判（窗面积先于窗樘，墙体体积先于墙砖/墙面）。
+ */
+export function inferBasis(name: string, category = ''): string {
   const text = `${category} ${name}`
+  if (/窗洞面积|窗面积/.test(text)) return 'window_area'
+  if (/墙体体积|墙体积|砌体体积/.test(text)) return 'wall_volume'
+  if (/房间数|间数/.test(text)) return 'room_count'
+  if (/窗樘|窗户|窗扇|铝合金窗|断桥窗|塑钢窗/.test(text)) return 'window_count'
   if (/防水/.test(text)) return 'waterproof_area'
   if (/踢脚线/.test(text)) return 'skirting_length'
   if (/推拉门/.test(text)) return 'door_sliding_count'

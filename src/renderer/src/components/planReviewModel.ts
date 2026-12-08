@@ -297,16 +297,63 @@ export function isOrtho(w: PWall): boolean {
 }
 
 /** 洞口在墙上的两个端点（plan 坐标） */
-export function openingEnds(o: POpening, w: PWall): [Pt, Pt] {
-  const d = wallDir(w)
-  return [add(w.start, mul(d, o.offset)), add(w.start, mul(d, o.offset + o.width))]
+/**
+ * 沿墙中心线取点：s 是**弧长**（从 start 起算），与 wallLength / plan.json 的 offset 口径一致。
+ * 弧形墙按角度换算，直线墙沿方向向量走——两者必须同口径，否则门窗会飘到墙外。
+ */
+export function pointAtWallOffset(w: PWall, s: number): Pt {
+  const c = w.curve
+  if (!c) {
+    const d = wallDir(w)
+    return add(w.start, mul(d, s))
+  }
+  const dir = (c.direction ?? 1) < 0 ? -1 : 1
+  const a0 = (c.start_angle * Math.PI) / 180
+  const angle = a0 + (dir * s) / c.radius
+  return [c.center[0] + c.radius * Math.cos(angle), c.center[1] + c.radius * Math.sin(angle)]
 }
 
-/** 点到墙中心线的投影：沿墙距离 t（从 start 起）与垂距 */
+export function openingEnds(o: POpening, w: PWall): [Pt, Pt] {
+  return [pointAtWallOffset(w, o.offset), pointAtWallOffset(w, o.offset + o.width)]
+}
+
+/**
+ * 门窗沿墙的折线（弧形墙上必须按弧采样再画，否则门洞是一条横穿弧线的弦）。
+ * 直线墙返回两个端点。
+ */
+export function openingPolyline(o: POpening, w: PWall, stepDeg = 6): Pt[] {
+  const c = w.curve
+  if (!c) return openingEnds(o, w)
+  const width = Math.abs(o.width)
+  const steps = Math.max(
+    2,
+    Math.ceil(((width / Math.max(c.radius, 1)) * 180) / Math.PI / Math.max(stepDeg, 1))
+  )
+  const pts: Pt[] = []
+  for (let i = 0; i <= steps; i++) {
+    pts.push(pointAtWallOffset(w, o.offset + (width * i) / steps))
+  }
+  return pts
+}
+
+/** 点到墙中心线的投影：沿墙弧长 t（从 start 起）与到中心线的垂距 */
 export function projectOnWall(p: Pt, w: PWall): { t: number; off: number } {
-  const d = wallDir(w)
-  const rel = sub(p, w.start)
-  return { t: dot(rel, d), off: Math.abs(rel[0] * d[1] - rel[1] * d[0]) }
+  const c = w.curve
+  if (!c) {
+    const d = wallDir(w)
+    const rel = sub(p, w.start)
+    return { t: dot(rel, d), off: Math.abs(rel[0] * d[1] - rel[1] * d[0]) }
+  }
+  const dx = p[0] - c.center[0]
+  const dy = p[1] - c.center[1]
+  const r = Math.hypot(dx, dy)
+  const dir = (c.direction ?? 1) < 0 ? -1 : 1
+  const a0 = (c.start_angle * Math.PI) / 180
+  const twoPi = Math.PI * 2
+  // 相对起始角的弧长参数，归一到 [0, 2π)
+  let rel = dir * (Math.atan2(dy, dx) - a0)
+  rel = ((rel % twoPi) + twoPi) % twoPi
+  return { t: rel * c.radius, off: Math.abs(r - c.radius) }
 }
 
 export function polygonCentroid(poly: Pt[]): Pt {
