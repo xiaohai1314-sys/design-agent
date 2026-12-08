@@ -88,8 +88,9 @@ describe('extractKeyFrames', () => {
       // 只记录抽帧调用（-ss），忽略可用性探测的 -version
       if (!args.includes('-ss')) return { ok: true, stdout: 'ffmpeg version 6', stderr: '' }
       seen.push(args)
-      // 模拟 ffmpeg 落盘：末位是输出路径
-      writeFileSync(args[args.length - 1], Buffer.from('jpg'))
+      // 模拟 ffmpeg 落盘：只在输出是 .jpg 时写，避免把 -version 之类的参数当路径
+      const out = args[args.length - 1]
+      if (out.endsWith('.jpg')) writeFileSync(out, Buffer.from('jpg'))
       return { ok: true, stdout: '', stderr: '' }
     }
     const outDir = join(dir, 'frames')
