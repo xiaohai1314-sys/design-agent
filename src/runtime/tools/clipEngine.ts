@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as ort from 'onnxruntime-node'
-import jpeg from 'jpeg-js'
-import { PNG } from 'pngjs'
+import { decodeImage, imageToTensor, IMG_SIZE } from './clipImagePrep'
 import { CLIP_MODEL_FILE, CLIP_VOCAB_FILE, isClipModelReady } from './clipVectors'
 
 /**
@@ -172,60 +171,8 @@ export function f16ToF32(h: number): number {
   return buf.getFloat32(0)
 }
 
-// ---------------------------------------------------------------- 图像预处理
-const IMG_SIZE = 224
-const MEAN = [0.48145466, 0.4578275, 0.40821073]
-const STD = [0.26862954, 0.26130258, 0.27577711]
-
-export interface DecodedImage {
-  width: number
-  height: number
-  data: Uint8Array
-}
-
-/** 解码图片文件为 RGBA 像素（仅 JPEG / PNG） */
-export function decodeImage(buf: Buffer | Uint8Array): DecodedImage {
-  if (buf[0] === 0xff && buf[1] === 0xd8) {
-    const raw = jpeg.decode(Buffer.from(buf), { useTArray: true, formatAsRGBA: true })
-    return { width: raw.width, height: raw.height, data: raw.data }
-  }
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
-    const png = PNG.sync.read(Buffer.from(buf))
-    return { width: png.width, height: png.height, data: png.data }
-  }
-  throw new Error('不支持的图片格式（仅 JPEG / PNG）')
-}
-
-/** 双线性缩放 + 归一化 → CHW Float32Array(3*224*224) */
-export function imageToTensor(img: DecodedImage): Float32Array {
-  const { width: w, height: h, data } = img
-  const out = new Float32Array(3 * IMG_SIZE * IMG_SIZE)
-  const xRatio = w / IMG_SIZE
-  const yRatio = h / IMG_SIZE
-  for (let y = 0; y < IMG_SIZE; y++) {
-    const srcY = (y + 0.5) * yRatio - 0.5
-    const y0 = Math.max(0, Math.floor(srcY))
-    const y1 = Math.min(h - 1, y0 + 1)
-    const fy = Math.min(1, Math.max(0, srcY - y0))
-    for (let x = 0; x < IMG_SIZE; x++) {
-      const srcX = (x + 0.5) * xRatio - 0.5
-      const x0 = Math.max(0, Math.floor(srcX))
-      const x1 = Math.min(w - 1, x0 + 1)
-      const fx = Math.min(1, Math.max(0, srcX - x0))
-      const base = y * IMG_SIZE + x
-      for (let c = 0; c < 3; c++) {
-        const p00 = data[(y0 * w + x0) * 4 + c]
-        const p01 = data[(y0 * w + x1) * 4 + c]
-        const p10 = data[(y1 * w + x0) * 4 + c]
-        const p11 = data[(y1 * w + x1) * 4 + c]
-        const v =
-          p00 * (1 - fx) * (1 - fy) + p01 * fx * (1 - fy) + p10 * (1 - fx) * fy + p11 * fx * fy
-        out[c * IMG_SIZE * IMG_SIZE + base] = (v / 255 - MEAN[c]) / STD[c]
-      }
-    }
-  }
-  return out
-}
+// ---------------------------------------------------------------- 图像预处理（外移 clipImagePrep，避免单测拉入 onnxruntime）
+export { decodeImage, imageToTensor, type DecodedImage } from './clipImagePrep'
 
 // ---------------------------------------------------------------- CLIP 会话
 export class ClipEngine {

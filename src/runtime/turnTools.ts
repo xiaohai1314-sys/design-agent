@@ -29,6 +29,7 @@ import { createLocalRegulationTools } from './tools/regulationTool'
 import { createDocumentTools } from './tools/documentTool'
 import { createSkillAuthoringTool } from './tools/skillAuthoringTool'
 import { createWebSearchTool } from './tools/webSearchTool'
+import { createWebFetchTool } from './tools/webFetchTool'
 import { createSearchInspirationTool } from './tools/inspirationTool'
 import { createPptWorkbenchTool } from './tools/pptWorkbenchTool'
 import { createProjectProfileTool } from './tools/projectProfileTool'
@@ -214,6 +215,9 @@ export function createTurnTools(params: TurnToolsParams): {
     recordToolData: params.recordToolData
   })
 
+  // 网页正文抓取：检索摘要只有 ~360 字，规范原文/参数表常被截断；独立注册（不依赖搜索通道配置）
+  const webFetchTool = createWebFetchTool({ signal })
+
   const inspirationTool = createSearchInspirationTool({
     inspirationFolder: params.inspirationFolder,
     clipModelDir: params.clipModelDir,
@@ -294,6 +298,7 @@ export function createTurnTools(params: TurnToolsParams): {
     ...documentTools,
     inspirationTool,
     ...(webSearchTool ? [webSearchTool] : []),
+    webFetchTool,
     ...(params.mcpTools ?? [])
   ]
 
@@ -348,6 +353,8 @@ export function createTurnTools(params: TurnToolsParams): {
         enableAnthropicCache:
           modelProfile.protocol === 'anthropic' && modelProfile.enablePromptCache !== false,
         profile: subProfile,
+        // 子任务同样接入上下文压缩，避免长研究任务溢出后静默失败
+        compactContext: { rootDir, profile: subProfile },
         onUsage: (delta) => params.addUsage(delta as never, { subagent: true }),
         onToken: (delta) => {
           subFinalText += delta
@@ -415,6 +422,7 @@ export function createTurnTools(params: TurnToolsParams): {
     ...skillAuthoringTools,
     inspirationTool,
     ...(webSearchTool ? [webSearchTool] : []),
+    webFetchTool,
     ...(pptWorkbenchTool ? [pptWorkbenchTool] : []),
     deliverTool,
     projectProfileTool,

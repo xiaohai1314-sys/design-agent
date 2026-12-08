@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type {
@@ -121,6 +121,21 @@ export class TasksDomain {
     const dir = join(this.store.workspacesDir, created.projectId ?? '_default', 'conversations', created.id)
     mkdirSync(dir, { recursive: true })
     writeJsonAtomic(join(dir, 'transcript.json'), prefix, false)
+    // 断点（runtime-history.json）含完整 tool_calls 与挂起状态：只有分支点就是源任务最后一轮时
+    // 才能整份复制，否则会把分支点之后的内容带进新任务；非末轮走 transcript 前缀回退重建
+    if (idx === sourceTurns.length - 1) {
+      try {
+        const srcCheckpoint = join(
+          dirname(this.transcriptPath(source.id, source.projectId ?? null)),
+          'runtime-history.json'
+        )
+        if (existsSync(srcCheckpoint)) {
+          copyFileSync(srcCheckpoint, join(dir, 'runtime-history.json'))
+        }
+      } catch {
+        // 断点复制失败时运行时自动回退到 transcript 重建
+      }
+    }
     return created
   }
 

@@ -1,4 +1,16 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 
 export type DiagnosticKind = 'tool-error' | 'invalid-args' | 'unknown-tool' | 'turn-error'
@@ -36,13 +48,13 @@ const RULES: Rule[] = [
   {
     code: 'PYTHON_MISSING',
     title: '找不到 Python 运行环境',
-    hint: '技能脚本要靠 Python 跑。先确认「设置 → 运行环境」里的 Python 已安装且被检测到；若用的是随包 Python，检查 resources/runtime 是否被安全软件隔离。不要改用别的语言重写脚本绕过。',
+    hint: '技能脚本依赖随包 Python（安装目录 resources/runtime/python）。若报找不到，先确认安装包完整、安全软件没有隔离 resources/runtime（隔离时重装并加白名单）。错误卡片上的「查看诊断」可看到运行环境检测结果。不要改用别的语言重写脚本绕过。',
     test: /python.*(?:ENOENT|not found|不是内部或外部命令|was not found)|(?:ENOENT|spawn).*python/i
   },
   {
     code: 'SKILL_SCRIPT_MISSING',
     title: '技能脚本文件缺失',
-    hint: '技能目录里没有这个脚本，多半是技能热更新时被覆盖或误删。让用户在「设置 → 技能」里恢复默认版本，或检查 userData/skills-overlay 下有没有残缺目录。',
+    hint: '技能目录里没有这个脚本，多半是技能热更新时被覆盖或误删。让用户到右侧工作台「技能」页签点「检查更新」（云下载图标）从远端恢复，或检查 userData/skills-overlay 下有没有残缺目录；随包技能缺失需重装安装包恢复。',
     test: /ENOENT.*\.(?:py|rb)|找不到.*脚本|no such file.*scripts?[\\/]/i
   },
   {
@@ -179,6 +191,8 @@ export function sanitizeArgs(args: Record<string, unknown>): Record<string, unkn
 
 const MAX_RECENT = 12
 const MAX_HISTORY_LINES = 200
+/** 历史文件超过 2MB 时只读尾部 1MB：超大日志不再整个读进内存 */
+const HISTORY_TAIL_BYTES = 1024 * 1024
 
 export function diagnosticsDir(rootDir: string): string {
   return join(rootDir, '.design-agent', 'diagnostics')
@@ -186,8 +200,26 @@ export function diagnosticsDir(rootDir: string): string {
 
 function trimHistory(historyPath: string): void {
   try {
-    const lines = readFileSync(historyPath, 'utf8').split('\n').filter((l) => l.trim())
-    if (lines.length <= MAX_HISTORY_LINES) return
+    const size = statSync(historyPath).size
+    let text: string
+    if (size > 2 * 1024 * 1024) {
+      const fd = openSync(historyPath, 'r')
+      try {
+        const start = size - HISTORY_TAIL_BYTES
+        const buf = Buffer.alloc(HISTORY_TAIL_BYTES)
+        readSync(fd, buf, 0, HISTORY_TAIL_BYTES, start)
+        text = buf.toString('utf8')
+        // 丢掉首行：尾部截断处可能不是行首
+        const nl = text.indexOf('\n')
+        if (nl >= 0) text = text.slice(nl + 1)
+      } finally {
+        closeSync(fd)
+      }
+    } else {
+      text = readFileSync(historyPath, 'utf8')
+    }
+    const lines = text.split('\n').filter((l) => l.trim())
+    if (size <= 2 * 1024 * 1024 && lines.length <= MAX_HISTORY_LINES) return
     writeFileSync(historyPath, `${lines.slice(-MAX_HISTORY_LINES).join('\n')}\n`, 'utf8')
   } catch {
     // 历史裁剪失败不影响主流程

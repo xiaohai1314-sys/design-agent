@@ -72,7 +72,15 @@ export interface DepthRunDeps {
 }
 
 function joinUrl(baseUrl: string, path: string): string {
-  if (/^https?:\/\//i.test(path)) return path
+  if (/^https?:\/\//i.test(path)) {
+    // 绝对端点必须与 baseUrl 同源：防用户把 submitPath 改成第三方地址后 API Key 被写进其 Header
+    const target = new URL(path)
+    const base = new URL(baseUrl)
+    if (target.origin !== base.origin) {
+      throw new Error(`深度服务端点与 baseUrl 不同源，已拒绝：${path.slice(0, 120)}`)
+    }
+    return target.toString()
+  }
   const base = baseUrl.replace(/\/+$/, '')
   return base + (path.startsWith('/') ? path : `/${path}`)
 }
@@ -104,7 +112,8 @@ export async function runDepthEstimation(
       ...(params.apiKey ? { Authorization: `Bearer ${params.apiKey}` } : {})
     },
     body: JSON.stringify(buildDepthSubmitBody({ proto: params.proto, imageDataUrl: params.imageDataUrl })),
-    signal: withRequestTimeout(params.signal ?? new AbortController().signal, DEPTH_REQUEST_TIMEOUT_MS)
+    signal: withRequestTimeout(params.signal ?? new AbortController().signal, DEPTH_REQUEST_TIMEOUT_MS),
+    redirect: 'error'
   })
   if (!res.ok) {
     throw new Error(`深度服务返回 ${res.status}：${await readErrorText(res)}`)

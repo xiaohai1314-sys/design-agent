@@ -72,11 +72,47 @@ async function fetchWithRetry(
   return resp
 }
 
+export type WebSearchTimeRange = 'day' | 'week' | 'month' | 'year'
+
+const TIME_RANGE_DAYS: Record<WebSearchTimeRange, number> = {
+  day: 1,
+  week: 7,
+  month: 30,
+  year: 365
+}
+const BOCHA_FRESHNESS: Record<WebSearchTimeRange, string> = {
+  day: 'oneDay',
+  week: 'oneWeek',
+  month: 'oneMonth',
+  year: 'oneYear'
+}
+const DDG_DF: Record<WebSearchTimeRange, string> = {
+  day: 'd',
+  week: 'w',
+  month: 'm',
+  year: 'y'
+}
+
+export interface WebSearchOptions {
+  /** 返回条数（1–10，缺省 6） */
+  maxResults?: number
+  /** 时间范围过滤：各通道按自身参数映射 */
+  timeRange?: WebSearchTimeRange
+}
+
+function clampMaxResults(n?: number): number {
+  if (!n || !Number.isFinite(n)) return 6
+  return Math.min(10, Math.max(1, Math.trunc(n)))
+}
+
 async function searchDuckDuckGo(
   query: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  opts?: WebSearchOptions
 ): Promise<WebSearchResultItem[]> {
-  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`
+  const limit = clampMaxResults(opts?.maxResults)
+  const df = opts?.timeRange ? `&df=${DDG_DF[opts.timeRange]}` : ''
+  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}${df}`
   const resp = await fetchWithRetry(
     url,
     {
@@ -96,7 +132,7 @@ async function searchDuckDuckGo(
     /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
   const anchors = [...html.matchAll(anchorRe)]
   const results: WebSearchResultItem[] = []
-  for (let i = 0; i < anchors.length && results.length < 6; i++) {
+  for (let i = 0; i < anchors.length && results.length < limit; i++) {
     const m = anchors[i]
     // HTML 属性里的分隔符是 &amp;：先解码再匹配，否则 uddg 不是首个参数时会失配
     let rawUrl = (m[1] ?? '').replace(/&amp;/g, '&')
@@ -129,14 +165,22 @@ async function searchDuckDuckGo(
 async function searchTavily(
   query: string,
   apiKey: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  opts?: WebSearchOptions
 ): Promise<WebSearchResultItem[]> {
+  const limit = clampMaxResults(opts?.maxResults)
   const resp = await fetchWithRetry(
     'https://api.tavily.com/search',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ api_key: apiKey, query, max_results: 6, include_answer: false })
+      body: JSON.stringify({
+        api_key: apiKey,
+        query,
+        max_results: limit,
+        include_answer: false,
+        ...(opts?.timeRange ? { days: TIME_RANGE_DAYS[opts.timeRange] } : {})
+      })
     },
     signal
   )
@@ -145,7 +189,7 @@ async function searchTavily(
     results?: Array<{ title?: string; url?: string; content?: string }>
   }
   const out: WebSearchResultItem[] = []
-  for (const r of (data.results ?? []).slice(0, 6)) {
+  for (const r of (data.results ?? []).slice(0, limit)) {
     const safe = safeResultUrl(r.url ?? '')
     if (!safe) continue
     out.push({
@@ -160,8 +204,10 @@ async function searchTavily(
 async function searchBocha(
   query: string,
   apiKey: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  opts?: WebSearchOptions
 ): Promise<WebSearchResultItem[]> {
+  const limit = clampMaxResults(opts?.maxResults)
   const resp = await fetchWithRetry(
     'https://api.bochaai.com/v1/web-search',
     {
@@ -170,7 +216,12 @@ async function searchBocha(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
       },
-      body: JSON.stringify({ query, summary: true, count: 6 })
+      body: JSON.stringify({
+        query,
+        summary: true,
+        count: limit,
+        ...(opts?.timeRange ? { freshness: BOCHA_FRESHNESS[opts.timeRange] } : {})
+      })
     },
     signal
   )
@@ -183,7 +234,7 @@ async function searchBocha(
     }
   }
   const out: WebSearchResultItem[] = []
-  for (const r of (data.data?.webPages?.value ?? []).slice(0, 6)) {
+  for (const r of (data.data?.webPages?.value ?? []).slice(0, limit)) {
     const safe = safeResultUrl(r.url ?? '')
     if (!safe) continue
     out.push({
@@ -201,6 +252,8 @@ export async function runWebSearch(params: {
   config?: WebSearchConfig
   query: string
   signal: AbortSignal
+  /** 返回条数（1–10）与时间范围过滤；各通道按自身参数映射 */
+  options?: WebSearchOptions
 }): Promise<{ provider: string; results: WebSearchResultItem[] }> {
   const provider = params.config?.provider ?? 'duckduckgo'
   const apiKey = params.config?.apiKey?.trim() ?? ''
@@ -208,12 +261,12 @@ export async function runWebSearch(params: {
   let used: string = provider
   let results: WebSearchResultItem[]
   if (provider === 'tavily' && apiKey) {
-    results = await searchTavily(params.query, apiKey, params.signal)
+    results = await searchTavily(params.query, apiKey, params.signal, params.options)
   } else if (provider === 'bocha' && apiKey) {
-    results = await searchBocha(params.query, apiKey, params.signal)
+    results = await searchBocha(params.query, apiKey, params.signal, params.options)
   } else {
     used = 'duckduckgo'
-    results = await searchDuckDuckGo(params.query, params.signal)
+    results = await searchDuckDuckGo(params.query, params.signal, params.options)
   }
   return { provider: used, results }
 }

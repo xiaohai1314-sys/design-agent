@@ -216,7 +216,12 @@ def write_xlsx(path, plan_path, result, quote):
         [8, 12, 10, 6, 10, 10, 16, 10, 10, 10, 12],
     )
     n = len(result["rooms"]) + 1
-    ws.append(["合计", "", "", "", f"=SUM(E2:E{n})", f"=SUM(F2:F{n})", f"=SUM(G2:G{n})", f"=SUM(H2:H{n})", f"=SUM(I2:I{n})", f"=SUM(J2:J{n})"])
+    # 没有房间时 n=1，SUM(E2:E1) 是反向区间（Excel 会报错/给 0）；空表直接写 0
+    if result["rooms"]:
+        totals = [f"=SUM({col}2:{col}{n})" for col in ("E", "F", "G", "H", "I", "J")]
+    else:
+        totals = [0] * 6
+    ws.append(["合计", "", "", "", *totals])
     for cell in ws[n + 1]:
         cell.font = Font(bold=True)
         cell.border = border

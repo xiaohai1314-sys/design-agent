@@ -229,6 +229,19 @@ function flipGlbTexcoordV(rawGlb: Uint8Array): Uint8Array {
 }
 
 function findLocalBlenderExe(): string | null {
+  // 1) 显式自定义路径
+  const custom = process.env.BLENDER_PATH?.trim()
+  if (custom && existsSync(custom)) return custom
+  // 2) PATH（用户把 Blender 加进 PATH 或便携版目录加入 PATH 的常见做法）
+  const exeName = process.platform === 'win32' ? 'blender.exe' : 'blender'
+  const sep = process.platform === 'win32' ? ';' : ':'
+  for (const dir of (process.env.PATH ?? '').split(sep)) {
+    const trimmed = dir.trim().replace(/^"|"$/g, '')
+    if (!trimmed) continue
+    const candidate = join(trimmed, exeName)
+    if (existsSync(candidate)) return candidate
+  }
+  // 3) 默认安装位置
   if (process.platform === 'win32') {
     const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean) as string[]
     for (const r of roots) {
@@ -243,6 +256,14 @@ function findLocalBlenderExe(): string | null {
         // ignore
       }
     }
+    return null
+  }
+  if (process.platform === 'darwin') {
+    const app = '/Applications/Blender.app/Contents/MacOS/Blender'
+    if (existsSync(app)) return app
+  }
+  for (const p of ['/usr/bin/blender', '/usr/local/bin/blender', '/snap/bin/blender']) {
+    if (existsSync(p)) return p
   }
   return null
 }

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
-import { Download, RefreshCw, X } from 'lucide-react'
+import { Download, FileText, RefreshCw, X } from 'lucide-react'
 import type { UpdateState } from '@shared/protocol'
+import { useWorkspaceStore } from '../store/useWorkspaceStore'
 
 function mb(bytes?: number): string {
   if (!bytes) return ''
@@ -12,6 +13,28 @@ function speed(bytesPerSecond?: number): string {
   return `${(bytesPerSecond / 1024 / 1024).toFixed(1)} MB/s`
 }
 
+function ReleaseNotes({ notes }: { notes?: string }): React.JSX.Element | null {
+  const [open, setOpen] = useState(false)
+  if (!notes?.trim()) return null
+  return (
+    <div className="border-b border-line bg-surface-muted px-4 py-1.5 text-xs text-secondary-ink">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex items-center gap-1 cursor-pointer hover:text-ink"
+      >
+        <FileText className="w-3 h-3" />
+        更新说明{open ? '（收起）' : ''}
+      </button>
+      {open && (
+        <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap font-sans text-[11px] text-muted-ink">
+          {notes.trim()}
+        </pre>
+      )}
+    </div>
+  )
+}
+
 /**
  * 顶部更新提示条：有新版本 → 用户点下载 → 进度 → 重启安装。
  * 不做后台静默下载，安装包几百 MB，得让用户知道。
@@ -20,6 +43,11 @@ export function UpdateBanner(): React.JSX.Element | null {
   const [state, setState] = useState<UpdateState | null>(null)
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [notesOpen, setNotesOpen] = useState(false)
+  // 重启会中断正在运行的回合：安装前必须让用户知道
+  const taskRunning = useWorkspaceStore((s) =>
+    s.activeTaskId ? Boolean(s.slices[s.activeTaskId]?.running) : false
+  )
 
   useEffect(() => {
     let alive = true
@@ -56,28 +84,31 @@ export function UpdateBanner(): React.JSX.Element | null {
 
   if (status === 'available') {
     return (
-      <div className="flex items-center gap-3 border-b border-brand-border bg-brand-soft px-4 py-2 text-xs text-brand-deep">
-        <Download className="w-3.5 h-3.5 shrink-0" />
-        <span className="flex-1">
-          有新版本 <span className="font-semibold">v{version}</span>，下载完成后重启即可生效。
-        </span>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void run(() => window.designAgent.updates.download())}
-          className="cursor-pointer rounded-lg bg-shade-strong px-3 py-1 text-white disabled:opacity-50"
-        >
-          下载
-        </button>
-        <button
-          type="button"
-          onClick={close}
-          className="cursor-pointer text-brand hover:text-brand-deep"
-          title="忽略这个版本"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </div>
+      <>
+        <div className="flex items-center gap-3 border-b border-brand-border bg-brand-soft px-4 py-2 text-xs text-brand-deep">
+          <Download className="w-3.5 h-3.5 shrink-0" />
+          <span className="flex-1">
+            有新版本 <span className="font-semibold">v{version}</span>，下载完成后重启即可生效。
+          </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void run(() => window.designAgent.updates.download())}
+            className="cursor-pointer rounded-lg bg-shade-strong px-3 py-1 text-white disabled:opacity-50"
+          >
+            下载
+          </button>
+          <button
+            type="button"
+            onClick={close}
+            className="cursor-pointer text-brand hover:text-brand-deep"
+            title="忽略这个版本"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <ReleaseNotes notes={state.releaseNotes} />
+      </>
     )
   }
 
@@ -102,27 +133,41 @@ export function UpdateBanner(): React.JSX.Element | null {
 
   if (status === 'downloaded') {
     return (
-      <div className="flex items-center gap-3 border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-900">
-        <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-        <span className="flex-1">
-          新版本 <span className="font-semibold">v{version}</span> 已下载，重启后生效。
-        </span>
-        <button
-          type="button"
-          onClick={() => void run(() => window.designAgent.updates.install())}
-          className="cursor-pointer rounded-lg bg-shade-strong px-3 py-1 text-white"
-        >
-          立即重启
-        </button>
-        <button
-          type="button"
-          onClick={close}
-          className="cursor-pointer text-emerald-600 hover:text-emerald-900"
-          title="下次退出时自动安装"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </div>
+      <>
+        <div className="flex items-center gap-3 border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-900">
+          <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+          <span className="flex-1">
+            新版本 <span className="font-semibold">v{version}</span> 已下载，重启后生效。
+            {taskRunning && <span className="ml-1 text-emerald-700">（当前有任务正在运行，重启会中断本轮）</span>}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (
+                taskRunning &&
+                !window.confirm(
+                  '当前有任务正在运行，立即重启会中断本轮生成（已完成的内容会保留）。仍要重启安装吗？'
+                )
+              ) {
+                return
+              }
+              void run(() => window.designAgent.updates.install())
+            }}
+            className="cursor-pointer rounded-lg bg-shade-strong px-3 py-1 text-white"
+          >
+            立即重启
+          </button>
+          <button
+            type="button"
+            onClick={close}
+            className="cursor-pointer text-emerald-600 hover:text-emerald-900"
+            title="下次退出时自动安装"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <ReleaseNotes notes={state.releaseNotes} />
+      </>
     )
   }
 

@@ -54,7 +54,8 @@ export const ROLE_TOOL_ALLOWLISTS: Record<
     TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS,
     TOOL_NAMES.SEARCH_DOCUMENTS,
     TOOL_NAMES.SEARCH_INSPIRATION,
-    TOOL_NAMES.WEB_SEARCH
+    TOOL_NAMES.WEB_SEARCH,
+    TOOL_NAMES.WEB_FETCH
   ]),
   'cad-analyzer': new Set<BuiltinToolName>([
     TOOL_NAMES.LS,
@@ -69,7 +70,8 @@ export const ROLE_TOOL_ALLOWLISTS: Record<
     TOOL_NAMES.PLAN_FURNISH,
     TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS,
     TOOL_NAMES.SEARCH_DOCUMENTS,
-    TOOL_NAMES.WEB_SEARCH
+    TOOL_NAMES.WEB_SEARCH,
+    TOOL_NAMES.WEB_FETCH
   ]),
   modeler: new Set<BuiltinToolName>([
     TOOL_NAMES.LS,
@@ -243,6 +245,11 @@ export function createAsyncSubagentTools(params: {
           offloadRootDir: params.rootDir,
           // 传入 profile，工具结果里的图片才会按接口能力降级或转交，否则 OpenAI 兼容接口会直接 400
           profile: subagentModelProfile(params.modelProfile),
+          // 长研究任务同样接入上下文压缩：子代理历史超限时先压缩再继续，避免溢出后静默失败
+          compactContext: {
+            rootDir: params.rootDir,
+            profile: subagentModelProfile(params.modelProfile)
+          },
           enableAnthropicCache:
             params.modelProfile.protocol === 'anthropic' &&
             params.modelProfile.enablePromptCache !== false,

@@ -23,8 +23,11 @@ export const EyedropperOverlay: React.FC = () => {
   const [capture, setCapture] = useState<EyedropperCapturePayload | null>(null)
   const [hex, setHex] = useState('#000000')
   const [pos, setPos] = useState({ x: 0, y: 0 })
+  // 放大镜里「实际采样像素」在 11×11 窗口内的位置：贴边时窗口会被夹紧，十字中心不再居中
+  const [center, setCenter] = useState({ x: Math.floor(SAMPLE / 2), y: Math.floor(SAMPLE / 2) })
   const [ready, setReady] = useState(false)
   const [picked, setPicked] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const sourceRef = useRef<HTMLCanvasElement | null>(null)
   const magRef = useRef<HTMLCanvasElement | null>(null)
 
@@ -50,6 +53,7 @@ export const EyedropperOverlay: React.FC = () => {
       const cy = py - sy
       const center = (cy * SAMPLE + cx) * 4
       setHex(toHex(data[center], data[center + 1], data[center + 2]))
+      setCenter({ x: cx, y: cy })
 
       magCtx.imageSmoothingEnabled = false
       magCtx.clearRect(0, 0, MAG_SIZE, MAG_SIZE)
@@ -67,8 +71,20 @@ export const EyedropperOverlay: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false
+    // 截图失败/超时不能一直黑屏：4 秒还没拿到截图就提示并关闭覆盖层
+    const timeout = window.setTimeout(() => {
+      if (cancelled) return
+      setError('未能获取屏幕截图（可能是系统录屏权限被拒绝），已退出取色')
+      void window.designAgent.eyedropper.cancel()
+    }, 4000)
     void window.designAgent.eyedropper.capture().then((data) => {
-      if (cancelled || !data) return
+      if (cancelled) return
+      window.clearTimeout(timeout)
+      if (!data) {
+        setError('未能获取屏幕截图（可能是系统录屏权限被拒绝），已退出取色')
+        void window.designAgent.eyedropper.cancel()
+        return
+      }
       setCapture(data)
       setPos(data.cursor)
     })
@@ -81,6 +97,7 @@ export const EyedropperOverlay: React.FC = () => {
     window.addEventListener('keydown', onKey)
     return () => {
       cancelled = true
+      window.clearTimeout(timeout)
       window.removeEventListener('keydown', onKey)
     }
   }, [])
@@ -101,7 +118,11 @@ export const EyedropperOverlay: React.FC = () => {
   }, [capture, sampleAt])
 
   if (!capture) {
-    return <div className="fixed inset-0 bg-black" />
+    return (
+      <div className="fixed inset-0 grid place-items-center bg-black text-xs text-white/70">
+        {error ?? '正在准备屏幕截图…'}
+      </div>
+    )
   }
 
   const width = capture.display.width
@@ -164,8 +185,13 @@ export const EyedropperOverlay: React.FC = () => {
           style={{ width: MAG_SIZE, height: MAG_SIZE, imageRendering: 'pixelated' }}
         />
         <div
-          className="absolute left-1/2 top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white"
-          style={{ boxShadow: '0 0 0 1px rgba(0,0,0,0.65)' }}
+          className="absolute h-4 w-4 rounded-full border-2 border-white"
+          style={{
+            // 准星对准真实采样像素：贴边时采样窗口被夹紧，不能固定居中
+            left: center.x * ZOOM + ZOOM / 2 - 8,
+            top: center.y * ZOOM + ZOOM / 2 - 8,
+            boxShadow: '0 0 0 1px rgba(0,0,0,0.65)'
+          }}
         />
       </div>
 

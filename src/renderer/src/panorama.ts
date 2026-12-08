@@ -57,7 +57,7 @@ export function clampFov(deg: number): number {
   return Math.min(110, Math.max(30, deg))
 }
 
-/** 节点是否按全景图对待：显式标记优先，其次自然宽高比 ≥1.9（2:1 全景的近似判据） */
+/** 节点是否按全景图对待：显式标记优先，其次自然宽高比接近 2:1（1.9–2.1，21:9 宽图不再误判） */
 export function looksLikePanorama(input: {
   panorama?: boolean
   naturalWidth?: number
@@ -65,6 +65,9 @@ export function looksLikePanorama(input: {
 }): boolean {
   if (input.panorama) return true
   const { naturalWidth: w, naturalHeight: h } = input
-  if (w && h && h > 0) return w / h >= 1.9
+  if (w && h && h > 0) {
+    const ratio = w / h
+    return ratio >= 1.9 && ratio <= 2.1
+  }
   return false
 }

@@ -57,7 +57,10 @@ export function LlmTab({
   // 每次拉取分配一个序号，只有最新一次的结果才允许写回，避免切换渠道后旧请求覆盖新状态
   const modelsReqRef = useRef(0)
 
-  const currentModels = current ? (modelsByProfile[current.id] ?? []) : []
+  // 模型列表缓存按「渠道 id + Base URL」双键：只按 id 缓存时，改了地址还会命中旧列表，
+  // 守卫把重拉直接挡掉（假闭环）——地址变化必须视为另一个缓存键
+  const modelCacheKey = (p: { id: string; baseUrl: string }): string => `${p.id}|${p.baseUrl.trim()}`
+  const currentModels = current ? (modelsByProfile[modelCacheKey(current)] ?? []) : []
 
   const fetchModels = useCallback(async (profile: ModelProviderProfile) => {
     if (!profile.baseUrl.trim()) return
@@ -76,7 +79,7 @@ export function LlmTab({
       })
       if (reqId !== modelsReqRef.current) return
       if (res.ok && res.models.length > 0) {
-        setModelsByProfile((prev) => ({ ...prev, [profile.id]: res.models }))
+        setModelsByProfile((prev) => ({ ...prev, [modelCacheKey(profile)]: res.models }))
       } else {
         setModelsError(res.error || '未拉取到模型列表')
       }
@@ -99,7 +102,7 @@ export function LlmTab({
     setModelsLoading(false)
     const profile = current
     if (!profile || !profile.baseUrl.trim()) return
-    if (modelsByProfile[profile.id]?.length) return
+    if (modelsByProfile[modelCacheKey(profile)]?.length) return
     const timer = setTimeout(() => void fetchModels(profile), 700)
     return () => clearTimeout(timer)
     // 只在渠道标识或地址变化时重拉，其余字段变化不触发网络请求

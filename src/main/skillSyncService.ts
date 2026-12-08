@@ -245,14 +245,59 @@ export class SkillSyncService {
           stagedMoves.push({ stagedPath, destPath: item.destPath, relPath: item.relPath })
         }
 
-        // 全部文件校验通过后再原子落盘到 overlay 目录
-        for (const mv of stagedMoves) {
-          mkdirSync(dirname(mv.destPath), { recursive: true })
-          if (existsSync(mv.destPath)) rmSync(mv.destPath, { force: true })
-          renameSync(mv.stagedPath, mv.destPath)
-          updatedFiles.push(mv.relPath)
-          const topDir = mv.relPath.replace(/\\/g, '/').split('/')[0]
-          if (topDir) updatedSkillSet.add(topDir)
+        // 全部文件校验通过后再原子落盘到 overlay 目录；
+        // 任一文件替换失败时回滚已替换的文件（旧版先改名为 .bak，成功后清理）
+        const applied: Array<{ destPath: string; backupPath: string | null }> = []
+        try {
+          for (const mv of stagedMoves) {
+            mkdirSync(dirname(mv.destPath), { recursive: true })
+            let backupPath: string | null = null
+            if (existsSync(mv.destPath)) {
+              backupPath = `${mv.destPath}.bak-${Date.now()}`
+              renameSync(mv.destPath, backupPath)
+            }
+            try {
+              renameSync(mv.stagedPath, mv.destPath)
+            } catch (err) {
+              if (backupPath && existsSync(backupPath)) {
+                try {
+                  renameSync(backupPath, mv.destPath)
+                } catch {
+                  // 恢复失败时保留 .bak，人工可恢复
+                }
+              }
+              throw err
+            }
+            applied.push({ destPath: mv.destPath, backupPath })
+            updatedFiles.push(mv.relPath)
+            const topDir = mv.relPath.replace(/\\/g, '/').split('/')[0]
+            if (topDir) updatedSkillSet.add(topDir)
+          }
+          for (const a of applied) {
+            if (a.backupPath) {
+              try {
+                rmSync(a.backupPath, { force: true })
+              } catch {
+                // 备份清理失败不影响本次更新
+              }
+            }
+          }
+        } catch (err) {
+          for (const a of applied) {
+            try {
+              if (a.backupPath && existsSync(a.backupPath)) {
+                rmSync(a.destPath, { force: true })
+                renameSync(a.backupPath, a.destPath)
+              } else {
+                rmSync(a.destPath, { force: true })
+              }
+            } catch {
+              // 回滚失败时 .bak 仍在，便于人工恢复
+            }
+          }
+          updatedFiles.length = 0
+          updatedSkillSet.clear()
+          throw err
         }
       }
 

@@ -30,6 +30,7 @@ export const TOOL_NAMES = {
   SEARCH_DOCUMENTS: 'search_documents',
   SEARCH_INSPIRATION: 'search_inspiration',
   WEB_SEARCH: 'web_search',
+  WEB_FETCH: 'web_fetch',
 
   // MCP 延迟按需加载（mcpBridge.ts）
   MCP_TOOLS: 'mcp_tools',

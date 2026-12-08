@@ -1,5 +1,5 @@
 import { ipcMain } from 'electron'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { IPC_CHANNELS, type DiagnosticEntry, type PriceLibraryImportResult, type PriceLibraryMetaInput } from '@shared/ipc'
 import { discoverSkills } from '../../runtime/prompts'
@@ -201,17 +201,36 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
   )
 }
 
-/** 读取工作区里运行时落盘的结构化错误诊断（最多 20 条，新的在前） */
+/** 读取工作区里运行时落盘的结构化错误诊断（最多 20 条，新的在前）；超大日志只读尾部 */
 function readRecentDiagnostics(rootDir: string): DiagnosticEntry[] {
   const historyPath = join(rootDir, '.design-agent', 'diagnostics', 'errors.jsonl')
   try {
-    if (!existsSync(historyPath) || statSync(historyPath).size > 2 * 1024 * 1024) return []
-    const entries: DiagnosticEntry[] = []
-    for (const line of readFileSync(historyPath, 'utf8').split('\n')) {
-      const text = line.trim()
-      if (!text) continue
+    if (!existsSync(historyPath)) return []
+    const size = statSync(historyPath).size
+    const tailBytes = 512 * 1024
+    let text: string
+    if (size > 2 * 1024 * 1024) {
+      const fd = openSync(historyPath, 'r')
       try {
-        entries.push(JSON.parse(text) as DiagnosticEntry)
+        const start = size - tailBytes
+        const buf = Buffer.alloc(tailBytes)
+        readSync(fd, buf, 0, tailBytes, start)
+        text = buf.toString('utf8')
+        // 尾部截断处可能不是行首，丢掉第一行残片
+        const nl = text.indexOf('\n')
+        if (nl >= 0) text = text.slice(nl + 1)
+      } finally {
+        closeSync(fd)
+      }
+    } else {
+      text = readFileSync(historyPath, 'utf8')
+    }
+    const entries: DiagnosticEntry[] = []
+    for (const line of text.split('\n')) {
+      const t = line.trim()
+      if (!t) continue
+      try {
+        entries.push(JSON.parse(t) as DiagnosticEntry)
       } catch {
         // 跳过损坏行
       }

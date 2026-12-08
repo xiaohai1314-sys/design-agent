@@ -115,4 +115,42 @@ describe('runWebSearch（联网检索通道）', () => {
     expect(results).toHaveLength(1)
     expect(results[0].url).toBe('https://example.com/ok')
   })
+
+  test('maxResults 截断条数；DDG 把 timeRange 映射成 df 参数', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      new Response(ddgHtml, { status: 200 })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const { results } = await runWebSearch({
+      config: { enabled: true, provider: 'duckduckgo', apiKey: '' },
+      query: '测试',
+      signal: signal(),
+      options: { maxResults: 1, timeRange: 'week' }
+    })
+    expect(results).toHaveLength(1)
+    const calledUrl = String(fetchMock.mock.calls[0]?.[0] ?? '')
+    expect(calledUrl).toContain('df=w')
+  })
+
+  test('博查通道把条数与时间范围映射为 count / freshness', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      new Response(JSON.stringify({ data: { webPages: { value: [] } } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await runWebSearch({
+      config: { enabled: true, provider: 'bocha', apiKey: 'sk-test' },
+      query: '测试',
+      signal: signal(),
+      options: { maxResults: 3, timeRange: 'month' }
+    })
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}')) as {
+      count?: number
+      freshness?: string
+    }
+    expect(body.count).toBe(3)
+    expect(body.freshness).toBe('oneMonth')
+  })
 })

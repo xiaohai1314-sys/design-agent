@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react'
-import { X } from 'lucide-react'
+import { Pipette, X } from 'lucide-react'
 import type { AgentAttachment } from '@shared/protocol'
 import { buildReusePlan, splitExistingRefs, type ImageRecipe } from '../imageRecipes'
 import { RecipeHistoryButton, useRecipeChannelSwitch } from './ImageRecipeHistory'
@@ -164,6 +164,15 @@ export const ComposerPromptTools: React.FC<{
           onConfirm={handleConfirmImageParams}
           onClear={handleClearImageParams}
         />
+        <button
+          type="button"
+          onClick={() => void window.designAgent.eyedropper.open()}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-chip border border-line bg-surface text-xs text-muted-ink hover:text-ink hover:border-brand-border transition-colors cursor-pointer"
+          title="屏幕取色：点选屏幕上任意位置的颜色并复制色值（也可用 Alt+F2 唤起）"
+        >
+          <Pipette className="w-3.5 h-3.5" />
+          取色
+        </button>
         <RenderParamsButton
           selection={lastSelection}
           onConfirm={handleConfirmRenderParams}

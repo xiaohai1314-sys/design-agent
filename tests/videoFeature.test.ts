@@ -50,10 +50,13 @@ describe('videoFeature · 全景段与渲染段共存', () => {
     expect(clampFov(200)).toBe(110)
   })
 
-  it('looksLikePanorama：显式标记优先，其次 2:1 近似判据', () => {
+  it('looksLikePanorama：显式标记优先，其次 1.9–2.1 近似判据（21:9 宽图不误判）', () => {
     expect(looksLikePanorama({ panorama: true })).toBe(true)
     expect(looksLikePanorama({ naturalWidth: 2048, naturalHeight: 1024 })).toBe(true)
+    expect(looksLikePanorama({ naturalWidth: 1920, naturalHeight: 1000 })).toBe(true)
     expect(looksLikePanorama({ naturalWidth: 1024, naturalHeight: 1024 })).toBe(false)
+    // 21:9 ≈ 2.33：旧实现只有下界会误显示全景按钮
+    expect(looksLikePanorama({ naturalWidth: 2560, naturalHeight: 1080 })).toBe(false)
     expect(looksLikePanorama({})).toBe(false)
   })
 })

@@ -27,6 +27,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   [TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE]: '规范证据登记',
   [TOOL_NAMES.SEARCH_INSPIRATION]: '灵感/素材搜索',
   [TOOL_NAMES.WEB_SEARCH]: '联网检索',
+  [TOOL_NAMES.WEB_FETCH]: '网页正文抓取',
   [TOOL_NAMES.PPT_WORKBENCH]: 'PPT 工作台',
   [TOOL_NAMES.DELIVER]: '交付成品',
   [TOOL_NAMES.ASK_IMAGE_EDIT]: '图片标注',

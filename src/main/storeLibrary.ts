@@ -381,11 +381,11 @@ export class LibraryDomain {
     }
 
     const skipDirs = new Set(['.git', 'node_modules', '.design-agent', '__pycache__', '.venv', 'dist'])
-    let scannedCount = 0
-    const MAX_FILES = 400
+    // 每个扫描根独立预算：全局 400 时工作区成果先扫、挂载的灵感库目录会被挤成 0 条
+    const MAX_FILES_PER_ROOT = 400
 
-    const walk = (dir: string, depth: number): void => {
-      if (depth > 4 || scannedCount >= MAX_FILES) return
+    const walk = (dir: string, depth: number, budget: { used: number }): void => {
+      if (depth > 4 || budget.used >= MAX_FILES_PER_ROOT) return
       let entries
       try {
         entries = readdirSync(dir, { withFileTypes: true })
@@ -393,22 +393,22 @@ export class LibraryDomain {
         return
       }
       for (const entry of entries) {
-        if (scannedCount >= MAX_FILES) break
+        if (budget.used >= MAX_FILES_PER_ROOT) break
         const full = join(dir, entry.name)
         if (entry.isDirectory()) {
           if (skipDirs.has(entry.name.toLowerCase())) continue
-          walk(full, depth + 1)
+          walk(full, depth + 1, budget)
         } else if (entry.isFile()) {
           const group = classifyExt(full)
           if (!group) continue
-          scannedCount++
+          budget.used++
           upsert(full, entry.name, group, '工作区成果')
         }
       }
     }
 
     for (const root of scanRoots.values()) {
-      walk(root, 0)
+      walk(root, 0, { used: 0 })
     }
 
     const items = [...byPath.values()].sort((a, b) => b.updatedAt - a.updatedAt)
