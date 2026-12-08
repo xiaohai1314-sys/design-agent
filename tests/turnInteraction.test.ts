@@ -33,6 +33,7 @@ function makeCtx(posted: RuntimeOutbound[], activeCallId: string, transcriptPath
       setApproval: () => {},
       setClarification: () => {},
       setImageEdit: () => {},
+      setPerspectiveCalibration: () => {},
       setPlanReview: (p) => {
         // 挂起登记时 checkpoint 已写入：此刻读取挂起状态，再模拟用户回应
         if (captured) {

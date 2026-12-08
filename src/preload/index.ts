@@ -42,6 +42,8 @@ const api: DesignAgentBridgeApi = {
     resume: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentResume, payload),
     userAnswer: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentUserAnswer, payload),
     imageEditAnswer: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentImageEditAnswer, payload),
+    perspectiveCalibrationAnswer: (payload) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AgentPerspectiveCalibrationAnswer, payload),
     planReviewAnswer: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentPlanReviewAnswer, payload),
     saveAnnotatedImage: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentSaveAnnotatedImage, payload),
     writeTempImage: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentWriteTempImage, payload),

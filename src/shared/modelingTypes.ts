@@ -13,7 +13,30 @@ export interface ModelingGateToolData {
 }
 
 /** 建模工具的统一结构化数据（UI 卡片按 kind 分支展示） */
+/** ask_perspective_calibration 的产出记录：把用户标定的线与已知长度交回给模型 */
+export interface AskPerspectiveCalibrationToolData {
+  kind: 'ask_perspective_calibration'
+  hint: string
+  imagePath: string
+  result: 'confirmed' | 'cancelled'
+  lines?: {
+    x1: { a: { x: number; y: number }; b: { x: number; y: number } }
+    x2: { a: { x: number; y: number }; b: { x: number; y: number } }
+    y1: { a: { x: number; y: number }; b: { x: number; y: number } }
+    y2: { a: { x: number; y: number }; b: { x: number; y: number } }
+    known: { a: { x: number; y: number }; b: { x: number; y: number } }
+    verticalSegments?: Array<{
+      a: { x: number; y: number }
+      b: { x: number; y: number }
+    }>
+  }
+  knownMm?: number
+  imageWidth?: number
+  imageHeight?: number
+}
+
 export type ModelingToolData =
+  | AskPerspectiveCalibrationToolData
   | ImageCompareToolData
   | EstimateDepthToolData
   | GenerateMeshDraftToolData

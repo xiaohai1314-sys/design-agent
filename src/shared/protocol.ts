@@ -212,6 +212,14 @@ export interface ModelProviderProfile {
 }
 
 import type { ImageGenConfig, VisionConfig } from './protocolImage'
+import type { PerspectiveCalibrationAnswer } from './protocolCalibration'
+
+export type {
+  CalibLine,
+  CalibLinePoint,
+  PerspectiveCalibrationAnswer,
+  PerspectiveCalibrationPayload
+} from './protocolCalibration'
 
 export type {
   ImageChannelProtocol,
@@ -519,6 +527,13 @@ export type PersistedPendingInteraction =
       imagePath: string
     }
   | {
+      kind: 'ask_perspective_calibration'
+      requestId: string
+      id: string
+      hint: string
+      imagePath: string
+    }
+  | {
       kind: 'ask_plan_review'
       requestId: string
       id: string
@@ -584,6 +599,11 @@ export type RuntimeInbound =
         | { kind: 'interrupt'; decision: AgentDecision }
         | { kind: 'ask_user'; answers: AskAnswer[] }
         | { kind: 'ask_image_edit'; id: string; answer: ImageEditAnswer }
+        | {
+            kind: 'ask_perspective_calibration'
+            id: string
+            answer: PerspectiveCalibrationAnswer
+          }
         | { kind: 'ask_plan_review'; id: string; answer: PlanReviewAnswer }
     }
   | { type: 'resume'; requestId: string; threadId: string; decision: AgentDecision }
@@ -597,6 +617,13 @@ export type RuntimeInbound =
       threadId: string
       id: string
       answer: ImageEditAnswer
+    }
+  | {
+      type: 'perspective_calibration_answer'
+      requestId: string
+      threadId: string
+      id: string
+      answer: PerspectiveCalibrationAnswer
     }
   | {
       type: 'plan_review_answer'
@@ -696,6 +723,14 @@ export type RuntimeOutbound =
     }
   | {
       type: 'ask_image_edit'
+      requestId: string
+      threadId: string
+      id: string
+      hint: string
+      imagePath: string
+    }
+  | {
+      type: 'ask_perspective_calibration'
       requestId: string
       threadId: string
       id: string

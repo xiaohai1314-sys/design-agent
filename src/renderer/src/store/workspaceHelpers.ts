@@ -10,6 +10,7 @@ export function emptySlice(): ThreadSlice {
     pendingInterrupt: null,
     pendingAskUser: null,
     pendingImageEdit: null,
+    pendingPerspectiveCalibration: null,
     pendingPlanReview: null,
     latestTodos: []
   }

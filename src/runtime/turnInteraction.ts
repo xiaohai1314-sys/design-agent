@@ -5,7 +5,8 @@ import type {
   AskQuestion,
   ImageEditAnswer,
   PlanReviewAnswer,
-  RuntimeOutbound
+  RuntimeOutbound,
+  PerspectiveCalibrationAnswer
 } from '@shared/protocol'
 import { saveRuntimeCheckpoint, type PendingSuspension } from './checkpoint'
 import { approvalDelta, splitMcpToolName, toolLabel } from './toolMeta'
@@ -42,6 +43,13 @@ export interface TurnInteractionContext {
     setApproval: (p: { resolve: (d: AgentDecision) => void; reject: (e: unknown) => void } | null) => void
     setClarification: (p: { resolve: (a: AskAnswer[]) => void; reject: (e: unknown) => void } | null) => void
     setImageEdit: (p: { id: string; resolve: (a: ImageEditAnswer) => void; reject: (e: unknown) => void } | null) => void
+    setPerspectiveCalibration: (
+      p: {
+        id: string
+        resolve: (a: PerspectiveCalibrationAnswer) => void
+        reject: (e: unknown) => void
+      } | null
+    ) => void
     setPlanReview: (p: { id: string; resolve: (a: PlanReviewAnswer) => void; reject: (e: unknown) => void } | null) => void
   }
   /** 同一轮内的人工交互串行排队（R1：避免并发子任务互相覆盖挂起位） */
@@ -191,6 +199,38 @@ export function createTurnInteractions(ctx: TurnInteractionContext) {
       return answer
     })
 
+  const waitForPerspectiveCalibration = async (
+    _id: string,
+    imagePath: string,
+    hint: string
+  ): Promise<PerspectiveCalibrationAnswer> =>
+    ctx.runExclusive(async () => {
+      ctx.signal.throwIfAborted()
+      const callId = _id || ctx.getCurrentToolCallId()
+      saveCheckpoint({
+        kind: 'ask_perspective_calibration',
+        toolCallId: callId,
+        toolName: 'ask_perspective_calibration',
+        args: { image_path: imagePath, hint },
+        requestId: ctx.requestId,
+        turnNum: ctx.turnNum
+      })
+      ctx.post({
+        type: 'ask_perspective_calibration',
+        requestId: ctx.requestId,
+        threadId: ctx.threadId,
+        id: callId,
+        hint,
+        imagePath
+      })
+      const answer = await new Promise<PerspectiveCalibrationAnswer>((resolveCal, rejectCal) => {
+        ctx.pending.setPerspectiveCalibration({ id: callId, resolve: resolveCal, reject: rejectCal })
+      })
+      ctx.pending.setPerspectiveCalibration(null)
+      saveCheckpoint()
+      return answer
+    })
+
   const waitForPlanReview = async (
     _id: string,
     planPath: string,
@@ -229,5 +269,11 @@ export function createTurnInteractions(ctx: TurnInteractionContext) {
       return answer
     })
 
-  return { requireApproval, waitForUserAnswer, waitForImageEdit, waitForPlanReview }
+  return {
+    requireApproval,
+    waitForUserAnswer,
+    waitForImageEdit,
+    waitForPerspectiveCalibration,
+    waitForPlanReview
+  }
 }

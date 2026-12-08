@@ -58,6 +58,7 @@ export const TOOL_NAMES = {
   EDIT_IMAGE_WITH_REF: 'edit_image_with_ref',
   RENDER_WITH_STRUCTURE: 'render_with_structure',
   ASK_IMAGE_EDIT: 'ask_image_edit',
+  ASK_PERSPECTIVE_CALIBRATION: 'ask_perspective_calibration',
   REVIEW_IMAGE: 'review_image',
   PPT_WORKBENCH: 'ppt_workbench',
   PROJECT_PROFILE: 'project_profile',

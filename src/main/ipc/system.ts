@@ -2,7 +2,9 @@ import { app, ipcMain } from 'electron'
 import { existsSync, statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import type { AgentDecision, AskAnswer, ImageEditAnswer, PlanReviewAnswer, PermissionMode, RuntimeInbound, RuntimeMcpServerSpec, RuntimeOutbound, UpdateState } from '@shared/protocol'
+import type { AgentDecision, AskAnswer, ImageEditAnswer, PlanReviewAnswer, PermissionMode, RuntimeInbound, RuntimeMcpServerSpec, RuntimeOutbound, UpdateState,
+  PerspectiveCalibrationAnswer
+} from '@shared/protocol'
 import { IPC_CHANNELS, type DirectImagePayload, type SendMessagePayload, type SideAskPayload } from '@shared/ipc'
 import type { MainIpcDeps } from './types'
 import { sanitizePlanReviewAnswer } from '../planReviewAnswer'
@@ -390,6 +392,30 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
         threadId: payload.threadId,
         id: payload.id,
         answer
+      })
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.AgentPerspectiveCalibrationAnswer,
+    (_e, payload: { threadId: string; id: string; answer: PerspectiveCalibrationAnswer }) => {
+      const task = requireKnownTask(payload.threadId)
+      guards().assertWorkspaceRoot(task.rootDir)
+      if (!deps.liveRuntimeThreads.has(payload.threadId)) {
+        void dispatchSuspendedResume(payload.threadId, {
+          kind: 'ask_perspective_calibration',
+          id: payload.id,
+          answer: payload.answer
+        })
+        return
+      }
+      store.clearPendingInteraction(payload.threadId)
+      runtimeHost.send({
+        type: 'perspective_calibration_answer',
+        requestId: randomUUID(),
+        threadId: payload.threadId,
+        id: payload.id,
+        answer: payload.answer
       })
     }
   )

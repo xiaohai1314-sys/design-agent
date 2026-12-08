@@ -26,6 +26,7 @@ import { CharterModal } from './components/modals/CharterModal'
 import { RightWorkbench } from './components/RightWorkbench'
 import { ModelSettingsModal, type SettingsTabId } from './components/ModelSettingsModal'
 import { ImageEditModal } from './components/ImageEditModal'
+import { PerspectiveCalibrationHost } from './components/modeling/PerspectiveCalibrationHost'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { DiagnosticsModal } from './components/DiagnosticsModal'
 import { McpToastPortal } from './components/McpConnectorMenu'
@@ -839,6 +840,7 @@ export const App: React.FC = () => {
         /></React.Suspense></ErrorBoundary>
       )}
 
+      <PerspectiveCalibrationHost />
       {pendingImageEdit && activeTaskId && (
         <ImageEditModal
           hint={pendingImageEdit.hint}

@@ -91,6 +91,7 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
             pendingInterrupt: null,
             pendingAskUser: null,
             pendingImageEdit: null,
+            pendingPerspectiveCalibration: null,
             pendingPlanReview: null,
             latestTodos: inheritedTodos
           }
@@ -138,11 +139,34 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
       return {
         slices: {
           ...state.slices,
-          [threadId]: { ...slice, running: true, pendingImageEdit: null }
+          [threadId]: {
+            ...slice,
+            running: true,
+            pendingImageEdit: null,
+            pendingPerspectiveCalibration: null
+          }
         }
       }
     })
     await window.designAgent.agent.imageEditAnswer({ threadId, id, answer })
+  },
+
+  submitPerspectiveCalibrationAnswer: async (threadId, id, answer) => {
+    set((state) => {
+      const slice = state.slices[threadId]
+      if (!slice) return state
+      return {
+        slices: {
+          ...state.slices,
+          [threadId]: {
+            ...slice,
+            running: true,
+            pendingPerspectiveCalibration: null
+          }
+        }
+      }
+    })
+    await window.designAgent.agent.perspectiveCalibrationAnswer({ threadId, id, answer })
   },
 
   submitPlanReviewAnswer: async (threadId, id, answer) => {
@@ -215,6 +239,7 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
       let nextInterrupt = slice.pendingInterrupt
       let nextAskUser = slice.pendingAskUser
       let nextImageEdit = slice.pendingImageEdit
+      let nextPerspectiveCalibration = slice.pendingPerspectiveCalibration
       let nextPlanReview = slice.pendingPlanReview
       let nextTodos = slice.latestTodos
 
@@ -327,6 +352,18 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
           // 全屏弹窗（审批/追问/图片编辑）只可能同时挂起一个，切换时必须清掉其他弹窗防死锁
           nextPlanReview = null
           break
+        case 'ask_perspective_calibration':
+          nextPerspectiveCalibration = {
+            requestId: event.requestId,
+            id: event.id,
+            hint: event.hint,
+            imagePath: event.imagePath
+          }
+          // 全屏弹窗互斥：切换时必须清掉其他挂起，防死锁
+          nextImageEdit = null
+          nextPerspectiveCalibration = null
+          nextPlanReview = null
+          break
         case 'ask_plan_review':
           nextPlanReview = {
             requestId: event.requestId,
@@ -432,6 +469,7 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
             pendingInterrupt: nextInterrupt,
             pendingAskUser: nextAskUser,
             pendingImageEdit: nextImageEdit,
+            pendingPerspectiveCalibration: nextPerspectiveCalibration,
             pendingPlanReview: nextPlanReview,
             latestTodos: nextTodos
           }

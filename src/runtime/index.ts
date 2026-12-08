@@ -22,7 +22,8 @@ import type {
   RuntimeOutbound,
   SceneParam,
   TodoItem,
-  TurnUsageStats
+  TurnUsageStats,
+  PerspectiveCalibrationAnswer
 } from '@shared/protocol'
 import type { SelectedMcpConnector } from '@shared/mcp'
 import { editedPlanPath } from '@shared/planPaths'
@@ -170,6 +171,12 @@ interface PendingClarification {
   reject: (err: Error) => void
 }
 
+interface PendingPerspectiveCalibration {
+  id: string
+  resolve: (answer: PerspectiveCalibrationAnswer) => void
+  reject: (err: Error) => void
+}
+
 interface PendingImageEdit {
   id: string
   resolve: (answer: ImageEditAnswer) => void
@@ -189,6 +196,7 @@ interface ActiveTurnState {
   pendingApproval: PendingApproval | null
   pendingClarification: PendingClarification | null
   pendingImageEdit: PendingImageEdit | null
+  pendingPerspectiveCalibration: PendingPerspectiveCalibration | null
   pendingPlanReview: PendingPlanReview | null
   deliverables: Deliverable[]
   /** 本轮权限模式：「全部允许」只提升当前这一轮，不影响其他会话 */
@@ -847,6 +855,43 @@ async function applySuspendedResolution(params: {
       })
     )
   }
+
+  if (resolution.kind === 'ask_perspective_calibration') {
+    const hint = typeof pendingSuspension.args?.hint === 'string' ? pendingSuspension.args.hint : ''
+    const rawPath =
+      typeof pendingSuspension.args?.image_path === 'string' ? pendingSuspension.args.image_path : ''
+    const ans = resolution.answer
+    const confirmed = ans.action === 'confirm'
+    post({
+      type: 'tool-result',
+      requestId,
+      threadId,
+      id: pendingSuspension.toolCallId,
+      name: pendingSuspension.toolName,
+      ok: true,
+      toolData: confirmed
+        ? {
+            kind: 'ask_perspective_calibration',
+            hint,
+            imagePath: rawPath,
+            result: 'confirmed',
+            lines: ans.lines,
+            knownMm: ans.knownMm,
+            imageWidth: ans.imageWidth,
+            imageHeight: ans.imageHeight
+          }
+        : { kind: 'ask_perspective_calibration', hint, imagePath: rawPath, result: 'cancelled' }
+    })
+    history.push(
+      new ToolMessage({
+        tool_call_id: pendingSuspension.toolCallId,
+        name: pendingSuspension.toolName,
+        content: confirmed
+          ? `用户已完成四点透视标定，四条边界线（像素坐标，原图 ${ans.imageWidth}×${ans.imageHeight}）：${JSON.stringify(ans.lines)}。请把该结果交给 calibrate_perspective 换算消失点与比例，不要自行估算。`
+          : '用户取消了透视标定，请改为询问关键尺寸或终止建模。'
+      })
+    )
+  }
 }
 
 /** 单轮步数上限自动暂停的用户提示（与 aborted 事件一起发出） */
@@ -926,6 +971,7 @@ async function executeTurn(
     pendingApproval: null,
     pendingClarification: null,
     pendingImageEdit: null,
+    pendingPerspectiveCalibration: null,
     pendingPlanReview: null,
     deliverables: [],
     permissionMode: initialPermissionMode
@@ -1025,13 +1071,22 @@ async function executeTurn(
       setImageEdit: (p) => {
         turnState.pendingImageEdit = p
       },
+      setPerspectiveCalibration: (p) => {
+        turnState.pendingPerspectiveCalibration = p
+      },
       setPlanReview: (p) => {
         turnState.pendingPlanReview = p
       }
     },
     runExclusive
   })
-  const { requireApproval, waitForUserAnswer, waitForImageEdit, waitForPlanReview } = interactions
+  const {
+    requireApproval,
+    waitForUserAnswer,
+    waitForImageEdit,
+    waitForPerspectiveCalibration,
+    waitForPlanReview
+  } = interactions
 
   const skillsRoot = process.env.DESIGN_AGENT_SKILLS_ROOT || ''
   const availablePresets = discoverModelingPresets(undefined, skillsRoot)
@@ -1197,6 +1252,7 @@ async function executeTurn(
       requireApproval,
       waitForUserAnswer,
       waitForImageEdit,
+      waitForPerspectiveCalibration,
       waitForPlanReview,
       recordToolData,
       currentActiveToolCallId: () => currentActiveToolCallId,
@@ -1468,6 +1524,13 @@ onInbound((msg) => {
       }
       break
     }
+    case 'perspective_calibration_answer': {
+      const turn = activeTurns.get(msg.threadId)
+      if (turn?.pendingPerspectiveCalibration) {
+        turn.pendingPerspectiveCalibration.resolve(msg.answer)
+      }
+      break
+    }
     case 'plan_review_answer': {
       const turn = activeTurns.get(msg.threadId)
       // 重新识别会连着弹好几轮审核框：对不上 id 的回复是上一轮迟到的，丢掉，别解掉这一轮的等待
@@ -1496,6 +1559,7 @@ onInbound((msg) => {
         turn.pendingApproval?.reject(new Error('Aborted'))
         turn.pendingClarification?.reject(new Error('Aborted'))
         turn.pendingImageEdit?.reject(new Error('Aborted'))
+        turn.pendingPerspectiveCalibration?.reject(new Error('Aborted'))
         turn.pendingPlanReview?.reject(new Error('Aborted'))
       }
       break

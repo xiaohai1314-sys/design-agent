@@ -7,6 +7,7 @@ import type {
   ConversationRef,
   Deliverable,
   ImageEditAnswer,
+  PerspectiveCalibrationAnswer,
   PlanReviewAnswer,
   ImageChannelTestLevel,
   ImageChannelTestResult,
@@ -47,6 +48,7 @@ export const IPC_CHANNELS = {
   AgentResume: 'agent:resume',
   AgentUserAnswer: 'agent:user-answer',
   AgentImageEditAnswer: 'agent:image-edit-answer',
+  AgentPerspectiveCalibrationAnswer: 'agent:perspective-calibration-answer',
   AgentPlanReviewAnswer: 'agent:plan-review-answer',
   AgentAbort: 'agent:abort',
   AgentCancelAsyncTask: 'agent:cancel-async-task',
@@ -894,6 +896,11 @@ export interface DesignAgentBridgeApi {
     resume: (payload: { threadId: string; decision: AgentDecision }) => Promise<void>
     userAnswer: (payload: { threadId: string; answers: AskAnswer[] }) => Promise<void>
     imageEditAnswer: (payload: { threadId: string; id: string; answer: ImageEditAnswer }) => Promise<void>
+    perspectiveCalibrationAnswer: (payload: {
+      threadId: string
+      id: string
+      answer: PerspectiveCalibrationAnswer
+    }) => Promise<void>
     planReviewAnswer: (payload: { threadId: string; id: string; answer: PlanReviewAnswer }) => Promise<void>
     saveAnnotatedImage: (payload: {
       sourcePath: string

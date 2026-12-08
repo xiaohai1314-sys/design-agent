@@ -25,7 +25,7 @@ interface SerializedMsg {
 }
 
 export interface PendingSuspension {
-  kind: 'interrupt' | 'ask_user' | 'ask_image_edit' | 'ask_plan_review'
+  kind: 'interrupt' | 'ask_user' | 'ask_image_edit' | 'ask_perspective_calibration' | 'ask_plan_review'
   toolCallId: string
   toolName: string
   args: Record<string, unknown>

@@ -27,7 +27,12 @@ import { resolveToolCallId } from './callId'
 import { resolveTarget } from './workspaceTools'
 import { calibrateTwoPoint } from './twoPointCalib'
 import { TOOL_NAMES } from './toolNames'
-import type { DimensionCorrectionToolData, PerspectiveCalibrationToolData } from '@shared/modelingTypes'
+import type {
+  AskPerspectiveCalibrationToolData,
+  DimensionCorrectionToolData,
+  PerspectiveCalibrationToolData
+} from '@shared/modelingTypes'
+import type { PerspectiveCalibrationAnswer } from '@shared/protocol'
 
 /**
  * P1 闭环：把已实现但只测不用的两个纯函数封成正式工具。
@@ -38,7 +43,16 @@ export function createModelingPrecisionTools(params: {
   rootDir: string
   /** 用户上传附件（桌面/下载目录）只读白名单：参考图可从这里读 */
   allowedReadPaths?: string[]
-  recordToolData: (toolCallId: string, data: PerspectiveCalibrationToolData | DimensionCorrectionToolData) => void
+  recordToolData: (
+    toolCallId: string,
+    data: PerspectiveCalibrationToolData | DimensionCorrectionToolData | AskPerspectiveCalibrationToolData
+  ) => void
+  /** 人机中断：请用户在图上门拖标定线（未注入时不注册该工具） */
+  waitForPerspectiveCalibration?: (
+    callId: string,
+    imagePath: string,
+    hint: string
+  ) => Promise<PerspectiveCalibrationAnswer>
 }): DynamicStructuredTool[] {
   // 工作区写入/报告路径走严格根内校验，不静默改写越界路径
   const resolveInside = (rel: string): string => resolvePathWithinRoot(params.rootDir, rel)
@@ -264,5 +278,65 @@ export function createModelingPrecisionTools(params: {
     }
   })
 
+  // ask_perspective_calibration：把人机标定接进闭环，避免模型凭感觉猜相机参数
+  if (params.waitForPerspectiveCalibration) {
+    const askCalibration = new DynamicStructuredTool({
+      name: TOOL_NAMES.ASK_PERSPECTIVE_CALIBRATION,
+      description:
+        '透视标定交互：当只有单张参考图、需要精确还原比例但用户未给相机参数时，弹出四点标定器让用户在图上拖出 X/Y 方向各两条平行线、一条已知长度线段并填写毫米数。返回结果可直接作为 calibrate_perspective 的入参（已按参数名整理），不要自己臆造像素坐标。',
+      schema: z.object({
+        reference_image: z.string().min(1).describe('参考图本机路径（工作区内或用户上传附件）'),
+        hint: z.string().min(1).describe('展示在标定器顶部的引导提示，如「请沿屋檐和窗台各拖一条 X 方向线」')
+      }),
+      func: async ({ reference_image, hint }, runManager, config) => {
+        const callId = resolveToolCallId(runManager, config)
+        const imagePath = resolveTarget(params.rootDir, reference_image, params.allowedReadPaths)
+        if (!existsSync(imagePath)) throw new Error(`参考图不存在：${imagePath}`)
+        const answer = await params.waitForPerspectiveCalibration!(callId, imagePath, hint)
+        if (answer.action === 'cancel') {
+          params.recordToolData(callId, {
+            kind: 'ask_perspective_calibration',
+            hint,
+            imagePath,
+            result: 'cancelled'
+          })
+          return '用户取消了透视标定。请改为向用户索取关键真实尺寸（开间/进深/层高），或明确告知只能做比例近似。'
+        }
+        params.recordToolData(callId, {
+          kind: 'ask_perspective_calibration',
+          hint,
+          imagePath,
+          result: 'confirmed',
+          lines: answer.lines,
+          knownMm: answer.knownMm,
+          imageWidth: answer.imageWidth,
+          imageHeight: answer.imageHeight
+        })
+        // 直接把线映射成 calibrate_perspective 的入参名，减少模型拼参出错的空间
+        const l = answer.lines
+        const args = {
+          reference_image,
+          image_width: answer.imageWidth,
+          image_height: answer.imageHeight,
+          line_a1: l.x1.a,
+          line_a2: l.x1.b,
+          line_b1: l.x2.a,
+          line_b2: l.x2.b,
+          line_y1a: l.y1.a,
+          line_y1b: l.y1.b,
+          line_y2a: l.y2.a,
+          line_y2b: l.y2.b,
+          known_mm: answer.knownMm,
+          known_p1: l.known.a,
+          known_p2: l.known.b,
+          ...(l.verticalSegments?.length
+            ? { vertical_segments: l.verticalSegments.map((v) => ({ a: v.a, b: v.b })) }
+            : {})
+        }
+        return `用户已完成四点透视标定（原图 ${answer.imageWidth}×${answer.imageHeight}，已知长度 ${answer.knownMm}mm）。请直接用以下参数调用 calibrate_perspective（不要改动坐标，也不要另行估算）：${JSON.stringify(args)}`
+      }
+    })
+    return [calibrate, correct, askCalibration]
+  }
   return [calibrate, correct]
 }

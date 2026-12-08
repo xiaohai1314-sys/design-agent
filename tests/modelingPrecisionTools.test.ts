@@ -243,3 +243,82 @@ describe('P1 精度闭环工具', () => {
     }, {} as never, {} as never)).rejects.toThrow('入参不全')
   })
 })
+
+describe('ask_perspective_calibration 中断工具', () => {
+  let root: string
+  const recorded: unknown[] = []
+  const line = (ax: number, ay: number, bx: number, by: number) => ({ a: { x: ax, y: ay }, b: { x: bx, y: by } })
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'ask-calib-'))
+    writeFileSync(join(root, 'ref.png'), 'png')
+    recorded.length = 0
+  })
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const build = (answer?: unknown) =>
+    createModelingPrecisionTools({
+      rootDir: root,
+      recordToolData: (_id, data) => recorded.push(data),
+      ...(answer
+        ? { waitForPerspectiveCalibration: async () => answer as never }
+        : {})
+    })
+
+  it('未注入中断能力时不注册该工具（避免工具存在但点了没反应）', () => {
+    expect(build().some((t) => t.name === TOOL_NAMES.ASK_PERSPECTIVE_CALIBRATION)).toBe(false)
+  })
+
+  it('确认后把线映射成 calibrate_perspective 的入参名', async () => {
+    const tool = build({
+      action: 'confirm',
+      lines: {
+        x1: line(0, 0, 100, 0),
+        x2: line(0, 20, 100, 20),
+        y1: line(0, 0, 0, 100),
+        y2: line(20, 0, 20, 100),
+        known: line(0, 0, 50, 0),
+        verticalSegments: [line(0, 0, 0, 100)]
+      },
+      knownMm: 3000,
+      imageWidth: 800,
+      imageHeight: 600
+    }).find((t) => t.name === TOOL_NAMES.ASK_PERSPECTIVE_CALIBRATION)!
+
+    const text = String(await tool.func(
+      { reference_image: 'ref.png', hint: '请沿屋檐和窗台各拖一条 X 方向线' },
+      {} as never,
+      {} as never
+    ))
+    expect(text).toContain('已完成四点透视标定')
+    expect(text).toContain('"line_a1":{"x":0,"y":0}')
+    expect(text).toContain('"line_b1":{"x":0,"y":20}')
+    expect(text).toContain('"known_mm":3000')
+    expect(text).toContain('"image_width":800')
+    expect(recorded[0]).toMatchObject({ kind: 'ask_perspective_calibration', result: 'confirmed', knownMm: 3000 })
+  })
+
+  it('取消时如实告知，不伪造标定结果', async () => {
+    const tool = build({ action: 'cancel' }).find(
+      (t) => t.name === TOOL_NAMES.ASK_PERSPECTIVE_CALIBRATION
+    )!
+    const text = String(await tool.func(
+      { reference_image: 'ref.png', hint: 'h' },
+      {} as never,
+      {} as never
+    ))
+    expect(text).toContain('取消了透视标定')
+    expect(recorded[0]).toMatchObject({ kind: 'ask_perspective_calibration', result: 'cancelled' })
+  })
+
+  it('参考图不存在时报错，不弹空标定器', async () => {
+    const tool = build({ action: 'cancel' }).find(
+      (t) => t.name === TOOL_NAMES.ASK_PERSPECTIVE_CALIBRATION
+    )!
+    await expect(
+      tool.func({ reference_image: 'nope.png', hint: 'h' }, {} as never, {} as never)
+    ).rejects.toThrow('参考图不存在')
+  })
+})

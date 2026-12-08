@@ -22,6 +22,7 @@ import type {
   ComposerMode,
   ConversationRef,
   ImageEditAnswer,
+  PerspectiveCalibrationAnswer,
   ModelAnnotationRef,
   PlanReviewAnswer,
   PermissionMode,
@@ -54,6 +55,13 @@ export interface PendingImageEditState {
   imagePath: string
 }
 
+export interface PendingPerspectiveCalibrationState {
+  requestId: string
+  id: string
+  hint: string
+  imagePath: string
+}
+
 export interface PendingPlanReviewState {
   requestId: string
   id: string
@@ -70,6 +78,7 @@ export interface ThreadSlice {
   pendingInterrupt: PendingInterruptState | null
   pendingAskUser: PendingAskUserState | null
   pendingImageEdit: PendingImageEditState | null
+  pendingPerspectiveCalibration: PendingPerspectiveCalibrationState | null
   pendingPlanReview: PendingPlanReviewState | null
   latestTodos: TodoItem[]
 }
@@ -176,6 +185,11 @@ export interface WorkspaceState {
   resolveInterrupt: (threadId: string, decision: AgentDecision) => Promise<void>
   submitUserAnswer: (threadId: string, answers: AskAnswer[]) => Promise<void>
   submitImageEditAnswer: (threadId: string, id: string, answer: ImageEditAnswer) => Promise<void>
+  submitPerspectiveCalibrationAnswer: (
+    threadId: string,
+    id: string,
+    answer: PerspectiveCalibrationAnswer
+  ) => Promise<void>
   submitPlanReviewAnswer: (threadId: string, id: string, answer: PlanReviewAnswer) => Promise<void>
   stopTask: (threadId: string) => Promise<void>
 

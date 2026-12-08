@@ -69,6 +69,12 @@ export interface TurnToolsParams {
   requireApproval: (toolName: string, args: Record<string, unknown>, id: string) => Promise<void>
   waitForUserAnswer: (id: string, questions: never, interaction?: 'host-readiness', fallbackPrompt?: string) => Promise<unknown>
   waitForImageEdit: (id: string, imagePath: string, hint: string) => Promise<unknown>
+  /** 透视标定中断：返回 4 线 + 已知长度 + 图尺寸（未注入则不注册该工具） */
+  waitForPerspectiveCalibration?: (
+    id: string,
+    imagePath: string,
+    hint: string
+  ) => Promise<import('@shared/protocol').PerspectiveCalibrationAnswer>
   waitForPlanReview: (id: string, planPath: string, prepPath: string, hint: string) => Promise<unknown>
   recordToolData: (id: string, data: unknown) => void
   currentActiveToolCallId: () => string
@@ -193,7 +199,8 @@ export function createTurnTools(params: TurnToolsParams): {
   const precisionTools = createModelingPrecisionTools({
     rootDir,
     allowedReadPaths,
-    recordToolData: params.recordToolData
+    recordToolData: params.recordToolData,
+    waitForPerspectiveCalibration: params.waitForPerspectiveCalibration
   })
 
   const regulationTools = createLocalRegulationTools({
