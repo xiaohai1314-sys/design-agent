@@ -714,6 +714,7 @@ export type RuntimeOutbound =
     }
   /** 长任务的中间进度（视频轮询）：不落 transcript，只驱动运行中的工具卡；定义在 videoTypes 守住本文件行数冻结线 */
   | import('./videoTypes').VideoToolProgressEvent
+  | import('./jobs').RuntimeJobEvent
   | {
       type: 'subagent'
       requestId: string

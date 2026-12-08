@@ -177,8 +177,16 @@ export function registerCalibrationIpc(deps: MainIpcDeps): void {
   )
 
   // 取消正在运行的校准 Python 任务（inspect / build / 导出等共用同一进程集合）
-  ipcMain.handle(IPC_CHANNELS.CalibrationCancel, () => ({
-    ok: true,
-    cancelled: calibrationService.cancelAll()
-  }))
+  ipcMain.handle(IPC_CHANNELS.CalibrationCancel, () => {
+    // 先让账本把进行中的构建落为 cancelled（JobDock 的停止按钮走同一路径），再杀进程树
+    for (const job of deps.jobManager.list()) {
+      if (job.kind === 'calibration-build' && job.status === 'running') {
+        deps.jobManager.cancel(job.id)
+      }
+    }
+    return {
+      ok: true,
+      cancelled: calibrationService.cancelAll()
+    }
+  })
 }

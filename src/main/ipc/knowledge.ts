@@ -55,12 +55,36 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
     (): SkillSyncStateInfo =>
       deps.skillSyncService?.getState() ?? { status: 'disabled', updatedFiles: [], updatedSkills: [], skippedFiles: 0 }
   )
-  ipcMain.handle(
-    IPC_CHANNELS.SkillsSyncNow,
-    (): Promise<SkillSyncStateInfo> =>
-      deps.skillSyncService?.syncNow() ??
-      Promise.resolve({ status: 'disabled', updatedFiles: [], updatedSkills: [], skippedFiles: 0 })
-  )
+  ipcMain.handle(IPC_CHANNELS.SkillsSyncNow, async (): Promise<SkillSyncStateInfo> => {
+    const service = deps.skillSyncService
+    if (!service) {
+      return { status: 'disabled', updatedFiles: [], updatedSkills: [], skippedFiles: 0 }
+    }
+    // 纳入统一任务账本：JobDock 可见；进行中重复触发直接返回当前状态
+    if (deps.jobManager.findActiveByIdempotency('skill-sync', 'skill-sync')) {
+      return service.getState()
+    }
+    const job = deps.jobManager.create({
+      kind: 'skill-sync',
+      title: '检查并更新技能',
+      idempotencyKey: 'skill-sync'
+    })
+    deps.jobManager.report(job.id, { step: '正在检查远端技能源…' })
+    try {
+      const state = await service.syncNow()
+      if (state.status === 'error') {
+        deps.jobManager.finish(job.id, 'failed', { error: state.error ?? '技能同步失败' })
+      } else {
+        deps.jobManager.finish(job.id, 'succeeded')
+      }
+      return state
+    } catch (err) {
+      deps.jobManager.finish(job.id, 'failed', {
+        error: err instanceof Error ? err.message : String(err)
+      })
+      throw err
+    }
+  })
   ipcMain.handle(IPC_CHANNELS.DiagnosticsRecent, (_e, rootDir?: string) => {
     const root = rootDir?.trim() ? guards().assertWorkspaceRoot(rootDir) : store.getDefaultWorkspaceRoot()
     return { rootDir: root, entries: readRecentDiagnostics(root) }
@@ -109,11 +133,49 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
       ? deps.regulationCorpusService.check(manifestUrl)
       : Promise.resolve({ ok: false, manifestUrl: '', hasUpdate: false, error: '语料服务未初始化' })
   )
-  ipcMain.handle(IPC_CHANNELS.RegulationCorpusUpdate, (_e, manifestUrl?: string) =>
-    deps.regulationCorpusService
-      ? deps.regulationCorpusService.update(manifestUrl)
-      : Promise.resolve({ ok: false, updatedFiles: 0, removedFiles: 0, error: '语料服务未初始化' })
-  )
+  ipcMain.handle(IPC_CHANNELS.RegulationCorpusUpdate, async (_e, manifestUrl?: string) => {
+    const service = deps.regulationCorpusService
+    if (!service) {
+      return { ok: false, updatedFiles: 0, removedFiles: 0, error: '语料服务未初始化' }
+    }
+    // 纳入统一任务账本：JobDock 可见、可取消（取消经 track 的 AbortSignal 传到下载循环）。
+    // 服务内部把失败/取消都吞成 ok:false 结果，这里再抛出让账本落 failed / cancelled。
+    try {
+      const tracked = await deps.jobManager.track({
+        kind: 'regulation-corpus-update',
+        title: '更新规范语料',
+        idempotencyKey: 'regulation-corpus-update',
+        cancellable: true,
+        execute: async ({ report, signal }) => {
+          const result = await service.update(manifestUrl, {
+            signal,
+            onProgress: (p) => {
+              report({
+                step:
+                  p.phase === 'download'
+                    ? `下载语料 ${p.done}/${p.total}${p.file ? `：${p.file}` : ''}`
+                    : `替换语料文件 ${p.done}/${p.total}`,
+                progress: p.total > 0 ? (p.done / p.total) * 100 : undefined
+              })
+            }
+          })
+          if (!result.ok) throw new Error(result.error ?? '语料更新失败')
+          return result
+        }
+      })
+      if (tracked.reused) {
+        return { ok: false, updatedFiles: 0, removedFiles: 0, error: '已有语料更新任务在进行中' }
+      }
+      return tracked.result!
+    } catch (err) {
+      return {
+        ok: false,
+        updatedFiles: 0,
+        removedFiles: 0,
+        error: err instanceof Error ? err.message : String(err)
+      }
+    }
+  })
 
   ipcMain.handle(IPC_CHANNELS.MemoryGetGlobalPreferences, () => {
     const path = deps.globalPreferencesPath()

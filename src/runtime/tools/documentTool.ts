@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wr
 import { extname, join, relative, sep } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
+import type { RuntimeJobEvent } from '@shared/jobs'
 import { scoreText, tokenizeQuery } from './textSearch'
 import { TOOL_NAMES } from './toolNames'
 
@@ -334,7 +335,8 @@ export async function buildIndex(
   folder: string,
   pythonExe: string,
   signal?: AbortSignal,
-  force = false
+  force = false,
+  onProgress?: (done: number, total: number, file: string) => void
 ): Promise<DocIndex> {
   // rebuild=true 与常规增量是两条任务：不能让 rebuild 复用一次增量 Promise 后静默丢参数
   const cacheKey = `${queueKey(folder)}\u0000${force ? 'rebuild' : 'incremental'}`
@@ -364,7 +366,8 @@ export async function buildIndex(
     let totalChunks = 0
     let skippedFiles = 0
 
-    for (const filePath of files) {
+    for (const [fileIndex, filePath] of files.entries()) {
+      onProgress?.(fileIndex, files.length, filePath)
       if (totalChunks >= MAX_TOTAL_CHUNKS) {
         skippedFiles += 1
         continue
@@ -412,6 +415,7 @@ export async function buildIndex(
 
     // 最后一个等待者取消后，不继续写任何索引缓存（包括本轮已处理的部分）
     if (controller.signal.aborted) throw abortError()
+    onProgress?.(files.length, files.length, '')
 
     if (skippedFiles > 0) {
       next.truncated = `索引已达上限（${MAX_TOTAL_CHUNKS} 段），还有 ${skippedFiles} 个文件未收录`
@@ -488,6 +492,8 @@ function fileLabel(folder: string, filePath: string): string {
 export function createDocumentTools(params: {
   documentFolder?: string
   pythonExe: string
+  /** 长任务事件出口：强制重建文档索引时上报给主进程账本，JobDock 统一展示 */
+  onJob?: (ev: RuntimeJobEvent) => void
 }): DynamicStructuredTool[] {
   const tool = new DynamicStructuredTool({
     name: TOOL_NAMES.SEARCH_DOCUMENTS,
@@ -512,7 +518,45 @@ export function createDocumentTools(params: {
         return '文档知识库目录尚未配置或为空。可在「设置 → 本地规范与文档库 → 文档知识库目录」指定存放 PDF / Word / Excel / Markdown 的文件夹。'
       }
 
-      const index = await buildIndex(folder, params.pythonExe, signal, Boolean(rebuild))
+      const emitJob = (ev: Omit<RuntimeJobEvent, 'type' | 'jobId' | 'kind' | 'title'>): void => {
+        params.onJob?.({
+          type: 'job-event',
+          jobId: `document-index:${folder}`,
+          kind: 'document-index',
+          title: '重建文档索引',
+          ...ev
+        })
+      }
+      // 只有显式 rebuild 才上报账本：常规增量检索通常秒级完成，不该刷屏 JobDock
+      const trackRebuild = Boolean(rebuild) && Boolean(params.onJob)
+      if (trackRebuild) emitJob({ action: 'start' })
+      let index: DocIndex
+      try {
+        index = await buildIndex(
+          folder,
+          params.pythonExe,
+          signal,
+          Boolean(rebuild),
+          trackRebuild
+            ? (done, total, file) =>
+                emitJob({
+                  action: 'update',
+                  progress: total > 0 ? (done / total) * 100 : undefined,
+                  step: file ? `抽取 ${done}/${total}：${fileLabel(folder, file)}` : '写入索引…'
+                })
+            : undefined
+        )
+        if (trackRebuild) emitJob({ action: 'finish', status: 'succeeded' })
+      } catch (err) {
+        if (trackRebuild) {
+          emitJob({
+            action: 'finish',
+            status: signal?.aborted ? 'cancelled' : 'failed',
+            error: err instanceof Error ? err.message : String(err)
+          })
+        }
+        throw err
+      }
       const entries = Object.entries(index.files)
       const indexedChunks = entries.reduce((sum, [, e]) => sum + e.chunks.length, 0)
 

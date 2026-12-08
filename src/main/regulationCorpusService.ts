@@ -105,15 +105,17 @@ const MAX_REDIRECTS = 3
 async function fetchWithGuardedRedirects(
   rawUrl: string,
   timeoutMs: number,
-  headers?: Record<string, string>
+  headers?: Record<string, string>,
+  parentSignal?: AbortSignal
 ): Promise<Response> {
   let url = rawUrl
   for (let hops = 0; ; hops += 1) {
     // 清单与文件拉取统一走 https + 内网拒绝；每跳重校验
     url = assertHttpsUrl(url)
+    const timeoutSignal = AbortSignal.timeout(timeoutMs)
     const res = await fetch(url, {
       redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: parentSignal ? AbortSignal.any([parentSignal, timeoutSignal]) : timeoutSignal,
       headers: headers ?? { Accept: 'application/json' }
     })
     if (res.status >= 300 && res.status < 400) {
@@ -297,7 +299,13 @@ export class RegulationCorpusService {
     }
   }
 
-  async update(overrideUrl?: string): Promise<RegulationCorpusUpdateResult> {
+  async update(
+    overrideUrl?: string,
+    opts?: {
+      signal?: AbortSignal
+      onProgress?: (p: { phase: 'download' | 'apply'; done: number; total: number; file?: string }) => void
+    }
+  ): Promise<RegulationCorpusUpdateResult> {
     if (this.busy) {
       return { ok: false, updatedFiles: 0, removedFiles: 0, error: '已有更新任务在进行中' }
     }
@@ -316,12 +324,17 @@ export class RegulationCorpusService {
       mkdirSync(stagingDir, { recursive: true })
 
       let totalBytes = 0
+      let downloadIndex = 0
       for (const [relPath, entry] of entries) {
+        if (opts?.signal?.aborted) throw new Error('已取消语料更新')
         const dest = resolveSafeRelativePath(stagingDir, relPath)
         const fileUrl = resolveFileUrl(url, manifest, relPath, entry)
-        const res = await fetchWithGuardedRedirects(fileUrl, this.options.timeoutMs ?? 60000, {
-          Accept: 'application/octet-stream'
-        })
+        const res = await fetchWithGuardedRedirects(
+          fileUrl,
+          this.options.timeoutMs ?? 60000,
+          { Accept: 'application/octet-stream' },
+          opts?.signal
+        )
         if (!res.ok) throw new Error(`下载语料失败 (${relPath}): HTTP ${res.status}`)
         // 流式限量读取：超 64MB 即中断，避免全量入内存 OOM
         const buf = await readLimitedBuffer(res, FILE_MAX_BYTES)
@@ -338,10 +351,18 @@ export class RegulationCorpusService {
         const tmpDest = `${dest}.${randomUUID()}.tmp`
         writeFileSync(tmpDest, buf)
         renameSync(tmpDest, dest)
+        downloadIndex += 1
+        opts?.onProgress?.({
+          phase: 'download',
+          done: downloadIndex,
+          total: entries.length,
+          file: relPath
+        })
       }
 
       const newFiles = entries.map(([relPath]) => relPath.replace(/\\/g, '/'))
       this.assertCorpusVersion(stagingDir, manifest, newFiles)
+      opts?.onProgress?.({ phase: 'apply', done: 0, total: newFiles.length })
 
       // 全部文件校验通过后才动托管目录；每个文件先备份旧 dest，rename 新文件到位。
       // 整个替换循环视为一个事务：任一步（包括备份 rename 自身）失败，
@@ -384,6 +405,7 @@ export class RegulationCorpusService {
           }
         }
       }
+      opts?.onProgress?.({ phase: 'apply', done: newFiles.length, total: newFiles.length })
 
       let removedFiles = 0
       const keep = new Set(newFiles)

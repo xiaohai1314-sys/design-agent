@@ -31,3 +31,20 @@ export const JOB_TERMINAL_STATUSES: ReadonlySet<JobStatus> = new Set([
   'cancelled',
   'interrupted'
 ])
+
+/**
+ * 运行时进程（utilityProcess）上报长任务生命周期的消息：主进程镜像进账本后
+ * 由 JobDock 统一展示（运行时进程自己碰不到 userData 的账本文件）。
+ * jobId 由运行时按「任务类型 + 输入」生成稳定值，主进程以它为幂等键。
+ */
+export interface RuntimeJobEvent {
+  type: 'job-event'
+  action: 'start' | 'update' | 'finish'
+  jobId: string
+  kind: string
+  title: string
+  step?: string
+  progress?: number
+  status?: Extract<JobStatus, 'succeeded' | 'failed' | 'cancelled'>
+  error?: string
+}

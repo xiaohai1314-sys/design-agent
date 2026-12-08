@@ -224,6 +224,20 @@ describe('documentTool 索引构建（dirty / 串行化）', () => {
     hook().release?.()
     hook().release = null
   })
+
+  test('onProgress 按文件推进并在结束时报告满额（JobDock 进度来源）', async () => {
+    writeFileSync(join(dir, 'a.md'), '设计原则：安全第一。\n\n预留无障碍通道。')
+    writeFileSync(join(dir, 'b.txt'), '施工工艺：混凝土养护不少于七天。')
+    const events: Array<{ done: number; total: number; file: string }> = []
+    await buildIndex(dir, 'python', undefined, true, (done, total, file) => {
+      events.push({ done, total, file })
+    })
+    expect(events.length).toBeGreaterThanOrEqual(3)
+    expect(events.every((e) => e.total === 2)).toBe(true)
+    const last = events[events.length - 1]
+    expect(last.done).toBe(2)
+    expect(last.file).toBe('')
+  })
 })
 
 describe('excelCellText（既有行为回归）', () => {

@@ -398,8 +398,8 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
         kind: 'inspiration-rebuild',
         title: '重建灵感库索引',
         idempotencyKey: `inspiration-rebuild:${folder}:${clipModelDir ?? ''}`,
-        execute: async ({ report }) =>
-          rebuildInspirationIndex({
+        execute: async ({ report }) => {
+          const result = await rebuildInspirationIndex({
             folder,
             clipModelDir,
             onProgress: (p) => {
@@ -417,6 +417,10 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
               report({ step, progress: total > 0 ? (done / total) * 100 : undefined })
             }
           })
+          // 服务把可预期失败（目录不存在等）以 ok:false 返回：抛出让账本落 failed
+          if (!result.ok) throw new Error(result.error ?? '灵感库索引重建失败')
+          return result
+        }
       })
       if (tracked.reused) throw new Error('该目录的索引重建已在进行中，请稍候')
       return tracked.result!

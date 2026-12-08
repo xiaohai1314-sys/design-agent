@@ -148,4 +148,28 @@ describe('JobManager · 统一任务账本', () => {
     const nonCancel = await jm.track({ kind: 'demo', title: '不可取消任务', execute: async () => 1 })
     expect(jm.cancel(nonCancel.job.id)).toBe(false)
   })
+
+  it('运行时 job-event 镜像：start 幂等、update 进度、finish 落终态', () => {
+    const jm = new JobManager(tempDir())
+    const base = {
+      type: 'job-event' as const,
+      jobId: 'document-index:/docs',
+      kind: 'document-index',
+      title: '重建文档索引'
+    }
+    jm.applyRuntimeJobEvent({ ...base, action: 'start' })
+    const running = jm.list().find((j) => j.kind === 'document-index')!
+    expect(running.status).toBe('running')
+    expect(running.cancellable).toBe(false)
+
+    jm.applyRuntimeJobEvent({ ...base, action: 'start' })
+    expect(jm.list().filter((j) => j.kind === 'document-index')).toHaveLength(1)
+
+    jm.applyRuntimeJobEvent({ ...base, action: 'update', step: '抽取 1/3', progress: 33 })
+    expect(jm.get(running.id)?.progress).toBe(33)
+
+    jm.applyRuntimeJobEvent({ ...base, action: 'finish', status: 'failed', error: 'boom' })
+    expect(jm.get(running.id)?.status).toBe('failed')
+    expect(jm.get(running.id)?.error).toContain('boom')
+  })
 })

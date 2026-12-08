@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { JOB_TERMINAL_STATUSES, type JobRecord, type JobStatus } from '@shared/jobs'
+import { JOB_TERMINAL_STATUSES, type JobRecord, type JobStatus, type RuntimeJobEvent } from '@shared/jobs'
 
 const MAX_JOBS = 100
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
@@ -199,6 +199,32 @@ export class JobManager {
     } finally {
       this.controllers.delete(job.id)
       this.cancellers.delete(job.id)
+    }
+  }
+
+  /**
+   * 镜像运行时进程上报的长任务事件（如文档索引重建）：
+   * jobId 作为幂等键；运行时的任务取消走回合中止信号，账本侧标记为不可取消。
+   */
+  applyRuntimeJobEvent(ev: RuntimeJobEvent): void {
+    const key = `runtime:${ev.jobId}`
+    const active = this.findActiveByIdempotency(ev.kind, key)
+    if (ev.action === 'start') {
+      if (active) return
+      const rec = this.create({
+        kind: ev.kind,
+        title: ev.title,
+        idempotencyKey: key,
+        cancellable: false
+      })
+      if (ev.step) this.report(rec.id, { step: ev.step })
+      return
+    }
+    if (!active) return
+    if (ev.action === 'update') {
+      this.report(active.id, { step: ev.step, progress: ev.progress })
+    } else {
+      this.finish(active.id, ev.status ?? 'succeeded', { error: ev.error })
     }
   }
 

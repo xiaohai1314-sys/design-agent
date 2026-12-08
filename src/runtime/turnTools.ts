@@ -202,7 +202,12 @@ export function createTurnTools(params: TurnToolsParams): {
     recordToolData: params.recordToolData
   })
 
-  const documentTools = createDocumentTools({ documentFolder: params.documentFolder, pythonExe: params.pythonExe })
+  const documentTools = createDocumentTools({
+    documentFolder: params.documentFolder,
+    pythonExe: params.pythonExe,
+    // 文档索引重建等运行时长任务：经 job-event 上报主进程账本（JobDock 展示）
+    onJob: (ev) => params.post(ev)
+  })
 
   const skillAuthoringTools = createSkillAuthoringTool({
     overlayRoot: process.env.DESIGN_AGENT_SKILLS_OVERLAY_ROOT,

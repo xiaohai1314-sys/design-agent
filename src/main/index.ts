@@ -92,7 +92,6 @@ const threadModelChoice = new Map<string, { profileId: string; thinking?: boolea
 
 let cadService: CadPreviewService
 let calibrationService: CalibrationService
-/** 统一任务账本：长任务持久化与广播（whenReady 后可用） */
 let jobManager: JobManager
 let modelService: ModelPreviewService
 let mcpManager: McpConnectorManager
@@ -450,6 +449,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
 
   runtimeHost.on('outbound', (event: RuntimeOutbound) => {
     store.applyRuntimeEventToTranscript(event)
+    if (event.type === 'job-event') jobManager.applyRuntimeJobEvent(event)
 
     if (event.type === 'done' || event.type === 'aborted' || event.type === 'error') {
       liveRuntimeThreads.delete(event.threadId)
