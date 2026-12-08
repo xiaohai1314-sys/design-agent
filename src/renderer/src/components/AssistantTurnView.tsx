@@ -448,6 +448,12 @@ const ToolCallItem: React.FC<{
           <span className="text-subtle-ink truncate flex-1">
             {imgEditData.result === 'confirmed' ? '已完成局部圈选标注' : '已取消标注'}
           </span>
+        ) : tc.status === 'running' && tc.progress?.kind === 'video' ? (
+          <span className="text-sky-600 truncate flex-1">
+            {tc.progress.phase === 'submitted'
+              ? '已提交远端，等待生成…'
+              : `生成中 · 已查询 ${tc.progress.pollCount} 次${tc.progress.status ? `（${tc.progress.status}）` : ''}`}
+          </span>
         ) : tc.delta ? (
           <span className="text-subtle-ink font-mono truncate flex-1">{tc.delta}</span>
         ) : (

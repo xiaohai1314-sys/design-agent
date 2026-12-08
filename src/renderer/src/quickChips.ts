@@ -95,6 +95,32 @@ export const QUICK_CHIPS: QuickChipDef[] = [
     }
   },
   {
+    id: 'generate-video',
+    title: '生成视频',
+    desc: '图生/文生视频：附首帧图并描述镜头运动，出 5–10 秒短片',
+    modes: ['image'],
+    preset: {
+      id: 'quick-video',
+      category: '快速工具',
+      title: '生成视频',
+      desc: '图生/文生视频：附首帧图并描述镜头运动，出 5–10 秒短片',
+      prompt:
+        '请改用视频生成工具 generate_video 生成视频（不要生成静态图片）：以我附带的图片作为首帧（没有附带图片则按文字直接生成），提示词用下面描述的画面与镜头运动，生成完成后调用 deliver 交付视频文件：',
+      params: [
+        {
+          name: '时长',
+          options: ['5 秒', '8 秒', '10 秒'],
+          defaultValue: '5 秒'
+        },
+        {
+          name: '画幅',
+          options: ['16:9', '9:16', '1:1'],
+          defaultValue: '16:9'
+        }
+      ]
+    }
+  },
+  {
     id: 'render-refine',
     title: '渲染精修',
     desc: '白模出写实渲染，或已有效果图提质——按模式自动适配',

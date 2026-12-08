@@ -435,6 +435,48 @@ export interface VideoProgressEvent {
   pollCount: number
 }
 
+/** 视频结果下载：SSRF 校验 + 手动跟跳（最多 3 跳）+ 流式体积上限，runVideoGeneration 与续查共用 */
+async function downloadVideoResultBuffer(params: {
+  url: string
+  baseUrl: string
+  authHeadersOnly: Record<string, string>
+  fetchFn: typeof fetch
+  signal: AbortSignal
+}): Promise<Buffer> {
+  let curUrl = params.url
+  let dl: Response | undefined
+  for (let redirectCount = 0; redirectCount <= 3; redirectCount++) {
+    assertSafeResultUrlForChannel(curUrl, params.baseUrl)
+    const sameOrigin = new URL(curUrl).origin === new URL(params.baseUrl).origin
+    const dlHeaders: Record<string, string> = sameOrigin ? { ...params.authHeadersOnly } : {}
+    dl = await params.fetchFn(curUrl, {
+      headers: dlHeaders,
+      signal: withRequestTimeout(params.signal, VIDEO_REQUEST_TIMEOUT_MS),
+      redirect: 'manual'
+    })
+    if (dl.status >= 300 && dl.status < 400) {
+      if (redirectCount === 3) throw new Error('视频下载地址重定向次数过多')
+      const location = dl.headers.get('location')
+      if (!location) throw new Error('视频下载地址返回重定向但缺少 Location')
+      let next: URL
+      try {
+        next = new URL(location, curUrl)
+      } catch {
+        throw new Error(`视频下载地址返回非法重定向地址：${location.slice(0, 120)}`)
+      }
+      if (next.protocol !== 'https:' && next.protocol !== 'http:') {
+        throw new Error(`视频下载重定向协议不允许：${next.protocol}`)
+      }
+      curUrl = next.toString()
+      continue
+    }
+    break
+  }
+  if (!dl) throw new Error('视频下载失败：未取得有效响应')
+  if (!dl.ok) throw new Error(`下载生成的视频失败：HTTP ${dl.status}`)
+  return readLimitedBuffer(dl, DEFAULT_MAX_VIDEO_DOWNLOAD_BYTES)
+}
+
 export async function runVideoGeneration(params: {
   channel: ImageGenChannel
   prompt: string
@@ -516,39 +558,75 @@ export async function runVideoGeneration(params: {
     }
     if (state.state === 'failed') throw new Error(state.message)
     if (state.state === 'success') {
-      let curUrl = state.url
-      let dl: Response | undefined
-      for (let redirectCount = 0; redirectCount <= 3; redirectCount++) {
-        assertSafeResultUrlForChannel(curUrl, baseUrl)
-        const sameOrigin = new URL(curUrl).origin === new URL(baseUrl).origin
-        const dlHeaders: Record<string, string> = sameOrigin ? { ...authHeadersOnly } : {}
-        dl = await fetchFn(curUrl, {
-          headers: dlHeaders,
-          signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS),
-          redirect: 'manual'
-        })
-        if (dl.status >= 300 && dl.status < 400) {
-          if (redirectCount === 3) throw new Error('视频下载地址重定向次数过多')
-          const location = dl.headers.get('location')
-          if (!location) throw new Error('视频下载地址返回重定向但缺少 Location')
-          let next: URL
-          try {
-            next = new URL(location, curUrl)
-          } catch {
-            throw new Error(`视频下载地址返回非法重定向地址：${location.slice(0, 120)}`)
-          }
-          if (next.protocol !== 'https:' && next.protocol !== 'http:') {
-            throw new Error(`视频下载重定向协议不允许：${next.protocol}`)
-          }
-          curUrl = next.toString()
-          continue
-        }
-        break
-      }
-      if (!dl) throw new Error('视频下载失败：未取得有效响应')
-      if (!dl.ok) throw new Error(`下载生成的视频失败：HTTP ${dl.status}`)
-      const buf = await readLimitedBuffer(dl, DEFAULT_MAX_VIDEO_DOWNLOAD_BYTES)
+      const buf = await downloadVideoResultBuffer({
+        url: state.url,
+        baseUrl,
+        authHeadersOnly,
+        fetchFn,
+        signal
+      })
       return { buf, model: proto.model, taskId }
     }
   }
+}
+
+export type VideoResumePollResult =
+  | { state: 'pending'; rawStatus?: string }
+  | { state: 'failed'; message: string }
+  | { state: 'success'; buf: Buffer; model: string; taskId: string }
+
+/**
+ * 续查既有远端任务：只轮询一次（不重复提交、不长时间阻塞），
+ * 供 resume_video_tasks 在重启 / 断网 / 轮询超时后找回已提交的任务。
+ * pollUrl 取台账里提交时记录的地址；它必须与当前渠道 baseUrl 同源，
+ * 否则拒绝续查——台账是本地文件，被改成第三方地址后不能把 API Key 带出去。
+ */
+export async function pollVideoTaskOnce(params: {
+  channel: ImageGenChannel
+  taskId: string
+  pollUrl?: string
+  signal: AbortSignal
+  deps?: Pick<VideoRunDeps, 'fetchFn'>
+}): Promise<VideoResumePollResult> {
+  const { channel, taskId, signal } = params
+  const proto = resolveVideoProtocol(channel)
+  if (!proto) throw new Error(`渠道「${channel.name}」未启用视频协议`)
+  const fetchFn = params.deps?.fetchFn ?? fetch
+  const baseUrl = resolveVideoBaseUrl(channel, proto)
+  const meta = getVideoVendorMeta(proto.preset)
+  const { authHeadersOnly, pollHeaders } = buildVideoHeaders(channel, meta)
+
+  let pollUrl: string
+  const stored = params.pollUrl?.trim()
+  if (stored) {
+    let parsed: URL
+    try {
+      parsed = new URL(stored)
+    } catch {
+      throw new Error('台账里的轮询地址不是合法 URL')
+    }
+    if (parsed.origin !== new URL(baseUrl).origin) {
+      throw new Error(`台账轮询地址与当前渠道 baseUrl 不同源，已拒绝续查：${stored.slice(0, 120)}`)
+    }
+    pollUrl = parsed.toString()
+  } else {
+    pollUrl = buildPollUrl(baseUrl, proto, taskId)
+  }
+
+  const resp = await fetchFn(pollUrl, {
+    method: 'GET',
+    headers: pollHeaders,
+    signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS),
+    redirect: 'error'
+  })
+  if (!resp.ok) {
+    const text = (await resp.text().catch(() => '')).slice(0, 220)
+    throw new Error(`视频任务轮询失败：HTTP ${resp.status}${text ? `：${text}` : ''}`)
+  }
+  const json: unknown = await resp.json().catch(() => null)
+  const state = parseVideoPoll(json, proto, { baseUrl, taskId })
+  if (state.state === 'pending') return { state: 'pending', rawStatus: state.rawStatus }
+  if (state.state === 'failed') return { state: 'failed', message: state.message }
+  const buf = await downloadVideoResultBuffer({ url: state.url, baseUrl, authHeadersOnly, fetchFn, signal })
+  return { state: 'success', buf, model: proto.model, taskId }
 }

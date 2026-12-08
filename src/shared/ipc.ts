@@ -337,6 +337,8 @@ export interface ToolCallRecord {
   args?: Record<string, unknown>
   status: 'running' | 'success' | 'error'
   toolData?: unknown
+  /** 长任务运行中的中间进度（来自 tool-progress 事件，不持久化） */
+  progress?: import('./videoTypes').VideoToolProgress
   subagentEvents?: Array<{
     type: 'token' | 'reasoning' | 'tool' | 'tool-result' | 'status'
     delta?: string

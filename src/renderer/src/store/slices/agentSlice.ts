@@ -241,6 +241,15 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
             }
           }
           break
+        case 'tool-progress':
+          // 长任务中间进度（视频轮询）：只更新运行中的工具卡，不改变状态机
+          if (asst) {
+            const tcIdx = asst.toolCalls.findIndex((t) => t.id === event.id)
+            if (tcIdx >= 0) {
+              asst.toolCalls[tcIdx] = { ...asst.toolCalls[tcIdx], progress: event.progress }
+            }
+          }
+          break
         case 'tool-result':
           if (asst) {
             const tcIdx = event.id

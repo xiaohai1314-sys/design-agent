@@ -13,6 +13,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   [TOOL_NAMES.WRITE_TODOS]: '制定计划',
   [TOOL_NAMES.GENERATE_IMAGE]: '生成图片',
   [TOOL_NAMES.GENERATE_VIDEO]: '生成视频',
+  [TOOL_NAMES.RESUME_VIDEO_TASKS]: '续查视频任务',
   [TOOL_NAMES.COMPOSE_IMAGE_COMPARE]: '图像比对合成',
   [TOOL_NAMES.CALIBRATE_PERSPECTIVE]: '透视定标',
   [TOOL_NAMES.PLAN_DIMENSION_CORRECTION]: '尺寸修正计划',
@@ -94,6 +95,8 @@ export function toolDelta(name: string, args?: Record<string, unknown>): string 
       return singleLine(a.image_name) || singleLine(a.prompt).slice(0, 30) || undefined
     case TOOL_NAMES.GENERATE_VIDEO:
       return singleLine(a.video_name) || singleLine(a.prompt).slice(0, 30) || undefined
+    case TOOL_NAMES.RESUME_VIDEO_TASKS:
+      return singleLine(a.task_id) || '全部未完成任务'
     case TOOL_NAMES.COMPOSE_IMAGE_COMPARE:
       return singleLine(a.out_name) || singleLine(a.mode) || undefined
     case TOOL_NAMES.CALIBRATE_PERSPECTIVE:

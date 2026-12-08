@@ -159,7 +159,23 @@ export function createTurnTools(params: TurnToolsParams): {
     imageGenConfig: params.imageGenConfig,
     signal,
     requireApproval: params.requireApproval,
-    recordToolData: params.recordToolData
+    recordToolData: params.recordToolData,
+    // 轮询进度推给前端运行中的工具卡（不落 transcript）
+    onProgress: (callId, ev) => {
+      params.post({
+        type: 'tool-progress',
+        requestId: params.requestId,
+        threadId: params.threadId,
+        id: callId,
+        progress: {
+          kind: 'video',
+          taskId: ev.taskId,
+          phase: ev.phase,
+          status: ev.status,
+          pollCount: ev.pollCount
+        }
+      })
+    }
   })
 
   // 建模真实度工具组（第 1 项验收闭环叠图比对；第 3 项深度估计等渠道工具在 createModelingTools 内判定）

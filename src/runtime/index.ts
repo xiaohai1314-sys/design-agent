@@ -47,7 +47,7 @@ import {
 import { toolDelta, toolLabel } from './toolMeta'
 import { createTurnInteractions, PermissionRejectedError } from './turnInteraction'
 import { createTurnTools } from './turnTools'
-import { COMPOSER_MODE_LABELS } from './toolModePolicy'
+import { COMPOSER_MODE_LABELS, MODE_DROP_GROUPS } from './toolModePolicy'
 import { prepareTurnContext } from './turnContext'
 import { abortTurnByStepLimit, cleanupTurn, finishTurnNaturally, reportTurnError, type TurnOutcomeContext } from './turnOutcome'
 import { detectExtraRuntimePaths, findPythonExe } from './runtimePaths'
@@ -62,6 +62,7 @@ import { createPlanTools } from './tools/planTools'
 import { createSearchInspirationTool } from './tools/inspirationTool'
 import { createWebSearchTool } from './tools/webSearchTool'
 import { createPptWorkbenchTool } from './tools/pptWorkbenchTool'
+import { buildVideoResumeHint } from './tools/videoTaskLedger'
 import {
   createAsyncSubagentTools,
   selectToolsForSubagentRole,
@@ -1226,11 +1227,16 @@ async function executeTurn(
       composerMode && composerMode !== 'general'
         ? `\n\n# 本轮工具集已按输入模式裁剪\n当前输入模式为「${COMPOSER_MODE_LABELS[composerMode]}」，本轮只挂载了与该模式相关的工具。若任务确实需要其他模式的能力（例如切到三维建模、平面提取、PPT 或视频），请如实告诉用户先切换到对应模式再重试，严禁假装调用未挂载的工具。`
         : ''
+    // 未完成视频任务的续查提醒：只在视频工具组未被模式裁剪时注入，
+    // 避免提示模型调用本轮根本不存在的 resume_video_tasks
+    const videoResumeHint = MODE_DROP_GROUPS[composerMode ?? 'general'].includes('video')
+      ? ''
+      : buildVideoResumeHint(rootDir, imageGenConfig)
     const finalSystemPrompt =
       (deferredMcp.summaryHint
         ? `${systemPrompt}
 ${deferredMcp.summaryHint}`
-        : systemPrompt) + modeNote
+        : systemPrompt) + modeNote + videoResumeHint
 
     if (isResumeTurn) {
       await applySuspendedResolution({

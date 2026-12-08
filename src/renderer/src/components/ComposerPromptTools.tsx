@@ -18,6 +18,8 @@ import {
   stripPanoramaSegment
 } from '../panorama'
 import { applyVideoSegment, hasVideoSegment, stripVideoSegment } from '../videoPrompt'
+import { resolveImageChannels } from '@shared/imageChannels'
+import { useWorkspaceStore } from '../store/useWorkspaceStore'
 
 /**
  * 生图模式输入区的提示词工具行（渲染器入口 + 参数段芯片）。
@@ -98,6 +100,13 @@ export const ComposerPromptTools: React.FC<{
 
   const panoOn = hasPanoramaSegment(inputText)
   const videoOn = hasVideoSegment(inputText)
+  // 视频渠道校验：没有渠道启用视频协议时运行时不会注册 generate_video，
+  // 开关置灰并指路设置页，避免用户发出“视频模式”提示词后智能体无工具可调
+  const modelSettings = useWorkspaceStore((s) => s.modelSettings)
+  const hasVideoChannel = resolveImageChannels(modelSettings?.imageGen).some(
+    (c) => c.enabled && c.video?.enabled === true
+  )
+
   const toggleBtnCls = (on: boolean): string =>
     `inline-flex items-center gap-1 px-2 py-1 rounded-chip border text-xs cursor-pointer ${
       on
@@ -121,11 +130,16 @@ export const ComposerPromptTools: React.FC<{
         </button>
         <button
           type="button"
-          className={toggleBtnCls(videoOn)}
+          disabled={!hasVideoChannel}
+          className={`${toggleBtnCls(videoOn)}${hasVideoChannel ? '' : ' opacity-50 cursor-not-allowed'}`}
           onClick={() =>
             setInputText((prev) => (videoOn ? stripVideoSegment(prev) : applyVideoSegment(prev)))
           }
-          title="视频模式：发送后改走视频生成工具（附带图片作首帧）；需先在设置里给渠道启用视频协议"
+          title={
+            hasVideoChannel
+              ? '视频模式：发送后改走视频生成工具（附带图片作首帧）；生成中的进度会实时显示在工具卡上'
+              : '尚未启用视频渠道：请到「设置 → 效果图 / 图生图 API」给任一渠道开启「视频协议」并填写视频模型后再使用'
+          }
         >
           视频{videoOn ? ' · 开' : ''}
         </button>

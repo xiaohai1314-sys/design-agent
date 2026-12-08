@@ -47,6 +47,7 @@ export const TOOL_NAMES = {
   DELIVER: 'deliver',
   GENERATE_IMAGE: 'generate_image',
   GENERATE_VIDEO: 'generate_video',
+  RESUME_VIDEO_TASKS: 'resume_video_tasks',
   COMPOSE_IMAGE_COMPARE: 'compose_image_compare',
   ESTIMATE_DEPTH: 'estimate_depth',
   GENERATE_MESH_DRAFT: 'generate_mesh_draft',

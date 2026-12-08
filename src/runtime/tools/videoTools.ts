@@ -9,42 +9,18 @@ import { resolveToolCallId } from './callId'
 import { mimeForExt } from './imageChannelExec'
 import { compressImageUnderLimit } from './imageResize'
 import { TOOL_NAMES } from './toolNames'
-import { resolveVideoProtocol, runVideoGeneration } from './videoChannelExec'
+import {
+  pollVideoTaskOnce,
+  resolveVideoProtocol,
+  runVideoGeneration,
+  type VideoProgressEvent
+} from './videoChannelExec'
+import { pendingVideoTasks, upsertVideoTaskLedger } from './videoTaskLedger'
 import { resolveTarget, type ApprovalGate } from './workspaceTools'
 
 const MAX_VIDEO_FRAME_BYTES = 6 * 1024 * 1024
-
-interface PersistedVideoTask {
-  taskId: string
-  channelName: string
-  preset?: string
-  model: string
-  pollUrl: string
-  prompt: string
-  status: 'pending' | 'succeeded' | 'failed' | 'interrupted'
-  createdAt: string
-  updatedAt: string
-  videoPath?: string
-  error?: string
-}
-
-function upsertVideoTaskLedger(rootDir: string, entry: PersistedVideoTask): void {
-  try {
-    const ledgerPath = join(rootDir, 'renders', '.video_tasks.json')
-    mkdirSync(dirname(ledgerPath), { recursive: true })
-    let list: PersistedVideoTask[] = []
-    if (existsSync(ledgerPath)) {
-      const parsed = JSON.parse(readFileSync(ledgerPath, 'utf8'))
-      if (Array.isArray(parsed)) list = parsed as PersistedVideoTask[]
-    }
-    const idx = list.findIndex((x) => x.taskId === entry.taskId && x.pollUrl === entry.pollUrl)
-    if (idx >= 0) list[idx] = { ...list[idx], ...entry }
-    else list.unshift(entry)
-    writeFileSync(ledgerPath, JSON.stringify(list.slice(0, 50), null, 2), 'utf8')
-  } catch {
-    // 台账落盘失败不阻断视频主流程
-  }
-}
+/** 单次 resume_video_tasks 最多续查的任务数：每个任务一次远端轮询，防止工具长时间阻塞 */
+const MAX_RESUME_TASKS = 5
 
 function encodeFrameDataUrl(filePath: string): string {
   const raw = readFileSync(filePath)
@@ -89,6 +65,8 @@ export function createVideoTools(params: {
   allowedReadPaths?: string[]
   requireApproval: ApprovalGate
   recordToolData: (toolCallId: string, data: GenerateVideoToolData) => void
+  /** 轮询进度推送到前端（工具卡运行态展示）；同时用于把进度回写台账 */
+  onProgress?: (callId: string, ev: VideoProgressEvent) => void
 }): DynamicStructuredTool[] {
   const channels = resolveImageChannels(params.imageGenConfig).filter(
     (c) => c.enabled && resolveVideoProtocol(c) !== null
@@ -163,19 +141,23 @@ export function createVideoTools(params: {
             onProgress: (ev) => {
               activeTaskId = ev.taskId
               activePollUrl = ev.pollUrl
-              if (ev.phase === 'submitted') {
-                upsertVideoTaskLedger(params.rootDir, {
-                  taskId: ev.taskId,
-                  channelName: channel.name,
-                  preset: proto?.preset,
-                  model: proto?.model || channel.model,
-                  pollUrl: ev.pollUrl,
-                  prompt: prompt.slice(0, 300),
-                  status: 'pending',
-                  createdAt,
-                  updatedAt: createdAt
-                })
-              }
+              // 运行中的工具卡展示远端进度（不再只在结束时才可见）
+              params.onProgress?.(callId, ev)
+              // 每次轮询都回写台账：续查时能看到远端最新状态与已轮询次数
+              upsertVideoTaskLedger(params.rootDir, {
+                taskId: ev.taskId,
+                channelName: channel.name,
+                preset: proto?.preset,
+                model: proto?.model || channel.model,
+                pollUrl: ev.pollUrl,
+                prompt: prompt.slice(0, 300),
+                status: 'pending',
+                createdAt,
+                updatedAt: new Date().toISOString(),
+                ...(ev.phase === 'polling'
+                  ? { lastStatus: ev.status, pollCount: ev.pollCount }
+                  : {})
+              })
             }
           })
           // 校验文件魔数：结果地址返回 HTML 错误页时不能当 .mp4 存下来
@@ -235,5 +217,120 @@ export function createVideoTools(params: {
       )
     }
   })
-  return [tool]
+
+  // 续查工具：读取台账（renders/.video_tasks.json），对 pending / interrupted 的远端任务
+  // 各轮询一次；已完成则下载落盘并回写台账。重启、断网、轮询超时后靠它找回已扣费的任务。
+  const resumeTool = new DynamicStructuredTool({
+    name: TOOL_NAMES.RESUME_VIDEO_TASKS,
+    description:
+      '续查之前中断/超时的视频任务（本工作区 renders/.video_tasks.json 台账）：逐个向远端查询一次状态，已完成的任务自动下载到 renders/ 并返回路径，仍在生成中的返回当前状态，失败或过期的返回原因。用户问起“上次的视频好了吗”、或重启后需要找回已提交的视频时调用。不要用 generate_video 重新提交相同提示词——那会重复扣费。',
+    schema: z.object({
+      task_id: z
+        .string()
+        .optional()
+        .describe('可选：只续查指定任务 id；缺省续查全部未完成任务（单次最多 5 个）')
+    }),
+    func: async ({ task_id }, runManager, config) => {
+      const callId = resolveToolCallId(runManager, config)
+      const all = pendingVideoTasks(params.rootDir)
+      const targets = task_id ? all.filter((t) => t.taskId === task_id) : all
+      if (targets.length === 0) {
+        return task_id
+          ? `台账里没有任务 ${task_id} 的未完成记录（可能已成功、已失败或超过 24 小时）。`
+          : '当前没有需要续查的视频任务（台账里没有 24 小时内的 pending/interrupted 记录）。'
+      }
+
+      const lines: string[] = []
+      let recovered: {
+        path: string
+        channelName: string
+        model: string
+        prompt: string
+      } | null = null
+      for (const task of targets.slice(0, MAX_RESUME_TASKS)) {
+        const channel = channels.find((c) => c.name === task.channelName)
+        if (!channel) {
+          lines.push(
+            `- ${task.taskId}：当前配置里找不到同名视频渠道「${task.channelName}」，无法续查；请在设置里恢复该渠道后重试。`
+          )
+          continue
+        }
+        try {
+          const res = await pollVideoTaskOnce({
+            channel,
+            taskId: task.taskId,
+            pollUrl: task.pollUrl,
+            signal: params.signal
+          })
+          const nowIso = new Date().toISOString()
+          if (res.state === 'pending') {
+            upsertVideoTaskLedger(params.rootDir, {
+              ...task,
+              status: 'pending',
+              updatedAt: nowIso,
+              lastStatus: res.rawStatus
+            })
+            lines.push(
+              `- ${task.taskId}（${channel.name}）：仍在生成中（远端状态 ${res.rawStatus || '未知'}），稍后再续查。`
+            )
+          } else if (res.state === 'failed') {
+            upsertVideoTaskLedger(params.rootDir, {
+              ...task,
+              status: 'failed',
+              updatedAt: nowIso,
+              error: res.message.slice(0, 200)
+            })
+            lines.push(`- ${task.taskId}（${channel.name}）：远端任务失败（${res.message}）。`)
+          } else {
+            const ext = videoExtFromMagic(res.buf)
+            if (!ext) throw new Error('下载内容不是有效的视频文件（可能是错误页或非视频响应）')
+            const resumeName = `video_resume_${task.taskId}`
+              .replace(/[<>:"/\\|?*]/g, '_')
+              .slice(0, 60)
+            const outPath = join(params.rootDir, 'renders', `${resumeName}.${ext}`)
+            mkdirSync(dirname(outPath), { recursive: true })
+            writeFileSync(outPath, res.buf)
+            upsertVideoTaskLedger(params.rootDir, {
+              ...task,
+              status: 'succeeded',
+              updatedAt: nowIso,
+              videoPath: outPath,
+              error: undefined
+            })
+            lines.push(
+              `- ${task.taskId}（${channel.name}）：已完成，已保存至 ${outPath.replace(/\\/g, '/')}（${res.buf.byteLength} bytes）。`
+            )
+            recovered = {
+              path: outPath,
+              channelName: channel.name,
+              model: res.model,
+              prompt: task.prompt
+            }
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          lines.push(`- ${task.taskId}（${task.channelName}）：续查出错（${msg}）。`)
+        }
+      }
+
+      if (targets.length > MAX_RESUME_TASKS) {
+        lines.push(`- 另有 ${targets.length - MAX_RESUME_TASKS} 个未完成任务本次未处理，可再次调用续查。`)
+      }
+      if (recovered) {
+        params.recordToolData(callId, {
+          kind: 'generate_video',
+          prompt: recovered.prompt,
+          videoPath: recovered.path,
+          channelName: recovered.channelName,
+          model: recovered.model
+        })
+      }
+      const tail = recovered
+        ? '\n如需展示给用户，请调用 deliver 交付上述视频路径。'
+        : '\n如果用户需要，稍后可再次调用 resume_video_tasks 续查。'
+      return `续查结果：\n${lines.join('\n')}${tail}`
+    }
+  })
+
+  return [tool, resumeTool]
 }

@@ -58,3 +58,22 @@ export interface GenerateVideoToolData {
   channelName?: string
   model?: string
 }
+
+/** 长任务中间进度（视频轮询）：不落 transcript，只驱动运行中的工具卡 */
+export interface VideoToolProgress {
+  kind: 'video'
+  taskId: string
+  phase: 'submitted' | 'polling'
+  status?: string
+  pollCount: number
+}
+
+/** 对应的运行时事件（RuntimeOutbound 变体；单独定义以守住 protocol.ts 行数冻结线） */
+export interface VideoToolProgressEvent {
+  type: 'tool-progress'
+  requestId: string
+  threadId: string
+  /** 对应 'tool' 事件里的工具调用 id */
+  id: string
+  progress: VideoToolProgress
+}
