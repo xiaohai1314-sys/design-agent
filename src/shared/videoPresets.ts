@@ -19,7 +19,16 @@ export interface VideoVendorPresetMeta {
   durationField?: string
   ratioField?: string
   resolutionField?: string
-  authScheme: 'bearer' | 'x-goog-api-key' | 'token'
+  authScheme: 'bearer' | 'x-goog-api-key' | 'token' | 'kling-jwt'
+  /** 无首帧（文生视频）时改用的提交端点；缺省沿用 submitPath */
+  submitPathNoImage?: string
+  /** 无首帧时的轮询端点；缺省沿用 pollPath */
+  pollPathNoImage?: string
+  /**
+   * 图片载荷形态：data-url（默认，带 `data:image/...;base64,` 前缀）
+   * 或 bare-base64（可灵官方要求裸 base64，带前缀会被判非法）
+   */
+  imagePayload?: 'data-url' | 'bare-base64'
   /** 提交与轮询均携带的额外请求头（例如 Runway 版本头） */
   commonHeaders?: Record<string, string>
   /** 仅提交 POST 携带、GET 轮询不带的请求头（例如 DashScope Async 开关） */
@@ -32,11 +41,13 @@ export const VIDEO_VENDOR_PRESETS_META: Record<
 > = {
   kling: {
     value: 'kling',
-    label: '可灵 Kling（image2video）',
+    label: '可灵 Kling（官方 AK/SK；Key 填 AK:SK，中转站填单个 Token）',
     defaultBaseUrl: 'https://api.klingai.com',
     baseStyle: 'raw',
     submitPath: '/v1/videos/image2video',
+    submitPathNoImage: '/v1/videos/text2video',
     pollPath: '/v1/videos/image2video/{taskId}',
+    pollPathNoImage: '/v1/videos/text2video/{taskId}',
     encodeTaskId: 'full',
     bodyStyle: 'standard',
     promptField: 'prompt',
@@ -48,7 +59,8 @@ export const VIDEO_VENDOR_PRESETS_META: Record<
     durationField: 'duration',
     ratioField: 'aspect_ratio',
     resolutionField: 'mode',
-    authScheme: 'bearer'
+    authScheme: 'kling-jwt',
+    imagePayload: 'bare-base64'
   },
   seedance: {
     value: 'seedance',

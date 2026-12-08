@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import type { ImageGenChannel } from '@shared/protocol'
 import { getVideoVendorMeta, type VideoVendorPresetMeta } from '@shared/videoPresets'
 import type { ImageVideoProtocol, VideoVendorPreset } from '@shared/videoTypes'
@@ -28,6 +29,11 @@ export interface ResolvedVideoProtocol {
   resolutionField?: string
   preset?: VideoVendorPreset
   baseStyle: 'openai' | 'raw'
+  /** 无首帧时的端点（可灵文生视频）；缺省沿用 submitPath / pollPath */
+  submitPathNoImage?: string
+  pollPathNoImage?: string
+  /** 图片载荷形态（可灵官方要求裸 base64） */
+  imagePayload: 'data-url' | 'bare-base64'
 }
 
 export function resolveVideoProtocol(channel: ImageGenChannel): ResolvedVideoProtocol | null {
@@ -51,7 +57,10 @@ export function resolveVideoProtocol(channel: ImageGenChannel): ResolvedVideoPro
     ratioField: v.ratioField?.trim() || meta?.ratioField || undefined,
     resolutionField: v.resolutionField?.trim() || meta?.resolutionField || undefined,
     preset: v.preset,
-    baseStyle: meta?.baseStyle ?? 'openai'
+    baseStyle: meta?.baseStyle ?? 'openai',
+    submitPathNoImage: meta?.submitPathNoImage,
+    pollPathNoImage: meta?.pollPathNoImage,
+    imagePayload: meta?.imagePayload ?? 'data-url'
   }
 }
 
@@ -185,10 +194,10 @@ export function buildVideoSubmitBody(input: {
     body.model = proto.model
     setByPath(body, proto.promptField || 'prompt', input.prompt)
     if (input.firstFrameDataUrl) {
-      setByPath(body, proto.firstFrameField, input.firstFrameDataUrl)
+      setByPath(body, proto.firstFrameField, encodeFramePayload(input.firstFrameDataUrl, proto.imagePayload))
     }
     if (input.lastFrameDataUrl && proto.lastFrameField) {
-      setByPath(body, proto.lastFrameField, input.lastFrameDataUrl)
+      setByPath(body, proto.lastFrameField, encodeFramePayload(input.lastFrameDataUrl, proto.imagePayload))
     }
   }
 
@@ -265,6 +274,29 @@ export function resolveVideoBaseUrl(channel: ImageGenChannel, proto: ResolvedVid
   return proto.baseStyle === 'raw' ? chosen.replace(/\/+$/, '') : normalizeOpenAiBaseUrl(chosen)
 }
 
+/**
+ * 可灵官方鉴权：用 AccessKey/SecretKey 现场签发 HS256 JWT（有效期 30 分钟，nbf 留 5 秒时钟偏差）。
+ * 渠道 apiKey 形如 `AK:SK` 时走官方；不含冒号则视为中转站 Token，退回 Bearer。
+ */
+export function buildKlingJwt(ak: string, sk: string, nowSec = Math.floor(Date.now() / 1000)): string {
+  const b64 = (obj: Record<string, unknown>): string =>
+    Buffer.from(JSON.stringify(obj)).toString('base64url')
+  const signingInput = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({
+    iss: ak,
+    exp: nowSec + 1800,
+    nbf: nowSec - 5
+  })}`
+  const signature = createHmac('sha256', sk).update(signingInput).digest('base64url')
+  return `${signingInput}.${signature}`
+}
+
+/** 可灵凭据解析：AK:SK → 官方 JWT；否则原样当 Token（中转站） */
+export function resolveKlingAuth(apiKey: string): { scheme: 'jwt' | 'bearer'; token: string } {
+  const idx = apiKey.indexOf(':')
+  if (idx <= 0 || idx === apiKey.length - 1) return { scheme: 'bearer', token: apiKey }
+  return { scheme: 'jwt', token: buildKlingJwt(apiKey.slice(0, idx), apiKey.slice(idx + 1)) }
+}
+
 export function buildVideoHeaders(
   channel: ImageGenChannel,
   meta: VideoVendorPresetMeta | null
@@ -273,8 +305,10 @@ export function buildVideoHeaders(
   submitHeaders: Record<string, string>
   pollHeaders: Record<string, string>
 } {
-  const auth: Record<string, string> =
-    meta?.authScheme === 'x-goog-api-key'
+  const kling = meta?.authScheme === 'kling-jwt' ? resolveKlingAuth(channel.apiKey) : null
+  const auth: Record<string, string> = kling
+    ? { Authorization: `Bearer ${kling.token}` }
+    : meta?.authScheme === 'x-goog-api-key'
       ? { 'x-goog-api-key': channel.apiKey }
       : meta?.authScheme === 'token'
         ? { Authorization: `Token ${channel.apiKey}` }
@@ -289,6 +323,29 @@ export function buildVideoHeaders(
     },
     pollHeaders: common
   }
+}
+
+/** 按是否带首帧选择提交/轮询端点（可灵：图生视频 / 文生视频两套） */
+export function resolveVideoPaths(
+  proto: ResolvedVideoProtocol,
+  hasImage: boolean
+): { submitPath: string; pollPath: string } {
+  return hasImage
+    ? { submitPath: proto.submitPath, pollPath: proto.pollPath }
+    : {
+        submitPath: proto.submitPathNoImage ?? proto.submitPath,
+        pollPath: proto.pollPathNoImage ?? proto.pollPath
+      }
+}
+
+/** 图片载荷：可灵官方只收裸 base64，带 `data:` 前缀会被判非法 */
+export function encodeFramePayload(
+  dataUrl: string,
+  imagePayload: 'data-url' | 'bare-base64'
+): string {
+  if (imagePayload !== 'bare-base64') return dataUrl
+  const comma = dataUrl.indexOf(',')
+  return comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl
 }
 
 export function buildSubmitUrl(baseUrl: string, proto: ResolvedVideoProtocol): string {
@@ -501,7 +558,9 @@ export async function runVideoGeneration(params: {
   const meta = getVideoVendorMeta(proto.preset)
   const { authHeadersOnly, submitHeaders, pollHeaders } = buildVideoHeaders(channel, meta)
 
-  const submitResp = await fetchFn(buildSubmitUrl(baseUrl, proto), {
+  const paths = resolveVideoPaths(proto, Boolean(params.firstFrameDataUrl))
+  const submitProto: ResolvedVideoProtocol = { ...proto, submitPath: paths.submitPath, pollPath: paths.pollPath }
+  const submitResp = await fetchFn(buildSubmitUrl(baseUrl, submitProto), {
     method: 'POST',
     headers: submitHeaders,
     body: JSON.stringify(
@@ -529,7 +588,7 @@ export async function runVideoGeneration(params: {
       `视频任务提交响应里没找到任务 id（字段路径 ${proto.taskIdField}），请在渠道视频协议里核对 taskIdField`
     )
   }
-  const pollUrl = buildPollUrl(baseUrl, proto, taskId)
+  const pollUrl = buildPollUrl(baseUrl, submitProto, taskId)
   params.onProgress?.({ phase: 'submitted', taskId, pollUrl, pollCount: 0 })
 
   const deadline = Date.now() + timeoutMs
