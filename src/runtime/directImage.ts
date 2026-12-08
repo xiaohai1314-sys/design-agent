@@ -22,11 +22,15 @@ export async function runDirectImage(
     modelProfile: msg.modelProfile
   })
   if (channels.length === 0) throw new Error('未配置可用的生图渠道，请在设置页添加生图渠道')
+  // 有参考图即走图生图（与 edit_image_with_ref 同口径：kind=edit，走各渠道的改图端点/模型）
+  const refPaths = (msg.refPaths ?? []).filter(Boolean)
+  const isEdit = refPaths.length > 0
   const { bufs, channel, model } = await runImageWithChannelChain({
     channels,
     req: {
-      kind: 'generate',
+      kind: isEdit ? 'edit' : 'generate',
       prompt: msg.prompt,
+      refPaths: isEdit ? refPaths : undefined,
       size: msg.size,
       count: msg.batch,
       seed: msg.seed,
@@ -34,15 +38,16 @@ export async function runDirectImage(
     },
     signal,
     preferredChannelId: msg.preferredImageChannelId,
-    fallbackDefaultSize: msg.imageGenConfig?.defaultSize
+    fallbackDefaultSize: msg.imageGenConfig?.defaultSize,
+    clampRefsToChannel: true
   })
   signal.throwIfAborted()
   const paths = saveRenderedImages({
     rootDir: msg.rootDir,
-    safeName: sanitizeImageName(msg.imageName),
+    safeName: sanitizeImageName(msg.imageName ?? (isEdit ? `edit_${Date.now()}` : undefined)),
     bufs,
     prompt: msg.prompt,
-    sourceTool: 'generate_image'
+    sourceTool: isEdit ? 'edit_image_with_ref' : 'generate_image'
   })
   return { paths, channelName: channel.name, model }
 }

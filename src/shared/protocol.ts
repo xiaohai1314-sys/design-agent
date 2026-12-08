@@ -620,6 +620,8 @@ export type RuntimeInbound =
       batch?: number
       seed?: number
       negativePrompt?: string
+      /** 参考图绝对路径（主进程已按读路径授权校验）；非空时按图生图执行 */
+      refPaths?: string[]
       preferredImageChannelId?: string
       imageGenConfig?: ImageGenConfig
       modelProfile?: ModelProviderProfile

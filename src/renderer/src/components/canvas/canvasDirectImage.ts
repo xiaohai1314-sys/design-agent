@@ -35,6 +35,8 @@ export interface DirectImageNodeDeps {
   /** 交给占位卡展示的任务文本（与 Agent 路径同一口径） */
   text: string
   sourceIds: string[]
+  /** 上游图片节点的参考图绝对路径（非空即图生图，由运行时按渠道 maxRefImages 裁剪） */
+  refPaths: string[]
   all: CanvasNode[]
   activeTaskId: string
   applyGraph: (nextNodes: CanvasNode[], nextEdges?: CanvasEdge[]) => void
@@ -48,7 +50,7 @@ export interface DirectImageNodeDeps {
 export async function runDirectImageNode(
   deps: DirectImageNodeDeps
 ): Promise<{ ok: boolean; created: CanvasNode[] }> {
-  const { node, text, sourceIds, all, activeTaskId, applyGraph, nodesRef, edgesRef, setNotice, setSelection } =
+  const { node, text, sourceIds, refPaths, all, activeTaskId, applyGraph, nodesRef, edgesRef, setNotice, setSelection } =
     deps
   const directApi = window.designAgent?.agent?.directImage
   if (typeof directApi !== 'function') return { ok: false, created: [] }
@@ -99,7 +101,8 @@ export async function runDirectImageNode(
     prompt: basePrompt,
     size: node.imageSize,
     batch: node.imageBatch && node.imageBatch > 1 ? node.imageBatch : undefined,
-    imageChannelId: node.imageChannelId
+    imageChannelId: node.imageChannelId,
+    refPaths: refPaths.length > 0 ? refPaths : undefined
   }
   try {
     let r = await directApi(payload)
@@ -141,7 +144,7 @@ export async function runDirectImageNode(
       prompt: basePrompt,
       templateName: node.templateName,
       size: node.imageSize,
-      refPaths: []
+      refPaths
     })
     markRecipeDone(recipe.id, {
       resultPaths: r.paths,

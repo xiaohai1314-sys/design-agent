@@ -211,13 +211,15 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
         return false
       }
       const sourceIds = [node.id, ...refIds]
-      // 直连出图：无参考图的生图节点不经自然语言 Agent，直接走生图公共函数（降级链 + 落盘）
+      // 直连出图：生图节点不经自然语言 Agent，直接走生图公共函数（降级链 + 落盘）；
+      // 有参考图时运行时按图生图执行，并按各渠道 maxRefImages 裁剪
       const directApi = window.designAgent?.agent?.directImage
-      if (node.type === 'generate' && refs.length === 0 && typeof directApi === 'function' && activeTaskId) {
+      if (node.type === 'generate' && typeof directApi === 'function' && activeTaskId) {
         const r = await runDirectImageNode({
           node,
           text,
           sourceIds,
+          refPaths: refs.filter((a) => a.kind === 'image').map((a) => a.path),
           all,
           activeTaskId,
           applyGraph,

@@ -808,6 +808,8 @@ export interface DirectImagePayload {
   seed?: number
   negativePrompt?: string
   imageChannelId?: string
+  /** 参考图（画布上游图片节点）：有值时走图生图，按渠道 maxRefImages 裁剪 */
+  refPaths?: string[]
   /** 默认权限模式下渲染端已取得用户确认；完全访问模式下忽略 */
   approved?: boolean
 }

@@ -218,6 +218,23 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
     if (store.getPermissionMode() !== 'auto' && !payload.approved) {
       return { ok: false, needsApproval: true, error: '需要用户确认后才能出图' }
     }
+    // 参考图：只放行已授权读路径中的图片文件，未授权/不存在/非图片一律丢弃（不阻断整体出图）
+    const refPaths: string[] = []
+    for (const raw of (payload.refPaths ?? []).slice(0, 32)) {
+      if (refPaths.length >= 8) break
+      try {
+        const target = assertAuthorizedReadPath(raw)
+        if (!existsSync(target) || !statSync(target).isFile()) continue
+        if (!/\.(png|jpe?g|webp|gif|bmp)$/i.test(target)) continue
+        refPaths.push(target)
+      } catch {
+        // 未授权路径直接跳过，避免把任意本地文件读进生图请求
+      }
+    }
+    // 节点带参考图但全部不可读：明确报错，避免静默退化成文生图（用户预期是图生图）
+    if ((payload.refPaths?.length ?? 0) > 0 && refPaths.length === 0) {
+      return { ok: false, error: '参考图不可读或不在授权范围内，已取消本次出图' }
+    }
     const modelSettings = store.getModelSettings()
     const modelProfile =
       modelSettings.profiles.find((p) => p.id === modelSettings.activeProfileId) ??
@@ -225,6 +242,7 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
     return runtimeHost.directImage({
       rootDir: task.rootDir,
       prompt,
+      refPaths: refPaths.length > 0 ? refPaths : undefined,
       imageName: payload.imageName,
       size: payload.size,
       batch: payload.batch,

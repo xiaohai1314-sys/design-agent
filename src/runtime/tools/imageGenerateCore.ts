@@ -4,7 +4,7 @@ import type { ImageChannelRole, ImageGenChannel, ImageGenConfig, ModelProviderPr
 import { capturePreEditSnapshot } from '@shared/fileSnapshots'
 import { resolveImageGenChannels, sortChannelsForRole } from '@shared/imageChannels'
 import { imagePathWithMagicExt } from './imageMagic'
-import { runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
+import { channelMaxRefImages, runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
 import { profileGeneratesImages } from './imageCapability'
 
 /**
@@ -49,6 +49,12 @@ export async function runImageWithChannelChain(params: {
   role?: ImageChannelRole | ImageRunRequest['kind']
   preferredChannelId?: string
   fallbackDefaultSize?: string
+  /**
+   * 按渠道 maxRefImages 裁剪参考图（直连图生图用）：
+   * 能力不足的渠道只取前 N 张，避免多图 image[] 被 400 拒绝后整条渠道作废。
+   * 工具层不走此分支（其参考图数量由工具 schema 与渠道能力共同约束）。
+   */
+  clampRefsToChannel?: boolean
 }): Promise<{ buf: Buffer; bufs: Buffer[]; channel: ImageGenChannel; model: string }> {
   const roleOrdered = sortChannelsForRole(params.channels, (params.role ?? params.req.kind) as never)
   const preferred = params.preferredChannelId
@@ -58,9 +64,14 @@ export async function runImageWithChannelChain(params: {
   const failures: string[] = []
   for (const channel of ordered) {
     try {
+      const refs = params.req.refPaths
+      const req: ImageRunRequest =
+        params.clampRefsToChannel && refs && refs.length > 1
+          ? { ...params.req, refPaths: refs.slice(0, Math.max(1, channelMaxRefImages(channel))) }
+          : params.req
       const hit = await runImageOnChannel({
         channel,
-        req: params.req,
+        req,
         signal: params.signal,
         fallbackDefaultSize: params.fallbackDefaultSize
       })
