@@ -36,6 +36,8 @@ export interface CanvasNode {
   imageSize?: string
   /** generate 节点的出图张数（1-4，拼进任务文本，调用 generate_image 时传 batch） */
   imageBatch?: number
+  /** generate 节点的单次生图渠道（为空走全局主渠道；运行时经 pendingImageChannelId 置顶降级链） */
+  imageChannelId?: string
   /** agent 节点的建模目标描述 */
   goal?: string
   /** agent 节点的步数上限（拼进任务文本约束智能体） */

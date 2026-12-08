@@ -68,6 +68,20 @@ export function markRecipeFailed(id: string): void {
   publishRecipes(recipes.map((r) => (r.id === id ? { ...r, status: 'failed' as const } : r)))
 }
 
+/** 直连出图（不经回合对账）：成功后直接回填结果并标完成 */
+export function markRecipeDone(
+  id: string,
+  patch: { resultPaths: string[]; channelName?: string; model?: string; finalPrompt?: string }
+): void {
+  const target = recipes.find((r) => r.id === id)
+  if (!target) return
+  publishRecipes(
+    recipes.map((r) =>
+      r.id === id ? { ...r, ...patch, resultPaths: [...patch.resultPaths], status: 'success' as const } : r
+    )
+  )
+}
+
 function toTurnLikes(turns: PersistedTurnItem[]): RecipeTurnLike[] {
   return turns.map((t) =>
     t.role === 'user'

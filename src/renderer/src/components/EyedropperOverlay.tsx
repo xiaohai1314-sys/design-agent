@@ -64,7 +64,8 @@ export const EyedropperOverlay: React.FC = () => {
           magCtx.fillRect(xx * ZOOM, yy * ZOOM, ZOOM, ZOOM)
         }
       }
-      setPos({ x, y })
+      // 准星落在真实采样像素的中心（边缘处 px/py 被夹紧，直接用光标坐标会与取到的颜色错位）
+      setPos({ x: (px + 0.5) / ratioX, y: (py + 0.5) / ratioY })
     },
     [capture]
   )
@@ -75,14 +76,15 @@ export const EyedropperOverlay: React.FC = () => {
     const timeout = window.setTimeout(() => {
       if (cancelled) return
       setError('未能获取屏幕截图（可能是系统录屏权限被拒绝），已退出取色')
-      void window.designAgent.eyedropper.cancel()
+      // 先让提示可见再关闭，否则窗口立即销毁、用户只看到一闪黑屏
+      window.setTimeout(() => void window.designAgent.eyedropper.cancel(), 1500)
     }, 4000)
     void window.designAgent.eyedropper.capture().then((data) => {
       if (cancelled) return
       window.clearTimeout(timeout)
       if (!data) {
         setError('未能获取屏幕截图（可能是系统录屏权限被拒绝），已退出取色')
-        void window.designAgent.eyedropper.cancel()
+        window.setTimeout(() => void window.designAgent.eyedropper.cancel(), 1500)
         return
       }
       setCapture(data)

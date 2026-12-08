@@ -170,6 +170,8 @@ export interface WorkspaceState {
     annotations?: ModelAnnotationRef[]
     conversationRefs?: ConversationRef[]
     sceneParam?: SceneParam
+    /** 单次生图渠道覆盖（画布节点用；缺省走输入区 pendingImageChannelId） */
+    imageChannelId?: string
   }) => Promise<{ ok: boolean; error?: string }>
   resolveInterrupt: (threadId: string, decision: AgentDecision) => Promise<void>
   submitUserAnswer: (threadId: string, answers: AskAnswer[]) => Promise<void>

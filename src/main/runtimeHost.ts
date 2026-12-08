@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { appLog, logRuntimePipe } from './appLogger'
 import type { ModelProviderProfile, RuntimeInbound, RuntimeMcpServerSpec, RuntimeOutbound } from '@shared/protocol'
-import type { ForceCompactResult, SideAskPayload, SideAskResult } from '@shared/ipc'
+import type { DirectImageResult, ForceCompactResult, SideAskPayload, SideAskResult } from '@shared/ipc'
 
 export class AgentRuntimeHost extends EventEmitter {
   private child: UtilityProcess | null = null
@@ -99,7 +99,7 @@ export class AgentRuntimeHost extends EventEmitter {
         }
         return
       }
-      if (msg.type === 'force_compact_done' || msg.type === 'side_answer') {
+      if (msg.type === 'force_compact_done' || msg.type === 'side_answer' || msg.type === 'direct_image_done') {
         const cb = this.pendingReplies.get(msg.requestId)
         if (cb) {
           this.pendingReplies.delete(msg.requestId)
@@ -154,6 +154,29 @@ export class AgentRuntimeHost extends EventEmitter {
         resolveCheck(res)
       })
       this.send({ type: 'mcp_check', requestId, server: spec })
+    })
+  }
+
+  /** 画布直连出图（与 mcp_check 同款请求-回执）；超时 5 分钟后发取消 */
+  directImage(
+    payload: Omit<Extract<RuntimeInbound, { type: 'direct_image' }>, 'type' | 'requestId'>
+  ): Promise<DirectImageResult> {
+    const requestId = randomUUID()
+    return new Promise((resolveReply) => {
+      const timer = setTimeout(() => {
+        this.pendingReplies.delete(requestId)
+        this.send({ type: 'direct_image_cancel', requestId })
+        resolveReply({ ok: false, error: '直连出图超时（5 分钟）' })
+      }, 300000)
+      this.pendingReplies.set(requestId, (msg) => {
+        clearTimeout(timer)
+        if (msg.type === 'direct_image_done') {
+          resolveReply({ ok: msg.ok, paths: msg.paths, channelName: msg.channelName, model: msg.model, error: msg.error })
+        } else {
+          resolveReply({ ok: false, error: '智能体进程已退出' })
+        }
+      })
+      this.send({ type: 'direct_image', requestId, ...payload })
     })
   }
 

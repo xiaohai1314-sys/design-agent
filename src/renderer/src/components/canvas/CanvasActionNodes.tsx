@@ -3,6 +3,7 @@ import { Box, Clapperboard, Play, Sparkles } from 'lucide-react'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import { CanvasGenerateControls } from './CanvasGenerateControls'
 import { hasPanoramaSegment } from '../../panorama'
+import { runDirectImageNode } from './canvasDirectImage'
 import {
   baseName,
   buildAgentTaskText,
@@ -61,7 +62,8 @@ const NODE_RUN_START_TIMEOUT_MS = 120_000
 export interface CanvasNodeRunDeps {
   onRunAiPrompt?: (
     prompt: string,
-    attachments: AgentAttachment[]
+    attachments: AgentAttachment[],
+    opts?: { imageChannelId?: string }
   ) => Promise<{ ok: boolean; error?: string }>
   nodesRef: React.MutableRefObject<CanvasNode[]>
   edgesRef: React.MutableRefObject<CanvasEdge[]>
@@ -209,6 +211,26 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
         return false
       }
       const sourceIds = [node.id, ...refIds]
+      // 直连出图：无参考图的生图节点不经自然语言 Agent，直接走生图公共函数（降级链 + 落盘）
+      const directApi = window.designAgent?.agent?.directImage
+      if (node.type === 'generate' && refs.length === 0 && typeof directApi === 'function' && activeTaskId) {
+        const r = await runDirectImageNode({
+          node,
+          text,
+          sourceIds,
+          all,
+          activeTaskId,
+          applyGraph,
+          nodesRef,
+          edgesRef,
+          setNotice,
+          setSelection
+        })
+        if (r.ok && r.created.length > 0) {
+          onJobFinishedRef?.current?.({ ok: true, createdNodes: r.created, sourceIds })
+        }
+        return r.ok
+      }
       const placeholderId = newNodeId()
       const placeholder: CanvasNode = {
         id: placeholderId,
@@ -259,7 +281,7 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       }, NODE_RUN_START_TIMEOUT_MS)
       let res: { ok: boolean; error?: string }
       try {
-        res = await onRunAiPrompt(text, refs)
+        res = await onRunAiPrompt(text, refs, node.type === 'generate' && node.imageChannelId ? { imageChannelId: node.imageChannelId } : undefined)
       } catch (err) {
         if (startTimerRef.current) {
           window.clearTimeout(startTimerRef.current)

@@ -22,7 +22,11 @@ import { resolveImageGenChannels, sortChannelsForRole } from '@shared/imageChann
 import { resolveImageTaskRoute } from '../imageRouting'
 import { channelMaxRefImages, runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
 import type { ApprovalGate } from './workspaceTools'
+import { runImageWithChannelChain } from './imageGenerateCore'
 import { TOOL_NAMES } from './toolNames'
+import { isImageCapableModel, profileGeneratesImages } from './imageCapability'
+
+export { isImageCapableModel, profileGeneratesImages }
 
 function normalizeWinPath(raw: string): string {
   const t = raw.trim()
@@ -36,15 +40,6 @@ export function resolveLocalFile(
   readOnlyRoots: string[] = []
 ): string {
   return resolveTarget(rootDir, normalizeWinPath(input), allowedReadPaths, readOnlyRoots)
-}
-
-const IMAGE_CAPABLE_MODEL_RE =
-  /(dall-e|gpt-image|gpt-4o-image|imagen|flux|sdxl|stable-diffusion|midjourney|\bmj\b|jimeng|seedream|wanx|cogview|kolors|recraft|ideogram|nano-?banana|banana|image-preview|flash-image|pro-image|gemini-.*image|grok-2-image|doubao-seedream|hunyuan-image|qwen-image)/i
-
-export function isImageCapableModel(modelName?: string): boolean {
-  const m = (modelName || '').trim()
-  if (!m) return false
-  return IMAGE_CAPABLE_MODEL_RE.test(m)
 }
 
 /** 能看图的模型。「能生图」和「能看图」是两件事，别用上面那个判断代替。 */
@@ -62,15 +57,6 @@ export function profileSeesImages(profile?: Pick<ModelProviderProfile, 'model' |
   if (!profile) return false
   if (typeof profile.supportsVision === 'boolean') return profile.supportsVision
   return isVisionCapableModel(profile.model)
-}
-
-/** 这个模型配置能不能直接出图：以用户设置为准，没设置时才按模型名猜 */
-export function profileGeneratesImages(
-  profile?: Pick<ModelProviderProfile, 'model' | 'supportsImageGen'> | null
-): boolean {
-  if (!profile) return false
-  if (typeof profile.supportsImageGen === 'boolean') return profile.supportsImageGen
-  return isImageCapableModel(profile.model)
 }
 
 /**
@@ -240,39 +226,21 @@ export function createImageTools(params: {
         fallbackDefaultSize: params.imageGenConfig?.defaultSize
       })
 
-    // 降级链：先按任务路由偏好排序，再把用户显式指定的单次渠道置顶（不被 sortChannelsForRole 推翻）；
+    // 降级链走公共函数（imageGenerateCore），与画布直连出图共用；
     // 全部失败后才报错，严禁用假图/脚本渲染顶替。
-    const runWithChannelChain = async (
+    const runWithChannelChain = (
       req: ImageRunRequest,
       role?: ImageChannelRole,
       pool: ImageGenChannel[] = candidateChannels
-    ): Promise<{ buf: Buffer; bufs: Buffer[]; channel: ImageGenChannel; model: string }> => {
-      const roleOrdered = sortChannelsForRole(
-        pool,
-        role ?? taskRoute?.preferRole ?? req.kind
-      )
-      const preferred = params.preferredImageChannelId
-        ? roleOrdered.find((c) => c.id === params.preferredImageChannelId)
-        : undefined
-      const ordered = preferred
-        ? [preferred, ...roleOrdered.filter((c) => c.id !== preferred.id)]
-        : roleOrdered
-      const failures: string[] = []
-      for (const channel of ordered) {
-        try {
-          const hit = await runOnChannel(channel, req)
-          return { buf: hit.buf, bufs: hit.bufs, channel, model: hit.model }
-        } catch (err) {
-          if (params.signal.aborted) throw err
-          failures.push(
-            `${channel.name}：${err instanceof Error ? err.message : String(err)}`
-          )
-        }
-      }
-      throw new Error(
-        `已依次尝试全部 ${ordered.length} 个生图渠道仍未出图（${failures.join('；')}）。请直接停下并如实告知用户检查或切换生图渠道，严禁用相同参数重试或改用 Python 编写三维模型/软渲染器代替。`
-      )
-    }
+    ): Promise<{ buf: Buffer; bufs: Buffer[]; channel: ImageGenChannel; model: string }> =>
+      runImageWithChannelChain({
+        channels: pool,
+        req,
+        signal: params.signal,
+        role: role ?? taskRoute?.preferRole ?? req.kind,
+        preferredChannelId: params.preferredImageChannelId,
+        fallbackDefaultSize: params.imageGenConfig?.defaultSize
+      })
 
     const generateImageTool = new DynamicStructuredTool({
       name: TOOL_NAMES.GENERATE_IMAGE,

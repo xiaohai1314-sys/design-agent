@@ -49,6 +49,7 @@ const api: DesignAgentBridgeApi = {
     cancelAsyncTask: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentCancelAsyncTask, payload),
     forceCompact: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.AgentForceCompact, threadId),
     sideAsk: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentSideAsk, payload),
+    directImage: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentDirectImage, payload),
     getPermissionMode: () => ipcRenderer.invoke(IPC_CHANNELS.AgentGetPermissionMode),
     setPermissionMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.AgentSetPermissionMode, mode),
     pickFiles: () => ipcRenderer.invoke(IPC_CHANNELS.AgentPickFiles),

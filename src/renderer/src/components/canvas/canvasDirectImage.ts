@@ -1,0 +1,153 @@
+import type React from 'react'
+import type { CanvasEdge, CanvasNode } from './canvasModel'
+import { createNodeFromPath, newEdgeId, newNodeId, nextZ } from './canvasModel'
+import { PANORAMA_SEGMENT_TEXT } from '../../panorama'
+import { composeRenderParams } from '../../renderParams'
+import { confirmInApp } from './canvasConfirm'
+import { markRecipeDone, registerRecipe } from '../../imageRecipeTracker'
+
+/**
+ * 画布生图节点「直连出图」：无参考图的 generate 节点不经自然语言 Agent，
+ * 直接经 agent:direct-image IPC 走生图公共函数（候选渠道解析 + 降级链 + renders/ 落盘）。
+ * 从 CanvasActionNodes 抽出，避免该文件越过 800 行结构预算（ADR #13）。
+ */
+
+/** 直连出图进行中（不占 pendingAiJobRef，避免交付物监听误认领；单独防并发） */
+let directImageBusy = false
+
+export interface DirectImageNodeDeps {
+  node: CanvasNode
+  /** 交给占位卡展示的任务文本（与 Agent 路径同一口径） */
+  text: string
+  sourceIds: string[]
+  all: CanvasNode[]
+  activeTaskId: string
+  applyGraph: (nextNodes: CanvasNode[], nextEdges?: CanvasEdge[]) => void
+  nodesRef: React.MutableRefObject<CanvasNode[]>
+  edgesRef: React.MutableRefObject<CanvasEdge[]>
+  setNotice: (v: string | null) => void
+  setSelection: (s: Set<string>) => void
+}
+
+/** 返回是否出图成功；成功时 created 为落位的新节点，供调用方触发拓扑串联 */
+export async function runDirectImageNode(
+  deps: DirectImageNodeDeps
+): Promise<{ ok: boolean; created: CanvasNode[] }> {
+  const { node, text, sourceIds, all, activeTaskId, applyGraph, nodesRef, edgesRef, setNotice, setSelection } =
+    deps
+  const directApi = window.designAgent?.agent?.directImage
+  if (typeof directApi !== 'function') return { ok: false, created: [] }
+  if (directImageBusy) {
+    setNotice('已有直连出图在执行，等它完成后再运行节点')
+    return { ok: false, created: [] }
+  }
+  directImageBusy = true
+  const phId = newNodeId()
+  const ph: CanvasNode = {
+    id: phId,
+    type: 'image',
+    status: 'generating',
+    x: node.x + node.w + 96,
+    y: node.y,
+    w: 280,
+    h: 200,
+    z: nextZ(all),
+    title: 'AI 生成中…',
+    aiPrompt: text,
+    sourceNodeIds: sourceIds,
+    createdAt: Date.now()
+  }
+  const phEdges: CanvasEdge[] = sourceIds.map((src) => ({
+    id: newEdgeId(),
+    from: src,
+    to: phId,
+    kind: 'ai',
+    label: '生成中'
+  }))
+  applyGraph([...all, ph], [...edgesRef.current, ...phEdges])
+  setSelection(new Set([phId]))
+  const removePh = (): void =>
+    applyGraph(
+      nodesRef.current.filter((n) => n.id !== phId),
+      edgesRef.current.filter((e) => e.to !== phId)
+    )
+  const basePrompt = [
+    (node.prompt ?? '').trim(),
+    node.renderSelection ? composeRenderParams(node.renderSelection) : '',
+    node.panorama ? PANORAMA_SEGMENT_TEXT : ''
+  ]
+    .filter(Boolean)
+    .join('。')
+  const payload = {
+    threadId: activeTaskId,
+    prompt: basePrompt,
+    size: node.imageSize,
+    batch: node.imageBatch && node.imageBatch > 1 ? node.imageBatch : undefined,
+    imageChannelId: node.imageChannelId
+  }
+  try {
+    let r = await directApi(payload)
+    if (!r.ok && r.needsApproval) {
+      const ok = await confirmInApp({
+        title: '确认直接出图？',
+        message: basePrompt.slice(0, 300),
+        confirmText: '出图'
+      })
+      if (!ok) {
+        removePh()
+        setNotice('已取消出图')
+        return { ok: false, created: [] }
+      }
+      r = await directApi({ ...payload, approved: true })
+    }
+    if (!r.ok || !r.paths?.length) {
+      removePh()
+      setNotice(r.error || '直连出图失败')
+      return { ok: false, created: [] }
+    }
+    // 与交付物落位同一工厂：尺寸/类型/autoSized 口径一致
+    const startZ = nextZ(nodesRef.current)
+    const created: CanvasNode[] = r.paths.map((p, i) => {
+      const n = createNodeFromPath(p, p.split(/[\\/]/).pop() || p, ph.x, ph.y + i * 244, startZ + i, {
+        taskId: activeTaskId,
+        aiPrompt: basePrompt,
+        sourceNodeIds: sourceIds
+      })
+      if (node.panorama) n.panorama = true
+      return n
+    })
+    // 配方：直连不经回合对账，登记后立即回填结果并标成功
+    const recipe = registerRecipe({
+      createdAt: Date.now(),
+      source: 'canvas',
+      taskId: activeTaskId,
+      nodeId: node.id,
+      prompt: basePrompt,
+      templateName: node.templateName,
+      size: node.imageSize,
+      refPaths: []
+    })
+    markRecipeDone(recipe.id, {
+      resultPaths: r.paths,
+      channelName: r.channelName,
+      model: r.model,
+      finalPrompt: basePrompt
+    })
+    const newEdges: CanvasEdge[] = created.flatMap((c) =>
+      sourceIds.map((src) => ({ id: newEdgeId(), from: src, to: c.id, kind: 'ai' as const }))
+    )
+    applyGraph(
+      [...nodesRef.current.filter((n) => n.id !== phId), ...created],
+      [...edgesRef.current.filter((e) => e.to !== phId), ...newEdges]
+    )
+    setSelection(new Set(created.map((c) => c.id)))
+    setNotice(`已出图 ${created.length} 张（${r.channelName ?? ''}${r.model ? ' · ' + r.model : ''}）`)
+    return { ok: true, created }
+  } catch (err) {
+    removePh()
+    setNotice(`直连出图失败：${err instanceof Error ? err.message : String(err)}`)
+    return { ok: false, created: [] }
+  } finally {
+    directImageBusy = false
+  }
+}

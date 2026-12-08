@@ -96,7 +96,8 @@ interface CanvasBoardProps {
   onSendToComposer: (items: AgentAttachment[]) => void
   onRunAiPrompt?: (
     prompt: string,
-    attachments: AgentAttachment[]
+    attachments: AgentAttachment[],
+    opts?: { imageChannelId?: string }
   ) => Promise<{ ok: boolean; error?: string }>
   /** 停止当前画布 AI 任务（运行态 AI 栏「停止」按钮） */
   onStopAiPrompt?: () => void

@@ -1,0 +1,111 @@
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import type { ImageChannelRole, ImageGenChannel, ImageGenConfig, ModelProviderProfile } from '@shared/protocol'
+import { capturePreEditSnapshot } from '@shared/fileSnapshots'
+import { resolveImageGenChannels, sortChannelsForRole } from '@shared/imageChannels'
+import { imagePathWithMagicExt } from './imageMagic'
+import { runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
+import { profileGeneratesImages } from './imageCapability'
+
+/**
+ * 生图公共函数：候选渠道解析 + 降级链 + 落盘。
+ * generate_image 工具与画布 AI 节点直连出图（direct_image）共用，避免两套降级/写盘逻辑漂移。
+ */
+
+export function resolveCandidateImageChannels(params: {
+  imageGenConfig?: ImageGenConfig
+  modelProfile?: ModelProviderProfile
+}): ImageGenChannel[] {
+  const configured = resolveImageGenChannels(params.imageGenConfig)
+  // 非主渠道要求字段完整；本地 ComfyUI（controlnet）允许空 baseUrl，填了 comfyWorkflow 时允许空 model
+  const usable = configured.filter((c, i) => {
+    if (i === 0) return true
+    if (c.protocol === 'controlnet') return Boolean(c.comfyWorkflow?.trim() || c.model.trim())
+    return Boolean(c.baseUrl.trim() && c.model.trim())
+  })
+  if (usable.length > 0) return usable
+  const p = params.modelProfile
+  if (p?.apiKey?.trim() && profileGeneratesImages(p)) {
+    return [
+      {
+        id: 'chat-profile',
+        name: `主对话模型（${p.label || p.model}）`,
+        enabled: true,
+        baseUrl: p.baseUrl || '',
+        apiKey: p.apiKey,
+        model: p.model || '',
+        protocol: 'auto'
+      }
+    ]
+  }
+  return []
+}
+
+/** 降级链：按角色排序，用户显式指定的单次渠道置顶；全部失败才报错 */
+export async function runImageWithChannelChain(params: {
+  channels: ImageGenChannel[]
+  req: ImageRunRequest
+  signal: AbortSignal
+  role?: ImageChannelRole | ImageRunRequest['kind']
+  preferredChannelId?: string
+  fallbackDefaultSize?: string
+}): Promise<{ buf: Buffer; bufs: Buffer[]; channel: ImageGenChannel; model: string }> {
+  const roleOrdered = sortChannelsForRole(params.channels, (params.role ?? params.req.kind) as never)
+  const preferred = params.preferredChannelId
+    ? roleOrdered.find((c) => c.id === params.preferredChannelId)
+    : undefined
+  const ordered = preferred ? [preferred, ...roleOrdered.filter((c) => c.id !== preferred.id)] : roleOrdered
+  const failures: string[] = []
+  for (const channel of ordered) {
+    try {
+      const hit = await runImageOnChannel({
+        channel,
+        req: params.req,
+        signal: params.signal,
+        fallbackDefaultSize: params.fallbackDefaultSize
+      })
+      return { buf: hit.buf, bufs: hit.bufs, channel, model: hit.model }
+    } catch (err) {
+      if (params.signal.aborted) throw err
+      failures.push(`${channel.name}：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  throw new Error(
+    `已依次尝试全部 ${ordered.length} 个生图渠道仍未出图（${failures.join('；')}）。请直接停下并如实告知用户检查或切换生图渠道，严禁用相同参数重试或改用 Python 编写三维模型/软渲染器代替。`
+  )
+}
+
+export function sanitizeImageName(name: string | undefined): string {
+  return (name || `render_${Date.now()}`).replace(/[<>:"/\\|?*]/g, '_').replace(/\.png$/i, '')
+}
+
+/** 批量写盘到 renders/：首张用原名，其余加 _N；按魔数纠正扩展名，覆盖前留快照 */
+export function saveRenderedImages(params: {
+  rootDir: string
+  safeName: string
+  bufs: Buffer[]
+  prompt: string
+  sourceTool: string
+  onImageWritten?: (path: string) => void
+}): string[] {
+  return params.bufs.map((buf, index) => {
+    const target = join(
+      params.rootDir,
+      'renders',
+      index === 0 ? `${params.safeName}.png` : `${params.safeName}_${index + 1}.png`
+    )
+    const finalPath = imagePathWithMagicExt(target, buf)
+    if (existsSync(finalPath)) {
+      capturePreEditSnapshot({
+        targetPath: finalPath,
+        rootDir: params.rootDir,
+        sourceTool: params.sourceTool as never,
+        summary: params.prompt.slice(0, 80)
+      })
+    }
+    mkdirSync(dirname(finalPath), { recursive: true })
+    writeFileSync(finalPath, buf)
+    params.onImageWritten?.(finalPath)
+    return finalPath
+  })
+}

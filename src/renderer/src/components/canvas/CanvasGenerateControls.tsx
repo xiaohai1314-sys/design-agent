@@ -4,6 +4,8 @@ import { TemplatePickerButton, useTemplateChannelBinding } from '../PromptTempla
 import { RenderParamsButton } from '../RenderParamsPanel'
 import { composeRenderParams, countRenderSelection, emptyRenderSelection } from '../../renderParams'
 import type { CanvasNode } from './canvasModel'
+import { imageChannelsOf } from '@shared/imageChannels'
+import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 
 /**
  * generate 节点的参数控制行（模版 / 渲染器 / 全景 / 画幅 / 张数）。
@@ -17,6 +19,8 @@ export const CanvasGenerateControls: React.FC<{
   setToolNotice: (v: string | null) => void
 }> = ({ node, refImages, updateNodeData, toolNotice, setToolNotice }) => {
   const bindChannel = useTemplateChannelBinding()
+  const imageGen = useWorkspaceStore((s) => s.modelSettings?.imageGen)
+  const channels = imageGen?.enabled ? imageChannelsOf(imageGen).filter((c) => c.enabled) : []
   return (
     <div
       className="shrink-0 px-2.5 py-1.5 border-t border-line flex items-center gap-1.5 flex-wrap"
@@ -73,6 +77,21 @@ export const CanvasGenerateControls: React.FC<{
           </option>
         ))}
       </select>
+      {channels.length > 1 && (
+        <select
+          value={node.imageChannelId ?? ''}
+          onChange={(e) => updateNodeData(node.id, { imageChannelId: e.target.value || undefined })}
+          className="px-1.5 py-1 rounded-chip border border-line bg-surface text-xs text-secondary-ink outline-none cursor-pointer max-w-[9rem]"
+          title="节点单次渠道：本节点运行时置顶该渠道，失败仍按降级链兜底"
+        >
+          <option value="">主渠道</option>
+          {channels.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name || c.model || c.id}
+            </option>
+          ))}
+        </select>
+      )}
       {node.renderSelection && countRenderSelection(node.renderSelection) > 0 && (
         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-chip bg-brand-soft text-brand-deep text-[11px] max-w-full">
           <span className="truncate" title={composeRenderParams(node.renderSelection)}>

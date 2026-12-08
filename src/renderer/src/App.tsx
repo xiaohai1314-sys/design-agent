@@ -13,6 +13,9 @@ import { ChatView } from './components/chat/ChatView'
 import { HomeView } from './components/home/HomeView'
 import { PageTabs } from './components/layout/PageTabs'
 import { usePageTabs } from './hooks/usePageTabs'
+import { useSidebarCollapsed } from './hooks/useSidebarCollapsed'
+import { useDirectImageEditPath } from './hooks/useDirectImageEditPath'
+import { useQuickChip } from './hooks/useQuickChip'
 import { WindowTitleBar } from './components/layout/WindowTitleBar'
 import { nextThemeMode } from './lib/theme'
 import { UpdateBanner } from './components/UpdateBanner'
@@ -33,7 +36,6 @@ import {
 import { MODE_HEADLINE } from './components/WorkspaceModeHome'
 import { LocalLibraryView } from './components/LocalLibraryView'
 import { ProjectListView } from './components/ProjectListView'
-import { QUICK_CHIPS } from './quickChips'
 import { useQueuedSend } from './hooks/useQueuedSend'
 // 重型面板按需加载：首屏只保留聊天壳，画布/校准台/平面审核进入时再拉取对应 chunk
 const PlanReviewModal = React.lazy(() => import('./components/PlanReviewModal').then((m) => ({ default: m.PlanReviewModal })))
@@ -149,26 +151,7 @@ export const App: React.FC = () => {
   const { openPages, openPage, closePage } = usePageTabs(activeView, setActiveView)
   const [sendError, setSendError] = useState<string | null>(null)
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    try {
-      // 首次启动默认收成窄条：首页已承担模式与新建入口，侧栏保留高频图标
-      const stored = window.localStorage.getItem('design-agent:sidebar-collapsed-v2')
-      return stored === null ? true : stored === '1'
-    } catch {
-      return true
-    }
-  })
-  const toggleSidebarCollapsed = (): void => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev
-      try {
-        window.localStorage.setItem('design-agent:sidebar-collapsed-v2', next ? '1' : '0')
-      } catch {
-        // ignore storage errors
-      }
-      return next
-    })
-  }
+  const [sidebarCollapsed, toggleSidebarCollapsed, expandSidebar] = useSidebarCollapsed()
   const [layerTemplates, setLayerTemplates] = useState<CalibrationLayerTemplate[]>([])
   const taskSearchInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -234,15 +217,7 @@ export const App: React.FC = () => {
   }
 
   // 交付图卡「局部修改」直开标注弹窗（与智能体发起的 ask_image_edit 互斥）
-  const [directImageEdit, setDirectImageEdit] = useState<string | null>(null)
-  useEffect(() => {
-    const onOpen = (e: Event): void => {
-      const p = (e as CustomEvent<{ imagePath?: string }>).detail?.imagePath
-      if (p) setDirectImageEdit(p)
-    }
-    window.addEventListener('design-agent:open-image-edit', onOpen)
-    return () => window.removeEventListener('design-agent:open-image-edit', onOpen)
-  }, [])
+  const [directImageEdit, setDirectImageEdit] = useDirectImageEditPath()
 
   const handleFillFeature = async (sub: FeatureSubmission): Promise<void> => {
     if (!activeTaskId || turnCount > 0) {
@@ -271,15 +246,7 @@ export const App: React.FC = () => {
   }
 
   // 快速工具芯片：把高频场景的参数预设直接激活到输入框（不开工具箱表单）
-  const handleQuickChip = (chipId: string): void => {
-    const chip = QUICK_CHIPS.find((c) => c.id === chipId)
-    if (!chip) return
-    setActiveScenePreset({ ...chip.preset })
-    setSceneParamValues(
-      Object.fromEntries(chip.preset.params.map((p) => [p.name, p.defaultValue]))
-    )
-    setInputText((prev) => (prev.trim() ? prev : chip.preset.prompt))
-  }
+  const handleQuickChip = useQuickChip({ setActiveScenePreset, setSceneParamValues, setInputText })
 
   // 追问分支：从某轮回答分叉出继承上下文的新任务（源任务不变），并切换过去
   const handleBranchTurn = async (turnId: string): Promise<void> => {
@@ -551,14 +518,7 @@ export const App: React.FC = () => {
         }}
         onFocusSearch={() => {
           if (activeView === 'calibration') setActiveView('chat')
-          if (sidebarCollapsed) {
-            setSidebarCollapsed(false)
-            try {
-              window.localStorage.setItem('design-agent:sidebar-collapsed-v2', '0')
-            } catch {
-              // ignore storage errors
-            }
-          }
+          if (sidebarCollapsed) expandSidebar()
           requestAnimationFrame(() => taskSearchInputRef.current?.focus())
         }}
         themeMode={generalSettings?.themeMode ?? 'light'}
@@ -701,11 +661,12 @@ export const App: React.FC = () => {
               appendAttachedFiles(items)
               setActiveView('chat')
             }}
-            onRunAiPrompt={async (prompt, attachments) => {
+            onRunAiPrompt={async (prompt, attachments, opts) => {
               if (composerMode !== 'general') setComposerMode('general')
               const res = await sendMessage({
                 text: prompt,
-                attachments: attachments.length > 0 ? attachments : undefined
+                attachments: attachments.length > 0 ? attachments : undefined,
+                imageChannelId: opts?.imageChannelId
               })
               return res
             }}

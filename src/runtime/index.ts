@@ -88,6 +88,7 @@ import {
   type PendingSuspension
 } from './checkpoint'
 import { distillProjectMemory } from './distiller'
+import { directImageJobs, runDirectImage } from './directImage'
 import { DiagnosticRecorder, formatDiagnosticHint } from './diagnostics'
 import { resolveToolCallId } from './tools/callId'
 import { createProjectProfileTool } from './tools/projectProfileTool'
@@ -1514,6 +1515,25 @@ onInbound((msg) => {
             reason: err instanceof Error ? err.message : String(err)
           })
         )
+      break
+    case 'direct_image': {
+      const ctrl = new AbortController()
+      directImageJobs.set(msg.requestId, ctrl)
+      void runDirectImage(msg, ctrl.signal)
+        .then((res) => post({ type: 'direct_image_done', requestId: msg.requestId, ok: true, ...res }))
+        .catch((err: unknown) =>
+          post({
+            type: 'direct_image_done',
+            requestId: msg.requestId,
+            ok: false,
+            error: ctrl.signal.aborted ? '已取消' : err instanceof Error ? err.message : String(err)
+          })
+        )
+        .finally(() => directImageJobs.delete(msg.requestId))
+      break
+    }
+    case 'direct_image_cancel':
+      directImageJobs.get(msg.requestId)?.abort()
       break
     case 'force_compact':
       void handleForceCompact(msg).catch((err: unknown) => {

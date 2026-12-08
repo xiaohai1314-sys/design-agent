@@ -4,6 +4,7 @@ import type { ImageGenChannel } from '@shared/protocol'
 import { runImageOnArkChannel } from './arkImageChannel'
 import { runImageOnComfyChannel } from './comfyImageChannel'
 import { compressImageUnderLimit } from './imageResize'
+import { extFromImageMagic } from './imageMagic'
 
 /**
  * 单个生图渠道的实际出图执行（协议顺序、端点兜底、响应解析）。
@@ -56,7 +57,20 @@ export function formatFetchError(err: unknown, parentSignal: AbortSignal, timeou
   return err instanceof Error ? err.message : String(err)
 }
 
+/** 解码并校验魔数：HTTP 200 错误页/空响应在此抛错，以便 runImageOnChannel 触发多渠道降级 */
 export async function decodeImagePayload(params: {
+  dataUrlOrUrl?: string
+  b64?: string
+  signal: AbortSignal
+}): Promise<Buffer> {
+  const buf = await decodeImagePayloadRaw(params)
+  if (!extFromImageMagic(buf)) {
+    throw new Error('生图渠道返回的不是有效图片（可能是错误页或空响应）')
+  }
+  return buf
+}
+
+async function decodeImagePayloadRaw(params: {
   dataUrlOrUrl?: string
   b64?: string
   signal: AbortSignal

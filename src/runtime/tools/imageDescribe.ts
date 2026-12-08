@@ -63,33 +63,30 @@ export function createImageDescriber(params: {
     }
     const dataUrl = `data:${mime};base64,${readFileSync(imagePath).toString('base64')}`
     const model = createChatModel(params.modelProfile, { thinking: false })
-    let timer: ReturnType<typeof setTimeout> | undefined
+    // 超时由 withRequestTimeout 合成信号统一负责：到点真正取消底层请求
+    const signal = withRequestTimeout(params.signal, 60000)
+    let res: Awaited<ReturnType<typeof model.invoke>>
     try {
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('图片转述超时（60 秒）')), 60000)
-      })
-      const res = await Promise.race([
-        model.invoke(
-          [
-            new SystemMessage(DESCRIBE_PROMPT),
-            new HumanMessage({
-              content: [
-                { type: 'text', text: '请转述这张图片。' },
-                { type: 'image_url', image_url: { url: dataUrl } }
-              ] as never
-            })
-          ],
-          // 超时要真正取消底层请求，不能只让 race 先返回
-          { signal: withRequestTimeout(params.signal, 60000) }
-        ),
-        timeout
-      ])
-      const text = plainTextContent(res.content).trim()
-      if (!text) throw new Error('视觉模型没有返回内容')
-      cache.set(cacheKey, text)
-      return text
-    } finally {
-      if (timer) clearTimeout(timer)
+      res = await model.invoke(
+        [
+          new SystemMessage(DESCRIBE_PROMPT),
+          new HumanMessage({
+            content: [
+              { type: 'text', text: '请转述这张图片。' },
+              { type: 'image_url', image_url: { url: dataUrl } }
+            ] as never
+          })
+        ],
+        { signal }
+      )
+    } catch (err) {
+      // 任务本身被取消时原样抛出；仅超时触发的中断换成可读提示
+      if (signal.aborted && !params.signal?.aborted) throw new Error('图片转述超时（60 秒）')
+      throw err
     }
+    const text = plainTextContent(res.content).trim()
+    if (!text) throw new Error('视觉模型没有返回内容')
+    cache.set(cacheKey, text)
+    return text
   }
 }

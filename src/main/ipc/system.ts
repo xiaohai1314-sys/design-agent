@@ -3,7 +3,7 @@ import { existsSync, statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import type { AgentDecision, AskAnswer, ImageEditAnswer, PlanReviewAnswer, PermissionMode, RuntimeInbound, RuntimeMcpServerSpec, RuntimeOutbound, UpdateState } from '@shared/protocol'
-import { IPC_CHANNELS, type SendMessagePayload, type SideAskPayload } from '@shared/ipc'
+import { IPC_CHANNELS, type DirectImagePayload, type SendMessagePayload, type SideAskPayload } from '@shared/ipc'
 import type { MainIpcDeps } from './types'
 import { sanitizePlanReviewAnswer } from '../planReviewAnswer'
 import { isPathWithinRoot, samePath } from '@shared/workspacePaths'
@@ -205,6 +205,33 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       question,
       history: (payload.history ?? []).slice(-12),
       contextDigest: payload.contextDigest,
+      modelProfile
+    })
+  })
+
+  // 画布 AI 节点直连出图：不经自然语言 Agent。默认权限模式下需渲染端先取得用户确认。
+  ipcMain.handle(IPC_CHANNELS.AgentDirectImage, async (_e, payload: DirectImagePayload) => {
+    const prompt = (payload?.prompt ?? '').trim()
+    if (!prompt) return { ok: false, error: '提示词为空' }
+    const task = payload.threadId ? store.getTask(payload.threadId) : undefined
+    if (!task?.rootDir) return { ok: false, error: '未找到任务工作区' }
+    if (store.getPermissionMode() !== 'auto' && !payload.approved) {
+      return { ok: false, needsApproval: true, error: '需要用户确认后才能出图' }
+    }
+    const modelSettings = store.getModelSettings()
+    const modelProfile =
+      modelSettings.profiles.find((p) => p.id === modelSettings.activeProfileId) ??
+      modelSettings.profiles[0]
+    return runtimeHost.directImage({
+      rootDir: task.rootDir,
+      prompt,
+      imageName: payload.imageName,
+      size: payload.size,
+      batch: payload.batch,
+      seed: payload.seed,
+      negativePrompt: payload.negativePrompt,
+      preferredImageChannelId: payload.imageChannelId,
+      imageGenConfig: modelSettings.imageGen,
       modelProfile
     })
   })

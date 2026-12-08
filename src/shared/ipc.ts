@@ -52,6 +52,7 @@ export const IPC_CHANNELS = {
   AgentCancelAsyncTask: 'agent:cancel-async-task',
   AgentForceCompact: 'agent:force-compact',
   AgentSideAsk: 'agent:side-ask',
+  AgentDirectImage: 'agent:direct-image',
   AgentGetPermissionMode: 'agent:get-permission-mode',
   AgentSetPermissionMode: 'agent:set-permission-mode',
   AgentPickFiles: 'agent:pick-files',
@@ -795,6 +796,31 @@ export interface SideAskPayload {
   contextDigest?: string
 }
 
+/** 画布 AI 节点直连出图请求（不经自然语言 Agent） */
+export interface DirectImagePayload {
+  /** 任务 ID：用于定位工作区 rootDir */
+  threadId: string
+  prompt: string
+  imageName?: string
+  size?: string
+  batch?: number
+  seed?: number
+  negativePrompt?: string
+  imageChannelId?: string
+  /** 默认权限模式下渲染端已取得用户确认；完全访问模式下忽略 */
+  approved?: boolean
+}
+
+export interface DirectImageResult {
+  ok: boolean
+  paths?: string[]
+  channelName?: string
+  model?: string
+  error?: string
+  /** 默认权限模式且未确认：需渲染端先弹审批 */
+  needsApproval?: boolean
+}
+
 export interface SideAskResult {
   ok: boolean
   text?: string
@@ -875,6 +901,8 @@ export interface DesignAgentBridgeApi {
     cancelAsyncTask: (payload: { threadId: string; taskId: string }) => Promise<void>
     forceCompact: (threadId: string) => Promise<ForceCompactResult>
     sideAsk: (payload: SideAskPayload) => Promise<SideAskResult>
+    /** 画布 AI 节点直连出图；审批跟随当前权限模式 */
+    directImage: (payload: DirectImagePayload) => Promise<DirectImageResult>
     getPermissionMode: () => Promise<PermissionMode>
     setPermissionMode: (mode: PermissionMode) => Promise<PermissionMode>
     pickFiles: () => Promise<AgentAttachment[]>
