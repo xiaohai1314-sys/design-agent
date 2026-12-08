@@ -9,6 +9,7 @@ import { createChatModel } from '../modelFactory'
 import { loadProjectProfile, summarizeProfile } from '../projectProfile'
 import { resolveToolCallId } from './callId'
 import { compressImageUnderLimit } from './imageResize'
+import { withRequestTimeout } from './imageChannelExec'
 import { resolveLocalFile } from './imageTools'
 import { TOOL_NAMES } from './toolNames'
 
@@ -34,6 +35,43 @@ const MAX_REVIEW_DIM = 2048
 
 function prepareImageForReview(buf: Buffer, mime: string): { buf: Buffer; mime: string } | null {
   return compressImageUnderLimit(buf, mime, MAX_REVIEW_BYTES, MAX_REVIEW_DIM)
+}
+
+/**
+ * 从模型输出里取出第一个能解析的 JSON 对象（兼容 ```json 代码块、前后夹文字、多段花括号）。
+ * 取不到返回 null —— 解析失败不能被当成「模型不支持看图」。
+ */
+export function extractJsonObject(text: string): Record<string, unknown> | null {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)
+  const sources = fenced ? [fenced[1], text] : [text]
+  for (const src of sources) {
+    for (let start = src.indexOf('{'); start !== -1; start = src.indexOf('{', start + 1)) {
+      let depth = 0
+      let inStr = false
+      let esc = false
+      for (let i = start; i < src.length; i++) {
+        const ch = src[i]
+        if (inStr) {
+          if (esc) esc = false
+          else if (ch === '\\') esc = true
+          else if (ch === '"') inStr = false
+          continue
+        }
+        if (ch === '"') inStr = true
+        else if (ch === '{') depth++
+        else if (ch === '}' && --depth === 0) {
+          try {
+            const v = JSON.parse(src.slice(start, i + 1))
+            if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>
+          } catch {
+            /* 继续找下一个 { */
+          }
+          break
+        }
+      }
+    }
+  }
+  return null
 }
 
 function plainText(content: unknown): string {
@@ -145,18 +183,19 @@ export function createImageReviewTool(params: {
         const res = await Promise.race([
           model.invoke(
             [new SystemMessage(REVIEW_PROMPT), new HumanMessage({ content } as never)],
-            { signal: params.signal }
+            // 超时要真正取消底层请求，否则 60 秒后报超时、请求仍在后台占连接计费
+            { signal: withRequestTimeout(params.signal, 60000) }
           ),
           timeout
         ])
         const text = plainText(res.content).trim()
-        const match = /\{[\s\S]*\}/.exec(text)
-        if (!match) {
-          const reason = '审查模型没有返回结构化结果'
+        const obj = extractJsonObject(text)
+        if (!obj) {
+          const reason = '审查模型没有返回可解析的结构化结果'
           params.recordToolData(callId, { ...base, reviewed: false, pass: null, issues: [], reason })
           return JSON.stringify({ pass: null, reviewed: false, reason, raw: text.slice(0, 600) })
         }
-        const parsed = JSON.parse(match[0]) as {
+        const parsed = obj as {
           pass?: boolean
           score?: number
           issues?: string[]

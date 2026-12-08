@@ -41,12 +41,27 @@ export interface ComfyWorkflowParams {
   cfg?: number
   seed?: number
   strength?: number
+  /** 预处理：canny 走 ComfyUI 内置 Canny 节点；depth/lineart 视为已是控制图，不再处理 */
+  controlType?: ControlType
 }
 
 /** 构建 ComfyUI API 格式的 workflow（node id → { class_type, inputs }） */
 export function buildComfyWorkflow(params: ComfyWorkflowParams): Record<string, unknown> {
   const negative = params.negativePrompt ?? 'low quality, blurry, distorted structure, watermark, text'
+  // 原图（非现成深度图/线稿）先过内置 Canny 预处理，再喂给 ControlNet
+  // 未指定类型时保持旧行为（直接接控制图），只有明确判为 canny 才插预处理
+  const needCanny = params.controlType === 'canny'
+  const preprocess: Record<string, unknown> = needCanny
+    ? {
+        '12': {
+          class_type: 'Canny',
+          inputs: { image: ['4', 0], low_threshold: 0.4, high_threshold: 0.8 }
+        }
+      }
+    : {}
+  const controlSource = needCanny ? ['12', 0] : ['4', 0]
   return {
+    ...preprocess,
     '1': {
       class_type: 'CheckpointLoaderSimple',
       inputs: { ckpt_name: params.checkpoint }
@@ -73,7 +88,7 @@ export function buildComfyWorkflow(params: ComfyWorkflowParams): Record<string, 
         positive: ['2', 0],
         negative: ['3', 0],
         control_net: ['5', 0],
-        image: ['4', 0],
+        image: controlSource,
         strength: params.strength ?? 0.85,
         start_percent: 0,
         end_percent: 1
@@ -287,6 +302,7 @@ export async function runImageOnComfyChannel(params: {
         checkpoint,
         controlnetModel,
         controlImage: uploaded,
+        controlType: controlPath ? inferControlType(controlPath) : undefined,
         prompt: req.prompt,
         width,
         height,

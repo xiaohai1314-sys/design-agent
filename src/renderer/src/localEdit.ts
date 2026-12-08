@@ -20,10 +20,12 @@ import { resolveImageGenChannels, sortChannelsForRole } from '../../shared/image
 import type { ImageGenChannel, ImageGenConfig } from '../../shared/protocol'
 
 export interface NormRect {
-x: number
-y: number
-w: number
-h: number
+  x: number
+  y: number
+  w: number
+  h: number
+  /** 落笔序号（与笔刷共用一条时间线），缺省 0 */
+  seq?: number
 }
 
 export interface BrushStroke {
@@ -33,6 +35,8 @@ points: Array<{ x: number; y: number}>
 radius: number
 /** true = 橡皮（从选区里擦除） */
 erase: boolean
+  /** 落笔序号（与矩形共用一条时间线），缺省 0 */
+  seq?: number
 }
 
 export interface LocalEditSelection {

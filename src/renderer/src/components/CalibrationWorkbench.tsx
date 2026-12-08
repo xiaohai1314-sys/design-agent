@@ -733,6 +733,9 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
           glbPreview={glbPreview}
           onClose={() => setGlbPreview(null)}
           flashToast={flashToast}
+          rootDir={rootDir}
+          onSendToCanvas={onSendToCanvas}
+          onSendToStructureRender={onSendToStructureRender}
         />
       )}
     </div>

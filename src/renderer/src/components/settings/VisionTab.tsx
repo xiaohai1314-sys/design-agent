@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { SecretInput } from './SecretInput'
 import type { ModelSettingsState } from '@shared/ipc'
 import type { ApiProtocol, ModelProviderProfile, VisionConfig } from '@shared/protocol'
 
@@ -129,10 +130,9 @@ export function VisionTab({ draft, setDraft }: VisionTabProps): React.JSX.Elemen
 
       <div>
         <label className="block font-medium text-secondary-ink mb-1">API Key</label>
-        <input
-          type="password"
+        <SecretInput
           value={vision.apiKey}
-          onChange={(e) => patch({ apiKey: e.target.value })}
+          onChange={(v) => patch({ apiKey: v })}
           placeholder="sk-..."
           className="w-full px-3 py-2 rounded-lg border border-line font-mono outline-none focus:border-brand"
         />

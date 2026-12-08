@@ -44,6 +44,25 @@ describe('ark 渠道', () => {
 })
 
 describe('ComfyUI 渠道', () => {
+  it('canny 类型插入 Canny 预处理节点，depth 不插', () => {
+    const base = {
+      checkpoint: 'sdxl.safetensors',
+      controlnetModel: 'cn.safetensors',
+      controlImage: 'x.png',
+      prompt: 'p',
+      width: 512,
+      height: 512,
+      seed: 1
+    }
+    const canny = buildComfyWorkflow({ ...base, controlType: 'canny' }) as Record<string, { class_type: string; inputs: Record<string, unknown> }>
+    expect(canny['12'].class_type).toBe('Canny')
+    expect(canny['12'].inputs.image).toEqual(['4', 0])
+    expect(canny['6'].inputs.image).toEqual(['12', 0])
+    const depth = buildComfyWorkflow({ ...base, controlType: 'depth' }) as Record<string, { class_type: string; inputs: Record<string, unknown> }>
+    expect(depth['12']).toBeUndefined()
+    expect(depth['6'].inputs.image).toEqual(['4', 0])
+  })
+
   it('workflow 把控制图接到 ControlNet 节点', () => {
     const wf = buildComfyWorkflow({
       checkpoint: 'sdxl.safetensors',

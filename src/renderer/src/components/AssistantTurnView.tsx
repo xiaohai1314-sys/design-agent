@@ -1073,8 +1073,9 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({
                       type="button"
                       onClick={() => {
                         setMenuOpen(false)
-                        onReusePrompt(
-                          `请对这张图做局部修改，先调用 ask_image_edit 让我圈出要改的区域：${item.path}`
+                        // 直接打开局部标注弹窗，不再经模型转一道
+                        window.dispatchEvent(
+                          new CustomEvent('design-agent:open-image-edit', { detail: { imagePath: item.path } })
                         )
                       }}
                       className="w-full text-left px-2.5 py-1.5 rounded-lg text-secondary-ink hover:bg-surface-hover cursor-pointer"

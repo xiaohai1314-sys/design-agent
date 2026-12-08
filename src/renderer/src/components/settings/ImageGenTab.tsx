@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
+import { SecretInput } from './SecretInput'
 import clsx from 'clsx'
 import type { CcSwitchCandidate, ModelSettingsState } from '@shared/ipc'
 import type {
@@ -129,8 +130,13 @@ export function ImageGenTab({
   const reqSeqRef = useRef<Record<string, number>>({})
 
   const fetchModelsFor = useCallback(
-    async (channelId: string, conn: { ccUid?: string; baseUrl: string; apiKey: string }) => {
+    async (
+      channelId: string,
+      conn: { ccUid?: string; baseUrl: string; apiKey: string; channelProtocol?: string }
+    ) => {
       if (!conn.baseUrl.trim()) return
+      // ComfyUI 本地渠道没有 OpenAI /models 接口，按渠道协议跳过，避免必然失败的请求
+      if (conn.channelProtocol === 'controlnet') return
       const seq = (reqSeqRef.current[channelId] ?? 0) + 1
       reqSeqRef.current[channelId] = seq
       setModelStates((prev) => ({
@@ -143,6 +149,7 @@ export function ImageGenTab({
           ccUid: conn.ccUid,
           baseUrl: conn.baseUrl,
           apiKey: conn.apiKey,
+          // 生图渠道全部走 OpenAI 兼容接口；ComfyUI 本地渠道没有 /models，不发请求
           protocol: 'openai',
           source: 'image'
         })
@@ -629,10 +636,9 @@ export function ImageGenTab({
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <input
-                    type="password"
+                  <SecretInput
                     value={channel.apiKey}
-                    onChange={(e) => onUpdateChannel(channel.id, { apiKey: e.target.value })}
+                    onChange={(v) => onUpdateChannel(channel.id, { apiKey: v })}
                     placeholder="API Key（sk-...）"
                     className="w-full px-2.5 py-1.5 rounded-md border border-line bg-surface font-mono outline-none focus:border-brand"
                   />
@@ -648,7 +654,8 @@ export function ImageGenTab({
                     void fetchModelsFor(channel.id, {
                       ccUid: channel.ccUid,
                       baseUrl: channel.baseUrl,
-                      apiKey: channel.apiKey
+                      apiKey: channel.apiKey,
+                      channelProtocol: channel.protocol
                     })
                   }
                   placeholder="文生图模型"
@@ -664,7 +671,8 @@ export function ImageGenTab({
                     void fetchModelsFor(channel.id, {
                       ccUid: channel.ccUid,
                       baseUrl: channel.baseUrl,
-                      apiKey: channel.apiKey
+                      apiKey: channel.apiKey,
+                      channelProtocol: channel.protocol
                     })
                   }
                   placeholder="图生图模型（留空同文生图）"

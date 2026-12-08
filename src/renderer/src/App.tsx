@@ -233,6 +233,17 @@ export const App: React.FC = () => {
     }
   }
 
+  // 交付图卡「局部修改」直开标注弹窗（与智能体发起的 ask_image_edit 互斥）
+  const [directImageEdit, setDirectImageEdit] = useState<string | null>(null)
+  useEffect(() => {
+    const onOpen = (e: Event): void => {
+      const p = (e as CustomEvent<{ imagePath?: string }>).detail?.imagePath
+      if (p) setDirectImageEdit(p)
+    }
+    window.addEventListener('design-agent:open-image-edit', onOpen)
+    return () => window.removeEventListener('design-agent:open-image-edit', onOpen)
+  }, [])
+
   const handleFillFeature = async (sub: FeatureSubmission): Promise<void> => {
     if (!activeTaskId || turnCount > 0) {
       await createNewTask({ title: sub.title })
@@ -882,6 +893,26 @@ export const App: React.FC = () => {
           onCancel={() =>
             submitImageEditAnswer(activeTaskId, pendingImageEdit.id, { action: 'cancel' })
           }
+        />
+      )}
+
+      {directImageEdit && !pendingImageEdit && (
+        <ImageEditModal
+          hint="圈出或涂抹要修改的区域，确认后会作为局部修改请求发出"
+          imagePath={directImageEdit}
+          rootDir={activeTask?.rootDir}
+          onConfirm={async (result) => {
+            setDirectImageEdit(null)
+            const text = [
+              '请对这张图做局部修改，只改标注区域，其余部分保持不变。',
+              `原图：${result.imagePath}`,
+              ...(result.maskPath ? [`标注蒙版：${result.maskPath}`] : []),
+              '修改要求：'
+            ].join('\n')
+            setActiveView('chat')
+            setInputText(text)
+          }}
+          onCancel={async () => setDirectImageEdit(null)}
         />
       )}
 

@@ -3,6 +3,7 @@ import { extname } from 'node:path'
 import { HumanMessage, SystemMessage } from '../modelAdapter'
 import type { ModelProviderProfile } from '@shared/protocol'
 import { createChatModel } from '../modelFactory'
+import { withRequestTimeout } from './imageChannelExec'
 
 const DESCRIBE_PROMPT = `你负责把一张图片转述成文字，供一个看不到图片的模型阅读。
 只描述图上真实可见的内容，不要推测图外信息，不要给设计建议。
@@ -78,7 +79,8 @@ export function createImageDescriber(params: {
               ] as never
             })
           ],
-          { signal: params.signal }
+          // 超时要真正取消底层请求，不能只让 race 先返回
+          { signal: withRequestTimeout(params.signal, 60000) }
         ),
         timeout
       ])

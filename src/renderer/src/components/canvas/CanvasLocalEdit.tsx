@@ -25,6 +25,7 @@ import {
   type CanvasNode
 } from './canvasModel'
 import type { CanvasPendingAiJob } from './CanvasActionNodes'
+import { alphaBBox, drawFeatheredEdit, drawMaskedFeatheredEdit, nextSeq, paintShapes } from './canvasLocalEditPaint'
 
 /**
  * 画布点选局部改（功能二）：在 image 节点上打开覆盖编辑层，矩形框选 + 画笔涂抹
@@ -81,6 +82,8 @@ interface PendingPaste {
   sourceId: string
   sourcePath: string
   bbox: { x: number; y: number; w: number; h: number }
+  /** bbox 内的选区 Alpha（白=选中，已扣除橡皮），贴回时按笔刷形状羽化；缺省退回矩形羽化 */
+  selMask?: string
   prompt: string
 }
 
@@ -93,70 +96,6 @@ function loadImageEl(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error('图片加载失败'))
     img.src = src
   })
-}
-
-/**
- * 在任意尺度的 ctx 上按时间顺序画选区形状（归一化坐标 → 目标画布宽高换算）。
- * 画笔与橡皮按笔画先后逐条应用（per-stroke 合成模式），否则「先擦后画」的新笔画
- * 会被最后统一回放的旧橡皮轨迹抹掉。
- */
-function paintShapes(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  rects: NormRect[],
-  strokes: BrushStroke[],
-  ops: { paint: GlobalCompositeOperation; erase: GlobalCompositeOperation }
-): void {
-  ctx.globalCompositeOperation = ops.paint
-  for (const r of rects) {
-    ctx.fillRect(r.x * w, r.y * h, r.w * w, r.h * h)
-  }
-  for (const s of strokes) {
-    ctx.globalCompositeOperation = s.erase ? ops.erase : ops.paint
-    if (s.points.length === 0) continue
-    ctx.lineWidth = Math.max(1, s.radius * 2 * w)
-    ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
-    ctx.beginPath()
-    s.points.forEach((p, i) => {
-      if (i === 0) ctx.moveTo(p.x * w, p.y * h)
-      else ctx.lineTo(p.x * w, p.y * h)
-    })
-    if (s.points.length === 1) {
-      ctx.lineTo(s.points[0].x * w + 0.1, s.points[0].y * h + 0.1)
-    }
-    ctx.stroke()
-  }
-  ctx.globalCompositeOperation = 'source-over'
-}
-
-/** 把编辑结果按 p 贴回原图：等比尺寸 + 边缘羽化，避免硬边接缝与拉伸畸变 */
-function drawFeatheredEdit(
-  ctx: CanvasRenderingContext2D,
-  editImg: HTMLImageElement,
-  p: { dx: number; dy: number; dw: number; dh: number }
-): void {
-  const w = Math.max(1, Math.round(p.dw))
-  const h = Math.max(1, Math.round(p.dh))
-  const tmp = document.createElement('canvas')
-  tmp.width = w
-  tmp.height = h
-  const tctx = tmp.getContext('2d')
-  if (!tctx) return
-  tctx.drawImage(editImg, 0, 0, w, h)
-  const feather = Math.max(2, Math.round(Math.min(w, h) * 0.04))
-  const mask = document.createElement('canvas')
-  mask.width = w
-  mask.height = h
-  const mctx = mask.getContext('2d')
-  if (!mctx) return
-  mctx.filter = `blur(${feather}px)`
-  mctx.fillStyle = '#fff'
-  mctx.fillRect(feather, feather, Math.max(1, w - feather * 2), Math.max(1, h - feather * 2))
-  tctx.globalCompositeOperation = 'destination-in'
-  tctx.drawImage(mask, 0, 0)
-  ctx.drawImage(tmp, p.dx, p.dy)
 }
 
 type ToolMode = 'rect' | 'brush' | 'erase'
@@ -221,7 +160,12 @@ export const LocalEditHost: React.FC<LocalEditHostDeps> = (deps) => {
         if (!ctx) throw new Error('canvas 不可用')
         ctx.drawImage(origImg, 0, 0)
         const p = pasteBackDrawParams(pending.bbox, editImg.naturalWidth, editImg.naturalHeight)
-        drawFeatheredEdit(ctx, editImg, p)
+        if (pending.selMask) {
+          const maskImg = await loadImageEl(pending.selMask)
+          drawMaskedFeatheredEdit(ctx, editImg, maskImg, pending.bbox, p)
+        } else {
+          drawFeatheredEdit(ctx, editImg, p)
+        }
         const dataUrl = canvas.toDataURL('image/png')
         const att = await window.designAgent.agent.writeTempImage({
           base64: dataUrl.split(',')[1] ?? '',
@@ -405,14 +349,14 @@ const LocalEditEditor: React.FC<{
   const onPointerUp = (): void => {
     if (tool === 'rect' && dragStartRef.current) {
       if (draftRect && draftRect.w > 0.005 && draftRect.h > 0.005) {
-        setSelection((sel) => ({ ...sel, rects: [...sel.rects, draftRect] }))
+        setSelection((sel) => ({ ...sel, rects: [...sel.rects, { ...draftRect, seq: nextSeq(sel) }] }))
       }
       setDraftRect(null)
       dragStartRef.current = null
     } else if (draftStrokeRef.current) {
       const stroke = draftStrokeRef.current
       draftStrokeRef.current = null
-      setSelection((sel) => ({ ...sel, strokes: [...sel.strokes, stroke] }))
+      setSelection((sel) => ({ ...sel, strokes: [...sel.strokes, { ...stroke, seq: nextSeq(sel) }] }))
     }
   }
 
@@ -437,6 +381,36 @@ const LocalEditEditor: React.FC<{
     return canvas.toDataURL('image/png')
   }
 
+  /** 原图尺寸的选区 Alpha 画布：画笔/矩形=不透明，橡皮按时序擦回透明 */
+  const buildSelectionAlpha = (): HTMLCanvasElement | null => {
+    if (!natural) return null
+    const c = document.createElement('canvas')
+    c.width = natural.w
+    c.height = natural.h
+    const cx = c.getContext('2d')
+    if (!cx) return null
+    cx.fillStyle = '#fff'
+    cx.strokeStyle = '#fff'
+    paintShapes(cx, natural.w, natural.h, selection.rects, selection.strokes, {
+      paint: 'source-over',
+      erase: 'destination-out'
+    })
+    return c
+  }
+
+  const cropAlphaDataUrl = (
+    alpha: HTMLCanvasElement,
+    bbox: { x: number; y: number; w: number; h: number }
+  ): string | null => {
+    const c = document.createElement('canvas')
+    c.width = bbox.w
+    c.height = bbox.h
+    const cx = c.getContext('2d')
+    if (!cx) return null
+    cx.drawImage(alpha, bbox.x, bbox.y, bbox.w, bbox.h, 0, 0, bbox.w, bbox.h)
+    return c.toDataURL('image/png')
+  }
+
   const buildCropDataUrl = (bbox: { x: number; y: number; w: number; h: number }): string | null => {
     const img = imgRef.current
     if (!img) return null
@@ -459,7 +433,11 @@ const LocalEditEditor: React.FC<{
       return
     }
     if (!natural) return
-    const bbox = selectionBBox(selection, natural.w, natural.h)
+    const roughBBox = selectionBBox(selection, natural.w, natural.h)
+    const selAlpha = roughBBox ? buildSelectionAlpha() : null
+    // 橡皮擦掉的部分不再计入包围盒：按真实 Alpha 收紧
+    const tight = roughBBox && selAlpha ? alphaBBox(selAlpha, roughBBox) : roughBBox
+    const bbox = tight && tight.w >= 8 && tight.h >= 8 ? tight : null
     if (!bbox) {
       setLocalNotice('选区太小（至少 8×8 像素），请重新框选或涂抹')
       return
@@ -509,7 +487,8 @@ const LocalEditEditor: React.FC<{
           imgH: natural.h
         })
         attachments = [{ path: att.path, name: att.name, kind: 'image' }]
-        pendingPaste = { sourceId: node.id, sourcePath: node.path!, bbox, prompt: text }
+        const selMask = selAlpha ? cropAlphaDataUrl(selAlpha, bbox) ?? undefined : undefined
+        pendingPaste = { sourceId: node.id, sourcePath: node.path!, bbox, prompt: text, selMask }
       }
 
       // 复用原地创作链：占位卡 + job 登记 + 交付监听落位（与生图节点同一机制）

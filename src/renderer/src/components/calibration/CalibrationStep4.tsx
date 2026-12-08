@@ -192,7 +192,25 @@ export const CalibrationGlbPreviewModal: React.FC<{
   glbPreview: GlbPreviewState
   onClose: () => void
   flashToast: (msg: string) => void
-}> = ({ glbPreview, onClose, flashToast }) => (
+  rootDir?: string
+  /** 白模视口截图送 AI 画布 / 结构出图（与 2D 底图共用 App 层回调） */
+  onSendToCanvas?: (p: { path: string; name: string }) => void
+  onSendToStructureRender?: (p: { imagePath: string; name: string; summary: string }) => void
+}> = (props) => {
+  const [shot, setShot] = React.useState<{ path: string; name: string } | null>(null)
+  return <CalibrationGlbPreviewModalInner {...props} shot={shot} setShot={setShot} />
+}
+
+const CalibrationGlbPreviewModalInner: React.FC<{
+  glbPreview: GlbPreviewState
+  onClose: () => void
+  flashToast: (msg: string) => void
+  rootDir?: string
+  onSendToCanvas?: (p: { path: string; name: string }) => void
+  onSendToStructureRender?: (p: { imagePath: string; name: string; summary: string }) => void
+  shot: { path: string; name: string } | null
+  setShot: (s: { path: string; name: string } | null) => void
+}> = ({ glbPreview, onClose, flashToast, rootDir, onSendToCanvas, onSendToStructureRender, shot, setShot }) => (
   <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-6">
     <div className="w-full h-full max-w-[1280px] max-h-[860px] bg-surface rounded-modal shadow-modal border border-line flex flex-col overflow-hidden">
       <div className="h-12 shrink-0 px-4 border-b border-line flex items-center justify-between gap-3 bg-surface">
@@ -204,6 +222,34 @@ export const CalibrationGlbPreviewModal: React.FC<{
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          {shot && onSendToStructureRender && (
+            <button
+              type="button"
+              onClick={() => {
+                onSendToStructureRender({
+                  imagePath: shot.path,
+                  name: shot.name,
+                  summary: `请以这张 ${glbPreview.name} 白模视口截图为结构约束，保持体块与透视不变，生成效果图：`
+                })
+                onClose()
+              }}
+              className="px-2.5 py-1.5 rounded-lg border border-brand text-xs text-brand hover:bg-surface-hover cursor-pointer"
+            >
+              截图送结构出图
+            </button>
+          )}
+          {shot && onSendToCanvas && (
+            <button
+              type="button"
+              onClick={() => {
+                onSendToCanvas({ path: shot.path, name: shot.name })
+                onClose()
+              }}
+              className="px-2.5 py-1.5 rounded-lg border border-line text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
+            >
+              截图送画布
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void window.designAgent.shell.showItemInFolder(glbPreview.path)}
@@ -226,8 +272,13 @@ export const CalibrationGlbPreviewModal: React.FC<{
         <ModelViewerPanel
           filePath={glbPreview.path}
           title={glbPreview.name}
+          rootDir={rootDir}
           onAttachAnnotations={() => {
             flashToast('已保存标注，如需继续精修请点击右上角「发送到 AI 建模」')
+          }}
+          onAttachScreenshot={(att) => {
+            setShot({ path: att.path, name: att.name })
+            flashToast('已截取当前视口，可在右上角送结构出图或画布')
           }}
         />
       </div>
