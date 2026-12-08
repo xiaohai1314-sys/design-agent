@@ -3,6 +3,7 @@ import { basename, extname } from 'node:path'
 import type { ImageGenChannel } from '@shared/protocol'
 import { runImageOnArkChannel } from './arkImageChannel'
 import { runImageOnComfyChannel } from './comfyImageChannel'
+import { compressImageUnderLimit } from './imageResize'
 
 /**
  * 单个生图渠道的实际出图执行（协议顺序、端点兜底、响应解析）。
@@ -90,9 +91,7 @@ export async function tryChatCompletionsImageFallback(params: {
           { type: 'text', text: params.prompt },
           ...refs.map((p) => ({
             type: 'image_url',
-            image_url: {
-              url: `data:${mimeForExt(p)};base64,${readFileSync(p).toString('base64')}`
-            }
+            image_url: { url: refFileToDataUrl(p) }
           }))
         ]
       : params.prompt
@@ -185,6 +184,32 @@ export interface ImageRunRequest {
    */
   maskBuf?: Buffer
   size?: string
+  /** 出图张数（仅 /images/* 路径以 n 参数生效；chat / ark / comfy 路径只出 1 张） */
+  count?: number
+  /** 随机种子（仅部分渠道支持；images 路径透传 seed 字段，400 未知参数时自动去掉重试） */
+  seed?: number
+  /** 负向提示词（仅部分渠道支持，同上） */
+  negativePrompt?: string
+}
+
+/** 生图/改图参考图的单张上限：超过即等比压缩，避免大图 base64 触发 413 */
+const MAX_REF_IMAGE_BYTES = 6 * 1024 * 1024
+
+/** 参考图 → data URL（超限自动压缩；压缩失败退回原图） */
+function refFileToDataUrl(p: string): string {
+  const mime = mimeForExt(p)
+  const raw = readFileSync(p)
+  const compressed = compressImageUnderLimit(raw, mime, MAX_REF_IMAGE_BYTES, 2048) ?? {
+    buf: raw,
+    mime
+  }
+  return `data:${compressed.mime};base64,${compressed.buf.toString('base64')}`
+}
+
+/** 参考图 → 压缩后的 buffer 与 mime（images/edits 表单用） */
+function compressRefImage(buf: Buffer, p: string): { buf: Buffer; mime: string } {
+  const mime = mimeForExt(p)
+  return compressImageUnderLimit(buf, mime, MAX_REF_IMAGE_BYTES, 2048) ?? { buf, mime }
 }
 
 /** 该渠道单次最多能接受的参考图数量 */
@@ -204,10 +229,10 @@ export async function runImageOnChannel(params: {
   signal: AbortSignal
   /** 渠道未设 defaultSize 时的兜底尺寸（运行时传入全局配置的 defaultSize） */
   fallbackDefaultSize?: string
-}): Promise<{ buf: Buffer; model: string }> {
+}): Promise<{ buf: Buffer; bufs: Buffer[]; model: string }> {
   const { channel, req, signal } = params
   if (channel.protocol === 'controlnet') {
-    return runImageOnComfyChannel({
+    const hit = await runImageOnComfyChannel({
       channel,
       req: {
         prompt: req.prompt,
@@ -217,19 +242,22 @@ export async function runImageOnChannel(params: {
       signal,
       fallbackDefaultSize: params.fallbackDefaultSize
     })
+    return { ...hit, bufs: [hit.buf] }
   }
   if (channel.protocol === 'ark') {
-    return runImageOnArkChannel({
+    const hit = await runImageOnArkChannel({
       channel,
       req: {
         kind: req.kind,
         prompt: req.prompt,
         refPaths: req.refPaths ?? (req.refPath ? [req.refPath] : []),
-        size: req.size
+        size: req.size,
+        seed: req.seed
       },
       signal,
       fallbackDefaultSize: params.fallbackDefaultSize
     })
+    return { ...hit, bufs: [hit.buf] }
   }
   const baseUrl = normalizeOpenAiBaseUrl(channel.baseUrl)
   const targetModel = (
@@ -247,23 +275,37 @@ export async function runImageOnChannel(params: {
         ? false
         : CHAT_IMAGE_FIRST_RE.test(targetModel)
 
-  const extractFromImagesResp = async (resp: Response): Promise<Buffer> => {
+  const extractFromImagesResp = async (resp: Response): Promise<Buffer[]> => {
     const json = (await resp.json()) as {
       data?: Array<{ b64_json?: string; url?: string }>
     }
-    const first = json.data?.[0]
-    if (!first) throw new Error('接口未返回图片数据')
-    return decodeImagePayload({
-      b64: first.b64_json,
-      dataUrlOrUrl: first.url,
-      signal
-    })
+    const items = json.data ?? []
+    const bufs: Buffer[] = []
+    for (const item of items) {
+      if (!item?.b64_json && !item?.url) continue
+      bufs.push(
+        await decodeImagePayload({
+          b64: item.b64_json,
+          dataUrlOrUrl: item.url,
+          signal
+        })
+      )
+    }
+    if (bufs.length === 0) throw new Error('接口未返回图片数据')
+    return bufs
   }
 
   let imagesStatus: number | null = null
-  let imgBuf: Buffer | null = null
+  let imgBufs: Buffer[] | null = null
   let imagesErr = ''
   let chatErr = ''
+  const count = Math.min(4, Math.max(1, Math.trunc(req.count ?? 1)))
+  // seed / negative_prompt 是非标准参数：支持的渠道（DashScope 等）照常生效，
+  // 严格校验的渠道（OpenAI 官方）会以 400 拒绝未知参数——见下面的去掉重试。
+  const extraParams: Record<string, unknown> = {
+    ...(req.seed !== undefined ? { seed: req.seed } : {}),
+    ...(req.negativePrompt?.trim() ? { negative_prompt: req.negativePrompt.trim() } : {})
+  }
 
   const tryImagesApi = async (): Promise<void> => {
     try {
@@ -273,21 +315,18 @@ export async function runImageOnChannel(params: {
         const paths = refPaths.length > 0 ? refPaths : req.refPath ? [req.refPath] : []
         if (paths.length === 1) {
           const p = paths[0]
-          const buf = req.fileBuf ?? readFileSync(p)
-          form.append('image', new Blob([new Uint8Array(buf)], { type: mimeForExt(p) }), basename(p))
+          const { buf, mime } = compressRefImage(req.fileBuf ?? readFileSync(p), p)
+          form.append('image', new Blob([new Uint8Array(buf)], { type: mime }), basename(p))
         } else {
           // OpenAI 多图编辑用重复的 image[] 字段
           for (const p of paths) {
-            form.append(
-              'image[]',
-              new Blob([new Uint8Array(readFileSync(p))], { type: mimeForExt(p) }),
-              basename(p)
-            )
+            const { buf, mime } = compressRefImage(readFileSync(p), p)
+            form.append('image[]', new Blob([new Uint8Array(buf)], { type: mime }), basename(p))
           }
         }
         form.append('prompt', req.prompt)
         form.append('model', targetModel)
-        form.append('n', '1')
+        form.append('n', String(count))
         form.append('size', size)
         // 局部重绘 mask（OpenAI 约定：与首图同尺寸的 PNG，透明区为待编辑区）
         if (req.maskBuf) {
@@ -304,19 +343,31 @@ export async function runImageOnChannel(params: {
           signal: withRequestTimeout(signal, IMAGE_REQUEST_TIMEOUT_MS)
         })
       } else {
-        resp = await fetch(`${baseUrl}/images/generations`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${channel.apiKey}`
-          },
-          body: JSON.stringify({ model: targetModel, prompt: req.prompt, n: 1, size }),
-          signal: withRequestTimeout(signal, IMAGE_REQUEST_TIMEOUT_MS)
-        })
+        const baseBody: Record<string, unknown> = {
+          model: targetModel,
+          prompt: req.prompt,
+          n: count,
+          size
+        }
+        const send = (payload: Record<string, unknown>): Promise<Response> =>
+          fetch(`${baseUrl}/images/generations`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${channel.apiKey}`
+            },
+            body: JSON.stringify(payload),
+            signal: withRequestTimeout(signal, IMAGE_REQUEST_TIMEOUT_MS)
+          })
+        resp = await send({ ...baseBody, ...extraParams })
+        if (!resp.ok && resp.status === 400 && Object.keys(extraParams).length > 0) {
+          // 渠道不认识 seed / negative_prompt：去掉重试，保证主体出图不受影响
+          resp = await send(baseBody)
+        }
       }
       imagesStatus = resp.status
       if (resp.ok) {
-        imgBuf = await extractFromImagesResp(resp)
+        imgBufs = await extractFromImagesResp(resp)
       } else {
         const body = (await resp.text().catch(() => '')).slice(0, 220)
         imagesErr = `HTTP ${resp.status}${body ? `：${body}` : ''}`
@@ -329,7 +380,7 @@ export async function runImageOnChannel(params: {
 
   const tryChatApi = async (): Promise<void> => {
     try {
-      imgBuf = await tryChatCompletionsImageFallback({
+      const single = await tryChatCompletionsImageFallback({
         baseUrl,
         apiKey: channel.apiKey,
         model: targetModel,
@@ -341,6 +392,7 @@ export async function runImageOnChannel(params: {
           chatErr = msg
         }
       })
+      imgBufs = single ? [single] : null
     } catch (err) {
       if (signal.aborted) throw err
       chatErr = formatFetchError(err, signal, IMAGE_REQUEST_TIMEOUT_MS / 1000)
@@ -349,13 +401,13 @@ export async function runImageOnChannel(params: {
 
   if (chatFirst) {
     await tryChatApi()
-    if (!imgBuf) await tryImagesApi()
+    if (!imgBufs) await tryImagesApi()
   } else {
     await tryImagesApi()
-    if (!imgBuf) await tryChatApi()
+    if (!imgBufs) await tryChatApi()
   }
 
-  if (!imgBuf) {
+  if (!imgBufs) {
     // 主协议错误优先展示，避免兜底协议的 404 把主协议的 401/429/审核拒绝覆盖掉
     const primaryErr = chatFirst ? chatErr : imagesErr
     const fallbackErr = chatFirst ? imagesErr : chatErr
@@ -363,5 +415,5 @@ export async function runImageOnChannel(params: {
     const detail = parts.join('；') || (imagesStatus ? `HTTP ${imagesStatus}` : '请求异常/超时')
     throw new Error(`模型（${targetModel}）或所在中转渠道${unsupportedLabel}（${detail}）`)
   }
-  return { buf: imgBuf, model: targetModel }
+  return { buf: imgBufs[0], bufs: imgBufs, model: targetModel }
 }

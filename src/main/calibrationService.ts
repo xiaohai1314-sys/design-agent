@@ -12,7 +12,8 @@ import type {
   CalibrationInspectResult,
   CalibrationLayerPreviewResult,
   CalibrationLayerTemplate,
-  CalibrationLayerVectorsResult
+  CalibrationLayerVectorsResult,
+  CalibrationProgressEvent
 } from '@shared/ipc'
 
 
@@ -102,10 +103,27 @@ export class CalibrationService {
   private readonly cancelledProcs = new WeakSet<ChildProcess>()
   private cancelEpoch = 0
 
-  constructor(options: { pythonExe: string; skillsRoot: string; userDataDir: string }) {
+  constructor(options: {
+    pythonExe: string
+    skillsRoot: string
+    userDataDir: string
+    /** 长任务分步进度回调（主进程广播到渲染进程；失败不影响主流程） */
+    onProgress?: (ev: CalibrationProgressEvent) => void
+  }) {
     this.pythonExe = options.pythonExe
     this.scriptsDir = join(options.skillsRoot, 'cad', 'scripts')
     this.templatesFile = join(options.userDataDir, 'layer-templates.json')
+    this.onProgress = options.onProgress
+  }
+
+  private readonly onProgress?: (ev: CalibrationProgressEvent) => void
+
+  private progress(ev: Omit<CalibrationProgressEvent, 'at'>): void {
+    try {
+      this.onProgress?.({ ...ev, at: Date.now() })
+    } catch {
+      // 进度广播失败不影响主流程
+    }
   }
 
   /** 取消所有正在运行的校准 Python 子进程树（长任务常需数分钟，Windows 上需杀整棵进程树） */
@@ -288,6 +306,7 @@ export class CalibrationService {
     if (!/\.(plan|building)\.json$/i.test(sourcePath)) {
       throw new Error('只能从 .plan.json 或 .building.json 导出 GLB，请先完成校准')
     }
+    this.progress({ action: 'export-glb', stage: 'export', label: '正在生成 GLB 白模…' })
     const res = await this.runPy('plan_export_glb.py', ['--input', sourcePath], workRoot)
     return this.parseJsonStdout<CalibrationExportGlbResult>(res, '导出 GLB 白模')
   }
@@ -336,8 +355,15 @@ export class CalibrationService {
       backdropPath: string | null
     }> = []
 
-    for (const entry of payload.planEntries) {
+    for (const [planIdx, entry] of payload.planEntries.entries()) {
       this.assertNotCancelled(epoch)
+      this.progress({
+        action: 'build',
+        stage: 'extract',
+        label: `正在提取第 ${planIdx + 1}/${payload.planEntries.length} 层：${entry.label || '未命名图幅'}`,
+        index: planIdx + 1,
+        total: payload.planEntries.length
+      })
       const isRoof = entry.level === 'roof'
       const levelNum = isRoof ? nextRoofLevel++ : Number(entry.level)
       const stem = basename(entry.file, extname(entry.file)).replace(/[^\w\u4e00-\u9fa5-]+/g, '_')
@@ -356,6 +382,13 @@ export class CalibrationService {
         throw new Error(`提取「${entry.label || entry.frame}」失败：${(extRes.stderr || extRes.stdout).trim()}`)
       }
 
+      this.progress({
+        action: 'build',
+        stage: 'review-prep',
+        label: `正在生成「${entry.label || '图幅'}」审核底图…`,
+        index: planIdx + 1,
+        total: payload.planEntries.length
+      })
       const prepRes = await this.runPy('plan_review_prep.py', ['--plan', planPath, '--out-dir', reviewDir], workRoot)
       this.assertNotCancelled(epoch)
       const planStem = basename(planPath).replace(/\.plan\.json$/i, '').replace(/\.json$/i, '')
@@ -406,6 +439,7 @@ export class CalibrationService {
       }
       for (const ef of externalElevFiles) bArgs.push('--elev-file', ef)
 
+      this.progress({ action: 'build', stage: 'building-merge', label: '正在合并整楼并做立面校准…' })
       const bRes = await this.runPy('plan_building.py', bArgs, workRoot)
       this.assertNotCancelled(epoch)
       logs.push(`[整楼校准] ${bRes.stdout.trim() || bRes.stderr.trim()}`)
@@ -429,6 +463,7 @@ export class CalibrationService {
     }
 
     this.assertNotCancelled(epoch)
+    this.progress({ action: 'build', stage: 'diagnose', label: '正在做平立剖体检…' })
     const diagRes = await this.runPy('plan_calibrate.py', ['diagnose-building', '--building', outputPath], workRoot)
     const report = this.parseJsonStdout<CalibrationBuildingReport>(diagRes, '平立剖体检')
 
@@ -453,6 +488,7 @@ export class CalibrationService {
   async applyDecisions(outputPath: string, decisions: CalibrationDecisionPayload, workRoot: string): Promise<CalibrationBuildingReport> {
     const tmpFile = join(this.calibrationDir(workRoot), `decisions-${Date.now()}.json`)
     writeFileSync(tmpFile, JSON.stringify(decisions, null, 2), 'utf8')
+    this.progress({ action: 'apply-decisions', stage: 'apply', label: '正在应用校准裁决…' })
     try {
       const res = await this.runPy(
         'plan_calibrate.py',
@@ -500,6 +536,7 @@ export class CalibrationService {
   async exportDxf(outputPath: string, workRoot: string, levels?: string): Promise<CalibrationExportDxfResult> {
     const args = ['export-dxf', '--building', outputPath]
     if (levels?.trim()) args.push('--levels', levels.trim())
+    this.progress({ action: 'export-dxf', stage: 'export', label: '正在导出标准分层 DXF…' })
     const res = await this.runPy('plan_calibrate.py', args, workRoot)
     return this.parseJsonStdout<CalibrationExportDxfResult>(res, '导出 DXF')
   }
@@ -512,6 +549,7 @@ export class CalibrationService {
     const editedPath = join(dirname(payload.planPath), `${basename(payload.planPath, '.json')}.edited.json`)
     writeFileSync(editedPath, JSON.stringify(payload.editedPlan, null, 1), 'utf8')
     try {
+      this.progress({ action: 'revise-floor', stage: 'merge', label: '正在合入精修修改…' })
       const revRes = await this.runPy('plan_revise.py', ['--plan', payload.planPath, '--edited', editedPath], workRoot)
       this.assertNotCancelled(epoch)
       if (revRes.code !== 0) {
@@ -519,6 +557,7 @@ export class CalibrationService {
       }
       const syncWarning = this.syncFloorBackToBuilding(payload.planPath, payload.buildingPath, payload.level)
       const reviewDir = join(dirname(payload.planPath), 'review')
+      this.progress({ action: 'revise-floor', stage: 'review-prep', label: '正在刷新审核视图…' })
       const prepRes = await this.runPy('plan_review_prep.py', ['--plan', payload.planPath, '--out-dir', reviewDir], workRoot)
       this.assertNotCancelled(epoch)
       const stem = basename(payload.planPath).replace(/\.plan\.json$/i, '').replace(/\.json$/i, '')
@@ -527,6 +566,7 @@ export class CalibrationService {
         throw new Error(`刷新审核视图失败：${(prepRes.stderr || prepRes.stdout).trim()}`)
       }
       let report: CalibrationBuildingReport | undefined
+      this.progress({ action: 'floor', stage: 'diagnose', label: '正在刷新体检报告…' })
       const diagTarget = payload.buildingPath && existsSync(payload.buildingPath) ? payload.buildingPath : payload.planPath
       const diagRes = await this.runPy('plan_calibrate.py', ['diagnose-building', '--building', diagTarget], workRoot)
       if (diagRes.code === 0) {
@@ -572,6 +612,7 @@ export class CalibrationService {
         args.push(ROLE_TO_FLAG[role], names.join(','))
       }
     }
+    this.progress({ action: 'reextract-floor', stage: 'extract', label: '正在重新识别楼层图元…' })
     const extRes = await this.runPy('plan_extract.py', args, workRoot)
     this.assertNotCancelled(epoch)
     if (extRes.code !== 0) {
@@ -579,6 +620,7 @@ export class CalibrationService {
     }
     const syncWarning = this.syncFloorBackToBuilding(payload.planPath, payload.buildingPath, payload.level)
     const reviewDir = join(dirname(payload.planPath), 'review')
+    this.progress({ action: 'reextract-floor', stage: 'review-prep', label: '正在刷新审核视图…' })
     const prepRes = await this.runPy('plan_review_prep.py', ['--plan', payload.planPath, '--out-dir', reviewDir], workRoot)
     this.assertNotCancelled(epoch)
     if (prepRes.code !== 0) {

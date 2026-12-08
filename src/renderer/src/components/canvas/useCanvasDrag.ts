@@ -6,6 +6,13 @@ import { CANVAS_MIN_SIZE, computeSnap, newEdgeId, type CanvasEdge, type CanvasNo
  * pan / marquee / connect / move / resize / wall-move 等全部 drag.kind 分支。
  * 状态本体（dragRef 等 ref 与派生 setState）仍归 CanvasBoard 所有，这里只负责事件循环。
  */
+/** 正在拖拽的连线预览状态（CanvasBoard 的 state 与连线层共用） */
+export type ConnectingState = {
+  fromId: string
+  fromSide: 'left' | 'right'
+  toWorld: { x: number; y: number }
+}
+
 export interface CanvasDragHandlers {
   applyGraph: (nodes: CanvasNode[], edges?: CanvasEdge[]) => void
   applyView: (view: CanvasView) => void
@@ -13,7 +20,7 @@ export interface CanvasDragHandlers {
   pushHistory: () => void
   setMarquee: (m: { x: number; y: number; w: number; h: number } | null) => void
   setSnapGuides: (g: SnapGuide[]) => void
-  setConnecting: (c: { fromId: string; toWorld: { x: number; y: number } } | null) => void
+  setConnecting: (c: ConnectingState | null) => void
   setSelection: (s: Set<string>) => void
   setSelectedEdgeId: (id: string | null) => void
   setMenu: (m: { x: number; y: number; nodeId?: string } | null) => void
@@ -35,6 +42,21 @@ export interface CanvasDragHandlers {
 
 import type { DragState } from './canvasModel'
 type DragStateLike = DragState
+
+/** 从节点端口开始拉线：工厂化后 CanvasBoard 只保留一行接线（新交互归 useCanvasDrag，守行数预算） */
+export function createStartConnect(deps: {
+  clientToWorld: (clientX: number, clientY: number) => { x: number; y: number }
+  dragRef: React.MutableRefObject<DragState | null>
+  setConnecting: (c: ConnectingState | null) => void
+}): (event: React.PointerEvent, node: CanvasNode, fromSide?: 'left' | 'right') => void {
+  return (event, node, fromSide = 'right') => {
+    event.stopPropagation()
+    event.preventDefault()
+    const toWorld = deps.clientToWorld(event.clientX, event.clientY)
+    deps.dragRef.current = { kind: 'connect', fromId: node.id, fromSide, toWorld }
+    deps.setConnecting({ fromId: node.id, fromSide, toWorld })
+  }
+}
 
 export function useCanvasDrag(handlers: CanvasDragHandlers): void {
   const {
@@ -74,7 +96,7 @@ export function useCanvasDrag(handlers: CanvasDragHandlers): void {
       if (drag.kind === 'connect') {
         const toWorld = clientToWorld(event.clientX, event.clientY)
         drag.toWorld = toWorld
-        setConnecting({ fromId: drag.fromId, toWorld })
+        setConnecting({ fromId: drag.fromId, fromSide: drag.fromSide, toWorld })
         return
       }
       if (drag.kind === 'move') {

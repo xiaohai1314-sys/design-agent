@@ -55,7 +55,7 @@ import { renderCanvasToHiResPng } from './canvasExport'
 import { CanvasNodeView } from './CanvasNodeView'
 import { useCanvasNodeRun, usePendingAiJob, type CanvasJobFinishedPayload, type CanvasPendingAiJob } from './CanvasActionNodes'
 import { LocalEditHost } from './CanvasLocalEdit'
-import { useCanvasDrag } from './useCanvasDrag'
+import { createStartConnect, useCanvasDrag, type ConnectingState } from './useCanvasDrag'
 import { CanvasContextMenu } from './CanvasContextMenu'
 import { CanvasToolbar } from './CanvasToolbar'
 import { CanvasDock } from './CanvasDock'
@@ -98,6 +98,8 @@ interface CanvasBoardProps {
     prompt: string,
     attachments: AgentAttachment[]
   ) => Promise<{ ok: boolean; error?: string }>
+  /** 停止当前画布 AI 任务（运行态 AI 栏「停止」按钮） */
+  onStopAiPrompt?: () => void
   onSelectTask?: (taskId: string) => void
 }
 
@@ -119,6 +121,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   onOpenPreview,
   onSendToComposer,
   onRunAiPrompt,
+  onStopAiPrompt,
   onSelectTask
 }) => {
   const [scope, setScope] = useState<Scope>(activeTaskId ? 'task' : 'global')
@@ -129,7 +132,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([])
-  const [connecting, setConnecting] = useState<{ fromId: string; toWorld: { x: number; y: number } } | null>(null)
+  const [connecting, setConnecting] = useState<ConnectingState | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; nodeId?: string } | null>(null)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -893,13 +896,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     }
   }
 
-  const startConnect = (event: React.PointerEvent, node: CanvasNode): void => {
-    event.stopPropagation()
-    event.preventDefault()
-    const toWorld = clientToWorld(event.clientX, event.clientY)
-    dragRef.current = { kind: 'connect', fromId: node.id, toWorld }
-    setConnecting({ fromId: node.id, toWorld })
-  }
+  const startConnect = createStartConnect({ clientToWorld, dragRef, setConnecting })
 
   // 滚轮围绕光标平滑缩放
   useEffect(() => {
@@ -1622,6 +1619,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
           hasPendingInteraction={hasPendingInteraction}
           onRunPrompt={(p) => void handleRunInCanvasAi(p)}
           onOpenChat={onBack}
+          onStop={onStopAiPrompt}
           onRemoveNodeFromSelection={(id) => {
             const next = new Set(selectionRef.current)
             next.delete(id)

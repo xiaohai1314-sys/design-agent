@@ -698,7 +698,7 @@ export const App: React.FC = () => {
               })
               return res
             }}
-            onSelectTask={(id) => void selectTask(id)}
+            onStopAiPrompt={() => activeTaskId && void stopTask(activeTaskId)}            onSelectTask={(id) => void selectTask(id)}
           /></React.Suspense></ErrorBoundary>
         </div>
         {activeView !== 'toolbox' && activeView !== 'library' && activeView !== 'projects' && activeView !== 'canvas' && (isHomeEmpty ? (

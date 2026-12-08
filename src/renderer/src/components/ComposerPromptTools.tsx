@@ -18,6 +18,12 @@ import {
   stripPanoramaSegment
 } from '../panorama'
 import { applyVideoSegment, hasVideoSegment, stripVideoSegment } from '../videoPrompt'
+import {
+  applyImageGenParams,
+  extractImageGenParams,
+  stripImageGenParams
+} from '../imageGenParams'
+import { ImageGenParamsButton } from './ImageGenParamsPanel'
 import { resolveImageChannels } from '@shared/imageChannels'
 import { useWorkspaceStore } from '../store/useWorkspaceStore'
 
@@ -100,6 +106,16 @@ export const ComposerPromptTools: React.FC<{
 
   const panoOn = hasPanoramaSegment(inputText)
   const videoOn = hasVideoSegment(inputText)
+  const imageParams = extractImageGenParams(inputText)
+  const handleConfirmImageParams = useCallback(
+    (sel: Parameters<typeof applyImageGenParams>[1]) =>
+      setInputText((prev) => applyImageGenParams(prev, sel)),
+    [setInputText]
+  )
+  const handleClearImageParams = useCallback(
+    () => setInputText((prev) => stripImageGenParams(prev)),
+    [setInputText]
+  )
   // 视频渠道校验：没有渠道启用视频协议时运行时不会注册 generate_video，
   // 开关置灰并指路设置页，避免用户发出“视频模式”提示词后智能体无工具可调
   const modelSettings = useWorkspaceStore((s) => s.modelSettings)
@@ -143,6 +159,11 @@ export const ComposerPromptTools: React.FC<{
         >
           视频{videoOn ? ' · 开' : ''}
         </button>
+        <ImageGenParamsButton
+          selection={imageParams}
+          onConfirm={handleConfirmImageParams}
+          onClear={handleClearImageParams}
+        />
         <RenderParamsButton
           selection={lastSelection}
           onConfirm={handleConfirmRenderParams}

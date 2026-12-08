@@ -74,6 +74,8 @@ export interface ArkImageRequest {
   /** 参考图本地路径，按语义顺序传入（结构基准 → 深度图 → 材质参考） */
   refPaths?: string[]
   size?: string
+  /** 随机种子（方舟 Seedream 支持，便于复现） */
+  seed?: number
 }
 
 export async function runImageOnArkChannel(params: {
@@ -104,7 +106,8 @@ export async function runImageOnArkChannel(params: {
     output_format: 'png',
     response_format: 'b64_json',
     // 方舟默认加水印，交付图必须关掉
-    watermark: false
+    watermark: false,
+    ...(req.seed !== undefined ? { seed: req.seed } : {})
   }
   if (inputs.length === 1) body.image = inputs[0]
   else if (inputs.length > 1) body.image = inputs

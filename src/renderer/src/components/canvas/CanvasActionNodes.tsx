@@ -1,13 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Box, Clapperboard, Play, Sparkles } from 'lucide-react'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
-import { TemplatePickerButton, useTemplateChannelBinding } from '../PromptTemplatePicker'
-import { RenderParamsButton } from '../RenderParamsPanel'
-import {
-  composeRenderParams,
-  countRenderSelection,
-  emptyRenderSelection
-} from '../../renderParams'
+import { CanvasGenerateControls } from './CanvasGenerateControls'
 import { hasPanoramaSegment } from '../../panorama'
 import {
   baseName,
@@ -496,7 +490,6 @@ export const CanvasActionNodeCard: React.FC<{
 }> = ({ node, refCount, refImages, updateNodeData, onRunNode, pushHistory }) => {
   const isGenerate = node.type === 'generate'
   const isVideo = node.type === 'videoGen'
-  const bindChannel = useTemplateChannelBinding()
   const [toolNotice, setToolNotice] = useState<string | null>(null)
   return (
     <div className="w-full h-full rounded-card border border-brand-border bg-surface flex flex-col overflow-hidden shadow-2xs">
@@ -558,56 +551,13 @@ export const CanvasActionNodeCard: React.FC<{
         </>
       )}
       {isGenerate && (
-        <div
-          className="shrink-0 px-2.5 py-1.5 border-t border-line flex items-center gap-1.5 flex-wrap"
-          onPointerDown={(event) => event.stopPropagation()}
-        >
-          <TemplatePickerButton
-            label="模版"
-            onPick={(t) => {
-              updateNodeData(node.id, { prompt: t.prompt, templateName: t.name })
-              void bindChannel(t).then(setToolNotice)
-            }}
-          />
-          <RenderParamsButton
-            label="渲染器"
-            selection={node.renderSelection ?? emptyRenderSelection()}
-            onConfirm={(sel) => updateNodeData(node.id, { renderSelection: sel })}
-            refImages={(refImages ?? [])
-              .filter((a) => a.kind === 'image')
-              .map((a) => ({ path: a.path, name: a.name }))}
-          />
-          <button
-            type="button"
-            onClick={() => updateNodeData(node.id, { panorama: !node.panorama })}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-chip border text-xs cursor-pointer ${
-              node.panorama
-                ? 'border-brand bg-brand-soft text-brand-deep'
-                : 'border-line bg-surface text-secondary-ink hover:bg-surface-hover'
-            }`}
-            title="全景模式：附加等距圆柱投影 2:1 约束段，生成后可在结果图上打开全景预览"
-          >
-            全景{node.panorama ? ' · 开' : ''}
-          </button>
-          {node.renderSelection && countRenderSelection(node.renderSelection) > 0 && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-chip bg-brand-soft text-brand-deep text-[11px] max-w-full">
-              <span className="truncate" title={composeRenderParams(node.renderSelection)}>
-                {composeRenderParams(node.renderSelection)}
-              </span>
-              <button
-                type="button"
-                onClick={() => updateNodeData(node.id, { renderSelection: undefined })}
-                className="hover:text-ink cursor-pointer shrink-0"
-                title="清空渲染参数"
-              >
-                ×
-              </button>
-            </span>
-          )}
-          {toolNotice && (
-            <span className="text-[11px] text-brand-deep truncate">{toolNotice}</span>
-          )}
-        </div>
+        <CanvasGenerateControls
+          node={node}
+          refImages={refImages}
+          updateNodeData={updateNodeData}
+          toolNotice={toolNotice}
+          setToolNotice={setToolNotice}
+        />
       )}
       <div
         className="shrink-0 px-2.5 py-1.5 border-t border-line flex items-center justify-between gap-2"

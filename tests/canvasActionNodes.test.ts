@@ -73,6 +73,25 @@ describe('运行文本组装', () => {
     expect(text).toContain('山地民宿鸟瞰')
   })
 
+  it('generate 画幅/张数进入结构化参数段，并要求传给工具参数', () => {
+    const gen = {
+      ...createActionNode('generate', 0, 0, 1),
+      prompt: '黄昏暖光',
+      imageSize: '1536x1024',
+      imageBatch: 3
+    }
+    const text = buildGeneratePrompt(gen, 0)
+    expect(text).toContain('画幅 1536x1024')
+    expect(text).toContain('张数 3')
+    expect(text).toContain('传 size')
+    expect(text).toContain('传 batch')
+  })
+
+  it('generate 未设画幅/张数时不附加参数段', () => {
+    const gen = { ...createActionNode('generate', 0, 0, 1), prompt: '黄昏暖光', imageBatch: 1 }
+    expect(buildGeneratePrompt(gen, 0)).not.toContain('出图参数')
+  })
+
   it('agent 文本含目标、参考图路径与步数上限', () => {
     const agent = { ...createActionNode('agent', 0, 0, 1), goal: '按参考图建四层别墅白模', maxSteps: 25 }
     const text = buildAgentTaskText(agent, [

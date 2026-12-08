@@ -232,7 +232,7 @@ export function createImageTools(params: {
     const runOnChannel = (
       channel: ImageGenChannel,
       req: ImageRunRequest
-    ): Promise<{ buf: Buffer; model: string }> =>
+    ): Promise<{ buf: Buffer; bufs: Buffer[]; model: string }> =>
       runImageOnChannel({
         channel,
         req,
@@ -246,7 +246,7 @@ export function createImageTools(params: {
       req: ImageRunRequest,
       role?: ImageChannelRole,
       pool: ImageGenChannel[] = candidateChannels
-    ): Promise<{ buf: Buffer; channel: ImageGenChannel; model: string }> => {
+    ): Promise<{ buf: Buffer; bufs: Buffer[]; channel: ImageGenChannel; model: string }> => {
       const roleOrdered = sortChannelsForRole(
         pool,
         role ?? taskRoute?.preferRole ?? req.kind
@@ -261,7 +261,7 @@ export function createImageTools(params: {
       for (const channel of ordered) {
         try {
           const hit = await runOnChannel(channel, req)
-          return { buf: hit.buf, channel, model: hit.model }
+          return { buf: hit.buf, bufs: hit.bufs, channel, model: hit.model }
         } catch (err) {
           if (params.signal.aborted) throw err
           failures.push(
@@ -281,9 +281,25 @@ export function createImageTools(params: {
       schema: z.object({
         prompt: z.string().min(1).describe('精细完整的图像生成提示词（详细描述空间尺度、材质、光影、视角与风格）'),
         image_name: z.string().optional().describe('输出图片文件名（不含扩展名，如“茶室概念意向图_01”）'),
-        size: z.string().optional().describe('图片尺寸，如 1024x1024、1536x1024 或 1024x768')
+        size: z.string().optional().describe('图片尺寸，如 1024x1024、1536x1024 或 1024x768'),
+        batch: z
+          .number()
+          .int()
+          .min(1)
+          .max(4)
+          .optional()
+          .describe('出图张数（1-4，缺省 1）；仅 /images 类渠道生效，对话式出图渠道只返回 1 张'),
+        seed: z
+          .number()
+          .int()
+          .optional()
+          .describe('随机种子（支持 seed 的渠道生效，如方舟 / DashScope；不支持的渠道自动忽略）'),
+        negative_prompt: z
+          .string()
+          .optional()
+          .describe('负向提示词（支持 negative_prompt 的渠道生效；不支持的渠道自动忽略）')
       }),
-      func: async ({ prompt, image_name, size }, runManager, config) => {
+      func: async ({ prompt, image_name, size, batch, seed, negative_prompt }, runManager, config) => {
         const callId =
           resolveToolCallId(runManager, config)
 
@@ -294,31 +310,43 @@ export function createImageTools(params: {
 
         await params.requireApproval(TOOL_NAMES.GENERATE_IMAGE, { image_name: `${safeName}.png`, prompt }, callId)
 
-        const { buf: imgBuf, channel, model } = await runWithChannelChain({
+        const { bufs: imgBufs, channel, model } = await runWithChannelChain({
           kind: 'generate',
           prompt,
-          size
+          size,
+          count: batch,
+          seed,
+          negativePrompt: negative_prompt
         })
 
-        const finalPath = imagePathWithMagicExt(outPath, imgBuf)
-        if (existsSync(finalPath)) {
-          capturePreEditSnapshot({
-            targetPath: finalPath,
-            rootDir: params.rootDir,
-            sourceTool: 'generate_image',
-            summary: prompt.slice(0, 80)
-          })
-        }
-        const bytesLen = saveImageBuffer(imgBuf, finalPath)
+        const finalPaths: string[] = []
+        imgBufs.forEach((buf, index) => {
+          const target =
+            index === 0
+              ? outPath
+              : join(params.rootDir, 'renders', `${safeName}_${index + 1}.png`)
+          const finalPath = imagePathWithMagicExt(target, buf)
+          if (existsSync(finalPath)) {
+            capturePreEditSnapshot({
+              targetPath: finalPath,
+              rootDir: params.rootDir,
+              sourceTool: 'generate_image',
+              summary: prompt.slice(0, 80)
+            })
+          }
+          saveImageBuffer(buf, finalPath)
+          finalPaths.push(finalPath)
+        })
         params.recordToolData(callId, {
           kind: 'generate_image',
           prompt,
-          imagePath: finalPath,
+          imagePath: finalPaths[0],
           channelName: channel.name,
           model
         })
 
-        return `图片已生成并保存至：${finalPath.replace(/\\/g, '/')}（${bytesLen} bytes，出图渠道：${channel.name} / ${model}）。如需作为最终成果展示给用户，请调用 deliver 工具交付该路径。`
+        const pathText = finalPaths.map((p) => p.replace(/\\/g, '/')).join('、')
+        return `图片已生成并保存至：${pathText}（共 ${finalPaths.length} 张，出图渠道：${channel.name} / ${model}）。如需作为最终成果展示给用户，请调用 deliver 工具交付这些路径。`
       }
     })
     tools.push(generateImageTool)

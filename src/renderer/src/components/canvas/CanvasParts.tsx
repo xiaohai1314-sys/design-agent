@@ -17,6 +17,7 @@ import {
   LoaderCircle,
   MoveHorizontal,
   Sparkles,
+  Square,
   X
 } from 'lucide-react'
 import clsx from 'clsx'
@@ -223,7 +224,11 @@ export const CanvasEdgeLayer: React.FC<{
   nodes: CanvasNode[]
   edges: CanvasEdge[]
   selectedEdgeId: string | null
-  connecting: { fromId: string; toWorld: { x: number; y: number } } | null
+  connecting: {
+    fromId: string
+    fromSide: 'left' | 'right'
+    toWorld: { x: number; y: number }
+  } | null
   onSelectEdge: (edgeId: string) => void
 }> = ({ nodes, edges, selectedEdgeId, connecting, onSelectEdge }) => {
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
@@ -232,12 +237,15 @@ export const CanvasEdgeLayer: React.FC<{
     if (!connecting) return null
     const from = byId.get(connecting.fromId)
     if (!from) return null
-    const x1 = from.x + from.w
+    // 从左侧端口拖出时起点在左边缘，右侧端口在右边缘；贝塞尔控制点方向随之翻转
+    const fromLeft = connecting.fromSide === 'left'
+    const x1 = fromLeft ? from.x : from.x + from.w
     const y1 = from.y + from.h / 2
     const x2 = connecting.toWorld.x
     const y2 = connecting.toWorld.y
     const bend = Math.max(48, Math.min(180, Math.abs(x2 - x1) * 0.45))
-    return `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`
+    const dir = fromLeft ? -1 : 1
+    return `M ${x1} ${y1} C ${x1 + bend * dir} ${y1}, ${x2 - bend * dir} ${y2}, ${x2} ${y2}`
   }, [byId, connecting])
 
   return (
@@ -449,6 +457,8 @@ export const CanvasAiBar: React.FC<{
   hasPendingInteraction: boolean
   onRunPrompt: (prompt: string) => void
   onOpenChat: () => void
+  /** 停止当前画布 AI 任务（运行态显示「停止」按钮） */
+  onStop?: () => void
   onRemoveNodeFromSelection: (id: string) => void
   /** 底部中央让位给悬浮工具坞时抬升（坞高约 44px + 间距） */
   lifted?: boolean
@@ -458,6 +468,7 @@ export const CanvasAiBar: React.FC<{
   hasPendingInteraction,
   onRunPrompt,
   onOpenChat,
+  onStop,
   onRemoveNodeFromSelection,
   lifted = false
 }) => {
@@ -593,13 +604,26 @@ export const CanvasAiBar: React.FC<{
             className="flex-1 bg-transparent text-xs text-ink placeholder:text-subtle-ink outline-none disabled:opacity-60"
           />
           {running ? (
-            <button
-              type="button"
-              onClick={onOpenChat}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control border border-line text-xs text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer shrink-0"
-            >
-              看进度
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              {onStop && (
+                <button
+                  type="button"
+                  onClick={onStop}
+                  title="停止本轮画布 AI 任务（已生成的成果会保留）"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control border border-rose-300 text-xs text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                >
+                  <Square className="w-3 h-3" />
+                  停止
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenChat}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control border border-line text-xs text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer shrink-0"
+              >
+                看进度
+              </button>
+            </div>
           ) : (
             <button
               type="button"

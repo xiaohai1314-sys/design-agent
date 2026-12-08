@@ -58,7 +58,7 @@ export interface CanvasNodeViewProps {
   renameValue: string
   onNodePointerDown: (event: React.PointerEvent, node: CanvasNode) => void
   onResizePointerDown: (event: React.PointerEvent, node: CanvasNode, dir: string) => void
-  startConnect: (event: React.PointerEvent, node: CanvasNode) => void
+  startConnect: (event: React.PointerEvent, node: CanvasNode, fromSide?: 'left' | 'right') => void
   openMenu: (event: React.MouseEvent, nodeId: string) => void
   startRename: (node: CanvasNode) => void
   commitRename: () => void
@@ -432,13 +432,13 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                     <button
                       type="button"
                       title="拖动拉出关联连线"
-                      onPointerDown={(e) => startConnect(e, node)}
+                      onPointerDown={(e) => startConnect(e, node, 'right')}
                       className="opacity-0 group-hover/node:opacity-100 absolute -right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-surface border-2 border-brand shadow-xs hover:scale-125 transition-all cursor-crosshair z-20"
                     />
                     <button
                       type="button"
                       title="拖动拉出关联连线"
-                      onPointerDown={(e) => startConnect(e, node)}
+                      onPointerDown={(e) => startConnect(e, node, 'left')}
                       className="opacity-0 group-hover/node:opacity-100 absolute -left-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-surface border-2 border-brand shadow-xs hover:scale-125 transition-all cursor-crosshair z-20"
                     />
                   </>

@@ -397,7 +397,13 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   calibrationService = new CalibrationService({
     pythonExe: existsSync(bundledPy) ? bundledPy : 'python',
     skillsRoot,
-    userDataDir: userData
+    userDataDir: userData,
+    // 校准长任务分步进度：广播到所有窗口，校准台据此显示当前阶段
+    onProgress: (ev) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.CalibrationProgress, ev)
+      }
+    }
   })
   modelService = new ModelPreviewService(join(userData, 'cache', 'models'))
   mcpManager = new McpConnectorManager(userData, resourcesDir)

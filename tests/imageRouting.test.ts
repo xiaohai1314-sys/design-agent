@@ -9,13 +9,20 @@ describe('IMAGE_TASK_ROUTES 静态一致性', () => {
     expect(new Set(titles).size).toBe(titles.length)
   })
 
-  it('tool 取值合法；preferRole 与 tool 匹配（generate↔generate / edit↔edit，either 无偏好）', () => {
+  it('tool 取值合法；preferRole 与 tool 匹配或为 structure（结构强相关任务）', () => {
     for (const r of IMAGE_TASK_ROUTES) {
       expect(['generate', 'edit', 'either']).toContain(r.tool)
       if (r.preferRole) {
-        expect(r.preferRole).toBe(r.tool)
+        // structure 角色可服务 generate 与 edit 两类结构强相关任务（平立剖转效果图/精准渲染/填彩）
+        expect(['generate', 'edit', 'structure']).toContain(r.preferRole)
+        if (r.preferRole !== 'structure') expect(r.preferRole).toBe(r.tool)
+        expect(r.tool).not.toBe('either')
       }
     }
+    // 结构强相关任务必须声明 structure，防止后续改动把角色退回普通 generate/edit
+    const structural = IMAGE_TASK_ROUTES.filter((r) => ['B2.4', 'B4.3', 'B4.8'].includes(r.featureCode))
+    expect(structural).toHaveLength(3)
+    for (const r of structural) expect(r.preferRole).toBe('structure')
   })
 })
 

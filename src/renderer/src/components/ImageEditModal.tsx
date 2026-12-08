@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { Brush, Check, RotateCcw, Square, X } from 'lucide-react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Brush, Check, Eraser, RotateCcw, Square, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import clsx from 'clsx'
 import { Button } from './ui/Button'
 
@@ -13,7 +13,7 @@ interface ImageEditModalProps {
 
 /** 归一化坐标（0..1）的标注图形：与原图分辨率解耦，导出时按原图尺寸重绘 */
 type AnnotationShape =
-  | { type: 'brush'; size: number; points: Array<{ x: number; y: number }> }
+  | { type: 'brush'; size: number; points: Array<{ x: number; y: number }>; erase?: boolean }
   | { type: 'rect'; x0: number; y0: number; x1: number; y1: number }
 
 const PREVIEW_BRUSH = 'rgba(239, 68, 68, 0.78)'
@@ -23,6 +23,7 @@ const PREVIEW_RECT_STROKE = 'rgba(239, 68, 68, 0.95)'
 /**
  * 把归一化图形画到任意尺寸的画布。
  * preview=true 用半透明红笔（供人眼/看图确认选区）；false 用全不透明白（供 mask 抠除透明区）。
+ * 橡皮笔画是「反向」图形：预览时从选区里擦掉（destination-out），导出 mask 时把白色补回（source-over）。
  */
 function paintAnnotationShapes(
   ctx: CanvasRenderingContext2D,
@@ -36,9 +37,18 @@ function paintAnnotationShapes(
   ctx.lineJoin = 'round'
   ctx.globalAlpha = 1
   for (const s of shapes) {
+    const erase = s.type === 'brush' && s.erase === true
+    // 预览：正常图形 source-over、橡皮 destination-out；mask：正常图形 destination-out、橡皮 source-over
+    ctx.globalCompositeOperation = preview
+      ? erase
+        ? 'destination-out'
+        : 'source-over'
+      : erase
+        ? 'source-over'
+        : 'destination-out'
     if (s.type === 'brush') {
       if (s.points.length === 0) continue
-      const stroke = preview ? PREVIEW_BRUSH : '#ffffff'
+      const stroke = preview ? (erase ? '#ffffff' : PREVIEW_BRUSH) : '#ffffff'
       const lw = Math.max(1, s.size * w)
       ctx.strokeStyle = stroke
       ctx.fillStyle = stroke
@@ -81,10 +91,14 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
   onCancel
 }) => {
   const [baseDataUrl, setBaseDataUrl] = useState<string | null>(null)
-  const [mode, setMode] = useState<'brush' | 'rect'>('brush')
+  const [mode, setMode] = useState<'brush' | 'rect' | 'erase'>('brush')
   const [brushSize, setBrushSize] = useState(18)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  /** 已落笔图形数：撤销按钮可用性与状态刷新用 */
+  const [shapeCount, setShapeCount] = useState(0)
 
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const drawCanvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -92,6 +106,13 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
   const shapesRef = useRef<AnnotationShape[]>([])
   const activeShapeRef = useRef<AnnotationShape | null>(null)
   const drawingRef = useRef<{ active: boolean }>({ active: false })
+  const panningRef = useRef<{
+    active: boolean
+    startX: number
+    startY: number
+    originX: number
+    originY: number
+  } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -149,7 +170,47 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
     shapesRef.current = []
     activeShapeRef.current = null
     drawingRef.current.active = false
+    setShapeCount(0)
     redrawOverlay()
+  }
+
+  /** 撤销上一笔（橡皮笔画也按一笔回退） */
+  const undoLast = useCallback((): void => {
+    if (shapesRef.current.length === 0) return
+    shapesRef.current.pop()
+    activeShapeRef.current = null
+    drawingRef.current.active = false
+    setShapeCount(shapesRef.current.length)
+    const dCanvas = drawCanvasRef.current
+    const ctx = dCanvas?.getContext('2d')
+    if (!dCanvas || !ctx) return
+    ctx.clearRect(0, 0, dCanvas.width, dCanvas.height)
+    paintAnnotationShapes(ctx, dCanvas.width, dCanvas.height, shapesRef.current, true)
+  }, [])
+
+  // Esc 关闭、Ctrl/⌘+Z 撤销
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        if (!submitting) void onCancel()
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        undoLast()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onCancel, submitting, undoLast])
+
+  const clampZoom = (z: number): number => Math.min(4, Math.max(1, z))
+
+  const onWheel = (e: React.WheelEvent<HTMLDivElement>): void => {
+    // 滚轮缩放；缩回 1× 时顺带归位平移
+    e.preventDefault()
+    const next = clampZoom(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15))
+    setZoom(next)
+    if (next === 1) setPan({ x: 0, y: 0 })
   }
 
   const getNormalizedCoords = (
@@ -166,21 +227,43 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
   const onMouseDown = (e: React.MouseEvent<HTMLCanvasElement>): void => {
     const dCanvas = drawCanvasRef.current
     if (!dCanvas) return
+    // 中键拖拽平移（缩放后浏览大图）
+    if (e.button === 1) {
+      e.preventDefault()
+      panningRef.current = {
+        active: true,
+        startX: e.clientX,
+        startY: e.clientY,
+        originX: pan.x,
+        originY: pan.y
+      }
+      return
+    }
+    if (e.button !== 0) return
     const p = getNormalizedCoords(e)
     drawingRef.current = { active: true }
-    if (mode === 'brush') {
+    if (mode === 'rect') {
+      activeShapeRef.current = { type: 'rect', x0: p.x, y0: p.y, x1: p.x, y1: p.y }
+    } else {
       activeShapeRef.current = {
         type: 'brush',
         size: brushSize / Math.max(1, dCanvas.width),
-        points: [p]
+        points: [p],
+        ...(mode === 'erase' ? { erase: true } : {})
       }
-    } else {
-      activeShapeRef.current = { type: 'rect', x0: p.x, y0: p.y, x1: p.x, y1: p.y }
     }
     redrawOverlay()
   }
 
   const onMouseMove = (e: React.MouseEvent<HTMLCanvasElement>): void => {
+    const panning = panningRef.current
+    if (panning?.active) {
+      setPan({
+        x: panning.originX + (e.clientX - panning.startX),
+        y: panning.originY + (e.clientY - panning.startY)
+      })
+      return
+    }
     if (!drawingRef.current.active) return
     const active = activeShapeRef.current
     if (!active) return
@@ -195,6 +278,10 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
   }
 
   const onMouseUp = (): void => {
+    if (panningRef.current?.active) {
+      panningRef.current = null
+      return
+    }
     if (!drawingRef.current.active) return
     drawingRef.current.active = false
     const active = activeShapeRef.current
@@ -204,7 +291,10 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
       active.type === 'brush'
         ? active.points.length > 0
         : Math.abs(active.x1 - active.x0) > 0.002 && Math.abs(active.y1 - active.y0) > 0.002
-    if (hasArea) shapesRef.current.push(active)
+    if (hasArea) {
+      shapesRef.current.push(active)
+      setShapeCount(shapesRef.current.length)
+    }
     redrawOverlay()
   }
 
@@ -295,7 +385,18 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
               <Square className="w-3.5 h-3.5" />
               <span>矩形框选</span>
             </button>
-            {mode === 'brush' && (
+            <button
+              type="button"
+              onClick={() => setMode('erase')}
+              className={clsx(
+                'inline-flex items-center gap-1.5 px-3 py-1 rounded-control font-medium cursor-pointer transition-colors',
+                mode === 'erase' ? 'bg-shade-strong text-white' : 'bg-surface-hover text-secondary-ink'
+              )}
+            >
+              <Eraser className="w-3.5 h-3.5" />
+              <span>橡皮擦</span>
+            </button>
+            {mode !== 'rect' && (
               <label className="flex items-center gap-2 ml-2 text-muted-ink">
                 <span>笔刷大小</span>
                 <input
@@ -310,21 +411,60 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={clearOverlay}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control text-muted-ink hover:bg-surface-hover cursor-pointer transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>清空重画</span>
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={undoLast}
+              disabled={shapeCount === 0}
+              title="撤销上一笔（Ctrl+Z）"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control text-muted-ink hover:bg-surface-hover cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              <span>撤销</span>
+            </button>
+            <button
+              type="button"
+              onClick={clearOverlay}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control text-muted-ink hover:bg-surface-hover cursor-pointer transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>清空重画</span>
+            </button>
+            <span className="w-px h-4 bg-line mx-1" />
+            <button
+              type="button"
+              onClick={() => setZoom((z) => clampZoom(z / 1.25))}
+              title="缩小（滚轮也可缩放）"
+              className="p-1.5 rounded-control text-muted-ink hover:bg-surface-hover cursor-pointer transition-colors"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span className="text-muted-ink tabular-nums w-10 text-center">{Math.round(zoom * 100)}%</span>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => clampZoom(z * 1.25))}
+              title="放大（滚轮也可缩放）"
+              className="p-1.5 rounded-control text-muted-ink hover:bg-surface-hover cursor-pointer transition-colors"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-auto bg-zinc-900 p-4 flex items-center justify-center">
+        <div
+          className="flex-1 min-h-0 overflow-hidden bg-zinc-900 p-4 flex items-center justify-center"
+          onWheel={onWheel}
+        >
           {error ? (
             <div className="text-xs text-rose-400">{error}</div>
           ) : (
-            <div className="relative inline-block shadow-lg">
+            <div
+              className="relative inline-block shadow-lg"
+              style={{
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                transformOrigin: 'center center'
+              }}
+            >
               <canvas ref={baseCanvasRef} className="block rounded" />
               <canvas
                 ref={drawCanvasRef}
@@ -332,25 +472,34 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({
                 onMouseMove={onMouseMove}
                 onMouseUp={onMouseUp}
                 onMouseLeave={onMouseUp}
-                className="absolute inset-0 cursor-crosshair rounded"
+                onContextMenu={(e) => e.preventDefault()}
+                className={clsx(
+                  'absolute inset-0 rounded',
+                  zoom > 1 ? 'cursor-move' : 'cursor-crosshair'
+                )}
               />
             </div>
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2.5 px-5 py-3 border-t border-line bg-surface-muted/70">
-          <Button variant="secondary" size="sm" onClick={() => void onCancel()}>
-            取消标注
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={submitting || Boolean(error)}
-            onClick={() => void handleConfirm()}
-          >
-            <Check className="w-3.5 h-3.5" />
-            <span>{submitting ? '正在提交…' : '确认提交标注'}</span>
-          </Button>
+        <div className="flex items-center justify-between gap-2.5 px-5 py-3 border-t border-line bg-surface-muted/70">
+          <span className="text-[11px] text-subtle-ink">
+            滚轮缩放 · 中键拖拽平移 · Ctrl+Z 撤销 · Esc 取消
+          </span>
+          <div className="flex items-center gap-2.5">
+            <Button variant="secondary" size="sm" onClick={() => void onCancel()}>
+              取消标注
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={submitting || Boolean(error)}
+              onClick={() => void handleConfirm()}
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>{submitting ? '正在提交…' : '确认提交标注'}</span>
+            </Button>
+          </div>
         </div>
       </div>
     </div>

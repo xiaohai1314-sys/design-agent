@@ -138,6 +138,7 @@ export const IPC_CHANNELS = {
   CalibrationExportDxf: 'calibration:export-dxf',
   CalibrationExportGlb: 'calibration:export-glb',
   CalibrationCancel: 'calibration:cancel',
+  CalibrationProgress: 'calibration:progress',
 
   FilesListWorkspace: 'files:list-workspace',
   FilesListLibrary: 'files:list-library',
@@ -436,6 +437,23 @@ export interface CalibrationFrameInfo {
   texts: number
   layers: Record<string, number>
   thumb: string | null
+}
+
+/**
+ * 校准长任务的分步进度事件（主进程 → 渲染进程广播）。
+ * 校准由多段 Python 脚本串行组成（逐层提取 → 审核底图 → 整楼合并 → 体检），
+ * 每段开始时推一条，前端据此显示当前阶段与整体进度，而不是只转圈。
+ */
+export interface CalibrationProgressEvent {
+  /** 哪个入口在跑：build / revise-floor / reextract-floor / apply-decisions / export-dxf / export-glb */
+  action: string
+  /** 机器可读阶段：extract / review-prep / building-merge / diagnose / export / apply */
+  stage: string
+  /** 给用户看的一句话（如「正在提取第 2/3 层：L2」） */
+  label: string
+  index?: number
+  total?: number
+  at: number
 }
 
 export interface CalibrationInspectResult {
@@ -1037,6 +1055,8 @@ export interface DesignAgentBridgeApi {
     exportGlb: (payload: { sourcePath: string }) => Promise<CalibrationExportGlbResult>
     /** 取消正在运行的校准 Python 任务；返回被终止的进程数 */
     cancel: () => Promise<{ ok: boolean; cancelled: number }>
+    /** 订阅校准长任务的分步进度（主进程广播） */
+    onProgress: (listener: (ev: CalibrationProgressEvent) => void) => () => void
   }
   modelPreview: {
     prepare: (filePath: string) => Promise<ModelPreviewResult>

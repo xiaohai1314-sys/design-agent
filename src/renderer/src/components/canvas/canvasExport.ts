@@ -263,8 +263,20 @@ export async function renderCanvasToHiResPng(params: {
       const beforeImg = imgMap.get(node.compare.beforePath)
       const afterImg = imgMap.get(node.compare.afterPath)
       const half = node.w / 2
-      if (beforeImg) drawCoverImage(ctx, beforeImg, node.x, node.y, half, node.h)
-      if (afterImg) drawCoverImage(ctx, afterImg, node.x + half, node.y, half, node.h)
+      // 对比卡是「拉幕」构图：两张图都以整卡尺寸铺满、各自只露半边；
+      // 把图各自压进半卡会改变取景裁剪，左右画面错位
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(node.x, node.y, half, node.h)
+      ctx.clip()
+      if (beforeImg) drawCoverImage(ctx, beforeImg, node.x, node.y, node.w, node.h)
+      ctx.restore()
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(node.x + half, node.y, half, node.h)
+      ctx.clip()
+      if (afterImg) drawCoverImage(ctx, afterImg, node.x + half, node.y, node.w, node.h)
+      ctx.restore()
       ctx.strokeStyle = '#ffffff'
       ctx.lineWidth = 2
       ctx.beginPath()

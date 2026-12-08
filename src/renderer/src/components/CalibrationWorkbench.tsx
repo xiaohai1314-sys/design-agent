@@ -15,6 +15,8 @@ import { CalibrationHeader, CalibrationStep1 } from './calibration/CalibrationSt
 import { CalibrationStep2 } from './calibration/CalibrationStep2'
 import { CalibrationStep3 } from './calibration/CalibrationStep3'
 import { applyConflictDecisions } from './calibration/conflictDecisions'
+import { useCalibrationProgress } from './calibration/useCalibrationProgress'
+import { useLayerVectors } from './calibration/useLayerVectors'
 import {
   collectHeightDecisions,
   createCalibrationSendActions,
@@ -48,7 +50,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   onSendToStructureRender
 }) => {
   const [step, setStep] = useState<WizardStep>(1)
-  const [busyText, setBusyText] = useState<string | null>(null)
+  const { busyText, setBusyText, busyWithElapsed } = useCalibrationProgress()
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
@@ -68,8 +70,6 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   const [layerRoles, setLayerRoles] = useState<Record<string, string>>({})
   const [hoveredLayer, setHoveredLayer] = useState<string | null>(null)
   const [pinnedLayer, setPinnedLayer] = useState<string | null>(null)
-  const [fullLayerVectors, setFullLayerVectors] = useState<Record<string, { segments: Array<[number, number, number, number]>; total: number }>>({})
-  const [loadingFullLayer, setLoadingFullLayer] = useState<string | null>(null)
   const [newTplName, setNewTplName] = useState('')
   const [defaultHeight, setDefaultHeight] = useState(2800)
   const [buildingType, setBuildingType] = useState('')
@@ -104,6 +104,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   useEffect(() => {
     void window.designAgent.calibration.listTemplates().then(setTemplates).catch(() => {})
   }, [])
+
   // 异步载入图幅缩略图：thumbs 用 ref 读取，放进依赖会 cancel 其余并行请求
   const thumbsRef = useRef(thumbs)
   thumbsRef.current = thumbs
@@ -232,6 +233,13 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
 
   // 预览请求序号：快速切换图幅时，旧请求返回后不能覆盖新图幅的预览
   const previewReqRef = useRef(0)
+  const {
+    fullLayerVectors,
+    setFullLayerVectors,
+    loadingFullLayer,
+    setLoadingFullLayer,
+    fetchFullLayerVectors
+  } = useLayerVectors({ layerPreview, rootDir, previewReqRef, setError })
   const loadLayerPreviewFor = useCallback(
     async (item: FrameSelectionItem) => {
       const seq = ++previewReqRef.current
@@ -323,30 +331,6 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
     setTemplates(nextList)
     flashToast('已删除自定义模板')
   }
-
-  const fetchFullLayerVectors = useCallback(
-    async (layerName: string) => {
-      if (!layerPreview || fullLayerVectors[layerName] || loadingFullLayer === layerName) return
-      setLoadingFullLayer(layerName)
-      try {
-        const res = await window.designAgent.calibration.layerVectors({
-          filePath: layerPreview.file,
-          frame: layerPreview.frame,
-          layer: layerName,
-          rootDir
-        })
-        setFullLayerVectors((prev) => ({
-          ...prev,
-          [layerName]: { segments: res.segments, total: res.total }
-        }))
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err))
-      } finally {
-        setLoadingFullLayer((cur) => (cur === layerName ? null : cur))
-      }
-    },
-    [layerPreview, fullLayerVectors, loadingFullLayer, rootDir]
-  )
 
   const activePreviewHighlightLayer = hoveredLayer ?? pinnedLayer
   const previewHighlightMeta = useMemo(() => {
@@ -602,7 +586,14 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
     void window.designAgent.calibration.cancel()
     flashToast('已请求取消当前校准任务')
   }
-  const stepCommon: CalibrationStepProps = { rootDir, busyText, error, setError, flashToast, templates }
+  const stepCommon: CalibrationStepProps = {
+    rootDir,
+    busyText: busyWithElapsed,
+    error,
+    setError,
+    flashToast,
+    templates
+  }
   return (
     <div className="relative flex-1 min-w-0 h-full flex flex-col bg-canvas text-ink overflow-hidden select-none">
       {/* flashToast 的提示此前从未渲染（7 处调用全部隐身），这里统一挂全局 toast */}
