@@ -7,6 +7,8 @@ import type { SubagentStreamEvent } from '@shared/subagentTypes'
 const MAX_JOBS = 100
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 const BROADCAST_THROTTLE_MS = 250
+/** 单条账本记录落盘上限：超过时丢弃 input（续跑能力让位于账本体积） */
+const MAX_PERSIST_BYTES = 64 * 1024
 
 export interface JobReport {
   progress?: number
@@ -86,6 +88,8 @@ export class JobManager {
     title: string
     idempotencyKey?: string
     cancellable?: boolean
+    /** 可续跑任务的输入参数：持久化后供启动时重放（超过 64KB 会在落盘时丢弃） */
+    input?: unknown
   }): JobRecord {
     const now = Date.now()
     const rec: JobRecord = {
@@ -95,10 +99,25 @@ export class JobManager {
       status: 'running',
       cancellable: Boolean(params.cancellable),
       ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
+      ...(params.input !== undefined ? { input: params.input } : {}),
       createdAt: now,
       updatedAt: now
     }
     this.jobs.set(rec.id, rec)
+    this.persist(rec)
+    this.broadcast()
+    return rec
+  }
+
+  /** 启动续跑：把 interrupted 任务重新置为 running（保留 id 与 input），由调用方执行 */
+  resume(id: string, opts?: { cancellable?: boolean }): JobRecord | undefined {
+    const rec = this.jobs.get(id)
+    if (!rec || rec.status !== 'interrupted') return undefined
+    rec.status = 'running'
+    rec.cancellable = Boolean(opts?.cancellable)
+    rec.error = undefined
+    rec.finishedAt = undefined
+    rec.updatedAt = Date.now()
     this.persist(rec)
     this.broadcast()
     return rec
@@ -169,6 +188,8 @@ export class JobManager {
     title: string
     idempotencyKey?: string
     cancellable?: boolean
+    /** 可续跑任务的输入参数（见 JobRecord.input） */
+    input?: unknown
     registerCanceller?: (jobId: string) => void
     execute: (ctx: { jobId: string; report: (p: JobReport) => void; signal: AbortSignal }) => Promise<T>
     artifactOf?: (result: T) => string | undefined
@@ -182,7 +203,8 @@ export class JobManager {
       kind: params.kind,
       title: params.title,
       idempotencyKey: params.idempotencyKey,
-      cancellable: params.cancellable
+      cancellable: params.cancellable,
+      input: params.input
     })
     this.controllers.set(job.id, controller)
     params.registerCanceller?.(job.id)
@@ -314,13 +336,19 @@ export class JobManager {
     return join(this.dir, `${id}.json`)
   }
 
-  /** 原子写：先写临时文件再 rename，进程中途被杀不会留下半截 JSON */
+  /** 原子写：先写临时文件再 rename，进程中途被杀不会留下半截 JSON。
+   *  超过上限的记录丢弃 input（续跑能力让位于账本体积），其余字段照常落盘。 */
   private persist(rec: JobRecord): void {
     try {
       mkdirSync(this.dir, { recursive: true })
       const target = this.filePath(rec.id)
       const tmp = `${target}.tmp`
-      writeFileSync(tmp, `${JSON.stringify(rec, null, 2)}\n`, 'utf8')
+      let payload: JobRecord = rec
+      if (rec.input !== undefined && JSON.stringify(rec).length > MAX_PERSIST_BYTES) {
+        const { input: _dropped, ...rest } = rec
+        payload = rest
+      }
+      writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
       renameSync(tmp, target)
     } catch {
       // 账本落盘失败不影响任务本身

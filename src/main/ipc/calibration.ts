@@ -102,6 +102,7 @@ export function registerCalibrationIpc(deps: MainIpcDeps): void {
         kind: 'calibration-build',
         title: '图纸校准构建',
         idempotencyKey: `calibration-build:${fingerprint}`,
+        input: { workRoot, payload: checkedPayload },
         cancellable: true,
         registerCanceller: (jobId) => {
           deps.jobManager.registerCanceller(jobId, () => {

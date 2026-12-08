@@ -332,6 +332,7 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
         kind: 'clip-download',
         title: '下载 CLIP 向量模型',
         idempotencyKey: `clip-download:${targetDir}`,
+        input: { modelDir: targetDir, mirror, customUrl },
         cancellable: true,
         registerCanceller: (jobId) => {
           deps.jobManager.registerCanceller(jobId, () => {
@@ -398,6 +399,7 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
         kind: 'inspiration-rebuild',
         title: '重建灵感库索引',
         idempotencyKey: `inspiration-rebuild:${folder}:${clipModelDir ?? ''}`,
+        input: { folder, clipModelDir },
         execute: async ({ report }) => {
           const result = await rebuildInspirationIndex({
             folder,

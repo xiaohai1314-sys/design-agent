@@ -173,8 +173,7 @@ describe('JobManager · 统一任务账本', () => {
     expect(jm.get(running.id)?.error).toContain('boom')
   })
 
-  it('子代理事件镜像：running 创建可取消任务、tool 更新步骤、终态落定', () => {
-    const jm = new JobManager(tempDir())
+  it('子代理事件镜像：running 创建可取消任务、tool 更新步骤、终态落定', () => {    const jm = new JobManager(tempDir())
     const cancelled: string[] = []
     const base = {
       threadId: 't1',
@@ -204,5 +203,38 @@ describe('JobManager · 统一任务账本', () => {
       stream: { type: 'status', status: 'cancelled', description: '研究规范更新', taskId: 'task-1' }
     })
     expect(jm.get(job.id)?.status).toBe('cancelled')
+  })
+
+  it('input 随账本持久化；resume 只恢复 interrupted 任务', () => {
+    const dir = tempDir()
+    const jm = new JobManager(dir)
+    const job = jm.create({ kind: 'demo', title: '可续跑', input: { folder: 'F:/docs' } })
+
+    const restarted = new JobManager(dir)
+    restarted.load()
+    const loaded = restarted.get(job.id)!
+    expect(loaded.status).toBe('interrupted')
+    expect(loaded.input).toEqual({ folder: 'F:/docs' })
+
+    const resumed = restarted.resume(job.id, { cancellable: true })
+    expect(resumed?.status).toBe('running')
+    expect(resumed?.cancellable).toBe(true)
+    // 已经在 running 的任务不再二次恢复
+    expect(restarted.resume(job.id)).toBeUndefined()
+  })
+
+  it('超过 64KB 的 input 落盘时被丢弃，其余字段保留', () => {
+    const dir = tempDir()
+    const jm = new JobManager(dir)
+    const big = 'x'.repeat(70 * 1024)
+    const job = jm.create({ kind: 'demo', title: '大输入', input: { big } })
+    const onDisk = JSON.parse(readFileSync(join(dir, `${job.id}.json`), 'utf8')) as {
+      input?: unknown
+      title?: string
+    }
+    expect(onDisk.input).toBeUndefined()
+    expect(onDisk.title).toBe('大输入')
+    // 内存里仍保留（本进程内不影响执行）
+    expect(jm.get(job.id)?.input).toBeDefined()
   })
 })

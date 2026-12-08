@@ -20,6 +20,11 @@ export interface JobRecord {
   idempotencyKey?: string
   /** 是否提供取消入口（true 时 JobDock 显示停止按钮） */
   cancellable: boolean
+  /**
+   * 可续跑任务的输入参数（JSON 可序列化，超 64KB 会被账本丢弃）：
+   * 启动时据此重放中断任务，没有输入的旧记录只如实展示为「上次未完成」。
+   */
+  input?: unknown
   createdAt: number
   updatedAt: number
   finishedAt?: number

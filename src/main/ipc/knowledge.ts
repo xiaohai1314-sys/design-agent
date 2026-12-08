@@ -67,7 +67,8 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
     const job = deps.jobManager.create({
       kind: 'skill-sync',
       title: '检查并更新技能',
-      idempotencyKey: 'skill-sync'
+      idempotencyKey: 'skill-sync',
+      input: {}
     })
     deps.jobManager.report(job.id, { step: '正在检查远端技能源…' })
     try {
@@ -145,6 +146,7 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
         kind: 'regulation-corpus-update',
         title: '更新规范语料',
         idempotencyKey: 'regulation-corpus-update',
+        input: { manifestUrl },
         cancellable: true,
         execute: async ({ report, signal }) => {
           const result = await service.update(manifestUrl, {

@@ -3,6 +3,7 @@ import { IPC_CHANNELS } from '@shared/ipc'
 import type { JobRecord } from '@shared/jobs'
 import type { RuntimeInbound, RuntimeOutbound } from '@shared/protocol'
 import type { JobManager } from '../jobManager'
+import { scheduleJobResume } from '../jobResume'
 import type { MainIpcDeps } from './types'
 
 /** 账本变更广播到所有窗口（index.ts 只保留一行接线） */
@@ -38,11 +39,12 @@ export function mirrorAsyncSubagentEvent(
   })
 }
 
-/** 统一任务账本域：长任务列表、取消与变更广播 */
+/** 统一任务账本域：长任务列表、取消与变更广播（同时排程启动续跑） */
 export function registerJobsIpc(deps: MainIpcDeps): void {
   ipcMain.handle(IPC_CHANNELS.JobsList, () => deps.jobManager.list())
   ipcMain.handle(IPC_CHANNELS.JobsCancel, (_e, id: string) => {
     if (typeof id !== 'string' || !id.trim()) return { ok: false }
     return { ok: deps.jobManager.cancel(id.trim()) }
   })
+  scheduleJobResume(deps)
 }
