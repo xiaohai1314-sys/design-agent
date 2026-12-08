@@ -3,7 +3,12 @@ import { Box, Clapperboard, Play, Sparkles } from 'lucide-react'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import { CanvasGenerateControls } from './CanvasGenerateControls'
 import { hasPanoramaSegment } from '../../panorama'
-import { cancelDirectImageRun, isDirectImageBusy, runDirectImageNode } from './canvasDirectImage'
+import {
+  cancelActiveDirectImageIfTaskChanged,
+  cancelDirectImageRun,
+  isDirectImageBusy,
+  runDirectImageNode
+} from './canvasDirectImage'
 import {
   baseName,
   buildAgentTaskText,
@@ -35,6 +40,8 @@ import { useRecipeChannelSwitch } from '../ImageRecipeHistory'
 /** 画布 AI 任务的登记结构（CanvasBoard 的 ref 与收尾 hook 共用，唯一定义在此） */
 export interface CanvasPendingAiJob {
   placeholderId: string
+  /** 发起时的任务 id：切换任务后据此判定任务已脱离画布 */
+  taskId?: string
   sourceIds: string[]
   prompt: string
   baselinePaths: Set<string>
@@ -85,6 +92,8 @@ export interface CanvasNodeRunDeps {
   /** usePendingAiJob 回合终态回调 ref：驱动拓扑串联下一步 */
   onJobFinishedRef?: React.MutableRefObject<((res: CanvasJobFinishedPayload) => void) | null>
   onClearBoardStartTimer?: () => void
+  /** 读取当前挂载的任务 id（直连出图的结果护栏） */
+  getActiveTaskId?: () => string | null
 }
 export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   runActionNode: (node: CanvasNode) => Promise<boolean>
@@ -112,7 +121,8 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     active = true,
     boardLoaded = true,
     onJobFinishedRef,
-    onClearBoardStartTimer
+    onClearBoardStartTimer,
+    getActiveTaskId
   } = deps
   // 用 ref 持有最新 deliverables，避免拓扑串联异步步骤捕获点击时的旧快照
   const deliverablesRef = useRef(deliverables)
@@ -226,7 +236,8 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
           nodesRef,
           edgesRef,
           setNotice,
-          setSelection
+          setSelection,
+          getActiveTaskId
         })
         if (r.ok && r.created.length > 0) {
           onJobFinishedRef?.current?.({ ok: true, createdNodes: r.created, sourceIds })
@@ -257,6 +268,7 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       }))
       pendingAiJobRef.current = {
         placeholderId,
+        taskId: activeTaskId ?? undefined,
         sourceIds,
         prompt: text,
         baselinePaths: new Set(deliverablesRef.current.map((d) => d.path)),
@@ -629,12 +641,23 @@ export function usePendingAiJob(deps: {
   setSelection: (s: Set<string>) => void
   setNotice: (v: string | null) => void
   onFinished?: (res: CanvasJobFinishedPayload) => void
-}): void {
+}): () => string | null {
   const {
     pendingAiJobRef, running, deliverables, activeTaskId, nodesRef, edgesRef,
     applyGraph, pushHistory, setSelection, setNotice, onFinished
   } = deps
   const [jobTick, setJobTick] = useState(0)
+  const mountedTaskIdRef = useRef<string | null>(activeTaskId)
+  mountedTaskIdRef.current = activeTaskId
+  // 切换任务：上一任务的画布任务必须脱离画布（否则并发锁永不释放，且结果会串写到新画布）
+  useEffect(() => {
+    const job = pendingAiJobRef.current
+    if (job && job.taskId && job.taskId !== activeTaskId) {
+      pendingAiJobRef.current = null
+      setNotice('已切换任务，上一任务的画布生成已脱离画布（成图仍保留在该任务对话中）')
+    }
+    cancelActiveDirectImageIfTaskChanged(activeTaskId)
+  }, [activeTaskId, pendingAiJobRef, setNotice])
   useEffect(() => {
     const job = pendingAiJobRef.current
     if (!job) return
@@ -769,4 +792,5 @@ export function usePendingAiJob(deps: {
       onFinished?.(finished)
     }
   }, [activeTaskId, applyGraph, deliverables, pushHistory, running, jobTick, onFinished])
+  return () => mountedTaskIdRef.current
 }

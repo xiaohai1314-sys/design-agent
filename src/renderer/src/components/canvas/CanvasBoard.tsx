@@ -55,6 +55,8 @@ import { renderCanvasToHiResPng } from './canvasExport'
 import { CanvasNodeView } from './CanvasNodeView'
 import { useCanvasNodeRun, usePendingAiJob, type CanvasJobFinishedPayload, type CanvasPendingAiJob } from './CanvasActionNodes'
 import { isDirectImageBusy } from './canvasDirectImage'
+import { sweepStaleGenerating } from './canvasNodeSweep'
+import { isCanvasBackgroundTarget } from './canvasHitTest'
 import { LocalEditHost } from './CanvasLocalEdit'
 import { createStartConnect, useCanvasDrag, type ConnectingState } from './useCanvasDrag'
 import { CanvasContextMenu } from './CanvasContextMenu'
@@ -236,17 +238,18 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
 
     const applyLoaded = (state: ReturnType<typeof emptyCanvas>, fromDisk: boolean): void => {
       if (generation !== persistenceGenerationRef.current) return
-      nodesRef.current = state.nodes
-      edgesRef.current = state.edges
+      const swept = sweepStaleGenerating(state.nodes, state.edges, setNotice)
+      nodesRef.current = swept.nodes
+      edgesRef.current = swept.edges
       const localView = loadCanvasViewLocal(storageKey)
       const appliedView = localView ?? state.view
       viewRef.current = appliedView
-      setNodes(state.nodes)
-      setEdges(state.edges)
+      setNodes(swept.nodes)
+      setEdges(swept.edges)
       setView(appliedView)
       // 载入已落地：解除「禁止落盘」并记下这份状态的引用，供持久化 effect 跳过一次回写
       pendingLoadRef.current = null
-      loadedStateRef.current = { nodes: state.nodes, edges: state.edges, view: appliedView }
+      loadedStateRef.current = { nodes: swept.nodes, edges: swept.edges, view: appliedView }
       setBoardLoaded(true)
       setSelection(new Set())
       setSelectedEdgeId(null)
@@ -430,7 +433,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
   const jobFinishedRef = useRef<((res: CanvasJobFinishedPayload) => void) | null>(null)
   const finishJob = useCallback((res: CanvasJobFinishedPayload) => jobFinishedRef.current?.(res), [])
   // 原地 AI 任务收尾：交付物落位 / 纯文字转便签（逻辑外移守 1700 行冻结线）
-  usePendingAiJob({
+  const getMountedTaskId = usePendingAiJob({
     pendingAiJobRef, running, deliverables, activeTaskId, nodesRef, edgesRef,
     applyGraph, pushHistory, setSelection, setNotice, onFinished: finishJob
   })
@@ -458,11 +461,6 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     applyGraph, pushHistory, setNotice, setSelection, onRunAiPrompt, getCenterWorld
   })
 
-  const isBackgroundTarget = (target: EventTarget | null): boolean => {
-    const el = target as HTMLElement | null
-    if (!el) return true
-    return el === viewportRef.current || el === layerRef.current || el.dataset.canvasBg === '1'
-  }
 
   // 图片真实分辨率加载后自动校准卡片宽高比（绝不裁切竖图）
   const handleImageDimensions = useCallback((nodeId: string, natW: number, natH: number) => {
@@ -805,7 +803,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
       }
       return
     }
-    if (event.button !== 0 || !isBackgroundTarget(event.target)) return
+    if (event.button !== 0 || !isCanvasBackgroundTarget(event.target, viewportRef.current, layerRef.current)) return
     setSelectedEdgeId(null)
     if (!event.shiftKey) setSelection(new Set())
     dragRef.current = {
@@ -1196,6 +1194,7 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     onRunAiPrompt, nodesRef, edgesRef, applyGraph, pushHistory, pendingAiJobRef,
     selectionRef, deliverables, setNotice, setSelection, activeTaskId,
     active, boardLoaded, onJobFinishedRef: jobFinishedRef, onClearBoardStartTimer: clearAiStartTimer,
+    getActiveTaskId: getMountedTaskId,
     placeCenter: () => {
       const rect = viewportRef.current?.getBoundingClientRect()
       if (!rect || rect.width <= 0 || rect.height <= 0) return { x: 120, y: 120 }

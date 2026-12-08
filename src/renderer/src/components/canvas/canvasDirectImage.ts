@@ -22,6 +22,14 @@ export function isDirectImageBusy(): boolean {
   return directImageBusy
 }
 
+/** 任务切换时终止在飞的直连出图（结果不再写回当前画布） */
+export function cancelActiveDirectImageIfTaskChanged(taskId: string | null): boolean {
+  if (!activeRun || !taskId || activeRun.taskId === taskId) return false
+  const cancel = window.designAgent?.agent?.cancelDirectImage
+  if (typeof cancel === 'function') void cancel({ threadId: activeRun.taskId }).catch(() => {})
+  return true
+}
+
 /** 占位卡「停止」：命中在飞请求则下发取消，返回是否命中 */
 export function cancelDirectImageRun(placeholderId: string): boolean {
   if (!activeRun || activeRun.placeholderId !== placeholderId) return false
@@ -44,6 +52,8 @@ export interface DirectImageNodeDeps {
   edgesRef: React.MutableRefObject<CanvasEdge[]>
   setNotice: (v: string | null) => void
   setSelection: (s: Set<string>) => void
+  /** 读取当前挂载的任务 id：任务切换后结果不得写进新画布 */
+  getActiveTaskId?: () => string | null
 }
 
 /** 返回是否出图成功；成功时 created 为落位的新节点，供调用方触发拓扑串联 */
@@ -122,6 +132,12 @@ export async function runDirectImageNode(
     if (!r.ok || !r.paths?.length) {
       removePh()
       setNotice(r.error || '直连出图失败')
+      return { ok: false, created: [] }
+    }
+    // 任务切换护栏：图已落盘到原任务 renders/，但绝不能写进当前挂载的新画布
+    const mountedTaskId = deps.getActiveTaskId?.() ?? activeTaskId
+    if (mountedTaskId !== activeTaskId) {
+      setNotice('任务已切换，本次出图结果保留在原任务目录，未写入当前画布')
       return { ok: false, created: [] }
     }
     // 与交付物落位同一工厂：尺寸/类型/autoSized 口径一致
