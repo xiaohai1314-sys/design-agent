@@ -51,6 +51,8 @@ import {
 import {
   registerFilesIpc
 } from './ipc/files'
+import { broadcastJobsToWindows, registerJobsIpc, syncCalibrationJobStep } from './ipc/jobs'
+import { JobManager } from './jobManager'
 import {
   registerKnowledgeIpc
 } from './ipc/knowledge'
@@ -90,6 +92,8 @@ const threadModelChoice = new Map<string, { profileId: string; thinking?: boolea
 
 let cadService: CadPreviewService
 let calibrationService: CalibrationService
+/** 统一任务账本：长任务持久化与广播（whenReady 后可用） */
+let jobManager: JobManager
 let modelService: ModelPreviewService
 let mcpManager: McpConnectorManager
 let updateService: UpdateService | null = null
@@ -310,6 +314,7 @@ const mainIpcDeps: MainIpcDeps = {
   get cadService() { return cadService },
   get modelService() { return modelService },
   get calibrationService() { return calibrationService },
+  get jobManager() { return jobManager },
   get updateService() { return updateService },
   get skillSyncService() { return skillSyncService },
   get regulationCorpusService() { return regulationCorpusService },
@@ -352,6 +357,7 @@ function registerIpcHandlers(): void {
   registerMcpPreviewIpc(mainIpcDeps)
   registerPickersIpc(mainIpcDeps)
   registerCalibrationIpc(mainIpcDeps)
+  registerJobsIpc(mainIpcDeps)
   registerFilesIpc(mainIpcDeps)
   registerEyedropperIpc(mainIpcDeps)
 }
@@ -403,8 +409,12 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
       for (const win of BrowserWindow.getAllWindows()) {
         if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.CalibrationProgress, ev)
       }
+      // 同步到账本里进行中的校准构建任务，JobDock 也能看到当前阶段
+      syncCalibrationJobStep(jobManager, ev.label)
     }
   })
+  jobManager = new JobManager(join(userData, 'jobs'), broadcastJobsToWindows)
+  jobManager.load()
   modelService = new ModelPreviewService(join(userData, 'cache', 'models'))
   mcpManager = new McpConnectorManager(userData, resourcesDir)
   regulationCorpusService = new RegulationCorpusService({

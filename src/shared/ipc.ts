@@ -38,6 +38,7 @@ import type {
 } from './protocol'
 import type { SelectedMcpConnector } from './mcp'
 import type { ProjectProfile } from './projectProfile'
+import type { JobRecord } from './jobs'
 export type { FileSnapshotEntry } from './fileSnapshots'
 import type { FileSnapshotEntry } from './fileSnapshots'
 
@@ -114,6 +115,10 @@ export const IPC_CHANNELS = {
   UpdatesDownload: 'updates:download',
   UpdatesInstall: 'updates:install',
   UpdatesChanged: 'updates:changed',
+
+  JobsList: 'jobs:list',
+  JobsCancel: 'jobs:cancel',
+  JobsChanged: 'jobs:changed',
 
   McpListConnectors: 'mcp:list-connectors',
   McpSetEnabled: 'mcp:set-enabled',
@@ -1001,6 +1006,13 @@ export interface DesignAgentBridgeApi {
     /** 退出并安装已下载的更新 */
     install: () => Promise<void>
     onChanged: (cb: (state: UpdateState) => void) => () => void
+  }
+  /** 统一任务账本：长任务列表、取消与变更广播（JobDock 使用） */
+  jobs: {
+    list: () => Promise<JobRecord[]>
+    /** 取消一个声明了 cancellable 的任务；返回是否真正发出取消 */
+    cancel: (id: string) => Promise<{ ok: boolean }>
+    onChanged: (cb: (jobs: JobRecord[]) => void) => () => void
   }
   mcp: {
     listConnectors: (force?: boolean) => Promise<McpConnectorInfo[]>

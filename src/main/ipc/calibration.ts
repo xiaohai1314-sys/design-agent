@@ -92,7 +92,30 @@ export function registerCalibrationIpc(deps: MainIpcDeps): void {
         planEntries: (payload.planEntries ?? []).map((e) => ({ ...e, file: assertAuthorizedReadPath(e.file) })),
         elevEntries: (payload.elevEntries ?? []).map((e) => ({ ...e, file: assertAuthorizedReadPath(e.file) }))
       }
-      return calibrationService.build(checkedPayload, workRoot)
+      // 纳入统一任务账本：JobDock 可见、可取消；幂等键按图幅清单指纹，重复提交复用进行中的构建
+      const fingerprint = [
+        workRoot,
+        ...checkedPayload.planEntries.map((e) => `${e.file}#${e.frame ?? ''}#${e.level}`),
+        ...checkedPayload.elevEntries.map((e) => `${e.file}#${e.frame ?? ''}`)
+      ].join('|')
+      const tracked = await deps.jobManager.track({
+        kind: 'calibration-build',
+        title: '图纸校准构建',
+        idempotencyKey: `calibration-build:${fingerprint}`,
+        cancellable: true,
+        registerCanceller: (jobId) => {
+          deps.jobManager.registerCanceller(jobId, () => {
+            calibrationService.cancelAll()
+          })
+        },
+        execute: async ({ report }) => {
+          report({ step: '正在提取楼层并执行平立剖联动校准…' })
+          return calibrationService.build(checkedPayload, workRoot)
+        },
+        artifactOf: (result) => result.outputPath
+      })
+      if (tracked.reused) throw new Error('相同图幅的校准构建已在进行中，请稍候')
+      return tracked.result!
     }
   )
 

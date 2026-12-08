@@ -313,7 +313,7 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
   )
   ipcMain.handle(
     IPC_CHANNELS.ModelsDownloadClipModel,
-    (
+    async (
       e,
       payload:
         | string
@@ -323,23 +323,47 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
       const mirror = typeof payload === 'string' ? store.getModelSettings().inspiration?.clipMirror : payload.mirror
       const customUrl =
         typeof payload === 'string' ? store.getModelSettings().inspiration?.clipMirrorUrl : payload.customUrl
-      return downloadClipModel(
-        {
-          modelDir: assertAuthorizedModelFolder(modelDir, store.getModelSettings().inspiration?.clipModelDir),
-          mirror,
-          customUrl
-        },
-        (p) => {
-          if (!e.sender.isDestroyed()) {
-            e.sender.send(IPC_CHANNELS.ModelsClipModelDownloadProgress, p)
-          }
-        }
+      const targetDir = assertAuthorizedModelFolder(
+        modelDir,
+        store.getModelSettings().inspiration?.clipModelDir
       )
+      // 纳入统一任务账本：JobDock 可见、可取消、同目录重复提交幂等复用
+      const tracked = await deps.jobManager.track({
+        kind: 'clip-download',
+        title: '下载 CLIP 向量模型',
+        idempotencyKey: `clip-download:${targetDir}`,
+        cancellable: true,
+        registerCanceller: (jobId) => {
+          deps.jobManager.registerCanceller(jobId, () => {
+            cancelClipModelDownload()
+          })
+        },
+        execute: async ({ report }) =>
+          downloadClipModel({ modelDir: targetDir, mirror, customUrl }, (p) => {
+            if (!e.sender.isDestroyed()) {
+              e.sender.send(IPC_CHANNELS.ModelsClipModelDownloadProgress, p)
+            }
+            report({
+              step: p.file ? `下载 ${p.file}` : '下载模型…',
+              progress: p.overallRatio * 100
+            })
+          })
+      })
+      // 幂等命中：不重复下载，直接返回当前磁盘状态
+      if (tracked.reused) return getClipModelStatus(targetDir)
+      return tracked.result!
     }
   )
-  ipcMain.handle(IPC_CHANNELS.ModelsCancelClipModel, () => ({
-    cancelled: cancelClipModelDownload()
-  }))
+  ipcMain.handle(IPC_CHANNELS.ModelsCancelClipModel, () => {
+    const cancelled = cancelClipModelDownload()
+    // 同步把账本里进行中的下载任务落为 cancelled（JobDock 的停止按钮走同一路径）
+    for (const job of deps.jobManager.list()) {
+      if (job.kind === 'clip-download' && job.status === 'running') {
+        deps.jobManager.cancel(job.id)
+      }
+    }
+    return { cancelled }
+  })
   ipcMain.handle(
     IPC_CHANNELS.ModelsSearchInspiration,
     (_e, payload: { query?: string; kind?: 'recipe' | 'asset'; limit?: number } | null) => {
@@ -358,24 +382,45 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
   )
   ipcMain.handle(
     IPC_CHANNELS.ModelsRebuildInspirationIndex,
-    (e, payload: { folder: string; clipModelDir?: string }) =>
-      rebuildInspirationIndex({
-        folder: assertAuthorizedModelFolder(
-          payload.folder,
-          store.getModelSettings().inspiration?.folderPath
-        ),
-        clipModelDir: payload.clipModelDir
-          ? assertAuthorizedModelFolder(
-              payload.clipModelDir,
-              store.getModelSettings().inspiration?.clipModelDir
-            )
-          : undefined,
-        onProgress: (p) => {
-          if (!e.sender.isDestroyed()) {
-            e.sender.send(IPC_CHANNELS.ModelsInspirationRebuildProgress, p)
-          }
-        }
+    async (e, payload: { folder: string; clipModelDir?: string }) => {
+      const folder = assertAuthorizedModelFolder(
+        payload.folder,
+        store.getModelSettings().inspiration?.folderPath
+      )
+      const clipModelDir = payload.clipModelDir
+        ? assertAuthorizedModelFolder(
+            payload.clipModelDir,
+            store.getModelSettings().inspiration?.clipModelDir
+          )
+        : undefined
+      // 纳入统一任务账本：JobDock 可见、重启后如实标记中断、同目录重复提交幂等复用
+      const tracked = await deps.jobManager.track({
+        kind: 'inspiration-rebuild',
+        title: '重建灵感库索引',
+        idempotencyKey: `inspiration-rebuild:${folder}:${clipModelDir ?? ''}`,
+        execute: async ({ report }) =>
+          rebuildInspirationIndex({
+            folder,
+            clipModelDir,
+            onProgress: (p) => {
+              if (!e.sender.isDestroyed()) {
+                e.sender.send(IPC_CHANNELS.ModelsInspirationRebuildProgress, p)
+              }
+              const total = p.total ?? 0
+              const done = p.done ?? 0
+              const step =
+                p.phase === 'scan'
+                  ? '扫描灵感库目录…'
+                  : p.phase === 'write'
+                    ? '写入索引…'
+                    : `计算图文向量 ${done}/${total || '?'}`
+              report({ step, progress: total > 0 ? (done / total) * 100 : undefined })
+            }
+          })
       })
+      if (tracked.reused) throw new Error('该目录的索引重建已在进行中，请稍候')
+      return tracked.result!
+    }
   )
 
   // 设置页「测试搜索」：用草稿或已保存配置真实打一次检索，暴露 Key 错误 / 国内直连被拦等问题

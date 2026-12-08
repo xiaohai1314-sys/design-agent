@@ -16,6 +16,7 @@ import { usePageTabs } from './hooks/usePageTabs'
 import { WindowTitleBar } from './components/layout/WindowTitleBar'
 import { nextThemeMode } from './lib/theme'
 import { UpdateBanner } from './components/UpdateBanner'
+import { JobDock } from './components/JobDock'
 import { WorkspaceSidebar } from './components/layout/WorkspaceSidebar'
 import { ProjectMetaModal } from './components/modals/ProjectMetaModal'
 import { CharterModal } from './components/modals/CharterModal'
@@ -554,9 +555,8 @@ export const App: React.FC = () => {
         onOpenSettings={() => openSettingsAt('llm')}
         isMaximized={isMaximized}
       />
-
       <UpdateBanner />
-
+      <JobDock />
       <div className="flex-1 min-h-0 flex overflow-hidden">
       {/* 校准台 hidden 保活：条件渲染会在切回对话时卸载组件丢掉全部 4 步进度。
           必须用内联 style：Tailwind 的 .contents 会覆盖 [hidden] 的 UA display:none */}

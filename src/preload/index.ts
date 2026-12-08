@@ -144,6 +144,16 @@ const api: DesignAgentBridgeApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.UpdatesChanged, wrapped)
     }
   },
+  jobs: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.JobsList),
+    cancel: (id) => ipcRenderer.invoke(IPC_CHANNELS.JobsCancel, id),
+    onChanged: (listener) => {
+      const wrapped = (_e: Electron.IpcRendererEvent, jobs: import('@shared/jobs').JobRecord[]): void =>
+        listener(jobs)
+      ipcRenderer.on(IPC_CHANNELS.JobsChanged, wrapped)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.JobsChanged, wrapped)
+    }
+  },
   mcp: {
     listConnectors: (force?: boolean) => ipcRenderer.invoke(IPC_CHANNELS.McpListConnectors, force),
     setEnabled: (payload) => ipcRenderer.invoke(IPC_CHANNELS.McpSetEnabled, payload),
