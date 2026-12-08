@@ -66,7 +66,7 @@ export interface VisionConfig {
 }
 
 /** 生图渠道连通性测试级别：probe = 轻量探活；generate = 真实出图；video/mesh = 协议配置与可达性探测 */
-export type ImageChannelTestLevel = 'probe' | 'generate' | 'video' | 'mesh'
+export type ImageChannelTestLevel = 'probe' | 'generate' | 'video' | 'mesh' | 'depth'
 
 export interface ImageChannelTestResult {
   ok: boolean

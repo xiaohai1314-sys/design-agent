@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  channelDepthEnabled,
   channelRefCapacity,
   isProtocolOnlyChannel,
+  modelingChannelsOf,
   normalizeImageGenConfig,
   resolveImageGenChannels,
   sortChannelsForRole
@@ -216,5 +218,47 @@ describe('渠道参考图能力（界面与运行时同源）', () => {
     ]) {
       expect(channelRefCapacity(c)).toBe(channelMaxRefImages(c))
     }
+  })
+})
+
+describe('modelingChannelsOf（深度/3D 与生图总开关解耦）', () => {
+  const withDepth = (channelEnabled: boolean, masterEnabled: boolean) => ({
+    enabled: masterEnabled,
+    baseUrl: 'https://a.example.com',
+    apiKey: 'sk',
+    model: 'seedream-3.0',
+    channels: [
+      {
+        id: 'c1',
+        name: '主渠道',
+        enabled: channelEnabled,
+        baseUrl: 'https://a.example.com',
+        apiKey: 'sk',
+        model: 'seedream-3.0',
+        protocol: 'auto' as const,
+        depth: { enabled: true, submitPath: '/depth' }
+      }
+    ]
+  })
+
+  it('生图总开关关闭时，渠道自身启用仍可用（这是解耦的核心）', () => {
+    const channels = modelingChannelsOf(withDepth(true, false))
+    expect(channels).toHaveLength(1)
+    expect(channels[0].enabled).toBe(true)
+    expect(channelDepthEnabled(channels[0])).toBe(true)
+  })
+
+  it('渠道自身被关掉时不可用（总开关开着也一样）', () => {
+    const channels = modelingChannelsOf(withDepth(false, true))
+    expect(channelDepthEnabled(channels[0])).toBe(false)
+  })
+
+  it('无配置返回空数组', () => {
+    expect(modelingChannelsOf(undefined)).toEqual([])
+  })
+
+  it('不影响出图链路的既有语义（resolveImageGenChannels 仍受总开关约束）', () => {
+    expect(resolveImageGenChannels(withDepth(true, false) as never)).toEqual([])
+    expect(modelingChannelsOf(withDepth(true, false))).toHaveLength(1)
   })
 })

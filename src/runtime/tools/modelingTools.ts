@@ -6,7 +6,7 @@ import { z } from 'zod'
 import {
   channelDepthEnabled,
   channelMeshGenEnabled,
-  normalizeImageGenConfig
+  modelingChannelsOf
 } from '@shared/imageChannels'
 import type {
   EstimateDepthToolData,
@@ -112,9 +112,8 @@ export function createModelingTools(params: {
 
   const tools: DynamicStructuredTool[] = [compareTool]
 
-  const configuredChannels = params.imageGenConfig?.enabled
-    ? normalizeImageGenConfig(params.imageGenConfig).channels ?? []
-    : []
+  // 深度/3D 与生图总开关解耦：只要渠道自身启用且声明了对应协议即可用
+  const configuredChannels = modelingChannelsOf(params.imageGenConfig)
   const isLocalServiceUrl = (url: string): boolean => {
     try {
       const parsed = new URL(url.trim())

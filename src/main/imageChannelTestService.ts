@@ -12,6 +12,7 @@ import {
   resolveMeshBaseUrl,
   resolveMeshGenProtocol
 } from '../runtime/tools/meshChannelExec'
+import { resolveDepthProtocol } from '../runtime/tools/depthChannelExec'
 import {
   buildPollUrl as buildVideoPollUrl,
   buildVideoHeaders,
@@ -253,7 +254,7 @@ async function generateImageChannelTest(
 
 async function probeVideoOrMeshProtocol(
   channel: ImageGenChannel,
-  level: 'video' | 'mesh'
+  level: 'video' | 'mesh' | 'depth'
 ): Promise<ImageChannelTestResult> {
   const started = Date.now()
   const done = (partial: Omit<ImageChannelTestResult, 'level' | 'latencyMs'>): ImageChannelTestResult => ({
@@ -276,6 +277,15 @@ async function probeVideoOrMeshProtocol(
       const meta = getVideoVendorMeta(proto.preset)
       headers = buildVideoHeaders(channel, meta).pollHeaders
       summary = `轮询端点：${targetUrl}，模型：${proto.model}`
+    } else if (level === 'depth') {
+      const proto = resolveDepthProtocol(channel.depth, channel.model)
+      if (!proto) return done({ ok: false, error: '尚未启用深度估计协议' })
+      // 深度是同步 POST 端点：用 GET 探测可达性与鉴权，绝不触发真实推理（避免扣费）
+      const base = channel.baseUrl.trim().replace(/\/+$/, '')
+      const path = (proto.submitPath || '/depth').trim()
+      targetUrl = /^https?:/i.test(path) ? path : `${base}${path.startsWith('/') ? '' : '/'}${path}`
+      headers = channel.apiKey.trim() ? { Authorization: `Bearer ${channel.apiKey.trim()}` } : {}
+      summary = `深度同步端点：${targetUrl}（GET 探测，不会触发真实推理）`
     } else {
       const proto = resolveMeshGenProtocol(channel.meshGen, channel.model)
       if (!proto) return done({ ok: false, error: '尚未启用图生 3D 协议' })
@@ -354,6 +364,8 @@ export async function testImageChannelConnection(
   level: ImageChannelTestLevel
 ): Promise<ImageChannelTestResult> {
   if (level === 'generate') return generateImageChannelTest(channel)
-  if (level === 'video' || level === 'mesh') return probeVideoOrMeshProtocol(channel, level)
+  if (level === 'video' || level === 'mesh' || level === 'depth') {
+    return probeVideoOrMeshProtocol(channel, level)
+  }
   return probeImageChannel(channel)
 }

@@ -236,6 +236,19 @@ export function channelRefCapacity(
   return 1
 }
 
+/**
+ * 深度 / 图生 3D 用的渠道列表：**与生图总开关解耦**。
+ * 生图总开关只约束「出图」这一路；深度与建模协议是渠道上的独立开关，
+ * 用户关掉生图但配了深度服务时，深度工具仍应可用。
+ * 注意 normalizeImageGenConfig 会用总开关覆盖主渠道的 enabled，这里按原始配置还原。
+ */
+export function modelingChannelsOf(config?: ImageGenConfig): ImageGenChannel[] {
+  if (!config) return []
+  const raw = config.channels ?? []
+  const normalized = normalizeImageGenConfig(config).channels ?? []
+  return normalized.map((c, i) => ({ ...c, enabled: raw[i]?.enabled ?? c.enabled }))
+}
+
 export function sortChannelsForRole(
   channels: ImageGenChannel[],
   role?: ImageChannelRole

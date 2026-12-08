@@ -9,8 +9,49 @@ export const DepthProtocolFields: React.FC<{
   onUpdateChannel: (id: string, patch: Partial<ImageGenChannel>) => void
 }> = ({ channel, onUpdateChannel }) => {
   const depth: DepthEstimationProtocol = channel.depth ?? {}
-  const patch = (p: Partial<DepthEstimationProtocol>): void =>
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState<ImageChannelTestResult | null>(null)
+  const reqSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+  const invalidate = (): void => {
+    reqSeqRef.current += 1
+    setTestResult(null)
+    setTesting(false)
+  }
+  useEffect(() => {
+    invalidate()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channel.id, channel.baseUrl, channel.apiKey, channel.model, depth.enabled, depth.submitPath, depth.model])
+  const patch = (p: Partial<DepthEstimationProtocol>): void => {
+    invalidate()
     onUpdateChannel(channel.id, { depth: { ...depth, ...p } })
+  }
+  const runTest = async (): Promise<void> => {
+    const seq = ++reqSeqRef.current
+    setTesting(true)
+    setTestResult(null)
+    try {
+      const res = await window.designAgent.models.testImageChannel(channel, 'depth')
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
+      setTestResult(res)
+    } catch (err) {
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
+      setTestResult({
+        ok: false,
+        level: 'depth',
+        latencyMs: 0,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      if (mountedRef.current && seq === reqSeqRef.current) setTesting(false)
+    }
+  }
 
   const textField = (
     label: string,
@@ -51,6 +92,29 @@ export const DepthProtocolFields: React.FC<{
           {textField('提交端点', 'submitPath', '/depth')}
           {textField('原图字段名', 'imageField', 'image')}
           {textField('深度图字段路径', 'resultField', 'depth_image（可写 data.depth_image）')}
+        </div>
+      )}
+      {depth.enabled && (
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => void runTest()}
+            disabled={testing}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line text-xs text-secondary-ink hover:bg-canvas disabled:opacity-60"
+          >
+            {testing ? <LoaderCircle size={13} className="animate-spin" /> : <Play size={13} />}
+            测试深度协议
+          </button>
+          {testResult && (
+            <span
+              className={`text-xs ${testResult.ok ? (testResult.warning ? 'text-amber-700' : 'text-emerald-700') : 'text-rose-600'}`}
+            >
+              {testResult.ok ? (testResult.warning ? '⚠ ' : '✅ ') : '❌ '}
+              {testResult.ok
+                ? (testResult.warning ?? testResult.detail ?? `可达（${testResult.latencyMs}ms）`)
+                : testResult.error}
+            </span>
+          )}
         </div>
       )}
     </div>
