@@ -15,6 +15,12 @@ import {
 import clsx from 'clsx'
 import type { CadEntity, CadLayerInfo, CadPreviewResult, CadSnapPoint } from '@shared/ipc'
 import { distPointToSeg, segSegIntersect } from '@shared/cadGeometry'
+import {
+  buildSegmentGrid,
+  buildSnapPointGrid,
+  nearestSnapPoint,
+  segmentsNear
+} from './cadSnapIndex'
 import type { ModelAnnotationRef } from '@shared/protocol'
 
 interface CadBoxAnnotation {
@@ -54,6 +60,9 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
 }) => {
   const [loading, setLoading] = useState(true)
   const [data, setData] = useState<CadPreviewResult | null>(null)
+  // 捕捉索引：数据变了才重建，缩放只影响查询半径（不重建，见 cadSnapIndex）
+  const snapGrid = useMemo(() => buildSnapPointGrid(data?.snapPoints ?? []), [data?.snapPoints])
+  const segGrid = useMemo(() => buildSegmentGrid(data?.entities ?? []), [data?.entities])
   const [layerVis, setLayerVis] = useState<Record<string, boolean>>({})
   const [layerPanelOpen, setLayerPanelOpen] = useState(false)
   const [layerSearch, setLayerSearch] = useState('')
@@ -464,52 +473,28 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
   const findNearestSnap = (wx: number, wy: number): DynamicSnapPoint | null => {
     if (!snapEnabled || !data) return null
     const maxDistWorld = 12 / viewRef.current.scale
-    const maxDistSq = maxDistWorld * maxDistWorld
-    let best: DynamicSnapPoint | null = null
-    let bestSq = maxDistSq
-    for (const sp of data.snapPoints ?? []) {
-      if (layerVis[sp.layer] === false) continue
-      const dx = sp.x - wx
-      const dy = sp.y - wy
-      const d2 = dx * dx + dy * dy
-      if (d2 < bestSq) {
-        bestSq = d2
-        best = sp
-      }
-    }
-    // 若未命中固定特征点且已有测量起点，补算线段垂足捕捉
+    const visible = (layer: string): boolean => layerVis[layer] !== false
+    // 固定特征点：走均匀网格，只扫光标周围若干格（与全量遍历等价，见 cadSnapIndex 单测）
+    let best = nearestSnapPoint(snapGrid, wx, wy, maxDistWorld, visible) as DynamicSnapPoint | null
+    let bestSq = best
+      ? (best.x - wx) ** 2 + (best.y - wy) ** 2
+      : maxDistWorld * maxDistWorld
+    // 若未命中固定特征点且已有测量起点，补算线段垂足捕捉（只取光标附近线段）
     if (!best && toolMode === 'measure' && measurePts.length === 1 && data.entities) {
       const [ox, oy] = measurePts[0]
-      for (const ent of data.entities) {
-        if (layerVis[ent.layer] === false || ent.kind !== 'polyline') continue
-        for (let i = 0; i + 1 < ent.pts.length; i++) {
-          const [ax, ay] = ent.pts[i]
-          const [bx, by] = ent.pts[i + 1]
-          const perp = distPointToSeg(ox, oy, ax, ay, bx, by)
-          const d2 = (perp.footX - wx) ** 2 + (perp.footY - wy) ** 2
-          if (d2 < bestSq) {
-            bestSq = d2
-            best = { x: perp.footX, y: perp.footY, kind: 'perpendicular', layer: ent.layer }
-          }
+      for (const seg of segmentsNear(segGrid, wx, wy, maxDistWorld, visible)) {
+        const perp = distPointToSeg(ox, oy, seg.a[0], seg.a[1], seg.b[0], seg.b[1])
+        const d2 = (perp.footX - wx) ** 2 + (perp.footY - wy) ** 2
+        if (d2 < bestSq) {
+          bestSq = d2
+          best = { x: perp.footX, y: perp.footY, kind: 'perpendicular', layer: seg.layer }
         }
       }
     }
     // 交点捕捉：只拿光标附近的线段两两求交，避免整图 O(n²)
     if (!best && data.entities) {
-      const near: Array<{ a: [number, number]; b: [number, number]; layer: string }> = []
       const radius = maxDistWorld * 4
-      for (const ent of data.entities) {
-        if (layerVis[ent.layer] === false || ent.kind !== 'polyline') continue
-        for (let i = 0; i + 1 < ent.pts.length; i += 1) {
-          const a = ent.pts[i]
-          const b = ent.pts[i + 1]
-          if (distPointToSeg(wx, wy, a[0], a[1], b[0], b[1]).dist <= radius) {
-            near.push({ a, b, layer: ent.layer })
-          }
-          if (near.length >= 200) break
-        }
-        if (near.length >= 200) break
-      }
+      const near = segmentsNear(segGrid, wx, wy, radius, visible).slice(0, 200)
       for (let i = 0; i < near.length; i += 1) {
         for (let j = i + 1; j < near.length; j += 1) {
           const p = segSegIntersect(near[i].a, near[i].b, near[j].a, near[j].b)
