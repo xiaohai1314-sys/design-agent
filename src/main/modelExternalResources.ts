@@ -54,6 +54,16 @@ export function addExternalResources(
     fileList.AddFile(registerName, bytes)
     return bytes
   }
+  /** 去查询串并解码 URI（贴图名可能带 %20 或 ?v=1） */
+  const decodeRef = (raw: string): string => {
+    const trimmed = raw.trim().replace(/\\/g, '/')
+    if (!trimmed || trimmed.startsWith('data:')) return ''
+    try {
+      return decodeURIComponent(trimmed.split(/[?#]/)[0])
+    } catch {
+      return trimmed.split(/[?#]/)[0]
+    }
+  }
   const resolveRef = (baseDir: string, raw: string): string =>
     isAbsolute(raw) ? resolve(raw) : resolve(baseDir, raw)
   const registerNameFor = (filePath: string): string =>
@@ -75,6 +85,33 @@ export function addExternalResources(
         const texPath = resolveRef(mtlBase, rawName)
         add(texPath, registerNameFor(texPath))
       }
+    }
+  }
+
+  if (params.ext === 'dae') {
+    // COLLADA：<library_images><image><init_from>贴图相对路径</init_from>
+    const txt = new TextDecoder().decode(params.mainBytes)
+    for (const m of txt.matchAll(/<init_from>\s*([^<]+?)\s*<\/init_from>/gi)) {
+      const raw = decodeRef(m[1])
+      if (!raw) continue
+      add(resolveRef(root, raw), registerNameFor(resolveRef(root, raw)))
+    }
+  }
+
+  if (params.ext === 'fbx') {
+    // FBX 没有统一的文本清单：ASCII 版读 FileName，二进制版按扩展名扫描内嵌字符串。
+    // 外部贴图按相对路径解析；找不到的文件由 add() 静默跳过（不阻断模型加载）。
+    const latin = Buffer.from(params.mainBytes).toString('latin1')
+    const names = new Set<string>()
+    for (const m of latin.matchAll(/FileName\s*:\s*"([^"]+)"/g)) names.add(m[1])
+    for (const m of latin.matchAll(/[\w\-./\\ ()]+\.(?:png|jpe?g|tga|bmp|dds|tiff?|webp)/gi)) {
+      names.add(m[0])
+    }
+    for (const raw of names) {
+      const cleaned = decodeRef(raw)
+      if (!cleaned) continue
+      const refPath = resolveRef(root, cleaned)
+      add(refPath, registerNameFor(refPath))
     }
   }
 

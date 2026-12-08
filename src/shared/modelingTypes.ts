@@ -77,6 +77,17 @@ export interface DepthEstimationProtocol {
   imageField?: string
   /** 响应里深度图字段的点号路径（默认 depth_image）；取不到时若响应本身是图片则直接用响应体 */
   resultField?: string
+  /**
+   * 异步轮询端点模板（含 {taskId}）。与 taskIdField 同时配置才启用异步模式：
+   * 提交只返回任务 id，需轮询到完成后再取深度图。留空 = 同步模式（默认）。
+   */
+  pollPath?: string
+  /** 提交响应里任务 id 的点号路径（异步模式必填，如 data.task_id） */
+  taskIdField?: string
+  /** 轮询响应里状态字段的点号路径（默认 status） */
+  statusField?: string
+  /** 轮询间隔毫秒（默认 3000，最小 500） */
+  pollIntervalMs?: number
 }
 
 /** estimate_depth 工具的产出记录（建模真实度第 3 项） */

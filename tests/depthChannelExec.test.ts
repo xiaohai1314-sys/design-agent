@@ -57,7 +57,13 @@ describe('depthChannelExec resolve / body / parse', () => {
       model: 'chan-model',
       submitPath: '/depth',
       imageField: 'image',
-      resultField: 'depth_image'
+      resultField: 'depth_image',
+      // 未配 pollPath/taskIdField → 同步模式
+      async: false,
+      pollPath: undefined,
+      taskIdField: undefined,
+      statusField: 'status',
+      pollIntervalMs: 3000
     })
   })
 

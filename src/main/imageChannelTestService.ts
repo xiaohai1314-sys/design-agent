@@ -280,12 +280,17 @@ async function probeVideoOrMeshProtocol(
     } else if (level === 'depth') {
       const proto = resolveDepthProtocol(channel.depth, channel.model)
       if (!proto) return done({ ok: false, error: '尚未启用深度估计协议' })
-      // 深度是同步 POST 端点：用 GET 探测可达性与鉴权，绝不触发真实推理（避免扣费）
+      // 用 GET 探测可达性与鉴权，绝不触发真实推理（避免扣费）：
+      // 异步模式探轮询端点（提交端点通常只接受 POST），同步模式探提交端点
       const base = channel.baseUrl.trim().replace(/\/+$/, '')
-      const path = (proto.submitPath || '/depth').trim()
-      targetUrl = /^https?:/i.test(path) ? path : `${base}${path.startsWith('/') ? '' : '/'}${path}`
+      const rawPath = (proto.async && proto.pollPath ? proto.pollPath : proto.submitPath || '/depth')
+        .trim()
+        .replace('{taskId}', 'probe-check')
+      targetUrl = /^https?:/i.test(rawPath)
+        ? rawPath
+        : `${base}${rawPath.startsWith('/') ? '' : '/'}${rawPath}`
       headers = channel.apiKey.trim() ? { Authorization: `Bearer ${channel.apiKey.trim()}` } : {}
-      summary = `深度同步端点：${targetUrl}（GET 探测，不会触发真实推理）`
+      summary = `深度${proto.async ? '异步轮询' : '同步'}端点：${targetUrl}（GET 探测，不会触发真实推理）`
     } else {
       const proto = resolveMeshGenProtocol(channel.meshGen, channel.model)
       if (!proto) return done({ ok: false, error: '尚未启用图生 3D 协议' })

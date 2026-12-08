@@ -92,6 +92,14 @@ export const DepthProtocolFields: React.FC<{
           {textField('提交端点', 'submitPath', '/depth')}
           {textField('原图字段名', 'imageField', 'image')}
           {textField('深度图字段路径', 'resultField', 'depth_image（可写 data.depth_image）')}
+          {textField('轮询端点（留空=同步）', 'pollPath', '/depth/tasks/{taskId}')}
+          {textField('任务 id 字段（异步必填）', 'taskIdField', 'data.task_id')}
+          {textField('轮询状态字段', 'statusField', 'status')}
+        </div>
+      )}
+      {depth.enabled && depth.pollPath && depth.taskIdField && (
+        <div className="text-xs text-subtle-ink">
+          已按异步模式执行：提交只返回任务 id，随后按状态字段轮询到完成再取深度图（最长 10 分钟）。
         </div>
       )}
       {depth.enabled && (

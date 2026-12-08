@@ -15,6 +15,9 @@ import { assertSafeResultUrlForChannel, readLimitedBuffer } from './resultDownlo
 import { withRequestTimeout } from './imageChannelExec'
 
 const DEPTH_REQUEST_TIMEOUT_MS = 60_000
+const DEPTH_POLL_TIMEOUT_MS = 600_000
+const DEPTH_SUCCESS_STATUSES = new Set(['succeeded', 'succeed', 'success', 'completed', 'complete', 'done'])
+const DEPTH_FAILED_STATUSES = new Set(['failed', 'failure', 'error', 'cancelled', 'canceled', 'expired', 'timeout'])
 const DEFAULT_MAX_DEPTH_DOWNLOAD_BYTES = 64 * 1024 * 1024
 
 export interface ResolvedDepthProtocol {
@@ -22,6 +25,12 @@ export interface ResolvedDepthProtocol {
   submitPath: string
   imageField: string
   resultField: string
+  /** 异步模式：提交只返回任务 id，需轮询取图 */
+  async: boolean
+  pollPath?: string
+  taskIdField?: string
+  statusField: string
+  pollIntervalMs: number
 }
 
 export function resolveDepthProtocol(
@@ -29,11 +38,19 @@ export function resolveDepthProtocol(
   channelModel: string
 ): ResolvedDepthProtocol | null {
   if (!depth || depth.enabled !== true) return null
+  const pollPath = depth.pollPath?.trim() || undefined
+  const taskIdField = depth.taskIdField?.trim() || undefined
   return {
     model: depth.model?.trim() || channelModel,
     submitPath: depth.submitPath?.trim() || '/depth',
     imageField: depth.imageField?.trim() || 'image',
-    resultField: depth.resultField?.trim() || 'depth_image'
+    resultField: depth.resultField?.trim() || 'depth_image',
+    // 两者同时配置才进异步模式，避免只填一半时误判
+    async: Boolean(pollPath && taskIdField),
+    pollPath,
+    taskIdField,
+    statusField: depth.statusField?.trim() || 'status',
+    pollIntervalMs: Math.max(500, depth.pollIntervalMs ?? 3000)
   }
 }
 
@@ -93,7 +110,51 @@ async function readErrorText(res: Response): Promise<string> {
   }
 }
 
-/** 跑一次深度估计，返回深度图字节；任何一步失败抛带原因的 Error（由工具层汇总降级） */
+/** 深度图字节落地：URL 下载（含同源与体积守卫）/ base64 解码 */
+async function toDepthBytes(
+  parsed: DepthResult,
+  proto: ResolvedDepthProtocol,
+  baseUrl: string,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal
+): Promise<Uint8Array> {
+  if (parsed.kind === 'url') {
+    assertSafeResultUrlForChannel(parsed.url, baseUrl)
+    const imgRes = await fetchImpl(parsed.url, {
+      signal: withRequestTimeout(signal, DEPTH_REQUEST_TIMEOUT_MS),
+      redirect: 'error'
+    })
+    if (!imgRes.ok) throw new Error(`深度图下载失败（${imgRes.status}）`)
+    return new Uint8Array(await readLimitedBuffer(imgRes, DEFAULT_MAX_DEPTH_DOWNLOAD_BYTES))
+  }
+  if (parsed.kind === 'base64') return new Uint8Array(Buffer.from(parsed.base64, 'base64'))
+  throw new Error(`深度服务响应里没找到深度图字段「${proto.resultField}」`)
+}
+
+function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error('操作已取消'))
+      return
+    }
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        reject(new Error('操作已取消'))
+      },
+      { once: true }
+    )
+  })
+}
+
+/**
+ * 跑一次深度估计，返回深度图字节；任何一步失败抛带原因的 Error（由工具层汇总降级）。
+ * 两种模式：
+ * - 同步（默认）：POST 直接返回深度图或结果字段；
+ * - 异步（协议配了 pollPath + taskIdField）：POST 拿任务 id → 轮询到完成 → 取深度图。
+ */
 export async function runDepthEstimation(
   params: {
     baseUrl: string
@@ -105,14 +166,15 @@ export async function runDepthEstimation(
   deps: DepthRunDeps = {}
 ): Promise<Uint8Array> {
   const fetchImpl = deps.fetchImpl ?? fetch
+  const signal = params.signal ?? new AbortController().signal
+  const authHeaders: Record<string, string> = params.apiKey
+    ? { Authorization: `Bearer ${params.apiKey}` }
+    : {}
   const res = await fetchImpl(joinUrl(params.baseUrl, params.proto.submitPath), {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(params.apiKey ? { Authorization: `Bearer ${params.apiKey}` } : {})
-    },
+    headers: { 'Content-Type': 'application/json', ...authHeaders },
     body: JSON.stringify(buildDepthSubmitBody({ proto: params.proto, imageDataUrl: params.imageDataUrl })),
-    signal: withRequestTimeout(params.signal ?? new AbortController().signal, DEPTH_REQUEST_TIMEOUT_MS),
+    signal: withRequestTimeout(signal, DEPTH_REQUEST_TIMEOUT_MS),
     redirect: 'error'
   })
   if (!res.ok) {
@@ -129,18 +191,54 @@ export async function runDepthEstimation(
   } catch {
     throw new Error('深度服务响应不是图片也不是 JSON，无法解析')
   }
-  const parsed = parseDepthResult(json, params.proto)
-  if (parsed.kind === 'url') {
-    assertSafeResultUrlForChannel(parsed.url, params.baseUrl)
-    const imgRes = await fetchImpl(parsed.url, {
-      signal: withRequestTimeout(params.signal ?? new AbortController().signal, DEPTH_REQUEST_TIMEOUT_MS),
+  if (!params.proto.async) {
+    return toDepthBytes(parseDepthResult(json, params.proto), params.proto, params.baseUrl, fetchImpl, signal)
+  }
+
+  const taskIdRaw = getByPath(json, params.proto.taskIdField ?? '')
+  const taskId = typeof taskIdRaw === 'string' || typeof taskIdRaw === 'number' ? String(taskIdRaw) : ''
+  if (!taskId) {
+    throw new Error(
+      `深度任务提交响应里没找到任务 id（字段路径 ${params.proto.taskIdField}），请在渠道深度协议里核对 taskIdField`
+    )
+  }
+  const deadline = Date.now() + DEPTH_POLL_TIMEOUT_MS
+  for (;;) {
+    if (signal.aborted) throw new Error('操作已取消')
+    if (Date.now() > deadline) {
+      throw new Error(`深度任务轮询超时（${Math.round(DEPTH_POLL_TIMEOUT_MS / 1000)} 秒未完成，任务 id ${taskId}）`)
+    }
+    await sleepWithSignal(params.proto.pollIntervalMs, signal)
+    const pollUrl = joinUrl(
+      params.baseUrl,
+      (params.proto.pollPath ?? '').replace('{taskId}', encodeURIComponent(taskId))
+    )
+    const pollRes = await fetchImpl(pollUrl, {
+      method: 'GET',
+      headers: authHeaders,
+      signal: withRequestTimeout(signal, DEPTH_REQUEST_TIMEOUT_MS),
       redirect: 'error'
     })
-    if (!imgRes.ok) throw new Error(`深度图下载失败（${imgRes.status}）`)
-    return new Uint8Array(await readLimitedBuffer(imgRes, DEFAULT_MAX_DEPTH_DOWNLOAD_BYTES))
+    if (!pollRes.ok) {
+      throw new Error(`深度任务轮询失败：HTTP ${pollRes.status}：${await readErrorText(pollRes)}`)
+    }
+    const pollJson: unknown = await pollRes.json().catch(() => null)
+    const statusRaw = getByPath(pollJson, params.proto.statusField)
+    const status = typeof statusRaw === 'string' ? statusRaw.toLowerCase() : ''
+    if (DEPTH_FAILED_STATUSES.has(status)) {
+      throw new Error(`深度任务失败（status=${status}，任务 id ${taskId}）`)
+    }
+    if (DEPTH_SUCCESS_STATUSES.has(status)) {
+      const parsed = parseDepthResult(pollJson, params.proto)
+      if (parsed.kind === 'none') {
+        throw new Error(`深度任务已完成但结果字段「${params.proto.resultField}」未取到深度图（任务 id ${taskId}）`)
+      }
+      return toDepthBytes(parsed, params.proto, params.baseUrl, fetchImpl, signal)
+    }
+    // 状态字段缺失或不在已知集合：只要结果字段已就绪就直接取（兼容不回状态的服务）
+    const maybe = parseDepthResult(pollJson, params.proto)
+    if (maybe.kind !== 'none') {
+      return toDepthBytes(maybe, params.proto, params.baseUrl, fetchImpl, signal)
+    }
   }
-  if (parsed.kind === 'base64') {
-    return new Uint8Array(Buffer.from(parsed.base64, 'base64'))
-  }
-  throw new Error(`深度服务响应里没找到深度图字段「${params.proto.resultField}」`)
 }
