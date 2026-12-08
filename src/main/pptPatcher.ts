@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 
 import { posix } from 'node:path'
 import JSZip from 'jszip'
 import type { PptOperation } from '@shared/protocol'
+import { findGroupXformForShape, patchXfrm } from './pptGroupXform'
 import { patchRPrChildren } from './pptRpr'
 
 const DEFAULT_W = 12192000
@@ -102,27 +103,6 @@ function findShapeBlock(
   return null
 }
 
-function patchXfrm(block: string, op: PptOperation, slideW: number, slideH: number): string {
-  const x = Math.round(((op.xPct ?? 0) / 100) * slideW)
-  const y = Math.round(((op.yPct ?? 0) / 100) * slideH)
-  const cx = Math.max(1, Math.round(((op.wPct ?? 10) / 100) * slideW))
-  const cy = Math.max(1, Math.round(((op.hPct ?? 10) / 100) * slideH))
-  const offExt = `<a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/>`
-
-  const xfrmRe = /<(a|p):xfrm\b[^>]*>[\s\S]*?<\/\1:xfrm>/
-  if (xfrmRe.test(block)) {
-    return block.replace(xfrmRe, (xfrm) => {
-      const open = /^<(a|p):xfrm\b[^>]*>/.exec(xfrm)?.[0] ?? '<a:xfrm>'
-      return `${open}${offExt}</${open.includes('<p:') ? 'p' : 'a'}:xfrm>`
-    })
-  }
-  const selfClosing = /<p:spPr\b([^>]*)\/>/
-  if (selfClosing.test(block)) {
-    return block.replace(selfClosing, `<p:spPr$1><a:xfrm>${offExt}</a:xfrm></p:spPr>`)
-  }
-  // 没有 xfrm 时插到 spPr 开头
-  return block.replace(/(<p:spPr\b[^>]*>)/, `$1<a:xfrm>${offExt}</a:xfrm>`)
-}
 
 function patchAlignInBlock(block: string, align: string): string {
   const algn = ALIGN_MAP[align]
@@ -218,7 +198,7 @@ function patchShapeInSlideXml(
   } else if (op.op === 'update_style') {
     block = applyUpdateStyleToBlock(block, op)
   } else if (op.op === 'update_geometry') {
-    block = patchXfrm(block, op, slideW, slideH)
+    block = patchXfrm(block, op, slideW, slideH, findGroupXformForShape(slideXml, shapeId))
   }
 
   const xml = slideXml.slice(0, found.start) + block + slideXml.slice(found.end)

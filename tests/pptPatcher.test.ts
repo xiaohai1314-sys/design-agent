@@ -661,3 +661,62 @@ describe('二审回归补充', () => {
     expect(notes).toContain('多行 master 备注')
   })
 })
+
+describe('组合形状（grpSp）坐标变换', () => {
+  const GROUP_SLIDE_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+<p:grpSp>
+<p:nvGrpSpPr><p:cNvPr id="10" name="组合 1"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6096000" cy="3429000"/><a:chOff x="0" y="0"/><a:chExt cx="12192000" cy="6858000"/></a:xfrm></p:grpSpPr>
+<p:sp><p:nvSpPr><p:cNvPr id="11" name="组内方块"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+<p:spPr><a:xfrm><a:off x="1219200" y="685800"/><a:ext cx="1219200" cy="685800"/></a:xfrm><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr>
+<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN"/><a:t>组内方块</a:t></a:r></a:p></p:txBody>
+</p:sp></p:grpSp>
+</p:spTree></p:cSld></p:sld>`
+
+  async function buildGroupDeck(): Promise<string> {
+    const zip = new JSZip()
+    zip.file('ppt/slides/slide1.xml', GROUP_SLIDE_XML)
+    const bytes = await zip.generateAsync({ type: 'uint8array' })
+    const p = join(sandbox, `group-${Date.now()}-${Math.random().toString(36).slice(2)}.pptx`)
+    writeFileSync(p, Buffer.from(bytes))
+    return p
+  }
+
+  it('解析层把组内子坐标映射回幻灯片坐标（组缩放 0.5 → 5%）', async () => {
+    const p = await buildGroupDeck()
+    const deck = await parsePptxDeck(readFileSync(p), true)
+    const el = deck.slides[0].elements.find((e) => e.text === '组内方块')
+    expect(el).toBeTruthy()
+    // 子坐标 10%/10%，组缩放 0.5 → 幻灯片 5%/5%
+    expect(Math.abs(el!.xPct - 5)).toBeLessThan(0.5)
+    expect(Math.abs(el!.yPct - 5)).toBeLessThan(0.5)
+    expect(Math.abs(el!.wPct - 5)).toBeLessThan(0.5)
+    expect(Math.abs(el!.hPct - 5)).toBeLessThan(0.5)
+  })
+
+  it('update_geometry 反变换写回子坐标系，重解析位置一致', async () => {
+    const p = await buildGroupDeck()
+    const deck = await parsePptxDeck(readFileSync(p), true)
+    const el = deck.slides[0].elements[0]
+    const res = await applyPptOperationsToFile(p, [
+      {
+        op: 'update_geometry',
+        slideId: deck.slides[0].slideId,
+        elementId: el.elementId,
+        xPct: 20,
+        yPct: 20,
+        wPct: 10,
+        hPct: 10
+      }
+    ])
+    expect(res.ok).toBe(true)
+    const after = await parsePptxDeck(readFileSync(p), true)
+    const el2 = after.slides[0].elements.find((e) => e.elementId === el.elementId)!
+    expect(Math.abs(el2.xPct - 20)).toBeLessThan(0.5)
+    expect(Math.abs(el2.yPct - 20)).toBeLessThan(0.5)
+    expect(Math.abs(el2.wPct - 10)).toBeLessThan(0.5)
+    expect(Math.abs(el2.hPct - 10)).toBeLessThan(0.5)
+  })
+})

@@ -361,6 +361,12 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
     return deps.pptEditService.undo(target)
   })
 
+  ipcMain.handle(IPC_CHANNELS.PptWorkbenchRedo, (_e, pptPath: string) => {
+    const target = guards().assertWritableWorkspacePath(pptPath)
+    deps.pptEditService ??= new PptEditService(join(app.getPath('userData'), 'ppt-undo'))
+    return deps.pptEditService.redo(target)
+  })
+
   ipcMain.handle(
     IPC_CHANNELS.CanvasExportPng,
     async (

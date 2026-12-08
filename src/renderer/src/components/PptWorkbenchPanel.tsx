@@ -9,6 +9,7 @@ import {
   CheckSquare,
   ImagePlus,
   LoaderCircle,
+  Redo2,
   Sparkles,
   Trash2,
   Type,
@@ -91,6 +92,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
   const [drag, setDrag] = useState<DragState | null>(null)
   const [busy, setBusy] = useState(false)
   const [canUndo, setCanUndo] = useState(false)
+  const [canRedo, setCanRedo] = useState(false)
   const [menu, setMenu] = useState<{ elementId: string; x: number; y: number } | null>(null)
   const [bgDraft, setBgDraft] = useState('#ffffff')
   const [fontDraft, setFontDraft] = useState('18')
@@ -105,6 +107,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
   useEffect(() => {
     revisionRef.current = undefined
     setCanUndo(false)
+    setCanRedo(false)
   }, [filePath])
 
   useEffect(() => {
@@ -264,6 +267,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
       }
       revisionRef.current = res.revision
       setCanUndo(res.canUndo)
+      setCanRedo(Boolean(res.canRedo))
       setReloadNonce((n) => n + 1)
       return true
     } catch (err) {
@@ -361,9 +365,8 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
             ...cur.current
           }
         ])
-      } else if (cur.mode === 'move') {
-        toggleElementSelection(el)
       }
+      // 单击只做本地选中（编辑用）；AI 选区改由 Shift+单击勾选，两种意图不再互相污染
     }
 
     window.addEventListener('pointermove', onMove)
@@ -381,6 +384,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
       // undo 在主进程 bumpRevision：渲染端必须同步，否则下一次编辑必报 stale
       if (typeof res.revision === 'number') revisionRef.current = res.revision
       setCanUndo(res.canUndo)
+      setCanRedo(Boolean(res.canRedo))
       setReloadNonce((n) => n + 1)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -388,6 +392,67 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
       setBusy(false)
     }
   }
+
+  const redo = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      const res = await window.designAgent.pptWorkbench.redo(filePath)
+      if (!res.ok) {
+        setError(res.error || '没有可重做的版本')
+        return
+      }
+      if (typeof res.revision === 'number') revisionRef.current = res.revision
+      setCanUndo(res.canUndo)
+      setCanRedo(Boolean(res.canRedo))
+      setReloadNonce((n) => n + 1)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // 键盘快捷键：Ctrl+Z 撤销 / Ctrl+Y 或 Ctrl+Shift+Z 重做 / Delete 删除选中元素。
+  // 输入框聚焦时让位给原生撤销与删除，避免吞字。
+  const shortcutRef = useRef<{ undo: () => void; redo: () => void; del: () => void }>({
+    undo: () => {},
+    redo: () => {},
+    del: () => {}
+  })
+  shortcutRef.current = {
+    undo: () => void undo(),
+    redo: () => void redo(),
+    del: () => {
+      if (!selectedElementId || !activeSlide || busy) return
+      void applyOps([
+        { op: 'delete_element', slideId: activeSlide.slideId, elementId: selectedElementId }
+      ])
+    }
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const target = e.target as HTMLElement | null
+      const typing =
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'INPUT' ||
+        target?.isContentEditable === true
+      if (typing) return
+      const mod = e.ctrlKey || e.metaKey
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) shortcutRef.current.redo()
+        else shortcutRef.current.undo()
+      } else if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault()
+        shortcutRef.current.redo()
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        shortcutRef.current.del()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const insertText = (): void => {
     if (!activeSlide) return
@@ -480,6 +545,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
             <CheckSquare className="w-3 h-3" />
             <span>选中整页 {activeSlide?.index}</span>
           </button>
+          <span className="text-subtle-ink hidden sm:inline">Shift+单击元素加入 AI 选区</span>
           {selection && normPath(selection.documentPath) === normPath(filePath) && (
             <span className="text-subtle-ink truncate">
               AI 选区：{selection.referenceLabels?.join('、') ?? ''}
@@ -499,6 +565,16 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
         >
           <Undo2 className="w-3.5 h-3.5" />
           <span>撤销</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void redo()}
+          disabled={busy || !canRedo}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
+          title="重做（Ctrl+Y / Ctrl+Shift+Z）；新的编辑会清空重做栈"
+        >
+          <Redo2 className="w-3.5 h-3.5" />
+          <span>重做</span>
         </button>
         <span className="w-px h-4 bg-line" />
         <button
@@ -675,7 +751,11 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                       onPointerDown={(e) => {
                         if (!isEditing) startDrag(e, el, 'move')
                       }}
-                      onClick={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        // AI 选区只在 Shift+单击时切换，单击保持本地编辑选中
+                        if (e.shiftKey) toggleElementSelection(el)
+                      }}
                       onDoubleClick={(e) => {
                         e.stopPropagation()
                         if (el.kind !== 'text') return
@@ -688,7 +768,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                         setSelectedElementId(el.elementId)
                         setMenu({ elementId: el.elementId, x: e.clientX, y: e.clientY })
                       }}
-                      title={`${el.name} — 双击改字 / 拖动移动 / 右键更多`}
+                      title={`${el.name} — 双击改字 / 拖动移动 / Shift+单击加入 AI 选区 / 右键更多`}
                       style={{
                         left: `${box.xPct}%`,
                         top: `${box.yPct}%`,

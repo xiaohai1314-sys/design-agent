@@ -155,6 +155,7 @@ export const IPC_CHANNELS = {
   PptWorkbenchApplyProposal: 'ppt-workbench:apply-proposal',
   PptWorkbenchApplyEdits: 'ppt-workbench:apply-edits',
   PptWorkbenchUndo: 'ppt-workbench:undo',
+  PptWorkbenchRedo: 'ppt-workbench:redo',
   ShellOpenPath: 'shell:open-path',
   ShellShowItemInFolder: 'shell:show-item-in-folder',
   SkillsList: 'skills:list',
@@ -1113,9 +1114,11 @@ export interface DesignAgentBridgeApi {
       operationId?: string
       /** 调用方持有的修订号：与当前不符时拒绝（stale），防止两处同时改 */
       expectedRevision?: number
-    }) => Promise<{ ok: boolean; appliedCount: number; canUndo: boolean; revision?: number; error?: string }>
+    }) => Promise<{ ok: boolean; appliedCount: number; canUndo: boolean; canRedo?: boolean; revision?: number; error?: string }>
     /** 撤销上一版（内存栈为空时尝试恢复磁盘快照）；revision 为撤销后的当前修订号 */
-    undo: (pptPath: string) => Promise<{ ok: boolean; canUndo: boolean; revision?: number; error?: string }>
+    undo: (pptPath: string) => Promise<{ ok: boolean; canUndo: boolean; canRedo?: boolean; revision?: number; error?: string }>
+    /** 重做被撤销的一版（任何新编辑会清空重做栈） */
+    redo: (pptPath: string) => Promise<{ ok: boolean; canUndo: boolean; canRedo?: boolean; revision?: number; error?: string }>
   }
   skills: {
     list: () => Promise<SkillInfo[]>

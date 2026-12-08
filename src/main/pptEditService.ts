@@ -20,6 +20,8 @@ export interface PptEditResult {
   ok: boolean
   appliedCount: number
   canUndo: boolean
+  /** 是否还能重做（新编辑会清空重做栈） */
+  canRedo?: boolean
   /** 文件当前修订号：每次成功编辑/撤销递增；调用方下次携带 expectedRevision 做并发校验 */
   revision?: number
   error?: string
@@ -28,6 +30,7 @@ export interface PptEditResult {
 export interface PptUndoResult {
   ok: boolean
   canUndo: boolean
+  canRedo?: boolean
   revision?: number
   error?: string
 }
@@ -52,6 +55,8 @@ const MAX_IDEMPOTENCY = 128
  */
 export class PptEditService {
   private readonly undoStacks = new Map<string, Buffer[]>()
+  /** 重做栈：undo 时把被替换的当前版本压入；任何新编辑清空（经典 undo/redo 语义） */
+  private readonly redoStacks = new Map<string, Buffer[]>()
   /** 内存栈已撤销到底的文件：本次会话不再回退磁盘快照，避免跳回较新的版本 */
   private readonly exhausted = new Set<string>()
   /** 文件路径 → 当前修订号 */
@@ -158,7 +163,9 @@ export class PptEditService {
       return { ...result, canUndo: stack.length > 0 }
     }
     const revision = this.bumpRevision(key)
-    const withRevision = { ...result, canUndo: stack.length > 0, revision }
+    // 新编辑让旧的重做链失效（经典 undo/redo 语义）
+    this.redoStacks.delete(key)
+    const withRevision = { ...result, canUndo: stack.length > 0, canRedo: false, revision }
     if (opId) this.rememberIdempotency(key, opId, requestHash, withRevision)
     return withRevision
   }
@@ -172,38 +179,103 @@ export class PptEditService {
     const stack = this.undoStacks.get(key) ?? []
     if (stack.length > 0) {
       const previous = stack.pop()!
+      const current = this.readIfExists(diskPath)
       try {
         this.writeAtomic(diskPath, previous)
+        if (current) this.pushRedo(key, current)
         if (stack.length === 0) this.exhausted.add(key)
-        return { ok: true, canUndo: stack.length > 0, revision: this.bumpRevision(key) }
+        return {
+          ok: true,
+          canUndo: stack.length > 0,
+          canRedo: this.canRedo(key),
+          revision: this.bumpRevision(key)
+        }
       } catch (err) {
         stack.push(previous)
         return {
           ok: false,
           canUndo: stack.length > 0,
+          canRedo: this.canRedo(key),
           error: err instanceof Error ? err.message : String(err)
         }
       }
     }
     // 内存栈为空：只有本次会话从未撤销过（例如重启后）才用磁盘快照兜底
     if (this.exhausted.has(key)) {
-      return { ok: false, canUndo: false, error: '没有可撤销的版本' }
+      return { ok: false, canUndo: false, canRedo: this.canRedo(key), error: '没有可撤销的版本' }
     }
     const draft = this.popLatestDraft(key)
     if (!draft) {
       this.exhausted.add(key)
-      return { ok: false, canUndo: false, error: '没有可撤销的版本' }
+      return { ok: false, canUndo: false, canRedo: this.canRedo(key), error: '没有可撤销的版本' }
     }
+    const current = this.readIfExists(diskPath)
     try {
       this.writeAtomic(diskPath, draft)
-      return { ok: true, canUndo: false, revision: this.bumpRevision(key) }
+      if (current) this.pushRedo(key, current)
+      return { ok: true, canUndo: false, canRedo: this.canRedo(key), revision: this.bumpRevision(key) }
     } catch (err) {
       return {
         ok: false,
         canUndo: false,
+        canRedo: this.canRedo(key),
         error: err instanceof Error ? err.message : String(err)
       }
     }
+  }
+
+  async redo(rawPath: string): Promise<PptUndoResult> {
+    const key = this.normKey(rawPath)
+    return this.withLock(key, () => this.redoUnlocked(key, rawPath))
+  }
+
+  private redoUnlocked(key: string, diskPath: string): PptUndoResult {
+    const stack = this.redoStacks.get(key) ?? []
+    const next = stack.pop()
+    if (!next) {
+      return { ok: false, canUndo: this.canUndo(key), canRedo: false, error: '没有可重做的版本' }
+    }
+    const current = this.readIfExists(diskPath)
+    try {
+      this.writeAtomic(diskPath, next)
+      // 重做把当前版本压回撤销栈：Ctrl+Z 能再撤回去
+      if (current) {
+        const undo = this.undoStacks.get(key) ?? []
+        undo.push(current)
+        while (undo.length > MAX_UNDO) undo.shift()
+        this.undoStacks.set(key, undo)
+        this.exhausted.delete(key)
+      }
+      return {
+        ok: true,
+        canUndo: this.canUndo(key),
+        canRedo: stack.length > 0,
+        revision: this.bumpRevision(key)
+      }
+    } catch (err) {
+      stack.push(next)
+      return {
+        ok: false,
+        canUndo: this.canUndo(key),
+        canRedo: this.canRedo(key),
+        error: err instanceof Error ? err.message : String(err)
+      }
+    }
+  }
+
+  private readIfExists(path: string): Buffer | undefined {
+    try {
+      return existsSync(path) ? readFileSync(path) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  private pushRedo(key: string, buf: Buffer): void {
+    const stack = this.redoStacks.get(key) ?? []
+    stack.push(buf)
+    while (stack.length > MAX_UNDO) stack.shift()
+    this.redoStacks.set(key, stack)
   }
 
   /** 原子写盘：先写同目录临时文件再 renameSync 替换，中途失败不会把原 PPT 写坏 */
@@ -249,6 +321,10 @@ export class PptEditService {
 
   private canUndo(pptPath: string): boolean {
     return (this.undoStacks.get(pptPath)?.length ?? 0) > 0
+  }
+
+  private canRedo(pptPath: string): boolean {
+    return (this.redoStacks.get(pptPath)?.length ?? 0) > 0
   }
 
   private rememberIdempotency(

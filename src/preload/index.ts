@@ -202,7 +202,8 @@ const api: DesignAgentBridgeApi = {
   pptWorkbench: {
     applyProposal: (proposal) => ipcRenderer.invoke(IPC_CHANNELS.PptWorkbenchApplyProposal, proposal),
     applyEdits: (payload) => ipcRenderer.invoke(IPC_CHANNELS.PptWorkbenchApplyEdits, payload),
-    undo: (pptPath) => ipcRenderer.invoke(IPC_CHANNELS.PptWorkbenchUndo, pptPath)
+    undo: (pptPath) => ipcRenderer.invoke(IPC_CHANNELS.PptWorkbenchUndo, pptPath),
+    redo: (pptPath) => ipcRenderer.invoke(IPC_CHANNELS.PptWorkbenchRedo, pptPath)
   },
   skills: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.SkillsList),

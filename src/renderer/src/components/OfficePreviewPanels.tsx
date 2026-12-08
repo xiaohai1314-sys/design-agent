@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import * as pdfjsLib from 'pdfjs-dist'
+import type { PDFPageProxy } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import ExcelJS from 'exceljs'
 import mammoth from 'mammoth'
@@ -125,37 +126,109 @@ export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =>
       cMapPacked: true,
       standardFontDataUrl: './pdfjs/standard_fonts/'
     })
+    let observer: IntersectionObserver | null = null
+
+    /** 文本层：透明文字叠加在画布上，支持选中/复制与搜索；宽度按 item.width 横向缩放对齐 */
+    const buildTextLayer = async (
+      page: PDFPageProxy,
+      viewport: ReturnType<PDFPageProxy['getViewport']>,
+      layer: HTMLDivElement
+    ): Promise<void> => {
+      try {
+        const content = await page.getTextContent()
+        for (const item of content.items) {
+          if (!('str' in item) || !item.str || !item.transform) continue
+          const tx = pdfjsLib.Util.transform(viewport.transform, item.transform)
+          const fontHeight = Math.hypot(tx[2], tx[3])
+          if (!Number.isFinite(fontHeight) || fontHeight <= 0) continue
+          const span = document.createElement('span')
+          span.textContent = item.str
+          span.style.cssText = `position:absolute;left:${tx[4]}px;top:${tx[5] - fontHeight}px;font-size:${fontHeight}px;color:transparent;white-space:pre;transform-origin:0 0;cursor:text;`
+          layer.appendChild(span)
+          const expected = (item.width ?? 0) * viewport.scale
+          const actual = span.getBoundingClientRect().width
+          if (expected > 0 && actual > 0) span.style.transform = `scaleX(${expected / actual})`
+        }
+      } catch {
+        // 文本层失败不影响画布显示
+      }
+    }
+
     task.promise
       .then(async (pdf) => {
         if (cancelled) return
         setNumPages(pdf.numPages)
-        const maxRender = Math.min(pdf.numPages, 40)
-        for (let pageNo = 1; pageNo <= maxRender; pageNo++) {
+        const firstPage = await pdf.getPage(1)
+        const firstViewport = firstPage.getViewport({ scale })
+        const defaultW = Math.floor(firstViewport.width)
+        const defaultH = Math.floor(firstViewport.height)
+
+        /** 单页按需渲染：占位尺寸先按首页估，渲染后按真实 viewport 修正 */
+        const renderPage = async (wrap: HTMLElement, pageNo: number): Promise<void> => {
+          if (wrap.dataset.rendered || cancelled) return
+          wrap.dataset.rendered = '1'
+          try {
+            const page = await pdf.getPage(pageNo)
+            if (cancelled) return
+            const viewport = page.getViewport({ scale })
+            wrap.style.width = `${Math.floor(viewport.width)}px`
+            const holder = document.createElement('div')
+            holder.className = 'relative mx-auto'
+            holder.style.width = `${Math.floor(viewport.width)}px`
+            holder.style.height = `${Math.floor(viewport.height)}px`
+
+            const canvas = document.createElement('canvas')
+            const dpr = Math.min(window.devicePixelRatio || 1, 2)
+            canvas.width = Math.floor(viewport.width * dpr)
+            canvas.height = Math.floor(viewport.height * dpr)
+            canvas.style.width = `${Math.floor(viewport.width)}px`
+            canvas.style.height = `${Math.floor(viewport.height)}px`
+            canvas.style.display = 'block'
+            const ctx = canvas.getContext('2d')!
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+            holder.appendChild(canvas)
+
+            const textLayer = document.createElement('div')
+            textLayer.style.cssText = 'position:absolute;inset:0;overflow:hidden;line-height:1;'
+            holder.appendChild(textLayer)
+
+            const footer = wrap.querySelector<HTMLElement>('[data-pdf-footer]')
+            wrap.insertBefore(holder, footer ?? null)
+            await buildTextLayer(page, viewport, textLayer)
+            if (cancelled) return
+            await page.render({ canvasContext: ctx, viewport, canvas }).promise
+          } catch {
+            // 单页渲染失败不拖垮整本
+          }
+        }
+
+        observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (!entry.isIntersecting) continue
+              const wrap = entry.target as HTMLElement
+              observer?.unobserve(wrap)
+              void renderPage(wrap, Number(wrap.dataset.page))
+            }
+          },
+          { root: host, rootMargin: '400px 0px' }
+        )
+
+        for (let pageNo = 1; pageNo <= pdf.numPages; pageNo++) {
           if (cancelled) return
-          const page = await pdf.getPage(pageNo)
-          const viewport = page.getViewport({ scale })
           const wrap = document.createElement('div')
+          wrap.dataset.page = String(pageNo)
           wrap.className = 'mb-3 bg-surface shadow-sm rounded-lg overflow-hidden border border-line mx-auto'
-          wrap.style.width = `${Math.floor(viewport.width)}px`
-
-          const canvas = document.createElement('canvas')
-          const dpr = Math.min(window.devicePixelRatio || 1, 2)
-          canvas.width = Math.floor(viewport.width * dpr)
-          canvas.height = Math.floor(viewport.height * dpr)
-          canvas.style.width = `${Math.floor(viewport.width)}px`
-          canvas.style.height = `${Math.floor(viewport.height)}px`
-          const ctx = canvas.getContext('2d')!
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-
+          wrap.style.width = `${defaultW}px`
+          wrap.style.minHeight = `${defaultH}px`
           const footer = document.createElement('div')
-          footer.className = 'px-2 py-1 text-xs text-subtle-ink bg-surface-muted border-t border-line text-center'
+          footer.dataset.pdfFooter = '1'
+          footer.className =
+            'px-2 py-1 text-xs text-subtle-ink bg-surface-muted border-t border-line text-center'
           footer.textContent = `第 ${pageNo} / ${pdf.numPages} 页`
-
-          wrap.appendChild(canvas)
           wrap.appendChild(footer)
           host.appendChild(wrap)
-
-          await page.render({ canvasContext: ctx, viewport, canvas }).promise
+          observer.observe(wrap)
         }
       })
       .catch((err: unknown) => {
@@ -164,6 +237,7 @@ export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =>
 
     return () => {
       cancelled = true
+      observer?.disconnect()
       void task.destroy()
     }
   }, [bytes, scale])
@@ -184,7 +258,7 @@ export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =>
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2">
       <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-surface-hover text-xs text-secondary-ink shrink-0">
-        <span>共 {numPages} 页</span>
+        <span>共 {numPages} 页 · 滚动到哪页渲染哪页，文字可选中复制</span>
         <div className="flex items-center gap-1">
           <button
             type="button"

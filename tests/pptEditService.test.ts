@@ -45,6 +45,40 @@ describe('PptEditService', () => {
     expect(readFileSync(deckPath).equals(original)).toBe(true)
   })
 
+  it('撤销后可重做，重做后再撤销回到原样', async () => {
+    const original = resetDeck()
+    const svc = new PptEditService(draftsDir)
+    const apply = await svc.apply(deckPath, BG_GREEN)
+    expect(apply.canRedo).toBe(false)
+    const edited = readFileSync(deckPath)
+
+    const undo = await svc.undo(deckPath)
+    expect(undo.ok).toBe(true)
+    expect(undo.canRedo).toBe(true)
+    expect(readFileSync(deckPath).equals(original)).toBe(true)
+
+    const redo = await svc.redo(deckPath)
+    expect(redo.ok).toBe(true)
+    expect(readFileSync(deckPath).equals(edited)).toBe(true)
+
+    const undo2 = await svc.undo(deckPath)
+    expect(undo2.ok).toBe(true)
+    expect(readFileSync(deckPath).equals(original)).toBe(true)
+  })
+
+  it('新编辑清空重做栈', async () => {
+    resetDeck()
+    const svc = new PptEditService(draftsDir)
+    await svc.apply(deckPath, BG_GREEN)
+    await svc.undo(deckPath)
+    const next = await svc.apply(deckPath, [
+      { op: 'set_background', slideId: 'slide-1', colorHex: '0000FF' }
+    ])
+    expect(next.ok).toBe(true)
+    expect(next.canRedo).toBe(false)
+    expect((await svc.redo(deckPath)).ok).toBe(false)
+  })
+
   it('重启后内存栈为空，从磁盘快照恢复', async () => {
     const original = resetDeck()
     const first = new PptEditService(draftsDir)

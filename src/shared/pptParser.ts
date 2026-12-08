@@ -113,6 +113,157 @@ function parseXfrmBox(
   }
 }
 
+/**
+ * 组合形状（`<p:grpSp>`）的坐标变换：组内子形状的 xfrm 是「子坐标系」坐标，
+ * 需经组自身的 off/ext/chOff/chExt 映射回幻灯片坐标，否则组内元素会错位。
+ * 支持嵌套组合：父变换先于子变换应用。旋转/翻转暂不处理（解析层只做平移与缩放）。
+ */
+interface GroupXform {
+  offX: number
+  offY: number
+  scaleX: number
+  scaleY: number
+  chOffX: number
+  chOffY: number
+}
+
+const IDENTITY_GROUP: GroupXform = { offX: 0, offY: 0, scaleX: 1, scaleY: 1, chOffX: 0, chOffY: 0 }
+
+function readGroupXform(grpSpPr: XmlNode | undefined): GroupXform | null {
+  const xfrm = findFirst(grpSpPr, 'xfrm')
+  if (!xfrm) return null
+  const off = findFirst(xfrm, 'off')
+  const ext = findFirst(xfrm, 'ext')
+  const chOff = findFirst(xfrm, 'chOff')
+  const chExt = findFirst(xfrm, 'chExt')
+  const offX = Number(off?.attrs.x ?? 0)
+  const offY = Number(off?.attrs.y ?? 0)
+  const cx = Number(ext?.attrs.cx ?? 0)
+  const cy = Number(ext?.attrs.cy ?? 0)
+  const chOffX = Number(chOff?.attrs.x ?? 0)
+  const chOffY = Number(chOff?.attrs.y ?? 0)
+  const chCx = Number(chExt?.attrs.cx ?? 0)
+  const chCy = Number(chExt?.attrs.cy ?? 0)
+  return {
+    offX,
+    offY,
+    scaleX: chCx > 0 && cx > 0 ? cx / chCx : 1,
+    scaleY: chCy > 0 && cy > 0 ? cy / chCy : 1,
+    chOffX,
+    chOffY
+  }
+}
+
+function composeGroupXform(parent: GroupXform, child: GroupXform): GroupXform {
+  // 子组坐标系先映射到父组的子坐标系，再叠加父变换
+  return {
+    offX: parent.offX + (child.offX - parent.chOffX) * parent.scaleX,
+    offY: parent.offY + (child.offY - parent.chOffY) * parent.scaleY,
+    scaleX: parent.scaleX * child.scaleX,
+    scaleY: parent.scaleY * child.scaleY,
+    chOffX: child.chOffX,
+    chOffY: child.chOffY
+  }
+}
+
+function isIdentityXform(t: GroupXform): boolean {
+  return (
+    t.offX === 0 &&
+    t.offY === 0 &&
+    t.scaleX === 1 &&
+    t.scaleY === 1 &&
+    t.chOffX === 0 &&
+    t.chOffY === 0
+  )
+}
+
+/** 占位符继承：slide 里的占位符通常不带 xfrm，位置/尺寸来自 layout，再回退 master */
+interface PlaceholderBoxEmu {
+  x: number
+  y: number
+  cx: number
+  cy: number
+}
+
+function placeholderKey(ph: XmlNode): string {
+  return ph.attrs.idx ?? ph.attrs.type ?? 'body'
+}
+
+function collectPlaceholders(tree: XmlNode, out: Map<string, PlaceholderBoxEmu>): void {
+  const spTree = findAllDesc(tree, 'spTree')[0]
+  if (!spTree) return
+  const walk = (nodes: XmlNode[]): void => {
+    for (const node of nodes) {
+      const tag = localTag(node.tag)
+      if (tag === 'grpSp') {
+        walk(node.children)
+        continue
+      }
+      if (tag !== 'sp' && tag !== 'pic') continue
+      const nvTag = tag === 'sp' ? 'nvSpPr' : 'nvPicPr'
+      const ph = findFirst(findFirst(node, nvTag), 'ph')
+      if (!ph) continue
+      const key = placeholderKey(ph)
+      if (out.has(key)) continue
+      const xfrm = findFirst(findFirst(node, 'spPr'), 'xfrm')
+      const off = findFirst(xfrm, 'off')
+      const ext = findFirst(xfrm, 'ext')
+      if (!off || !ext) continue
+      out.set(key, {
+        x: Number(off.attrs.x ?? 0),
+        y: Number(off.attrs.y ?? 0),
+        cx: Number(ext.attrs.cx ?? 0),
+        cy: Number(ext.attrs.cy ?? 0)
+      })
+    }
+  }
+  walk(spTree.children)
+}
+
+function boxFromEmu(
+  box: PlaceholderBoxEmu | undefined,
+  slideW: number,
+  slideH: number
+): { xPct: number; yPct: number; wPct: number; hPct: number } | null {
+  if (!box || box.cx <= 0 || box.cy <= 0) return null
+  return {
+    xPct: Math.max(0, Math.min(100, (box.x / slideW) * 100)),
+    yPct: Math.max(0, Math.min(100, (box.y / slideH) * 100)),
+    wPct: Math.max(1, Math.min(100, (box.cx / slideW) * 100)),
+    hPct: Math.max(1, Math.min(100, (box.cy / slideH) * 100))
+  }
+}
+
+/** spPr 里是否自带完整 xfrm（off + ext）；缺失时走版式占位符继承 */
+function hasExplicitXfrm(spPr: XmlNode | undefined): boolean {
+  const xfrm = findFirst(spPr, 'xfrm')
+  return Boolean(findFirst(xfrm, 'off') && findFirst(xfrm, 'ext'))
+}
+
+/** 把组内子坐标系的百分比框映射回幻灯片百分比框 */
+function applyGroupXformToBox(
+  box: { xPct: number; yPct: number; wPct: number; hPct: number },
+  t: GroupXform,
+  slideW: number,
+  slideH: number
+): { xPct: number; yPct: number; wPct: number; hPct: number } {
+  if (isIdentityXform(t)) return box
+  const xEmu = (box.xPct / 100) * slideW
+  const yEmu = (box.yPct / 100) * slideH
+  const wEmu = (box.wPct / 100) * slideW
+  const hEmu = (box.hPct / 100) * slideH
+  const x = t.offX + (xEmu - t.chOffX) * t.scaleX
+  const y = t.offY + (yEmu - t.chOffY) * t.scaleY
+  const w = wEmu * t.scaleX
+  const h = hEmu * t.scaleY
+  return {
+    xPct: Math.max(0, Math.min(100, (x / slideW) * 100)),
+    yPct: Math.max(0, Math.min(100, (y / slideH) * 100)),
+    wPct: Math.max(1, Math.min(100, (w / slideW) * 100)),
+    hPct: Math.max(1, Math.min(100, (h / slideH) * 100))
+  }
+}
+
 function parseParagraphs(txBody: XmlNode | undefined, themeColors: Record<string, string>): PptParagraph[] {
   if (!txBody) return []
   const paras: PptParagraph[] = []
@@ -226,17 +377,67 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
       }
     }
 
+    // 版式/母版继承：占位符在 slide 里通常不带 xfrm，位置/尺寸取自 layout，再回退 master；
+    // 背景同理（slide 未设背景时继承 layout / master）
+    const layoutPlaceholders = new Map<string, PlaceholderBoxEmu>()
+    const masterPlaceholders = new Map<string, PlaceholderBoxEmu>()
+    let layoutBg: string | undefined
+    let masterBg: string | undefined
+    for (const rel of relMap.values()) {
+      if (!rel.type.endsWith('/slideLayout') || !zip.file(rel.target)) continue
+      const layoutTree = parseXml(await zip.file(rel.target)!.async('string'))
+      layoutBg = parseColorFromNode(findFirst(findAllDesc(layoutTree, 'bgPr')[0], 'solidFill'), themeColors)
+      collectPlaceholders(layoutTree, layoutPlaceholders)
+      const layoutBase = rel.target.split('/').pop() ?? ''
+      const layoutRelFile = zip.file(`ppt/slideLayouts/_rels/${layoutBase}.rels`)
+      if (!layoutRelFile) continue
+      const layoutRelTree = parseXml(await layoutRelFile.async('string'))
+      for (const mrel of findAllDesc(layoutRelTree, 'Relationship')) {
+        if (!(mrel.attrs.Type ?? '').endsWith('/slideMaster') || !mrel.attrs.Target) continue
+        const masterPath = mrel.attrs.Target.replace(/^(\.\.\/)+/, 'ppt/').replace(/^\/+/, '')
+        const masterFile = zip.file(masterPath)
+        if (!masterFile) continue
+        const masterTree = parseXml(await masterFile.async('string'))
+        masterBg = parseColorFromNode(findFirst(findAllDesc(masterTree, 'bgPr')[0], 'solidFill'), themeColors)
+        collectPlaceholders(masterTree, masterPlaceholders)
+      }
+    }
+
     const bgNode = findAllDesc(tree, 'bgPr')[0]
-    const backgroundHex = parseColorFromNode(findFirst(bgNode, 'solidFill'), themeColors)
+    const backgroundHex =
+      parseColorFromNode(findFirst(bgNode, 'solidFill'), themeColors) ?? layoutBg ?? masterBg
 
     const spTree = findAllDesc(tree, 'spTree')[0]
     const elements: PptElementModel[] = []
 
-    const visitNodes = async (nodes: XmlNode[]): Promise<void> => {
+    // 形状框：自带 xfrm 直接用；占位符缺 xfrm 时按 layout → master 继承位置/尺寸
+    const resolveBox = (
+      node: XmlNode,
+      nvTag: string,
+      spPr: XmlNode | undefined,
+      transform: GroupXform
+    ): { xPct: number; yPct: number; wPct: number; hPct: number } => {
+      if (!hasExplicitXfrm(spPr)) {
+        const ph = findFirst(findFirst(node, nvTag), 'ph')
+        if (ph) {
+          const key = placeholderKey(ph)
+          const inherited = boxFromEmu(
+            layoutPlaceholders.get(key) ?? masterPlaceholders.get(key),
+            slideW,
+            slideH
+          )
+          if (inherited) return applyGroupXformToBox(inherited, transform, slideW, slideH)
+        }
+      }
+      return applyGroupXformToBox(parseXfrmBox(spPr, slideW, slideH), transform, slideW, slideH)
+    }
+
+    const visitNodes = async (nodes: XmlNode[], transform: GroupXform): Promise<void> => {
       for (const node of nodes) {
         const tag = localTag(node.tag)
         if (tag === 'grpSp') {
-          await visitNodes(node.children)
+          const childXform = readGroupXform(findFirst(node, 'grpSpPr'))
+          await visitNodes(node.children, childXform ? composeGroupXform(transform, childXform) : transform)
           continue
         }
         if (tag === 'sp') {
@@ -244,7 +445,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
           const shapeXmlId = cNvPr?.attrs.id ?? String(elements.length + 1)
           const name = cNvPr?.attrs.name || `文本框 ${shapeXmlId}`
           const spPr = findFirst(node, 'spPr')
-          const box = parseXfrmBox(spPr, slideW, slideH)
+          const box = resolveBox(node, 'nvSpPr', spPr, transform)
           const fillHex = parseColorFromNode(findFirst(spPr, 'solidFill'), themeColors)
           const ln = findFirst(spPr, 'ln')
           const strokeHex = parseColorFromNode(findFirst(ln, 'solidFill'), themeColors)
@@ -267,7 +468,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
           const shapeXmlId = cNvPr?.attrs.id ?? String(elements.length + 1)
           const name = cNvPr?.attrs.name || `图片 ${shapeXmlId}`
           const spPr = findFirst(node, 'spPr')
-          const box = parseXfrmBox(spPr, slideW, slideH)
+          const box = resolveBox(node, 'nvPicPr', spPr, transform)
           const blip = findAllDesc(findFirst(node, 'blipFill'), 'blip')[0]
           const rEmbed = blip?.attrs['r:embed']
           let imageDataUrl: string | undefined
@@ -312,15 +513,23 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
               }
               rows.push(cells)
             }
+            const frameBox = applyGroupXformToBox(
+              {
+                xPct: Math.max(0, Math.min(100, (Number(off?.attrs.x ?? 0) / slideW) * 100)),
+                yPct: Math.max(0, Math.min(100, (Number(off?.attrs.y ?? 0) / slideH) * 100)),
+                wPct: Math.max(5, Math.min(100, (Number(ext?.attrs.cx ?? 0) / slideW) * 100 || 50)),
+                hPct: Math.max(5, Math.min(100, (Number(ext?.attrs.cy ?? 0) / slideH) * 100 || 30))
+              },
+              transform,
+              slideW,
+              slideH
+            )
             elements.push({
               elementId: `${slideId}-el-${shapeXmlId}`,
               shapeXmlId,
               name,
               kind: 'table',
-              xPct: Math.max(0, Math.min(100, (Number(off?.attrs.x ?? 0) / slideW) * 100)),
-              yPct: Math.max(0, Math.min(100, (Number(off?.attrs.y ?? 0) / slideH) * 100)),
-              wPct: Math.max(5, Math.min(100, (Number(ext?.attrs.cx ?? 0) / slideW) * 100 || 50)),
-              hPct: Math.max(5, Math.min(100, (Number(ext?.attrs.cy ?? 0) / slideH) * 100 || 30)),
+              ...frameBox,
               text: rows.map((r) => r.join(' | ')).join('\n'),
               paragraphs: [],
               tableRows: rows
@@ -331,7 +540,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
     }
 
     if (spTree) {
-      await visitNodes(spTree.children)
+      await visitNodes(spTree.children, IDENTITY_GROUP)
     }
 
     slides.push({
