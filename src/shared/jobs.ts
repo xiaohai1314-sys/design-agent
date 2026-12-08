@@ -47,4 +47,6 @@ export interface RuntimeJobEvent {
   progress?: number
   status?: Extract<JobStatus, 'succeeded' | 'failed' | 'cancelled'>
   error?: string
+  /** 创建时声明可取消；主进程镜像方负责为返回的 Job 登记取消器 */
+  cancellable?: boolean
 }

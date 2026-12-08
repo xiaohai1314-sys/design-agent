@@ -8,6 +8,8 @@ export type SubagentStreamEvent =
       status: 'running' | 'completed' | 'failed' | 'cancelled'
       description?: string
       error?: string
+      /** 异步子任务 id：主进程据此把任务镜像进统一账本并在 JobDock 提供取消 */
+      taskId?: string
     }
   | {
       type: 'tool'

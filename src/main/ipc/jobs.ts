@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipc'
 import type { JobRecord } from '@shared/jobs'
+import type { RuntimeInbound, RuntimeOutbound } from '@shared/protocol'
 import type { JobManager } from '../jobManager'
 import type { MainIpcDeps } from './types'
 
@@ -17,6 +18,24 @@ export function syncCalibrationJobStep(jobManager: JobManager, label: string): v
     .list()
     .find((job) => job.kind === 'calibration-build' && job.status === 'running')
   if (active) jobManager.report(active.id, { step: label })
+}
+
+/**
+ * 后台子代理生命周期镜像进账本：运行中可在 JobDock 取消（经 runtimeHost 发
+ * cancel_async_task）；镜像逻辑本体在 JobManager（纯逻辑、可单测）。
+ */
+export function mirrorAsyncSubagentEvent(
+  jobManager: JobManager,
+  runtimeHost: { send: (msg: RuntimeInbound) => void },
+  event: Extract<RuntimeOutbound, { type: 'subagent' }>
+): void {
+  jobManager.applySubagentEvent({
+    threadId: event.threadId,
+    parentToolCallId: event.parentToolCallId,
+    stream: event.event,
+    cancelTask: (taskId) =>
+      runtimeHost.send({ type: 'cancel_async_task', threadId: event.threadId, taskId })
+  })
 }
 
 /** 统一任务账本域：长任务列表、取消与变更广播 */

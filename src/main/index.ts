@@ -51,7 +51,7 @@ import {
 import {
   registerFilesIpc
 } from './ipc/files'
-import { broadcastJobsToWindows, registerJobsIpc, syncCalibrationJobStep } from './ipc/jobs'
+import { broadcastJobsToWindows, mirrorAsyncSubagentEvent, registerJobsIpc, syncCalibrationJobStep } from './ipc/jobs'
 import { JobManager } from './jobManager'
 import {
   registerKnowledgeIpc
@@ -450,7 +450,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   runtimeHost.on('outbound', (event: RuntimeOutbound) => {
     store.applyRuntimeEventToTranscript(event)
     if (event.type === 'job-event') jobManager.applyRuntimeJobEvent(event)
-
+    else if (event.type === 'subagent') mirrorAsyncSubagentEvent(jobManager, runtimeHost, event)
     if (event.type === 'done' || event.type === 'aborted' || event.type === 'error') {
       liveRuntimeThreads.delete(event.threadId)
       liveRequestIds.delete(event.threadId)

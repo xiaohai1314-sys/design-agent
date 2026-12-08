@@ -172,4 +172,37 @@ describe('JobManager · 统一任务账本', () => {
     expect(jm.get(running.id)?.status).toBe('failed')
     expect(jm.get(running.id)?.error).toContain('boom')
   })
+
+  it('子代理事件镜像：running 创建可取消任务、tool 更新步骤、终态落定', () => {
+    const jm = new JobManager(tempDir())
+    const cancelled: string[] = []
+    const base = {
+      threadId: 't1',
+      parentToolCallId: 'call1',
+      cancelTask: (id: string) => cancelled.push(id)
+    }
+    jm.applySubagentEvent({
+      ...base,
+      stream: { type: 'status', status: 'running', description: '研究规范更新', taskId: 'task-1' }
+    })
+    const job = jm.list().find((j) => j.kind === 'async-subagent')!
+    expect(job.status).toBe('running')
+    expect(job.cancellable).toBe(true)
+    expect(job.title).toBe('研究规范更新')
+
+    jm.applySubagentEvent({
+      ...base,
+      stream: { type: 'tool', name: 'web_search', message: '联网检索' }
+    })
+    expect(jm.get(job.id)?.step).toBe('调用 web_search')
+
+    expect(jm.cancel(job.id)).toBe(true)
+    expect(cancelled).toEqual(['task-1'])
+
+    jm.applySubagentEvent({
+      ...base,
+      stream: { type: 'status', status: 'cancelled', description: '研究规范更新', taskId: 'task-1' }
+    })
+    expect(jm.get(job.id)?.status).toBe('cancelled')
+  })
 })

@@ -205,7 +205,7 @@ export function createAsyncSubagentTools(params: {
         description,
         status: 'running'
       } satisfies AsyncSubagentToolData)
-      emit(rec, { type: 'status', status: 'running', description })
+      emit(rec, { type: 'status', status: 'running', description, taskId })
 
       const { tools: scopedTools, roleInstruction } = selectToolsForSubagentRole(role, params.subTools)
       // 建模型可能同步抛错（渠道配置残缺等）：此时任务并未真正开跑，
@@ -218,7 +218,7 @@ export function createAsyncSubagentTools(params: {
         rec.error = err instanceof Error ? err.message : String(err)
         rec.finishedAt = Date.now()
         params.parentSignal.removeEventListener('abort', onParentAbort)
-        emit(rec, { type: 'status', status: 'failed', description, error: rec.error })
+        emit(rec, { type: 'status', status: 'failed', description, error: rec.error, taskId })
         return JSON.stringify({
           task_id: taskId,
           status: 'failed',
@@ -283,7 +283,7 @@ export function createAsyncSubagentTools(params: {
             rec.status = 'completed'
             rec.finishedAt = Date.now()
           }
-          emit(rec, { type: 'status', status: rec.status, description })
+          emit(rec, { type: 'status', status: rec.status, description, taskId })
         })
         .catch((err: unknown) => {
           if (rec.status === 'running') {
@@ -295,6 +295,7 @@ export function createAsyncSubagentTools(params: {
             type: 'status',
             status: rec.status,
             description,
+            taskId,
             ...(rec.error ? { error: rec.error } : {})
           })
         })

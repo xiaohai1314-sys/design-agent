@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { JOB_TERMINAL_STATUSES, type JobRecord, type JobStatus, type RuntimeJobEvent } from '@shared/jobs'
+import type { SubagentStreamEvent } from '@shared/subagentTypes'
 
 const MAX_JOBS = 100
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
@@ -130,6 +131,9 @@ export class JobManager {
     if (status === 'succeeded') rec.progress = 100
     if (opts?.error !== undefined) rec.error = opts.error.slice(0, 500)
     if (opts?.artifactPath !== undefined) rec.artifactPath = opts.artifactPath
+    // 终态后取消器/控制器不再需要（外部任务如子代理不会再响应取消）
+    this.cancellers.delete(id)
+    this.controllers.delete(id)
     this.persist(rec)
     this.broadcast()
     return rec
@@ -203,28 +207,83 @@ export class JobManager {
   }
 
   /**
-   * 镜像运行时进程上报的长任务事件（如文档索引重建）：
-   * jobId 作为幂等键；运行时的任务取消走回合中止信号，账本侧标记为不可取消。
+   * 镜像运行时进程上报的长任务事件（如文档索引重建、后台子代理）：
+   * jobId 作为幂等键；返回当前 Job 记录，便于调用方为可取消任务登记取消器。
    */
-  applyRuntimeJobEvent(ev: RuntimeJobEvent): void {
+  applyRuntimeJobEvent(ev: RuntimeJobEvent): JobRecord | undefined {
     const key = `runtime:${ev.jobId}`
     const active = this.findActiveByIdempotency(ev.kind, key)
     if (ev.action === 'start') {
-      if (active) return
+      if (active) return active
       const rec = this.create({
         kind: ev.kind,
         title: ev.title,
         idempotencyKey: key,
-        cancellable: false
+        cancellable: ev.cancellable
       })
       if (ev.step) this.report(rec.id, { step: ev.step })
-      return
+      return rec
     }
-    if (!active) return
+    if (!active) return undefined
     if (ev.action === 'update') {
       this.report(active.id, { step: ev.step, progress: ev.progress })
-    } else {
-      this.finish(active.id, ev.status ?? 'succeeded', { error: ev.error })
+      return active
+    }
+    return this.finish(active.id, ev.status ?? 'succeeded', { error: ev.error })
+  }
+
+  /**
+   * 后台子代理事件镜像进账本：运行中可在 JobDock 取消（cancelTask 由调用方注入，
+   * 通常发 cancel_async_task 给运行时）；工具调用作为当前步骤展示，终态如实落定。
+   */
+  applySubagentEvent(params: {
+    threadId: string
+    parentToolCallId: string
+    stream: SubagentStreamEvent
+    cancelTask: (taskId: string) => void
+  }): void {
+    const { stream } = params
+    const jobId = `async-subagent:${params.threadId}:${params.parentToolCallId}`
+    if (stream.type === 'tool') {
+      this.applyRuntimeJobEvent({
+        type: 'job-event',
+        action: 'update',
+        jobId,
+        kind: 'async-subagent',
+        title: '后台子任务',
+        step: `调用 ${stream.name}`
+      })
+      return
+    }
+    if (stream.type !== 'status') return
+    const running = stream.status === 'running'
+    const event: RuntimeJobEvent = running
+      ? {
+          type: 'job-event',
+          action: 'start',
+          jobId,
+          kind: 'async-subagent',
+          title: stream.description?.trim() || '后台子任务',
+          cancellable: Boolean(stream.taskId)
+        }
+      : {
+          type: 'job-event',
+          action: 'finish',
+          jobId,
+          kind: 'async-subagent',
+          title: stream.description?.trim() || '后台子任务',
+          status:
+            stream.status === 'completed'
+              ? 'succeeded'
+              : stream.status === 'failed'
+                ? 'failed'
+                : 'cancelled',
+          ...(stream.error ? { error: stream.error } : {})
+        }
+    const rec = this.applyRuntimeJobEvent(event)
+    if (running && rec && stream.taskId) {
+      const taskId = stream.taskId
+      this.registerCanceller(rec.id, () => params.cancelTask(taskId))
     }
   }
 
