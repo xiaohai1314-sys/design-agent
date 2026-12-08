@@ -330,14 +330,22 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     })
   }
 
-  const updateImageGen = (patch: Partial<ModelSettingsState['imageGen']>): void => {
+  const updateImageGen = (
+    patch: Partial<ModelSettingsState['imageGen']>,
+    protocol?: ImageChannelProtocol
+  ): void => {
     // 平铺字段即主渠道字段：改动后清掉主渠道的旧测试结果，避免误导
     const primaryId = imageChannelsOf(draft.imageGen)[0]?.id
     if (primaryId) clearImageProbe(primaryId)
-    // 平铺字段与 channels[0]（主渠道）互为镜像，统一经 normalize 保持一致
+    // 平铺字段与 channels[0]（主渠道）互为镜像，统一经 normalize 保持一致；
+    // 协议不在平铺字段里，normalize 后再写入 channels[0]，一次性完成预设应用
+    const normalized = normalizeImageGenConfig({ ...draft.imageGen, ...patch })
+    if (protocol && normalized.channels && normalized.channels.length > 0) {
+      normalized.channels[0] = { ...normalized.channels[0], protocol }
+    }
     setDraft({
       ...draft,
-      imageGen: normalizeImageGenConfig({ ...draft.imageGen, ...patch })
+      imageGen: normalizeImageGenConfig(normalized)
     })
   }
 

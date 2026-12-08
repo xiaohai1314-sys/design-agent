@@ -21,7 +21,10 @@ export interface ImageGenTabProps {
   onToggleShowImgKey: () => void
   saveProbeWarnings: string[]
   recognizedCandidates: CcSwitchCandidate[]
-  onUpdateImageGen: (patch: Partial<ModelSettingsState['imageGen']>) => void
+  onUpdateImageGen: (
+    patch: Partial<ModelSettingsState['imageGen']>,
+    protocol?: ImageChannelProtocol
+  ) => void
   onUpdateChannel: (id: string, patch: Partial<ImageGenChannel>) => void
   onAddChannel: () => void
   onMoveChannel: (id: string, dir: -1 | 1) => void
@@ -38,6 +41,70 @@ interface ChannelModelState {
 }
 
 const EMPTY_MODEL_STATE: ChannelModelState = { models: [], loading: false, error: null }
+
+/**
+ * 主渠道快捷预设：一键填 baseUrl / model（及协议）。只预填，不写 Key；
+ * model 留空的预设（如本地 ComfyUI）需用户按自己的 checkpoint 填写。
+ */
+const IMAGE_QUICK_PRESETS: Array<{
+  id: string
+  label: string
+  protocol?: ImageChannelProtocol
+  patch: Partial<ModelSettingsState['imageGen']>
+}> = [
+  {
+    id: 'siliconflow-kolors',
+    label: '硅基流动 Kolors',
+    patch: { baseUrl: 'https://api.siliconflow.cn/v1', model: 'Kwai-Kolors/Kolors', editModel: '' }
+  },
+  {
+    id: 'openai-gpt-image',
+    label: 'OpenAI gpt-image-1',
+    patch: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-image-1', editModel: 'gpt-image-1' }
+  },
+  {
+    id: 'ark-seedream',
+    label: '火山方舟 Seedream',
+    protocol: 'ark',
+    patch: {
+      baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+      model: 'doubao-seedream-5-5-261028',
+      editModel: ''
+    }
+  },
+  {
+    id: 'comfyui-local',
+    label: '本地 ComfyUI（自填模型）',
+    protocol: 'controlnet',
+    patch: { baseUrl: 'http://127.0.0.1:8188', model: '', editModel: '' }
+  },
+  {
+    id: 'openrouter-nanobanana',
+    label: 'Nano Banana（OpenRouter）',
+    protocol: 'chat-first',
+    patch: {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: 'google/gemini-2.5-flash-image',
+      editModel: ''
+    }
+  },
+  {
+    id: 'dashscope-wanx',
+    label: '通义万相（DashScope）',
+    protocol: 'images-first',
+    patch: {
+      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      model: 'wanx2.1-t2i-turbo',
+      editModel: ''
+    }
+  },
+  {
+    id: 'zhipu-cogview',
+    label: '智谱 CogView-4',
+    protocol: 'images-first',
+    patch: { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'cogview-4', editModel: '' }
+  }
+]
 
 /** 设置 → 生图 / 图生图渠道（主渠道 + 备用降级链） */
 export function ImageGenTab({
@@ -254,34 +321,24 @@ export function ImageGenTab({
         </label>
 
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateImageGen({
-                enabled: true,
-                baseUrl: 'https://api.siliconflow.cn/v1',
-                model: 'Kwai-Kolors/Kolors',
-                editModel: ''
-              })
-            }
+          <select
+            value=""
+            aria-label="快捷预设"
+            title="一键填充地址与模型（含协议方向）；Key 仍需自行填写"
+            onChange={(e) => {
+              const preset = IMAGE_QUICK_PRESETS.find((p) => p.id === e.target.value)
+              if (!preset) return
+              onUpdateImageGen({ enabled: true, ...preset.patch }, preset.protocol)
+            }}
             className="px-2 py-1 rounded-md border border-line bg-surface-muted hover:bg-surface-hover text-xs text-secondary-ink cursor-pointer"
           >
-            硅基流动 Kolors
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateImageGen({
-                enabled: true,
-                baseUrl: 'https://api.openai.com/v1',
-                model: 'gpt-image-1',
-                editModel: 'gpt-image-1'
-              })
-            }
-            className="px-2 py-1 rounded-md border border-line bg-surface-muted hover:bg-surface-hover text-xs text-secondary-ink cursor-pointer"
-          >
-            OpenAI gpt-image-1
-          </button>
+            <option value="">快捷预设…</option>
+            {IMAGE_QUICK_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
