@@ -325,37 +325,45 @@ export async function runImageOnChannel(params: {
     try {
       let resp: Response
       if (req.kind === 'edit') {
-        const form = new FormData()
         const paths = refPaths.length > 0 ? refPaths : req.refPath ? [req.refPath] : []
-        if (paths.length === 1) {
-          const p = paths[0]
-          const { buf, mime } = compressRefImage(req.fileBuf ?? readFileSync(p), p)
-          form.append('image', new Blob([new Uint8Array(buf)], { type: mime }), basename(p))
-        } else {
-          // OpenAI 多图编辑用重复的 image[] 字段
-          for (const p of paths) {
-            const { buf, mime } = compressRefImage(readFileSync(p), p)
-            form.append('image[]', new Blob([new Uint8Array(buf)], { type: mime }), basename(p))
+        const sendEdit = (use: string[]): Promise<Response> => {
+          const form = new FormData()
+          if (use.length === 1) {
+            const p = use[0]
+            const { buf, mime } = compressRefImage(req.fileBuf ?? readFileSync(p), p)
+            form.append('image', new Blob([new Uint8Array(buf)], { type: mime }), basename(p))
+          } else {
+            // OpenAI 多图编辑用重复的 image[] 字段
+            for (const p of use) {
+              const { buf, mime } = compressRefImage(readFileSync(p), p)
+              form.append('image[]', new Blob([new Uint8Array(buf)], { type: mime }), basename(p))
+            }
           }
+          form.append('prompt', req.prompt)
+          form.append('model', targetModel)
+          form.append('n', String(count))
+          form.append('size', size)
+          // 局部重绘 mask（OpenAI 约定：与首图同尺寸的 PNG，透明区为待编辑区）
+          if (req.maskBuf) {
+            form.append(
+              'mask',
+              new Blob([new Uint8Array(req.maskBuf)], { type: 'image/png' }),
+              'mask.png'
+            )
+          }
+          return fetch(`${baseUrl}/images/edits`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${channel.apiKey}` },
+            body: form,
+            signal: withRequestTimeout(signal, IMAGE_REQUEST_TIMEOUT_MS)
+          })
         }
-        form.append('prompt', req.prompt)
-        form.append('model', targetModel)
-        form.append('n', String(count))
-        form.append('size', size)
-        // 局部重绘 mask（OpenAI 约定：与首图同尺寸的 PNG，透明区为待编辑区）
-        if (req.maskBuf) {
-          form.append(
-            'mask',
-            new Blob([new Uint8Array(req.maskBuf)], { type: 'image/png' }),
-            'mask.png'
-          )
+        resp = await sendEdit(paths)
+        if (!resp.ok && resp.status === 400 && paths.length > 1) {
+          // 部分兼容层只认单图 image 字段、不认 image[]：退化为首图重试，
+          // 避免多图请求被 400 拒绝后整条渠道作废（参考图能力差异在此吸收）
+          resp = await sendEdit(paths.slice(0, 1))
         }
-        resp = await fetch(`${baseUrl}/images/edits`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${channel.apiKey}` },
-          body: form,
-          signal: withRequestTimeout(signal, IMAGE_REQUEST_TIMEOUT_MS)
-        })
       } else {
         const baseBody: Record<string, unknown> = {
           model: targetModel,
