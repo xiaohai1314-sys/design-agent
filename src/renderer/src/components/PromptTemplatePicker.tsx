@@ -14,8 +14,8 @@ import { useWorkspaceStore } from '../store/useWorkspaceStore'
 
 /**
  * 模版建议模型 → 生图渠道切换（两个宿主共用）：
- * 已配置渠道里有同名模型时提为主渠道并保存；没有时只回报提示文案，不改配置。
- * 返回给宿主展示的提示语。
+ * 已配置渠道里有同名模型时只设「当次生成」的渠道覆盖（pendingImageChannelId），
+ * 不改全局主渠道；没有时只回报提示文案，不改配置。返回给宿主展示的提示语。
  */
 export function useTemplateChannelBinding(): (t: PromptTemplate) => Promise<string> {
   const modelSettings = useWorkspaceStore((s) => s.modelSettings)

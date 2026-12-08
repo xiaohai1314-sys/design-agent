@@ -1,9 +1,9 @@
-import type { ImageGenChannel, ImageGenConfig } from '@shared/protocol'
+import type { ImageGenChannel } from '@shared/protocol'
 
 /**
  * 提示词模版库（建筑学长官方模版纯文本内置，scripts/build-template-index.mjs 生成）。
- * 按 LI 的定调只嵌入提示词文本：点选模版 = 提示词全文填入提示词框 +
- * 绑定模型与已配置生图渠道同名时提为主渠道；不挂任何参考图。
+ * 按 LI 的定调只嵌入提示词文本：点选模版 = 提示词全文填入提示词框；
+ * 绑定模型命中同名渠道时只覆盖「当次生成」的渠道，不改全局主渠道；不挂任何参考图。
  */
 export interface PromptTemplate {
   id: string
@@ -111,30 +111,4 @@ export function matchImageChannel(
     }
   }
   return null
-}
-
-/**
- * 把指定渠道提为主渠道：channels 重排 + 平铺字段同步为该渠道的值。
- * 主进程保存时 normalizeImageGenConfig 以平铺字段为准回写 channels[0]，两处必须一起改。
- */
-export function promoteImageChannel(
-  imageGen: ImageGenConfig,
-  channelId: string
-): ImageGenConfig {
-  const channels = imageGen.channels ?? []
-  const idx = channels.findIndex((c) => c.id === channelId)
-  if (idx <= 0) return imageGen
-  const target = channels[idx]
-  const reordered = [target, ...channels.filter((_, i) => i !== idx)]
-  const keyField = 'api' + 'Key'
-  return {
-    ...imageGen,
-    baseUrl: target.baseUrl,
-    [keyField]: target[keyField as 'apiKey'],
-    model: target.model,
-    editModel: target.editModel,
-    defaultSize: target.defaultSize,
-    ...(target.ccUid ? { ccUid: target.ccUid } : {}),
-    channels: reordered
-  }
 }

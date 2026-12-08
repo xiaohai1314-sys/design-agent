@@ -16,7 +16,7 @@ import { Thumb } from './canvas/CanvasParts'
 
 /**
  * 一键同款的渠道切换（与模版绑定同一套逻辑）：先按配方记录的渠道名精确匹配，
- * 匹配不到再按模型名找同名渠道；命中且非主渠道时提为主渠道并保存。
+ * 匹配不到再按模型名找同名渠道；命中且非主渠道时只覆盖当次生成，不改全局主渠道。
  * 返回提示文案（null = 无需提示，配方没记渠道/模型）。
  */
 export function useRecipeChannelSwitch(): (recipe: ImageRecipe) => Promise<string | null> {

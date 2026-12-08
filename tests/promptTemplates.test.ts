@@ -4,13 +4,12 @@ import {
   normalizePromptTemplates,
   matchImageChannel,
   normalizeModelName,
-  promoteImageChannel,
   templateCategories,
   templateSummary,
   templateTopCategory,
   type PromptTemplate
 } from '../src/renderer/src/promptTemplates'
-import type { ImageGenChannel, ImageGenConfig } from '../src/shared/protocol'
+import type { ImageGenChannel } from '../src/shared/protocol'
 import rawTemplates from '../src/renderer/src/config/promptTemplates.json'
 
 // 模版 JSON 已从主 bundle 拆出（loadPromptTemplates 懒加载）；测试直接静态导入校验数据
@@ -119,7 +118,7 @@ function channel(partial: Partial<ImageGenChannel>): ImageGenChannel {
   }
 }
 
-describe('绑定模型匹配与提主渠道', () => {
+describe('绑定模型匹配', () => {
   it('模型名归一抹平空格与符号', () => {
     expect(normalizeModelName('Seedream 5.5')).toBe('seedream55')
     expect(normalizeModelName('doubao-seedream-5_5')).toBe('doubao seedream55'.replace(' ', ''))
@@ -133,25 +132,5 @@ describe('绑定模型匹配与提主渠道', () => {
     expect(matchImageChannel(channels, 'Seedream 5.5')?.id).toBe('c2')
     expect(matchImageChannel(channels, 'Banana Pro')?.id).toBe('c2')
     expect(matchImageChannel(channels, 'GPT-image-2')).toBeNull()
-  })
-
-  it('提主渠道：重排 channels 并同步平铺字段', () => {
-    const c1 = channel({ id: 'c1', model: 'm1', baseUrl: 'https://a', apiKey: 'k1' })
-    const c2 = channel({ id: 'c2', model: 'm2', baseUrl: 'https://b', apiKey: 'k2' })
-    const cfg: ImageGenConfig = {
-      enabled: true,
-      baseUrl: c1.baseUrl,
-      apiKey: 'k1',
-      model: c1.model,
-      channels: [c1, c2]
-    }
-    const next = promoteImageChannel(cfg, 'c2')
-    expect(next.channels?.map((c) => c.id)).toEqual(['c2', 'c1'])
-    expect(next.model).toBe('m2')
-    expect(next.baseUrl).toBe('https://b')
-    expect(next.apiKey).toBe('k2')
-    // 已是主渠道 / 不存在时原样返回
-    expect(promoteImageChannel(cfg, 'c1')).toBe(cfg)
-    expect(promoteImageChannel(cfg, 'nope')).toBe(cfg)
   })
 })
