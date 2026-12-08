@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ImageGenChannel } from '../src/shared/protocol'
 import { getVideoVendorMeta } from '../src/shared/videoPresets'
 import {
+  buildCameraControl,
   buildKlingJwt,
   buildVideoHeaders,
   buildVideoSubmitBody,
@@ -156,5 +157,51 @@ describe('buildVideoSubmitBody（可灵）', () => {
     const body = buildVideoSubmitBody({ proto, prompt: '城市夜景延时' })
     expect(body.image).toBeUndefined()
     expect(body.image_tail).toBeUndefined()
+  })
+})
+
+describe('运镜与种子（按厂商字段映射）', () => {
+  const klingProto = resolveVideoProtocol(klingChannel())!
+
+  it('可灵运镜映射为 camera_control.simple.config', () => {
+    expect(buildCameraControl('zoom-in')).toEqual({ type: 'simple', config: { zoom: 5 } })
+    expect(buildCameraControl('zoom-out')).toEqual({ type: 'simple', config: { zoom: -5 } })
+    expect(buildCameraControl('pan-left')).toEqual({ type: 'simple', config: { horizontal: -5 } })
+    expect(buildCameraControl('pan-right')).toEqual({ type: 'simple', config: { horizontal: 5 } })
+    expect(buildCameraControl('tilt-up')).toEqual({ type: 'simple', config: { vertical: 5 } })
+    expect(buildCameraControl('tilt-down')).toEqual({ type: 'simple', config: { vertical: -5 } })
+  })
+
+  it('可灵请求体带运镜对象', () => {
+    const body = buildVideoSubmitBody({
+      proto: klingProto,
+      prompt: '缓慢推近',
+      firstFrameDataUrl: DATA_URL,
+      camera: 'zoom-in'
+    })
+    expect(body.camera_control).toEqual({ type: 'simple', config: { zoom: 5 } })
+  })
+
+  it('厂商未声明 seedField 时 seed 被忽略（不塞未知字段）', () => {
+    const body = buildVideoSubmitBody({ proto: klingProto, prompt: 'p', seed: 42 })
+    expect(body.seed).toBeUndefined()
+  })
+
+  it('声明了 seedField 的厂商按字段路径写入（含嵌套 parameters.seed）', () => {
+    const veo = resolveVideoProtocol({
+      ...klingChannel(),
+      video: { enabled: true, preset: 'veo', model: 'veo-3' }
+    } as ImageGenChannel)!
+    const body = buildVideoSubmitBody({ proto: veo, prompt: 'p', seed: 7 })
+    expect((body.parameters as Record<string, unknown>).seed).toBe(7)
+  })
+
+  it('运镜在未配置 cameraField 的厂商上被忽略', () => {
+    const vidu = resolveVideoProtocol({
+      ...klingChannel(),
+      video: { enabled: true, preset: 'vidu', model: 'vidu-q1' }
+    } as ImageGenChannel)!
+    const body = buildVideoSubmitBody({ proto: vidu, prompt: 'p', camera: 'pan-left' })
+    expect(body.camera_control).toBeUndefined()
   })
 })

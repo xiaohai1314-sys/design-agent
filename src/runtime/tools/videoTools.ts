@@ -16,6 +16,7 @@ import {
   type VideoProgressEvent
 } from './videoChannelExec'
 import { pendingVideoTasks, upsertVideoTaskLedger } from './videoTaskLedger'
+import { extractKeyFrames, probeVideo, type VideoProbeDeps } from './videoProbe'
 import { resolveTarget, type ApprovalGate } from './workspaceTools'
 
 const MAX_VIDEO_FRAME_BYTES = 6 * 1024 * 1024
@@ -28,6 +29,27 @@ function encodeFrameDataUrl(filePath: string): string {
   const compressed = compressImageUnderLimit(raw, mime, MAX_VIDEO_FRAME_BYTES, 2048)
   const final = compressed ?? { buf: raw, mime }
   return `data:${final.mime};base64,${final.buf.toString('base64')}`
+}
+
+/**
+ * 出片后质检（ffmpeg 可选）：
+ * 探测时长/分辨率并抽首/中/尾三帧落盘；ffmpeg 缺失时整体跳过，绝不影响出片结果。
+ */
+async function runVideoQuality(
+  filePath: string,
+  rootDir: string,
+  safeName: string,
+  deps?: VideoProbeDeps
+): Promise<{ available: boolean; info: Awaited<ReturnType<typeof probeVideo>>; frames: string[] }> {
+  const info = await probeVideo(filePath, deps)
+  if (!info) return { available: false, info: null, frames: [] }
+  const frames = await extractKeyFrames(
+    filePath,
+    join(rootDir, 'renders', '.video_frames', safeName),
+    info.durationSec,
+    deps
+  )
+  return { available: true, info, frames }
 }
 
 function resolveVideoLocalFile(
@@ -90,10 +112,29 @@ export function createVideoTools(params: {
       duration_seconds: z.number().int().min(1).max(60).optional().describe('可选：视频时长（秒）'),
       ratio: z.string().optional().describe('可选：画幅比例，如 16:9、9:16、1:1'),
       resolution: z.string().optional().describe('可选：分辨率，如 1080p / 720p'),
+      seed: z
+        .number()
+        .int()
+        .optional()
+        .describe('可选：随机种子（仅 Runway / Veo / Wan / Vidu 等支持 seed 的厂商生效，其余忽略）'),
+      camera: z
+        .enum(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'tilt-up', 'tilt-down'])
+        .optional()
+        .describe('可选：运镜（仅可灵 camera_control 口径生效，其余厂商忽略）'),
       video_name: z.string().optional().describe('输出视频文件名（不含扩展名）')
     }),
     func: async (
-      { prompt, first_frame_image_path, last_frame_image_path, duration_seconds, ratio, resolution, video_name },
+      {
+        prompt,
+        first_frame_image_path,
+        last_frame_image_path,
+        duration_seconds,
+        ratio,
+        resolution,
+        seed,
+        camera,
+        video_name
+      },
       runManager,
       config
     ) => {
@@ -137,6 +178,8 @@ export function createVideoTools(params: {
             duration: duration_seconds,
             ratio,
             resolution,
+            seed,
+            camera,
             signal: params.signal,
             onProgress: (ev) => {
               activeTaskId = ev.taskId
@@ -180,6 +223,11 @@ export function createVideoTools(params: {
             updatedAt: new Date().toISOString(),
             videoPath: outPath
           })
+          const qc = await runVideoQuality(outPath, params.rootDir, safeName)
+          const qcNote = qc.available
+            ? `；质检：${qc.info ? `${qc.info.width}×${qc.info.height} / ${qc.info.durationSec.toFixed(1)}s` : '已读取视频'}` +
+              (qc.frames.length > 0 ? `，已抽 ${qc.frames.length} 帧（${join(params.rootDir, 'renders', '.video_frames', safeName).replace(/\\/g, '/')}）` : '')
+            : '；未检测到 ffmpeg，已跳过抽帧质检'
           params.recordToolData(callId, {
             kind: 'generate_video',
             prompt,
@@ -188,7 +236,14 @@ export function createVideoTools(params: {
             channelName: channel.name,
             model
           })
-          return `视频已生成并保存至：${outPath.replace(/\\/g, '/')}（${buf.byteLength} bytes，出视频渠道：${channel.name} / ${model}）。如需作为最终成果展示给用户，请调用 deliver 工具交付该路径。`
+          // 参数是否真正生效要如实说：不支持的厂商静默忽略会让用户以为设置了
+          const ignored: string[] = []
+          if (seed !== undefined && !proto?.seedField) ignored.push('seed')
+          if (camera && !proto?.cameraField) ignored.push('运镜')
+          const ignoredNote = ignored.length
+            ? `；该渠道不支持 ${ignored.join('、')}，已忽略`
+            : ''
+          return `视频已生成并保存至：${outPath.replace(/\\/g, '/')}（${buf.byteLength} bytes，出视频渠道：${channel.name} / ${model}${ignoredNote}${qcNote}）。如需作为最终成果展示给用户，请调用 deliver 工具交付该路径。`
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
           const cancelled = params.signal.aborted

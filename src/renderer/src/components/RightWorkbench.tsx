@@ -246,6 +246,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   const isPptxTarget = targetExt === 'pptx'
   const isHtmlTarget = targetExt === 'html' || targetExt === 'htm'
   const isVideoTarget = ['mp4', 'webm', 'mov', 'm4v'].includes(targetExt)
+  // 浏览器内核不支持容器格式：给明确说明，而不是退化成「专业二进制格式」占位
+  const isUnplayableVideoTarget = ['mkv', 'avi'].includes(targetExt)
   const isPanoramaTarget = previewState.kind === 'image' && looksLikePanorama({
     naturalWidth: previewState.naturalWidth,
     naturalHeight: previewState.naturalHeight
@@ -820,6 +822,16 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                           className="max-w-full h-auto rounded-lg mx-auto shadow-xs"
                         />
                       </>
+                    ) : isUnplayableVideoTarget ? (
+                      <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+                        <p className="text-sm text-ink">
+                          浏览器内核不支持 {targetExt.toUpperCase()} 内联播放
+                        </p>
+                        <p className="text-xs text-subtle-ink max-w-sm leading-relaxed">
+                          该容器格式（mkv / avi）无法在应用内解码。请用系统播放器打开原文件，
+                          或先用 ffmpeg 转成 MP4 后再预览。
+                        </p>
+                      </div>
                     ) : isVideoTarget ? (
                       // .mp4/.webm 等：agent-preview:// 支持 Range/206 流式，可拖进度
                       <video

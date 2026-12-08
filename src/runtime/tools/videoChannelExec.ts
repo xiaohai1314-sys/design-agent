@@ -34,6 +34,10 @@ export interface ResolvedVideoProtocol {
   pollPathNoImage?: string
   /** 图片载荷形态（可灵官方要求裸 base64） */
   imagePayload: 'data-url' | 'bare-base64'
+  /** 种子字段名（厂商不支持时为空，工具层据此忽略 seed 参数） */
+  seedField?: string
+  /** 运镜字段名（目前按可灵 camera_control 口径生成） */
+  cameraField?: string
 }
 
 export function resolveVideoProtocol(channel: ImageGenChannel): ResolvedVideoProtocol | null {
@@ -60,7 +64,9 @@ export function resolveVideoProtocol(channel: ImageGenChannel): ResolvedVideoPro
     baseStyle: meta?.baseStyle ?? 'openai',
     submitPathNoImage: meta?.submitPathNoImage,
     pollPathNoImage: meta?.pollPathNoImage,
-    imagePayload: meta?.imagePayload ?? 'data-url'
+    imagePayload: meta?.imagePayload ?? 'data-url',
+    seedField: v.seedField?.trim() || meta?.seedField || undefined,
+    cameraField: v.cameraField?.trim() || meta?.cameraField || undefined
   }
 }
 
@@ -159,6 +165,8 @@ export function buildVideoSubmitBody(input: {
   duration?: number
   ratio?: string
   resolution?: string
+  seed?: number
+  camera?: VideoCameraMove
 }): Record<string, unknown> {
   const { proto } = input
   const body: Record<string, unknown> = {}
@@ -203,6 +211,12 @@ export function buildVideoSubmitBody(input: {
 
   if (input.duration !== undefined && proto.durationField) {
     setByPath(body, proto.durationField, input.duration)
+  }
+  if (input.seed !== undefined && proto.seedField) {
+    setByPath(body, proto.seedField, input.seed)
+  }
+  if (input.camera && proto.cameraField) {
+    setByPath(body, proto.cameraField, buildCameraControl(input.camera))
   }
   if (input.ratio && proto.ratioField) {
     setByPath(body, proto.ratioField, input.ratio)
@@ -336,6 +350,32 @@ export function resolveVideoPaths(
         submitPath: proto.submitPathNoImage ?? proto.submitPath,
         pollPath: proto.pollPathNoImage ?? proto.pollPath
       }
+}
+
+/** 工具层运镜枚举（与 UI 选项一致） */
+export type VideoCameraMove =
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'pan-left'
+  | 'pan-right'
+  | 'tilt-up'
+  | 'tilt-down'
+
+/**
+ * 运镜参数 → 可灵 camera_control 口径（simple + config，取值 -10~10）。
+ * 其他厂商暂不认该字段（cameraField 未配置即忽略），避免把可灵结构塞给别家。
+ */
+export function buildCameraControl(
+  camera: VideoCameraMove
+): { type: 'simple'; config: Record<string, number> } {
+  const config: Record<string, number> = {}
+  if (camera === 'zoom-in') config.zoom = 5
+  else if (camera === 'zoom-out') config.zoom = -5
+  else if (camera === 'pan-left') config.horizontal = -5
+  else if (camera === 'pan-right') config.horizontal = 5
+  else if (camera === 'tilt-up') config.vertical = 5
+  else config.vertical = -5
+  return { type: 'simple', config }
 }
 
 /** 图片载荷：可灵官方只收裸 base64，带 `data:` 前缀会被判非法 */
@@ -542,6 +582,10 @@ export async function runVideoGeneration(params: {
   duration?: number
   ratio?: string
   resolution?: string
+  /** 随机种子（仅厂商配置了 seedField 时生效） */
+  seed?: number
+  /** 运镜（仅厂商配置了 cameraField 时生效，当前为可灵口径） */
+  camera?: VideoCameraMove
   signal: AbortSignal
   onProgress?: (ev: VideoProgressEvent) => void
   deps?: VideoRunDeps
@@ -571,7 +615,9 @@ export async function runVideoGeneration(params: {
         lastFrameDataUrl: params.lastFrameDataUrl,
         duration: params.duration,
         ratio: params.ratio,
-        resolution: params.resolution
+        resolution: params.resolution,
+        seed: params.seed,
+        camera: params.camera
       })
     ),
     signal: withRequestTimeout(signal, VIDEO_REQUEST_TIMEOUT_MS),

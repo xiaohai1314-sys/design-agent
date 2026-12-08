@@ -19,6 +19,10 @@ export interface VideoVendorPresetMeta {
   durationField?: string
   ratioField?: string
   resolutionField?: string
+  /** 该厂商支持的随机种子字段名；未声明表示不支持，工具会忽略 seed 参数 */
+  seedField?: string
+  /** 该厂商的运镜字段名（可灵 camera_control）；未声明则忽略 camera 参数 */
+  cameraField?: string
   authScheme: 'bearer' | 'x-goog-api-key' | 'token' | 'kling-jwt'
   /** 无首帧（文生视频）时改用的提交端点；缺省沿用 submitPath */
   submitPathNoImage?: string
@@ -59,6 +63,7 @@ export const VIDEO_VENDOR_PRESETS_META: Record<
     durationField: 'duration',
     ratioField: 'aspect_ratio',
     resolutionField: 'mode',
+    cameraField: 'camera_control',
     authScheme: 'kling-jwt',
     imagePayload: 'bare-base64'
   },
@@ -99,6 +104,7 @@ export const VIDEO_VENDOR_PRESETS_META: Record<
     lastFrameField: 'lastImage',
     durationField: 'duration',
     ratioField: 'ratio',
+    seedField: 'seed',
     authScheme: 'bearer',
     commonHeaders: { 'X-Runway-Version': '2024-11-06' }
   },
@@ -120,6 +126,7 @@ export const VIDEO_VENDOR_PRESETS_META: Record<
     durationField: 'parameters.durationSeconds',
     ratioField: 'parameters.aspectRatio',
     resolutionField: 'parameters.resolution',
+    seedField: 'parameters.seed',
     authScheme: 'x-goog-api-key'
   },
   sora: {
@@ -160,6 +167,7 @@ export const VIDEO_VENDOR_PRESETS_META: Record<
     durationField: 'parameters.duration',
     ratioField: 'parameters.size',
     resolutionField: 'parameters.resolution',
+    seedField: 'parameters.seed',
     authScheme: 'bearer',
     submitOnlyHeaders: { 'X-DashScope-Async': 'enable' }
   },
@@ -181,6 +189,7 @@ export const VIDEO_VENDOR_PRESETS_META: Record<
     durationField: 'duration',
     ratioField: 'aspect_ratio',
     resolutionField: 'resolution',
+    seedField: 'seed',
     authScheme: 'token'
   }
 }

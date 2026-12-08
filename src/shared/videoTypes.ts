@@ -46,6 +46,10 @@ export interface ImageVideoProtocol {
   ratioField?: string
   /** 请求体里分辨率字段名（如 resolution / size） */
   resolutionField?: string
+  /** 请求体里随机种子字段名（仅支持 seed 的厂商配置；未配置则忽略该参数） */
+  seedField?: string
+  /** 请求体里运镜字段名（目前按可灵 camera_control 口径生成；未配置则忽略） */
+  cameraField?: string
 }
 
 export interface GenerateVideoToolData {
