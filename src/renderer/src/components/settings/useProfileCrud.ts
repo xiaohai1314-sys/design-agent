@@ -53,7 +53,7 @@ export function useProfileCrud(params: {
     if (!draft) return
     const folder = await window.designAgent.agent.pickFolder('model-settings')
     if (folder) {
-      // 保留 regulation 下其他字段（corpusManifestUrl 等），只改 folderPath
+      // 保留 regulation 下其他字段（strictEvidence 等），只改 folderPath
       setDraft({ ...draft, regulation: { ...draft.regulation, folderPath: folder } })
     }
   }

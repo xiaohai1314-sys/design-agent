@@ -1,17 +1,10 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Download, FolderOpen, Import, LoaderCircle, RefreshCw, Search } from 'lucide-react'
+import { FolderOpen, Import, LoaderCircle, Search } from 'lucide-react'
 import clsx from 'clsx'
 import type { ClipModelStatus, InspirationRebuildResult } from '@shared/protocol'
-import type {
-  ModelSettingsState,
-  RegulationCorpusCheckResult,
-  RegulationCorpusStatus,
-  RegulationCorpusUpdateResult
-} from '@shared/ipc'
+import type { ModelSettingsState } from '@shared/ipc'
 import { DocumentIndexCard, RegulationInventoryCard } from './KnowledgeInventoryCards'
 import { SemanticIndexCard } from './SemanticIndexCard'
-import { formatCorpusDate } from './corpusFormat'
-import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 
 export interface RegulationTabProps {
   draft: ModelSettingsState
@@ -30,210 +23,6 @@ export interface RegulationTabProps {
   onDownloadClipModel: () => void
   onCancelClipModelDownload?: () => void
   onRebuildIndex: () => void
-}
-
-const CORPUS_SOURCE_LABEL: Record<RegulationCorpusStatus['source'], string> = {
-  managed: '在线语料',
-  bundled: '内置语料',
-  custom: '自定义目录'
-}
-
-/** 规范库语料版本与在线更新（只做手动检查，不自动下载） */
-function RegulationCorpusCard({
-  draft,
-  setDraft
-}: {
-  draft: ModelSettingsState
-  setDraft: (draft: ModelSettingsState) => void
-}): React.JSX.Element {
-  const [status, setStatus] = useState<RegulationCorpusStatus | null>(null)
-  const [checking, setChecking] = useState(false)
-  const [updating, setUpdating] = useState(false)
-  const [checkResult, setCheckResult] = useState<RegulationCorpusCheckResult | null>(null)
-  const [updateResult, setUpdateResult] = useState<RegulationCorpusUpdateResult | null>(null)
-
-  const manifestUrl = draft.regulation?.corpusManifestUrl ?? ''
-  const busy = checking || updating
-  const isCustom = status?.source === 'custom'
-
-  useEffect(() => {
-    let alive = true
-    void window.designAgent.regulations
-      .corpusStatus()
-      .then((s) => {
-        if (alive && s) setStatus(s)
-      })
-      .catch(() => {
-        // 读取失败时保持空状态
-      })
-    return () => {
-      alive = false
-    }
-  }, [])
-
-  const refreshStatus = async (): Promise<void> => {
-    try {
-      const s = await window.designAgent.regulations.corpusStatus()
-      if (s) setStatus(s)
-    } catch {
-      // 保留上次状态
-    }
-  }
-
-  const handleCheck = async (): Promise<void> => {
-    setChecking(true)
-    setCheckResult(null)
-    setUpdateResult(null)
-    try {
-      const r = await window.designAgent.regulations.corpusCheck(manifestUrl.trim() || undefined)
-      setCheckResult(r)
-      await refreshStatus()
-    } catch (err) {
-      setCheckResult({
-        ok: false,
-        manifestUrl: '',
-        hasUpdate: false,
-        error: err instanceof Error ? err.message : String(err)
-      })
-    } finally {
-      setChecking(false)
-    }
-  }
-
-  const handleUpdate = async (): Promise<void> => {
-    setUpdating(true)
-    setUpdateResult(null)
-    try {
-      const r = await window.designAgent.regulations.corpusUpdate(manifestUrl.trim() || undefined)
-      setUpdateResult(r)
-      if (r.ok) {
-        setCheckResult(null)
-        await refreshStatus()
-        await useWorkspaceStore.getState().refreshRegulationStats().catch(() => {})
-      }
-    } catch (err) {
-      setUpdateResult({
-        ok: false,
-        updatedFiles: 0,
-        removedFiles: 0,
-        error: err instanceof Error ? err.message : String(err)
-      })
-    } finally {
-      setUpdating(false)
-    }
-  }
-
-  return (
-    <div className="p-3.5 rounded-xl border border-line space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-semibold text-ink">规范库语料版本</span>
-        <span className="text-subtle-ink">
-          {status
-            ? `${CORPUS_SOURCE_LABEL[status.source]} · ${status.corpusVersion ? `v${status.corpusVersion}` : '未托管'}`
-            : '读取中…'}
-        </span>
-      </div>
-      {status && (
-        <div className="text-subtle-ink leading-relaxed">
-          {status.chunkCount.toLocaleString('zh-CN')} 条条文 / {status.fileCount} 份文件
-          {status.region?.province ? ` · ${status.region.province}` : ''}
-          {status.region?.scope?.length ? ` · ${status.region.scope.join(' / ')}` : ''}
-          {status.updatedAt ? ` · 文件更新于 ${formatCorpusDate(status.updatedAt)}` : ''}
-        </div>
-      )}
-      {isCustom && (
-        <div className="flex items-start gap-1.5 rounded-lg px-2.5 py-2 border border-amber-200 bg-amber-50 text-amber-800 leading-relaxed">
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          <span>当前使用自定义目录，语料更新不会覆盖它；清空上面的目录并保存后，才会使用在线语料。</span>
-        </div>
-      )}
-      <div>
-        <label className="block font-medium text-secondary-ink mb-1.5">
-          语料更新地址（manifest.json，留空则不启用）
-        </label>
-        <input
-          type="text"
-          value={manifestUrl}
-          onChange={(e) =>
-            setDraft({
-              ...draft,
-              regulation: {
-                ...(draft.regulation ?? { folderPath: '' }),
-                corpusManifestUrl: e.target.value
-              }
-            })
-          }
-          placeholder="https://…/manifest.json"
-          className="w-full px-3 py-2 rounded-lg border border-line font-mono focus:border-brand outline-none"
-        />
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={busy || isCustom || !manifestUrl.trim()}
-          onClick={() => void handleCheck()}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-secondary-ink disabled:opacity-50 cursor-pointer"
-        >
-          {checking ? (
-            <LoaderCircle className="w-3.5 h-3.5 animate-spin text-emerald-600" />
-          ) : (
-            <RefreshCw className="w-3.5 h-3.5 text-emerald-600" />
-          )}
-          <span>{checking ? '检查中…' : '检查更新'}</span>
-        </button>
-        {checkResult?.ok && checkResult.hasUpdate && (
-          <button
-            type="button"
-            disabled={busy || isCustom}
-            onClick={() => void handleUpdate()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 disabled:opacity-50 cursor-pointer"
-          >
-            {updating ? (
-              <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Download className="w-3.5 h-3.5" />
-            )}
-            <span>{updating ? '更新中…' : '下载并更新'}</span>
-          </button>
-        )}
-        {status?.lastCheckedAt && (
-          <span className="text-subtle-ink">上次检查 {formatCorpusDate(status.lastCheckedAt)}</span>
-        )}
-      </div>
-      {checkResult && !checkResult.ok && (
-        <div className="rounded-lg px-3 py-2 border bg-rose-50 border-rose-200 text-rose-800">
-          检查失败：{checkResult.error ?? '未知错误'}
-        </div>
-      )}
-      {checkResult?.ok && !checkResult.hasUpdate && (
-        <div className="flex items-center gap-1.5 rounded-lg px-3 py-2 border bg-emerald-50 border-emerald-200 text-emerald-800">
-          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-          <span>已是最新版本{checkResult.remoteVersion ? ` v${checkResult.remoteVersion}` : ''}</span>
-        </div>
-      )}
-      {checkResult?.ok && checkResult.hasUpdate && (
-        <div className="rounded-lg px-3 py-2 border bg-amber-50 border-amber-200 text-amber-800 leading-relaxed">
-          发现新版本{checkResult.remoteVersion ? ` v${checkResult.remoteVersion}` : ''}
-          {checkResult.localVersion ? `（当前 v${checkResult.localVersion}）` : '（尚未安装在线语料）'}
-          {checkResult.notes ? `：${checkResult.notes}` : ''}
-        </div>
-      )}
-      {updateResult?.ok && (
-        <div className="flex items-center gap-1.5 rounded-lg px-3 py-2 border bg-emerald-50 border-emerald-200 text-emerald-800">
-          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-          <span>
-            已更新到{updateResult.version ? ` v${updateResult.version}` : '新版本'}，写入 {updateResult.updatedFiles} 个文件
-            {updateResult.removedFiles > 0 ? `，清理 ${updateResult.removedFiles} 个旧文件` : ''}
-          </span>
-        </div>
-      )}
-      {updateResult && !updateResult.ok && (
-        <div className="rounded-lg px-3 py-2 border bg-rose-50 border-rose-200 text-rose-800">
-          更新失败：{updateResult.error ?? '未知错误'}
-        </div>
-      )}
-    </div>
-  )
 }
 
 /** 设置 → 本地规范知识库 / 灵感素材库 / 向量模型 */
@@ -259,11 +48,10 @@ export function RegulationTab({
   return (
     <div className="flex-1 p-6 space-y-4 overflow-y-auto text-[13px]">
       <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-100 text-emerald-900 leading-relaxed">
-        内置 <code className="font-mono">retrieve_regulation_chunks</code> 工具会检索您本机目录中的规范文档（支持{' '}
-        <code className="font-mono">.pdf</code>、<code className="font-mono">.docx</code>、
-        <code className="font-mono">.html</code>、<code className="font-mono">.md</code>、
-        <code className="font-mono">.txt</code> 及结构化 <code className="font-mono">.json</code>
-        ），完全离线私有。已默认附带一份无障碍设计规范示例库。
+        内置 <code className="font-mono">retrieve_regulation_chunks</code> 工具会检索您本机目录中整理好的
+        规范语料包（结构化 <code className="font-mono">.json</code>、含 corpus-data 数据块的{' '}
+        <code className="font-mono">.html</code>、按条文结构整理的 <code className="font-mono">.md</code>
+        ），完全离线私有。未整理来源（扫描 PDF、docx、随手存的网页）不会自动入库。
       </div>
 
       <div>
@@ -299,7 +87,7 @@ export function RegulationTab({
                 regulation: { ...(draft.regulation ?? { folderPath: '' }), folderPath: '' }
               })
             }
-            title="清空后保存，将改用内置 / 在线语料目录"
+            title="清空后保存，将改用内置默认目录"
             className="px-3 py-2 rounded-lg border border-line-strong bg-surface hover:bg-surface-hover text-secondary-ink disabled:opacity-50 cursor-pointer"
           >
             <span>清空</span>
@@ -310,8 +98,6 @@ export function RegulationTab({
       <RegulationInventoryCard folder={draft.regulation?.folderPath ?? ''} />
 
       <SemanticIndexCard />
-
-      <RegulationCorpusCard draft={draft} setDraft={setDraft} />
 
       <label className="flex items-start gap-2 p-3 rounded-xl border border-line bg-surface text-secondary-ink cursor-pointer">
         <input
