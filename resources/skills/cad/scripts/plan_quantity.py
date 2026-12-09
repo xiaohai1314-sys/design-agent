@@ -144,12 +144,25 @@ def price(result, prices):
     lines, missing = [], []
     for item in prices.get("items", []):
         basis = item.get("basis", "lump_sum")
-        if basis not in q:
+        # 按项包干（设计费/垃圾清运/成品保护等）没有工程量，数量按 1 计——
+        # 之前落到「未知依据」被整条丢弃，报价里会静默少项
+        if basis == "lump_sum":
+            qty = float(item["qty"]) if "qty" in item else 1.0
+        elif basis not in q:
             missing.append(f"{item.get('name')}：未知的工程量依据 {basis}")
             continue
-        qty = float(item["qty"]) if "qty" in item else float(q[basis]) * float(item.get("factor", 1))
+        else:
+            qty = float(item["qty"]) if "qty" in item else float(q[basis]) * float(item.get("factor", 1))
         waste = float(item.get("waste", 0))
         unit_price = float(item.get("price", 0))
+        # 缺口要说清楚：这一行到底是「没单价」「按项包干」还是「口径是猜的」
+        gaps = []
+        if unit_price <= 0:
+            gaps.append("无单价")
+        if basis == "lump_sum":
+            gaps.append("按项包干")
+        elif item.get("basisSource") == "inferred":
+            gaps.append("口径自动推断")
         lines.append(
             {
                 "category": item.get("category", ""),
@@ -158,12 +171,22 @@ def price(result, prices):
                 "spec": item.get("spec", ""),
                 "unit": item.get("unit") or BASIS_LABELS.get(basis, ("", ""))[1],
                 "basis": basis,
+                "basisLabel": BASIS_LABELS.get(basis, (basis, ""))[0],
                 "qty": round(qty, 2),
                 "waste": waste,
                 "price": unit_price,
                 "amount": round(qty * (1 + waste) * unit_price, 2),
+                "gap": "、".join(gaps),
             }
         )
+    priced = sum(1 for line in lines if line["price"] > 0)
+    coverage = {
+        "total": len(lines),
+        "priced": priced,
+        "unpriced": [line["name"] for line in lines if line["price"] <= 0],
+        "lumpSum": sum(1 for line in lines if line["basis"] == "lump_sum"),
+        "inferredBasis": sum(1 for line in lines if "口径自动推断" in line["gap"]),
+    }
     subtotal = round(sum(line["amount"] for line in lines), 2)
     fees = []
     for fee in prices.get("fees", []):
@@ -176,6 +199,7 @@ def price(result, prices):
         "fees": fees,
         "total": round(subtotal + sum(f["amount"] for f in fees), 2),
         "missing": missing,
+        "coverage": coverage,
     }
 
 
@@ -236,23 +260,45 @@ def write_xlsx(path, plan_path, result, quote):
 
     if quote:
         ws3 = wb.create_sheet("报价单", 0)
-        sheet(
-            ws3,
-            ["分类", "编号", "项目", "规格", "单位", "工程量", "损耗率", "单价", "金额"],
-            [],
-            [10, 8, 22, 26, 6, 10, 8, 10, 14],
-        )
+        # 免责头：这份表是设计阶段的估算底稿，不是可对外出具的报价
+        ws3.append([
+            "【估算底稿】设计阶段工程量估算与报价草稿：未含地区调差、工艺差异与材料品牌差异，"
+            "不可直接对外出具；单价与损耗率请按实际情况核对后使用。"
+        ])
+        ws3.merge_cells(start_row=1, start_column=1, end_row=1, end_column=11)
+        ws3.cell(1, 1).font = Font(bold=True, color="9A3412")
+        ws3.cell(1, 1).alignment = Alignment(wrap_text=True, vertical="center")
+        ws3.row_dimensions[1].height = 34
+        ws3.append([])
+
+        headers = ["分类", "编号", "项目", "规格", "单位", "工程量", "损耗率", "单价", "金额", "工程量口径", "缺口"]
+        ws3.append(headers)
+        head_row = ws3.max_row
+        for cell in ws3[head_row]:
+            cell.fill, cell.font, cell.border = head_fill, head_font, border
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+        for i, w in enumerate([10, 8, 22, 26, 6, 10, 8, 10, 14, 18, 20], start=1):
+            ws3.column_dimensions[get_column_letter(i)].width = w
+        ws3.freeze_panes = f"A{head_row + 1}"
+
         for line in quote["lines"]:
-            ws3.append([line["category"], line["code"], line["name"], line["spec"], line["unit"], line["qty"], line["waste"], line["price"], None])
+            ws3.append([
+                line["category"], line["code"], line["name"], line["spec"], line["unit"],
+                line["qty"], line["waste"], line["price"], None,
+                line.get("basisLabel", ""), line.get("gap", ""),
+            ])
             r = ws3.max_row
             ws3.cell(r, 9).value = f"=ROUND(F{r}*(1+G{r})*H{r},2)"
-            for c in range(1, 10):
+            for c in range(1, 12):
                 ws3.cell(r, c).border = border
             ws3.cell(r, 7).number_format = "0%"
             ws3.cell(r, 8).number_format = "#,##0.00"
             ws3.cell(r, 9).number_format = "#,##0.00"
+            if line.get("gap"):
+                ws3.cell(r, 11).font = Font(color="9A3412")
+        first_data = head_row + 1
         last = ws3.max_row
-        ws3.append(["", "", "直接费小计", "", "", "", "", "", f"=SUM(I2:I{last})"])
+        ws3.append(["", "", "直接费小计", "", "", "", "", "", f"=SUM(I{first_data}:I{last})"])
         sub_row = ws3.max_row
         fee_rows = []
         for fee in quote["fees"]:
@@ -265,6 +311,16 @@ def write_xlsx(path, plan_path, result, quote):
             ws3.cell(r, 9).font = Font(bold=True)
             ws3.cell(r, 9).number_format = "#,##0.00"
         ws3.append([])
+        cov = quote.get("coverage") or {}
+        if cov:
+            unpriced = "、".join(cov.get("unpriced", [])[:8])
+            more = "…" if len(cov.get("unpriced", [])) > 8 else ""
+            ws3.append([
+                f"单价覆盖：{cov.get('priced', 0)}/{cov.get('total', 0)} 项有单价"
+                f"；按项包干 {cov.get('lumpSum', 0)} 项；口径自动推断 {cov.get('inferredBasis', 0)} 项"
+                + (f"；待补单价：{unpriced}{more}" if unpriced else "；待补单价：无")
+            ])
+            ws3.cell(ws3.max_row, 1).font = Font(bold=True, color="1F3A5F")
         ws3.append([f"币种：{quote['currency']}；工程量依据 {Path(plan_path).name}。单价、损耗率可直接修改，金额自动重算。"])
         if quote.get("note"):
             ws3.append([quote["note"]])

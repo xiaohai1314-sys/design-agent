@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { PriceLibraryEditor } from './PriceLibraryEditor'
 import { FolderOpen, RefreshCw, Save, Upload } from 'lucide-react'
 import type { PriceLibraryStats } from '@shared/ipc'
 
@@ -281,6 +282,8 @@ export function MemoryTab({
           )}
         </div>
         {importMsg && <div className="text-xs text-brand">{importMsg}</div>}
+
+        <PriceLibraryEditor onSaved={(stats) => setLibrary(stats)} />
       </div>
     </div>
   )

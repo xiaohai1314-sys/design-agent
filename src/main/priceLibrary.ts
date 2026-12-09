@@ -9,6 +9,8 @@ export interface PriceLibraryItem {
   name: string
   spec?: string
   basis?: string
+  /** 口径来源：inferred=按名称推断，manual=用户在表里指定/在应用内改过 */
+  basisSource?: 'inferred' | 'manual'
   waste?: number
   price: number
   unit?: string
@@ -95,6 +97,12 @@ export function validatePriceLibraryJson(raw: unknown): { ok: true; data: PriceL
       name: rec.name.trim(),
       ...(typeof rec.spec === 'string' && rec.spec.trim() ? { spec: rec.spec.trim() } : {}),
       basis: typeof rec.basis === 'string' && rec.basis.trim() ? rec.basis.trim() : inferBasis(rec.name, String(rec.category ?? '')),
+      basisSource:
+        rec.basisSource === 'manual' || rec.basisSource === 'inferred'
+          ? rec.basisSource
+          : typeof rec.basis === 'string' && rec.basis.trim()
+            ? 'manual'
+            : 'inferred',
       ...(typeof rec.waste === 'number' && Number.isFinite(rec.waste) ? { waste: rec.waste } : {}),
       price: rec.price,
       ...(typeof rec.unit === 'string' && rec.unit.trim() ? { unit: rec.unit.trim() } : {})
@@ -186,6 +194,7 @@ export async function parsePriceLibraryXlsx(filePath: string): Promise<{ ok: tru
       name,
       ...(spec ? { spec } : {}),
       basis: rawBasis || inferBasis(name, category),
+      basisSource: rawBasis ? 'manual' : 'inferred',
       ...(waste !== undefined ? { waste } : {}),
       price,
       ...(unit ? { unit } : {})
@@ -201,10 +210,9 @@ export async function parsePriceLibraryXlsx(filePath: string): Promise<{ ok: tru
     data: {
       currency: 'CNY',
       items,
-      fees: [
-        { name: '管理费', rate: 0.08 },
-        { name: '税金', rate: 0.03 }
-      ]
+      // 不内置取费：管理费/税金随地区与合同差异很大，内置等于承诺「正式报价」。
+      // 需要时由用户在单价表 JSON 里显式给 fees，或出表后自行补。
+      fees: []
     }
   }
 }
@@ -232,8 +240,19 @@ export async function importPriceLibraryFile(
   }
 
   if (!parsed.ok) return parsed
+  // 重新导入只更新单价明细：已有的取费配置属于用户资产，不能被一次导入冲掉
+  let preservedFees: PriceLibraryFile['fees'] = []
+  if (existsSync(targetPath)) {
+    try {
+      const prev = JSON.parse(readFileSync(targetPath, 'utf8')) as PriceLibraryFile
+      if (Array.isArray(prev.fees)) preservedFees = prev.fees
+    } catch {
+      // 旧文件损坏就不保留，按新导入内容写
+    }
+  }
   const merged: PriceLibraryFile = {
     ...parsed.data,
+    ...(preservedFees.length ? { fees: preservedFees } : {}),
     ...(meta?.region?.trim() ? { region: meta.region.trim() } : {}),
     ...(meta?.effectiveDate?.trim() ? { effectiveDate: meta.effectiveDate.trim() } : {}),
     ...(meta?.note?.trim() ? { note: meta.note.trim() } : {})
@@ -294,4 +313,147 @@ export function readPriceLibraryStatsFromPath(path: string): PriceLibraryStats {
   } catch {
     return { path, exists: true, itemCount: 0 }
   }
+}
+
+/** 读取完整单价明细（设置页明细表用；统计接口只回条数，无法编辑） */
+export function readPriceLibraryItems(path: string): {
+  exists: boolean
+  items: PriceLibraryItem[]
+  meta: { currency?: string; region?: string; effectiveDate?: string; note?: string; fees?: Array<{ name: string; rate: number }> }
+} {
+  if (!existsSync(path)) return { exists: false, items: [], meta: {} }
+  try {
+    const data = JSON.parse(readFileSync(path, 'utf8')) as PriceLibraryFile
+    return {
+      exists: true,
+      items: Array.isArray(data.items) ? data.items : [],
+      meta: {
+        ...(typeof data.currency === 'string' ? { currency: data.currency } : {}),
+        ...(typeof data.region === 'string' && data.region.trim() ? { region: data.region.trim() } : {}),
+        ...(typeof data.effectiveDate === 'string' && data.effectiveDate.trim()
+          ? { effectiveDate: data.effectiveDate.trim() }
+          : {}),
+        ...(typeof data.note === 'string' ? { note: data.note } : {}),
+        ...(Array.isArray(data.fees) ? { fees: data.fees } : {})
+      }
+    }
+  } catch {
+    return { exists: true, items: [], meta: {} }
+  }
+}
+
+/**
+ * 保存明细（应用内编辑后写回）。
+ * 口径规则：用户显式给过的（basisSource='manual'）原样保留，不再被 inferBasis 覆盖；
+ * 没给过的按名称重新推断——这样规则升级后旧条目也能受益。
+ */
+export function savePriceLibraryItems(
+  path: string,
+  items: PriceLibraryItem[]
+): { ok: true; stats: PriceLibraryStats } | { ok: false; error: string } {
+  if (!Array.isArray(items)) return { ok: false, error: 'items 必须是数组' }
+  const normalized: PriceLibraryItem[] = []
+  for (const raw of items) {
+    const name = typeof raw?.name === 'string' ? raw.name.trim() : ''
+    const price = typeof raw?.price === 'number' ? raw.price : Number.NaN
+    if (!name) return { ok: false, error: '存在名称为空的条目' }
+    if (!Number.isFinite(price) || price < 0) return { ok: false, error: `「${name}」的单价不是有效数字` }
+    const manual = raw.basisSource === 'manual'
+    const basis = manual && raw.basis?.trim() ? raw.basis.trim() : inferBasis(name, raw.category ?? '')
+    normalized.push({
+      ...(raw.category?.trim() ? { category: raw.category.trim() } : {}),
+      ...(raw.code?.trim() ? { code: raw.code.trim() } : {}),
+      name,
+      ...(raw.spec?.trim() ? { spec: raw.spec.trim() } : {}),
+      basis,
+      basisSource: manual ? 'manual' : 'inferred',
+      ...(typeof raw.waste === 'number' && Number.isFinite(raw.waste) ? { waste: raw.waste } : {}),
+      price,
+      ...(raw.unit?.trim() ? { unit: raw.unit.trim() } : {})
+    })
+  }
+  try {
+    const prev = existsSync(path)
+      ? (JSON.parse(readFileSync(path, 'utf8')) as PriceLibraryFile)
+      : ({ currency: 'CNY', items: [] } as PriceLibraryFile)
+    const next: PriceLibraryFile = { ...prev, currency: prev.currency || 'CNY', items: normalized }
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, JSON.stringify(next, null, 2), 'utf8')
+    return { ok: true, stats: readPriceLibraryStatsFromPath(path) }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+/**
+ * 生成单价表模板（xlsx）：表头与导入解析器对齐，另附口径说明页。
+ * 用户填完直接「导入」即可，不必猜列名。
+ */
+export async function buildPriceLibraryTemplate(): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook()
+  const sheet = wb.addWorksheet('单价表')
+  sheet.columns = [
+    { header: '分类', key: 'category', width: 14 },
+    { header: '名称', key: 'name', width: 28 },
+    { header: '规格', key: 'spec', width: 20 },
+    { header: '单位', key: 'unit', width: 10 },
+    { header: '单价', key: 'price', width: 12 },
+    { header: '损耗率', key: 'waste', width: 10 },
+    { header: '工程量依据', key: 'basis', width: 18 },
+    { header: '备注', key: 'note', width: 24 }
+  ]
+  sheet.getRow(1).font = { bold: true }
+  sheet.addRow({
+    category: '地面',
+    name: '木地板（示例，请改成自己的单价）',
+    spec: '12mm 三层实木',
+    unit: '㎡',
+    price: 0,
+    waste: 0.05,
+    basis: 'floor_area_dry',
+    note: '单价请按自己地区/品牌填写'
+  })
+  sheet.addRow({
+    category: '墙面',
+    name: '墙面乳胶漆（示例）',
+    spec: '两底两面',
+    unit: '㎡',
+    price: 0,
+    waste: 0,
+    basis: 'wall_area_dry',
+    note: '做法不同价格差一倍，建议分条列'
+  })
+
+  const help = wb.addWorksheet('工程量依据说明')
+  help.columns = [
+    { header: '依据键', key: 'basis', width: 22 },
+    { header: '含义', key: 'label', width: 40 },
+    { header: '计量单位', key: 'unit', width: 12 }
+  ]
+  help.getRow(1).font = { bold: true }
+  for (const [basis, label, unit] of [
+    ['floor_area_dry', '干区地面面积', '㎡'],
+    ['floor_area_wet', '湿区地面面积（厨卫阳台）', '㎡'],
+    ['floor_area_all', '全部地面面积', '㎡'],
+    ['wall_area_dry', '干区墙面面积（扣门窗洞口）', '㎡'],
+    ['wall_area_wet', '湿区墙面面积（扣门窗洞口）', '㎡'],
+    ['ceiling_area_dry', '干区顶棚面积', '㎡'],
+    ['ceiling_area_wet', '湿区顶棚面积', '㎡'],
+    ['skirting_length', '踢脚线长度（干区，扣门洞）', 'm'],
+    ['waterproof_area', '防水面积', '㎡'],
+    ['door_swing_count', '平开门', '樘'],
+    ['door_sliding_count', '推拉门', '樘'],
+    ['window_area', '窗洞面积', '㎡'],
+    ['window_count', '窗', '樘'],
+    ['wall_volume', '墙体体积（扣洞口）', 'm³'],
+    ['room_count', '房间数', '间'],
+    ['lump_sum', '按项包干（无法按量计算）', '项']
+  ] as Array<[string, string, string]>) {
+    help.addRow({ basis, label, unit })
+  }
+  help.addRow({})
+  help.addRow({ basis: '留空时按名称自动推断；推断不对就手动填上面的键' })
+
+  const buf = await wb.xlsx.writeBuffer()
+  return Buffer.from(buf as ArrayBuffer)
 }

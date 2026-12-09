@@ -244,7 +244,10 @@ const api: DesignAgentBridgeApi = {
     getLibrary: () => ipcRenderer.invoke(IPC_CHANNELS.PricingGetLibrary),
     importLibrary: (meta) => ipcRenderer.invoke(IPC_CHANNELS.PricingImportLibrary, meta),
     updateMeta: (meta) => ipcRenderer.invoke(IPC_CHANNELS.PricingUpdateMeta, meta),
-    openFolder: () => ipcRenderer.invoke(IPC_CHANNELS.PricingOpenFolder)
+    openFolder: () => ipcRenderer.invoke(IPC_CHANNELS.PricingOpenFolder),
+    getItems: () => ipcRenderer.invoke(IPC_CHANNELS.PricingGetItems),
+    saveItems: (items) => ipcRenderer.invoke(IPC_CHANNELS.PricingSaveItems, items),
+    downloadTemplate: () => ipcRenderer.invoke(IPC_CHANNELS.PricingDownloadTemplate)
   },
   shell: {
     openPath: (targetPath) => ipcRenderer.invoke(IPC_CHANNELS.ShellOpenPath, targetPath),

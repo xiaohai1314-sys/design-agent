@@ -3,7 +3,13 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, sta
 import { dirname, join } from 'node:path'
 import { IPC_CHANNELS, type DiagnosticEntry, type PriceLibraryImportResult, type PriceLibraryMetaInput } from '@shared/ipc'
 import { discoverSkills } from '../../runtime/prompts'
-import { importPriceLibraryFile, updatePriceLibraryMeta } from '../priceLibrary'
+import {
+  buildPriceLibraryTemplate,
+  importPriceLibraryFile,
+  readPriceLibraryItems,
+  savePriceLibraryItems,
+  updatePriceLibraryMeta
+} from '../priceLibrary'
 import { capturePreEditSnapshot, listFileSnapshots, restoreFileSnapshot } from '@shared/fileSnapshots'
 import type { MainIpcDeps } from './types'
 import { dialog, shell, app } from 'electron'
@@ -206,6 +212,27 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
       return importPriceLibraryFile(file, deps.priceLibraryPath(), meta)
     }
   )
+  ipcMain.handle(IPC_CHANNELS.PricingGetItems, () => readPriceLibraryItems(deps.priceLibraryPath()))
+  ipcMain.handle(IPC_CHANNELS.PricingSaveItems, (_e, items: Parameters<typeof savePriceLibraryItems>[1]) =>
+    savePriceLibraryItems(deps.priceLibraryPath(), items ?? [])
+  )
+  ipcMain.handle(IPC_CHANNELS.PricingDownloadTemplate, async () => {
+    const picked = await dialog.showSaveDialog({
+      title: '另存单价表模板',
+      defaultPath: '单价表模板.xlsx',
+      filters: [{ name: 'Excel', extensions: ['xlsx'] }]
+    })
+    const target = picked.filePath
+    if (picked.canceled || !target) return { ok: false, canceled: true }
+    try {
+      const buf = await buildPriceLibraryTemplate()
+      writeFileSync(target, buf)
+      return { ok: true, path: target }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
   ipcMain.handle(
     IPC_CHANNELS.PricingUpdateMeta,
     (_e, meta?: { region?: string; effectiveDate?: string }) =>

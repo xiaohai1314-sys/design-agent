@@ -182,6 +182,9 @@ export const IPC_CHANNELS = {
   PricingGetLibrary: 'pricing:get-library',
   PricingImportLibrary: 'pricing:import-library',
   PricingUpdateMeta: 'pricing:update-meta',
+  PricingGetItems: 'pricing:get-items',
+  PricingSaveItems: 'pricing:save-items',
+  PricingDownloadTemplate: 'pricing:download-template',
   PricingOpenFolder: 'pricing:open-folder',
   EyedropperCapture: 'eyedropper:capture',
   EyedropperOpen: 'eyedropper:open',
@@ -321,6 +324,35 @@ export interface PriceLibraryStats {
   effectiveDate?: string
   note?: string
   updatedAt?: string
+}
+
+/** 单价明细读取结果（设置页明细表用） */
+export interface PriceLibraryItemsResult {
+  exists: boolean
+  items: Array<{
+    category?: string
+    code?: string
+    name: string
+    spec?: string
+    basis?: string
+    basisSource?: 'inferred' | 'manual'
+    waste?: number
+    price: number
+    unit?: string
+  }>
+  meta: {
+    currency?: string
+    region?: string
+    effectiveDate?: string
+    note?: string
+    fees?: Array<{ name: string; rate: number }>
+  }
+}
+
+export interface PriceLibrarySaveResult {
+  ok: boolean
+  error?: string
+  stats?: PriceLibraryStats
 }
 
 export interface PriceLibraryImportResult {
@@ -1215,6 +1247,12 @@ export interface DesignAgentBridgeApi {
       stats?: PriceLibraryStats
     }>
     openFolder: () => Promise<void>
+    /** 读取完整单价明细（明细表编辑用） */
+    getItems: () => Promise<PriceLibraryItemsResult>
+    /** 写回明细（口径标记为 manual 的条目不会被重新推断覆盖） */
+    saveItems: (items: PriceLibraryItemsResult['items']) => Promise<PriceLibrarySaveResult>
+    /** 另存单价表模板（xlsx，含口径说明页） */
+    downloadTemplate: () => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>
   }
   shell: {
     openPath: (targetPath: string) => Promise<string>
