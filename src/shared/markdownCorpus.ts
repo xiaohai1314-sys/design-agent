@@ -12,6 +12,7 @@ import { inferClauseMandatory } from './regulationMandatory'
  * 宿主条，绝不按字数切片；「条文说明」（分节或 <details> 块）并入对应条的
  * explanation，不另成记录。识别不出任何条文结构的文本返回 null，调用方整份
  * 跳过——不切碎硬塞。MD 内嵌图片语法保留为文本引用，不做图片处理。
+ * 强条标记：前置说明声明「全文强制」的规范整本按强条标记，其余逐条按措辞推断。
  */
 
 /**
@@ -58,6 +59,11 @@ function stripDetailsText(block: string): string {
 export interface MarkdownCorpusMeta {
   standardName: string
   standardNo: string
+  /**
+   * 全文强制性规范（GB 550xx 等）：前置说明声明后全部条文按强条标记，
+   * 不再逐条按措辞推断——推断会漏掉「均应采用」这类弱措辞条文。
+   */
+  allMandatory?: boolean
 }
 
 /** 标准号优先从正文首部找、其次文件名；标准名取首个标题行（去掉编号与书名号） */
@@ -78,7 +84,10 @@ export function markdownCorpusMeta(text: string, fileBaseName: string): Markdown
     }
   }
   if (!standardName) standardName = fileBaseName.replace(/\.[^.]+$/, '')
-  return { standardName, standardNo }
+  // 全文强制声明认前置说明里的规范表述（「本规范为全文强制性工程建设规范」）或显式标记行；
+  // 只扫首部窗口，避免正文/说明里引用他规范时误触发。部分强制的「其中…为强制性条文」不命中。
+  const allMandatory = /全文强制/.test(head)
+  return { standardName, standardNo, allMandatory }
 }
 
 /**
@@ -228,7 +237,7 @@ export function parseMarkdownCorpus(
       text: body,
       ...(explanations.length > 0 ? { explanation: explanations.join('\n\n') } : {}),
       validityStatus: '现行',
-      isMandatory: inferClauseMandatory(body)
+      isMandatory: meta.allMandatory ? true : inferClauseMandatory(body)
     }
   })
 }

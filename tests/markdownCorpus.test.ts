@@ -85,6 +85,25 @@ describe('parseMarkdownCorpus', () => {
   it('识别不出条文结构返回 null', () => {
     expect(parseMarkdownCorpus('# 随手记\n\n今天看了一下规范。', meta)).toBeNull()
   })
+
+  it('全文强制规范整本按强条标记，弱措辞条文不漏', () => {
+    const md = [
+      '# 住宅项目规范 GB 55038-2025',
+      '',
+      '本规范为全文强制性工程建设规范，全部条文必须严格执行。',
+      '',
+      '7.4.5 住宅的电源插座均应采用安全型插座，卫生间设置的电源插座尚应加设防止水溅的措施。'
+    ].join('\n')
+    const chunks = parseMarkdownCorpus(md, markdownCorpusMeta(md, 'GB55038-2025.md'))!
+    expect(chunks).toHaveLength(1)
+    expect(chunks[0].isMandatory).toBe(true)
+  })
+
+  it('未声明全文强制时仍逐条按措辞推断', () => {
+    const md = '7.4.5 住宅的电源插座均应采用安全型插座，卫生间设置的电源插座尚应加设防止水溅的措施。'
+    const chunks = parseMarkdownCorpus(md, meta)!
+    expect(chunks[0].isMandatory).toBe(false)
+  })
 })
 
 describe('markdownCorpusMeta', () => {
@@ -97,6 +116,13 @@ describe('markdownCorpusMeta', () => {
   it('正文没有标准号时退回文件名', () => {
     const meta = markdownCorpusMeta('# 住宅项目规范\n\n1.0.1 …', 'JGJ 3-2010 高层建筑.md')
     expect(meta.standardNo).toBe('JGJ3-2010')
+  })
+
+  it('全文强制声明只认首部窗口，部分强制表述不误触发', () => {
+    const all = markdownCorpusMeta('# 住宅项目规范\n\n本规范为全文强制性工程建设规范。\n\n1.0.1 …', 'x.md')
+    expect(all.allMandatory).toBe(true)
+    const partial = markdownCorpusMeta('# 某规范\n\n其中第3.2.1条为强制性条文。\n\n1.0.1 …', 'x.md')
+    expect(partial.allMandatory).toBe(false)
   })
 })
 
