@@ -115,6 +115,11 @@ export function createSearchInspirationTool(params: {
           }
           if (!queryVec && !imageVec) {
             vectorNote = '本地向量模型推理失败，本次为纯关键词检索'
+          } else if (image_path && !imageVec) {
+            // 以图搜图没跑起来（参考图不存在/越界/解码失败）时必须告知模型：
+            // 否则它会因 vectorUsed=true（文本语义）而宣称「已按图搜到相似参考」，误导用户
+            vectorNote =
+              '以图搜图未生效：参考图不存在、不在灵感库目录内或无法解码，本次仅按文本语义/关键词排序'
           }
         } else if (!isClipModelReady(clipDir)) {
           vectorNote =
