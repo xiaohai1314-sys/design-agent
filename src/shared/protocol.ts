@@ -171,6 +171,27 @@ export interface RegulationClauseContextResult {
   error?: string
 }
 
+export type RegulationCompareMatch = 'same-clause' | 'keyword' | 'none'
+
+export interface RegulationCompareSuccessor {
+  standardNo: string
+  standardName: string
+  /** 继任标准里疑似对应的条文；match=none 时为空 */
+  clauses: RegulationChunk[]
+  match: RegulationCompareMatch
+}
+
+/** 新旧条文对照：旧条给继任候选，新条给被它替代的旧条 */
+export interface RegulationCompareResult {
+  ok: boolean
+  cite: string
+  current: RegulationChunk | null
+  successor?: RegulationCompareSuccessor
+  superseded?: RegulationChunk[]
+  note?: string
+  error?: string
+}
+
 export interface TodoItem {
   content: string
   status: 'pending' | 'in_progress' | 'completed'

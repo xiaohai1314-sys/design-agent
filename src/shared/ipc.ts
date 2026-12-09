@@ -30,6 +30,7 @@ import type {
   PptWorkbenchSelection,
   RegulationConfig,
   RegulationClauseContextResult,
+  RegulationCompareResult,
   RegulationScope,
   VisionConfig,
   RuntimeOutbound,
@@ -191,6 +192,7 @@ export const IPC_CHANNELS = {
   RegulationStats: 'regulations:stats',
   RegulationListDocs: 'regulations:list-docs',
   RegulationClauseContext: 'regulations:clause-context',
+  RegulationCompare: 'regulations:compare',
   RegulationCorpusStatus: 'regulations:corpus-status',
   RegulationCorpusCheck: 'regulations:corpus-check',
   RegulationCorpusUpdate: 'regulations:corpus-update',
@@ -1362,6 +1364,8 @@ export interface DesignAgentBridgeApi {
     listDocs: () => Promise<RegulationDocumentListResult>
     /** 按 cite 读取条文原文与同标准的前后条文（本地 JSON 语料） */
     clauseContext: (cite: string) => Promise<RegulationClauseContextResult>
+    /** 新旧条文对照：旧条给继任候选，新条给被它替代的旧条 */
+    compare: (cite: string) => Promise<RegulationCompareResult>
     /** 当前生效的语料版本、来源与覆盖范围 */
     corpusStatus: () => Promise<RegulationCorpusStatus>
     /** 拉取远端清单并与本地版本比较；manifestUrl 为空时使用设置里的地址 */

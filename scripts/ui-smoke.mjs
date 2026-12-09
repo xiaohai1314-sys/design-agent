@@ -582,6 +582,54 @@ async function main() {
             (await evalJs(`document.body.innerText.slice(-800)`)) || ''
           ).replace(/\s+/g, ' ').slice(0, 360)
       record('规范检索入口', Boolean(retrieveHit), retrieveHit ? '未配 Key 直接返回条文卡' : `未出现条文卡：${diag}`)
+
+      // 9. 新旧对照：展开本轮处理过程，从检索结果打开条文阅读器，点「新旧对照」应返回对照面板
+      await evalJs(`(() => {
+        const list = [...document.querySelectorAll('button')].filter(b => b.getAttribute('title') === '展开处理过程' && b.offsetParent !== null)
+        const b = list[list.length - 1]
+        if (b) b.click()
+        return Boolean(b)
+      })()`)
+      await new Promise((r) => setTimeout(r, 500))
+      // 工具卡默认折叠：先展开本轮「规范检索」工具卡，再点「查看原文」
+      await evalJs(`(() => {
+        const list = [...document.querySelectorAll('div[role="button"]')].filter(d => d.offsetParent !== null && (d.textContent||'').includes('规范检索'))
+        const el = list[list.length - 1]
+        if (el) el.click()
+        return Boolean(el)
+      })()`)
+      await new Promise((r) => setTimeout(r, 400))
+      const readerOpened = await evalJs(`(() => {
+        const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '查看原文' && b.offsetParent !== null)
+        if (!b) return false
+        b.click(); return true
+      })()`)
+      if (readerOpened) {
+        await new Promise((r) => setTimeout(r, 500))
+        const compareClicked = await evalJs(`(() => {
+          const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '新旧对照' && b.offsetParent !== null)
+          if (!b) return false
+          b.click(); return true
+        })()`)
+        const compareShown = compareClicked
+          ? await waitFor(
+              `document.body.innerText.includes('新旧条文对照')`,
+              15000,
+              '新旧对照面板'
+            ).catch(() => false)
+          : false
+        record(
+          '新旧条文对照',
+          Boolean(compareClicked && compareShown),
+          compareShown ? '阅读器内对照面板已渲染' : '对照面板未出现'
+        )
+        await evalJs(`(() => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+          return true
+        })()`)
+      } else {
+        record('新旧条文对照', false, '未找到「查看原文」入口')
+      }
     } else {
       record('规范检索入口', false, '未找到规范检索入口或输入框')
     }

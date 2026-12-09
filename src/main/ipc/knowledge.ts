@@ -188,6 +188,17 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
     )
     return deps.regulationClauseService.context(value)
   })
+  ipcMain.handle(IPC_CHANNELS.RegulationCompare, (_e, cite?: string) => {
+    const value = typeof cite === 'string' ? cite.trim() : ''
+    if (!value) {
+      return { ok: false, cite: '', current: null, error: '缺少条文标识' }
+    }
+    deps.regulationClauseService ??= new RegulationClauseService(
+      () => store.resolveRegulationFolder(),
+      { exePath: join(deps.resourcesDir(), 'runtime', 'reg-indexer.exe') }
+    )
+    return deps.regulationClauseService.compare(value)
+  })
   ipcMain.handle(
     IPC_CHANNELS.RegulationCorpusStatus,
     () =>

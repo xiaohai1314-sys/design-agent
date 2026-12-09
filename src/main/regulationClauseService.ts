@@ -3,7 +3,17 @@ import { readFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { extname, isAbsolute, join } from 'node:path'
-import type { RegulationChunk, RegulationClauseContextResult } from '@shared/protocol'
+import type {
+  RegulationChunk,
+  RegulationClauseContextResult,
+  RegulationCompareResult
+} from '@shared/protocol'
+import {
+  normalizeStandardNo,
+  pickSuccessorClauses,
+  standardNameFromSupersededBy,
+  standardNoFromSupersededBy
+} from '@shared/regulationCompare'
 
 const execFileAsync = promisify(execFile)
 
@@ -105,32 +115,7 @@ export class RegulationClauseService {
         chunks?: Array<Record<string, unknown>>
       }
       if (!parsed.found || !Array.isArray(parsed.chunks)) return null
-      const mapped = parsed.chunks.map((item) => {
-        const sourceFile = typeof item.sourceFile === 'string' ? item.sourceFile : ''
-        return {
-          cite: String(item.cite ?? ''),
-          standardName: String(item.standardName ?? ''),
-          standardNo: String(item.standardNo ?? ''),
-          clauseId: String(item.clauseId ?? ''),
-          ...(typeof item.pageNo === 'number' ? { pageNo: item.pageNo } : {}),
-          ...(sourceFile.toLowerCase().endsWith('.pdf') && existsSync(sourceFile)
-            ? { sourcePdf: sourceFile }
-            : {}),
-          text: String(item.text ?? ''),
-          ...(typeof item.explanation === 'string' && item.explanation
-            ? { explanation: item.explanation }
-            : {}),
-          validityStatus: String(item.validityStatus ?? ''),
-          ...(typeof item.supersededBy === 'string' && item.supersededBy
-            ? { supersededBy: item.supersededBy }
-            : {}),
-          ...(typeof item.warningText === 'string' && item.warningText
-            ? { warningText: item.warningText }
-            : {}),
-          isMandatory: Boolean(item.isMandatory),
-          ...(sourceFile ? { sourceFile } : {})
-        } satisfies RegulationChunk
-      })
+      const mapped = parsed.chunks.map(mapIndexChunk)
       const target = compactCite(cite)
       const index = mapped.findIndex((c) => compactCite(c.cite) === target)
       if (index < 0) return null
@@ -147,6 +132,120 @@ export class RegulationClauseService {
       }
     } catch {
       return null
+    }
+  }
+
+  /**
+   * 新旧条文对照：
+   * - 旧条（带 supersededBy）：按继任标准号找候选条文，优先同条号、其次文本相近；
+   * - 新条：反向列出本地语料里被它替代的旧条文。
+   * 只做「候选定位」，不把候选当成已核验的对应关系。
+   */
+  async compare(cite: string): Promise<RegulationCompareResult> {
+    const folder = this.getFolder().trim()
+    if (!folder || !existsSync(folder)) {
+      return { ok: false, cite, current: null, error: '规范库目录未配置或不存在' }
+    }
+    const ctx = await this.context(cite)
+    const current = ctx.current
+    if (!current) {
+      return {
+        ok: false,
+        cite,
+        current: null,
+        error: ctx.error ?? `未在本地语料中找到条文：${cite}`
+      }
+    }
+
+    const all = await this.load(folder)
+    const successorNo = standardNoFromSupersededBy(current.supersededBy)
+    if (successorNo) {
+      const targetNo = normalizeStandardNo(successorNo)
+      let candidates = all.filter((chunk) => normalizeStandardNo(chunk.standardNo) === targetNo)
+      if (candidates.length === 0) {
+        candidates = await this.queryIndex(folder, current.text, successorNo, 6)
+      }
+      const picked = pickSuccessorClauses(current, candidates)
+      const standardName =
+        candidates[0]?.standardName || standardNameFromSupersededBy(current.supersededBy) || ''
+      return {
+        ok: true,
+        cite: current.cite,
+        current,
+        successor: {
+          standardNo: successorNo,
+          standardName,
+          clauses: picked.clauses,
+          match: picked.match
+        },
+        ...(picked.match === 'none'
+          ? { note: '本地语料未定位到继任标准中的对应条文；请按标准号查阅原文。' }
+          : {})
+      }
+    }
+
+    const currentNo = normalizeStandardNo(current.standardNo)
+    if (!currentNo) {
+      return {
+        ok: true,
+        cite: current.cite,
+        current,
+        note: '当前条文缺少标准号，无法反查被它替代的旧条文。'
+      }
+    }
+    const superseded = all
+      .filter(
+        (chunk) => chunk.supersededBy && normalizeStandardNo(chunk.supersededBy).includes(currentNo)
+      )
+      .sort((a, b) => {
+        const byStandard = a.standardNo.localeCompare(b.standardNo, 'zh-CN')
+        return byStandard !== 0 ? byStandard : compareClause(a.clauseId, b.clauseId)
+      })
+      .slice(0, 20)
+    if (superseded.length > 0) {
+      return { ok: true, cite: current.cite, current, superseded }
+    }
+    return {
+      ok: true,
+      cite: current.cite,
+      current,
+      note: '当前条文没有可对照的新旧版本信息（未标注替代关系）。'
+    }
+  }
+
+  /** 按标准号 + 文本在 reg-indexer 里找继任候选（PDF 索引语料用） */
+  private async queryIndex(
+    folder: string,
+    query: string,
+    standard: string,
+    limit: number
+  ): Promise<RegulationChunk[]> {
+    const exe = this.options.exePath
+    if (!exe || !existsSync(exe)) return []
+    const dbPath = join(folder, '.design-agent-reg-index.db')
+    if (!existsSync(dbPath)) return []
+    try {
+      const { stdout } = await execFileAsync(
+        exe,
+        [
+          'query',
+          '--folder',
+          folder,
+          '--db',
+          dbPath,
+          '--q',
+          query,
+          '--standard',
+          standard,
+          '--limit',
+          String(limit)
+        ],
+        { timeout: 15000, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024 }
+      )
+      const parsed = JSON.parse(stdout) as { chunks?: Array<Record<string, unknown>> }
+      return (parsed.chunks ?? []).map(mapIndexChunk)
+    } catch {
+      return []
     }
   }
 
@@ -170,6 +269,33 @@ export class RegulationClauseService {
     const chunks: RegulationChunk[] = groups.flat()
     this.cache = { folder, stamp, chunks }
     return chunks
+  }
+}
+
+function mapIndexChunk(item: Record<string, unknown>): RegulationChunk {
+  const sourceFile = typeof item.sourceFile === 'string' ? item.sourceFile : ''
+  return {
+    cite: String(item.cite ?? ''),
+    standardName: String(item.standardName ?? ''),
+    standardNo: String(item.standardNo ?? ''),
+    clauseId: String(item.clauseId ?? ''),
+    ...(typeof item.pageNo === 'number' ? { pageNo: item.pageNo } : {}),
+    ...(sourceFile.toLowerCase().endsWith('.pdf') && existsSync(sourceFile)
+      ? { sourcePdf: sourceFile }
+      : {}),
+    text: String(item.text ?? ''),
+    ...(typeof item.explanation === 'string' && item.explanation
+      ? { explanation: item.explanation }
+      : {}),
+    validityStatus: String(item.validityStatus ?? ''),
+    ...(typeof item.supersededBy === 'string' && item.supersededBy
+      ? { supersededBy: item.supersededBy }
+      : {}),
+    ...(typeof item.warningText === 'string' && item.warningText
+      ? { warningText: item.warningText }
+      : {}),
+    isMandatory: Boolean(item.isMandatory),
+    ...(sourceFile ? { sourceFile } : {})
   }
 }
 
