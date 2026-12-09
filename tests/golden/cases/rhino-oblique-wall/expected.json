@@ -1,0 +1,6 @@
+{
+  "spans": [4000, 200],
+  "spansToleranceMm": 1,
+  "bounding": [2969.85, 2969.85, 2800],
+  "boundingToleranceMm": 1
+}

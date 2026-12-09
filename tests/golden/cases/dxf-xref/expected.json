@@ -1,0 +1,7 @@
+{
+  "entityTotal": 1,
+  "bbox": { "minX": 100, "minY": 100, "maxX": 110, "maxY": 100 },
+  "xrefs": ["XREF_A"],
+  "xrefsLoaded": ["XREF_A"],
+  "xrefsMissing": []
+}

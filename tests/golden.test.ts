@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { parseDxfPreview } from '../src/main/cadParse'
+import { parseDxfPreview, localXrefResolver } from '../src/main/cadParse'
 import { parsePptxDeck } from '@shared/pptParser'
 import { extFromImageMagic, imagePathWithMagicExt } from '../src/runtime/tools/imageMagic'
 import { convertModelToGlb } from '../src/main/modelConvert'
@@ -146,6 +146,62 @@ describe('黄金样例：.3dm Z-up → GLB Y-up', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('黄金样例：DXF 外部参照按相对路径加载', () => {
+  it('同目录 xref.dxf 被合并进图面并套用 INSERT 变换', () => {
+    const expected = readExpected<{
+      entityTotal: number
+      bbox: { minX: number; minY: number; maxX: number; maxY: number }
+      xrefs: string[]
+      xrefsLoaded: string[]
+      xrefsMissing: string[]
+    }>('dxf-xref')
+    const dir = join(CASES, 'dxf-xref')
+    const res = parseDxfPreview(readInput('dxf-xref', 'input.dxf').toString('utf8'), {
+      resolveXref: localXrefResolver(dir, (abs) => {
+        try {
+          return readFileSync(abs, 'utf8')
+        } catch {
+          return null
+        }
+      })
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.entityTotal).toBe(expected.entityTotal)
+    expect(res.bbox).toEqual(expected.bbox)
+    expect(res.xrefs).toEqual(expected.xrefs)
+    expect(res.xrefsLoaded).toEqual(expected.xrefsLoaded)
+    expect(res.xrefsMissing ?? []).toEqual(expected.xrefsMissing)
+  })
+})
+
+describe('黄金样例：Rhino 斜墙定向测量', () => {
+  it('沿墙轴长厚为 4000×200，世界 AABB 退化为对角投影', () => {
+    const expected = readExpected<{
+      spans: number[]
+      spansToleranceMm: number
+      bounding: number[]
+      boundingToleranceMm: number
+    }>('rhino-oblique-wall')
+    const bundled = join(process.cwd(), 'resources', 'runtime', 'python', 'python.exe')
+    const python = existsSync(bundled)
+      ? bundled
+      : process.platform === 'win32'
+        ? 'python'
+        : 'python3'
+    const runner = join(process.cwd(), 'scripts', 'golden', 'run_rhino_wall.py')
+    const res = spawnSync(python, ['-I', runner, join(CASES, 'rhino-oblique-wall', 'input.json')], {
+      encoding: 'utf8'
+    })
+    expect(res.status, res.stderr || res.error?.message).toBe(0)
+    const out = JSON.parse(res.stdout) as { spans: number[]; bounding: number[] }
+    out.spans.forEach((v, i) => expect(Math.abs(v - expected.spans[i])).toBeLessThanOrEqual(expected.spansToleranceMm))
+    out.bounding.forEach((v, i) =>
+      expect(Math.abs(v - expected.bounding[i])).toBeLessThanOrEqual(expected.boundingToleranceMm)
+    )
   })
 })
 

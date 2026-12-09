@@ -23,6 +23,8 @@ npm run test:unit          # 全量单测（包含黄金样例）
 |---|---|---|
 | `dxf-nested-bulge-hatch` | 模块 7 Wave 2D | 嵌套块递归、Bulge 弧段离散、HATCH 多段线边界 |
 | `dxf-dimension-offset` | 模块 7 Wave 2D | DIMENSION 12/22 才是块插入平移，10/20 不产生位移 |
+| `dxf-xref` | 模块 7 | 外部参照按相对路径加载并套用 INSERT 变换 |
+| `rhino-oblique-wall` | 模块 7 | 45° 斜墙定向测量 4000×200，世界 AABB 退化为对角投影 |
 | `pptx-ooxml-order` | 模块 9 Wave 2D | 自闭合 `<a:t/>`、空段落、`rPr` 先于 `t` 的合法顺序 |
 | `regulation-clauses` | 模块 8 基线 | JSON 语料的强条 / 非强条 / 无页码与相邻条文排序 |
 | `model3dm-yup` | 模块 5 Wave 2C | Rhino Z-up → GLB Y-up 的轴转换 |

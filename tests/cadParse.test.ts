@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseDxfPreview } from '../src/main/cadParse'
+import { localXrefResolver, parseDxfPreview } from '../src/main/cadParse'
 
 const LINE_DXF = `0
 SECTION
@@ -1145,6 +1145,154 @@ EOF
     expect(res.ok).toBe(true)
     if (!res.ok) return
     expect(res.xrefs).toEqual(['XREF_A'])
+  })
+
+  it('外部参照按相对路径加载并套用 INSERT 变换', () => {
+    const main = `0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+XREF_A
+70
+4
+1
+xref.dxf
+10
+0
+20
+0
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+INSERT
+8
+0
+2
+XREF_A
+10
+100
+20
+100
+41
+1
+42
+1
+0
+ENDSEC
+0
+EOF
+`
+    const ref = `0
+SECTION
+2
+ENTITIES
+0
+LINE
+8
+0
+10
+0
+20
+0
+11
+10
+21
+0
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(main, {
+      resolveXref: localXrefResolver('.', (abs) => (abs.endsWith('xref.dxf') ? ref : null))
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.xrefs).toEqual(['XREF_A'])
+    expect(res.xrefsLoaded).toEqual(['XREF_A'])
+    expect(res.xrefsMissing ?? []).toEqual([])
+    const pl = res.entities?.find((e) => e.kind === 'polyline')
+    expect(pl?.kind).toBe('polyline')
+    if (pl?.kind === 'polyline') {
+      expect(pl.pts[0]).toEqual([100, 100])
+      expect(pl.pts[1]).toEqual([110, 100])
+    }
+  })
+
+  it('外部参照文件缺失时列入 xrefsMissing', () => {
+    const main = `0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+XREF_A
+70
+4
+1
+missing.dxf
+10
+0
+20
+0
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+LINE
+8
+0
+10
+0
+20
+0
+11
+10
+21
+10
+0
+INSERT
+8
+0
+2
+XREF_A
+10
+0
+20
+0
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(main, { resolveXref: () => null })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.xrefsMissing).toEqual(['XREF_A'])
+    expect(res.xrefsLoaded ?? []).toEqual([])
+  })
+
+  it('localXrefResolver 拒绝 .. 与绝对路径，只放行同目录树内的 DXF', () => {
+    const resolver = localXrefResolver('C:/work', (abs) => abs)
+    expect(resolver('../secret.dxf')).toBeNull()
+    expect(resolver('C:/secret.dxf')).toBeNull()
+    expect(resolver('sub/x.dwg')).toBeNull()
+    expect(resolver('sub/x.dxf')).not.toBeNull()
   })
 
   it('INSERT 引用未定义块时列入 unresolvedBlocks，而不是静默少画', () => {

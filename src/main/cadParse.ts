@@ -1,3 +1,4 @@
+import { isAbsolute, relative, resolve } from 'node:path'
 import type { CadEntity, CadLayerInfo, CadPreviewResult, CadSnapPoint } from '@shared/ipc'
 import { discretizeBulge, parseHatchBoundary } from './cadHatch'
 import { applyAffine, insertAffine, mulAffine, type Affine } from './cadAffine'
@@ -81,6 +82,32 @@ interface RawBlock {
   entities: CadEntity[]
   /** 块内部的 INSERT 引用：展开时递归，防环限深 */
   inserts: RawInsert[]
+  /** 外部参照块的文件路径（组码 1），有值时尝试按相对路径加载 */
+  xrefPath?: string
+}
+
+export interface DxfParseOptions {
+  /** 解析外部参照：返回被引用 DXF 的文本；返回 null 表示缺失或不允许读取 */
+  resolveXref?: (path: string) => string | null
+}
+
+/**
+ * 只允许加载与主图同目录树内的相对路径 DXF：外部参照路径来自文件内容，
+ * 不能让一张图纸借 `..` 或绝对路径读任意文件。
+ */
+export function localXrefResolver(
+  baseDir: string,
+  readText: (absPath: string) => string | null
+): (refPath: string) => string | null {
+  return (refPath: string): string | null => {
+    const cleaned = refPath.trim().replace(/\\/g, '/')
+    if (!cleaned || isAbsolute(cleaned) || /^[a-zA-Z]:/.test(cleaned)) return null
+    const abs = resolve(baseDir, cleaned)
+    const rel = relative(baseDir, abs)
+    if (rel.startsWith('..') || isAbsolute(rel)) return null
+    if (!/\.dxf$/i.test(abs)) return null
+    return readText(abs)
+  }
 }
 
 /** parseFloat + Number.isFinite 守卫：非法数值返回 NaN，由下游守卫过滤 */
@@ -415,7 +442,11 @@ function parseEntityList(
 }
 
 /** 纯解析：DXF 文本 → 可预览图元/图层/包围盒（无文件 IO，可在 worker 中执行） */
-export function parseDxfPreview(text: string): CadPreviewResult {
+export function parseDxfPreview(text: string, options: DxfParseOptions = {}): CadPreviewResult {
+  return parseDxfPreviewAt(text, options, 0)
+}
+
+function parseDxfPreviewAt(text: string, options: DxfParseOptions, depth: number): CadPreviewResult {
   try {
     const pairs = tokenizeDxf(text), layerColors = new Map<string, string>()
     const layerVisible = new Map<string, boolean>(), blocks = new Map<string, RawBlock>()
@@ -479,7 +510,8 @@ export function parseDxfPreview(text: string): CadPreviewResult {
                   baseX: Number.isFinite(bx) ? bx : 0,
                   baseY: Number.isFinite(by) ? by : 0,
                   entities: parsed.entities,
-                  inserts: parsed.inserts
+                  inserts: parsed.inserts,
+                  ...(xrefPath ? { xrefPath } : {})
                 })
               }
               continue
@@ -495,6 +527,30 @@ export function parseDxfPreview(text: string): CadPreviewResult {
         }
       }
       i++
+    }
+    // 外部参照：按相对路径加载同目录树内的 DXF，把其模型空间图元当作块内容，
+    // 后续 INSERT 展开会照常套用位置/缩放/旋转。限深 4，防 A→B→A 循环。
+    const xrefsLoaded: string[] = []
+    const xrefsMissing: string[] = []
+    if (options.resolveXref && depth < 4) {
+      for (const blk of blocks.values()) {
+        if (!blk.xrefPath) continue
+        const refText = options.resolveXref(blk.xrefPath)
+        if (!refText) {
+          xrefsMissing.push(blk.name)
+          continue
+        }
+        const sub = parseDxfPreviewAt(refText, options, depth + 1)
+        if (sub.ok && sub.entities?.length) {
+          blk.entities = sub.entities
+          blk.inserts = []
+          blk.baseX = 0
+          blk.baseY = 0
+          xrefsLoaded.push(blk.name)
+        } else {
+          xrefsMissing.push(blk.name)
+        }
+      }
     }
     const expanded: CadEntity[] = []
     let truncated = false
@@ -683,6 +739,8 @@ export function parseDxfPreview(text: string): CadPreviewResult {
       ...(truncated ? { truncated: true } : {}),
       ...(frameList.length ? { frames: frameList } : {}),
       ...(xrefNames.size ? { xrefs: [...xrefNames] } : {}),
+      ...(xrefsLoaded.length ? { xrefsLoaded } : {}),
+      ...(xrefsMissing.length ? { xrefsMissing } : {}),
       ...(unresolvedNames.length ? { unresolvedBlocks: unresolvedNames } : {})
     }
   } catch (err) { return { ok: false, error: err instanceof Error ? err.message : String(err) }

@@ -847,8 +847,12 @@ export interface CadPreviewResult {
   truncated?: boolean
   /** 按图框图层/块名识别到的图幅，用于快速跳转 */
   frames?: CadFrame[]
-  /** 文件内声明为外部参照（XREF）的块名：内容未加载，图面可能不完整 */
+  /** 文件内声明为外部参照（XREF）的块名 */
   xrefs?: string[]
+  /** 已成功加载并合并进图面的外部参照块名 */
+  xrefsLoaded?: string[]
+  /** 声明了外部参照但文件缺失 / 非 DXF / 越界而未加载的块名 */
+  xrefsMissing?: string[]
   /** INSERT 引用但文件中没有定义的块名（外部参照或缺失块） */
   unresolvedBlocks?: string[]
 }

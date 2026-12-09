@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { parentPort } from 'node:worker_threads'
 import type { ClipEngine } from '../runtime/tools/clipEngine'
-import { decodeDxfBuffer, parseDxfPreview } from './cadParse'
+import { decodeDxfBuffer, localXrefResolver, parseDxfPreview } from './cadParse'
 import { convertModelToGlb } from './modelConvert'
 import { encodeVector, isClipModelReady } from '../runtime/tools/clipVectors'
 
@@ -39,8 +40,18 @@ async function loadTextEmbedEngine(modelDir: string) {
 
 async function handle(msg: Request): Promise<unknown> {
   switch (msg.kind) {
-    case 'dxf':
-      return parseDxfPreview(decodeDxfBuffer(readFileSync(msg.path)))
+    case 'dxf': {
+      const readXref = (abs: string): string | null => {
+        try {
+          return decodeDxfBuffer(readFileSync(abs))
+        } catch {
+          return null
+        }
+      }
+      return parseDxfPreview(decodeDxfBuffer(readFileSync(msg.path)), {
+        resolveXref: localXrefResolver(dirname(msg.path), readXref)
+      })
+    }
     case 'model':
       return convertModelToGlb(msg.filePath, msg.cacheDir)
     case 'clip-text': {

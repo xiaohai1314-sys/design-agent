@@ -12,9 +12,9 @@ import {
   statSync,
   unlinkSync
 } from 'node:fs'
-import { extname, join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import type { CadPreviewResult } from '@shared/ipc'
-import { decodeDxfBuffer, parseDxfPreview } from './cadParse'
+import { decodeDxfBuffer, localXrefResolver, parseDxfPreview } from './cadParse'
 import { getComputePool, WorkerUnavailableError } from './computePool'
 
 /** CAD 预览：DWG→DXF 转换与缓存留在主进程，DXF 解析下沉到 compute worker */
@@ -217,7 +217,16 @@ export class CadPreviewService {
       } catch (err) {
         // 只有 worker 根本拉不起来才回退主进程；坏图报错原样上抛，不在主线程重跑一遍
         if (!(err instanceof WorkerUnavailableError)) throw err
-        return parseDxfPreview(decodeDxfBuffer(readFileSync(dxfPath)))
+        const readXref = (abs: string): string | null => {
+          try {
+            return decodeDxfBuffer(readFileSync(abs))
+          } catch {
+            return null
+          }
+        }
+        return parseDxfPreview(decodeDxfBuffer(readFileSync(dxfPath)), {
+          resolveXref: localXrefResolver(dirname(dxfPath), readXref)
+        })
       }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }

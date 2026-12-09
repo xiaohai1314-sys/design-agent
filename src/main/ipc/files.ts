@@ -9,6 +9,7 @@ import JSZip from 'jszip'
 import { PptEditService } from '../pptEditService'
 import { isPathWithinRoot, resolvePathWithinRoot, samePath } from '@shared/workspacePaths'
 import { isBlockedOpenExtension } from '../security'
+import { imageMayHaveAlpha } from '../imageAlphaHint'
 import {
   parseThumbCacheMeta,
   planThumbCacheEviction,
@@ -28,11 +29,11 @@ function thumbCacheDir(): string {
 }
 
 /**
- * 缓存未命中时的解码：JPEG/BMP 等无透明格式优先用系统缩略图接口（异步、不占主线程）；
- * PNG/WebP/GIF 可能带透明通道，系统缩略图会合成到背景色，必须走同步解码保透明。
+ * 缓存未命中时的解码：文件头看不出透明通道时优先用系统缩略图接口（异步、不占主线程）；
+ * 确实可能带透明的 PNG/WebP/GIF 才走同步解码保透明。只看头信息，不整图解码。
  */
 async function loadThumbSource(filePath: string, ext: string): Promise<NativeImage> {
-  const mayHaveAlpha = ext === '.png' || ext === '.webp' || ext === '.gif'
+  const mayHaveAlpha = imageMayHaveAlpha(filePath, ext)
   if (!mayHaveAlpha) {
     try {
       const thumb = await nativeImage.createThumbnailFromPath(filePath, { width: 720, height: 720 })
@@ -199,7 +200,7 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
       if (!img.isEmpty()) {
         const { width, height } = img.getSize()
         const resized = width > 720 ? img.resize({ width: 720, quality: 'good' }) : img
-        const mayHaveAlpha = ext === '.png' || ext === '.webp' || ext === '.gif'
+        const mayHaveAlpha = imageMayHaveAlpha(filePath, ext)
         const asPng = mayHaveAlpha && imageHasAlpha(resized)
         const mime = asPng ? 'image/png' : 'image/jpeg'
         const buf = asPng ? resized.toPNG() : resized.toJPEG(85)

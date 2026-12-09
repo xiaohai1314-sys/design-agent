@@ -938,19 +938,27 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
       </div>
 
       {/* 外部参照 / 缺失块告警：图面不完整必须说清楚，不能静默少画 */}
-      {(data.xrefs?.length || data.unresolvedBlocks?.length) && (
-        <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/50 text-[11px] text-amber-400 flex items-start gap-1.5">
-          <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          <span>
-            {data.xrefs?.length ? `${data.xrefs.length} 个外部参照未加载` : ''}
-            {data.xrefs?.length && data.unresolvedBlocks?.length ? '，' : ''}
-            {data.unresolvedBlocks?.length ? `${data.unresolvedBlocks.length} 个块引用缺少定义` : ''}
-            ：{[...(data.xrefs ?? []), ...(data.unresolvedBlocks ?? [])].slice(0, 5).join('、')}
-            {[...(data.xrefs ?? []), ...(data.unresolvedBlocks ?? [])].length > 5 ? ' 等' : ''}
-            。图面可能不完整，请用本机 CAD 打开核对。
-          </span>
-        </div>
-      )}
+      {(() => {
+        const missing = data.xrefsMissing ?? data.xrefs ?? []
+        const loaded = data.xrefsLoaded ?? []
+        const unresolved = data.unresolvedBlocks ?? []
+        if (!missing.length && !unresolved.length) return null
+        const names = [...missing, ...unresolved]
+        return (
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/50 text-[11px] text-amber-400 flex items-start gap-1.5">
+            <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span>
+              {loaded.length ? `已加载 ${loaded.length} 个外部参照；` : ''}
+              {missing.length ? `${missing.length} 个外部参照未加载` : ''}
+              {missing.length && unresolved.length ? '，' : ''}
+              {unresolved.length ? `${unresolved.length} 个块引用缺少定义` : ''}
+              ：{names.slice(0, 5).join('、')}
+              {names.length > 5 ? ' 等' : ''}
+              。图面可能不完整，请用本机 CAD 打开核对。
+            </span>
+          </div>
+        )
+      })()}
 
       {/* 图元截断告警横幅 */}
       {data.truncated && (
