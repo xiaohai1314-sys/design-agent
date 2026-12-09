@@ -193,9 +193,6 @@ export const IPC_CHANNELS = {
   RegulationListDocs: 'regulations:list-docs',
   RegulationClauseContext: 'regulations:clause-context',
   RegulationCompare: 'regulations:compare',
-  RegulationCorpusStatus: 'regulations:corpus-status',
-  RegulationCorpusCheck: 'regulations:corpus-check',
-  RegulationCorpusUpdate: 'regulations:corpus-update',
   RegulationSemanticStatus: 'regulations:semantic-status',
   RegulationSemanticDownload: 'regulations:semantic-download',
   RegulationSemanticBuild: 'regulations:semantic-build',
@@ -289,7 +286,7 @@ export interface RegulationStatsResult {
   updatedAt?: string
 }
 
-/** 规范库已入库清单（来自 reg-indexer 的 reg_documents） */
+/** 规范库语料包清单（按语料文件聚合条文：名称/编号/效力/条数） */
 export interface RegulationDocumentRow {
   filePath: string
   title: string
@@ -325,48 +322,6 @@ export interface DocumentIndexSummary {
   builtAt: string
   files: DocumentIndexSummaryEntry[]
   truncated?: string
-}
-
-/** 规范库当前生效的语料来源：自定义目录 / 托管语料 / 内置示例 */
-export type RegulationCorpusSource = 'custom' | 'managed' | 'bundled'
-
-/** 规范库语料版本与覆盖范围（设置页展示） */
-export interface RegulationCorpusStatus {
-  folderPath: string
-  source: RegulationCorpusSource
-  /** 托管语料的版本号（形如 2026.11.30.1）；内置或自定义目录时为空 */
-  corpusVersion?: string
-  /** 语料打包时间（ISO） */
-  corpusUpdatedAt?: string
-  region?: { province?: string; scope?: string[] }
-  fileCount: number
-  chunkCount: number
-  /** 目录内文件的最新修改时间（ISO） */
-  updatedAt?: string
-  /** 已配置的更新清单地址 */
-  manifestUrl?: string
-  lastCheckedAt?: string
-}
-
-/** 检查语料更新（只拉清单，不下载文件） */
-export interface RegulationCorpusCheckResult {
-  ok: boolean
-  manifestUrl: string
-  localVersion?: string
-  remoteVersion?: string
-  hasUpdate: boolean
-  notes?: string
-  remoteUpdatedAt?: string
-  error?: string
-}
-
-/** 下载并安装语料更新 */
-export interface RegulationCorpusUpdateResult {
-  ok: boolean
-  version?: string
-  updatedFiles: number
-  removedFiles: number
-  error?: string
 }
 
 /** 规范语义索引（混合检索）状态：模型下载、侧车索引与构建进度 */
@@ -1368,12 +1323,6 @@ export interface DesignAgentBridgeApi {
     clauseContext: (cite: string) => Promise<RegulationClauseContextResult>
     /** 新旧条文对照：旧条给继任候选，新条给被它替代的旧条 */
     compare: (cite: string) => Promise<RegulationCompareResult>
-    /** 当前生效的语料版本、来源与覆盖范围 */
-    corpusStatus: () => Promise<RegulationCorpusStatus>
-    /** 拉取远端清单并与本地版本比较；manifestUrl 为空时使用设置里的地址 */
-    corpusCheck: (manifestUrl?: string) => Promise<RegulationCorpusCheckResult>
-    /** 下载并安装语料更新 */
-    corpusUpdate: (manifestUrl?: string) => Promise<RegulationCorpusUpdateResult>
     /** 语义模型下载状态与侧车索引状态 */
     semanticStatus: () => Promise<RegulationSemanticStatus>
     /** 下载/补齐语义模型（约 24MB，国内可走 hf-mirror） */

@@ -3,7 +3,7 @@ import { findAllDesc, findChildren, findFirst, localTag, parseXml, type XmlNode 
 
 /**
  * .docx → 纯文本：段落保留原文，表格按「表头：值」展开。
- * 用于没有 reg-indexer 时的运行时回退，以及文档知识库；不依赖 Word / LibreOffice。
+ * 用于文档知识库（search_documents）的 docx 文本抽取；不依赖 Word / LibreOffice。
  */
 
 function docxParagraphText(node: XmlNode): string {

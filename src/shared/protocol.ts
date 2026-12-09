@@ -246,8 +246,6 @@ export type {
 
 export interface RegulationConfig {
   folderPath: string
-  /** 规范库语料更新清单地址（https）；留空则不启用在线检查 */
-  corpusManifestUrl?: string
   /** 严格证据模式：正文出现 <source> 引用但未登记证据时，强制补一轮（默认关闭） */
   strictEvidence?: boolean
 }
