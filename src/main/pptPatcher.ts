@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 
 import { posix } from 'node:path'
 import JSZip from 'jszip'
 import type { PptOperation } from '@shared/protocol'
+import { maxNumericSuffix, parseDataUrl, replaceImage } from './pptMediaOps'
 import { findGroupXformForShape, patchXfrm } from './pptGroupXform'
 import { patchRPrChildren } from './pptRpr'
 
@@ -318,28 +319,6 @@ function buildTextBoxSp(op: PptOperation, id: number, slideW: number, slideH: nu
     `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
     `<p:txBody><a:bodyPr wrap="square"><a:normAutofit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody></p:sp>`
   )
-}
-
-interface ImagePayload {
-  ext: string
-  mime: string
-  base64: string
-}
-
-function parseDataUrl(dataUrl?: string): ImagePayload | null {
-  const m = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl ?? '')
-  if (!m) return null
-  const ext = m[1] === 'jpg' ? 'jpeg' : m[1]
-  return { ext, mime: `image/${ext}`, base64: m[2] }
-}
-
-function maxNumericSuffix(names: string[], re: RegExp): number {
-  let max = 0
-  for (const name of names) {
-    const m = re.exec(name)
-    if (m) max = Math.max(max, Number(m[1]))
-  }
-  return max
 }
 
 function buildImagePic(op: PptOperation, id: number, rId: string, slideW: number, slideH: number): string {
@@ -686,6 +665,11 @@ async function resolveSlideXmlPaths(zip: JSZip): Promise<string[]> {
 }
 
 /** 把一组编辑操作写回 .pptx（原子：先在内存生成完整 zip，再一次写盘） */
+/**
+ * 换图：把指定图片元素的媒体文件替换成新图。
+ * 不新增元素、不动 XML 结构——只换 media 字节与（必要时）rels 的 Target，
+ * 这样既保住原有裁剪/尺寸/层级，也不会在页面上多出一张图。
+ */
 export async function applyPptOperationsToFile(
   pptPath: string,
   operations: PptOperation[]
@@ -722,6 +706,11 @@ export async function applyPptOperationsToFile(
         ;({ xml: nextXml, patched } = insertBeforeSpTreeEnd(xml, sp))
       } else if (op.op === 'insert_image') {
         const res = await insertImage(zip, slideXmlPath, xml, op, slideW, slideH)
+        nextXml = res.xml
+        patched = res.patched
+        if (res.error) return { ok: false, appliedCount, error: res.error }
+      } else if (op.op === 'replace_image') {
+        const res = await replaceImage(zip, slideXmlPath, xml, op, shapeIdFromElementId(op.elementId) ?? '')
         nextXml = res.xml
         patched = res.patched
         if (res.error) return { ok: false, appliedCount, error: res.error }

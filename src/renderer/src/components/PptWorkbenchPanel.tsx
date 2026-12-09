@@ -501,6 +501,33 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
     }
   }
 
+  /** 换图：只替换媒体字节，保留原元素的尺寸/裁剪/层级 */
+  const replaceImage = async (elementId: string): Promise<void> => {
+    if (!activeSlide) return
+    try {
+      const picked = await window.designAgent.agent.pickFiles()
+      const image = picked.find((f) => /\.(png|jpe?g|webp|gif)$/i.test(f.path))
+      if (!image) return
+      const res = await window.designAgent.files.readBytes(image.path)
+      if (!res.ok || !res.base64) {
+        setError(res.error || '读取图片失败')
+        return
+      }
+      const ext = image.path.split('.').pop()?.toLowerCase() ?? 'png'
+      const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`
+      await applyOps([
+        {
+          op: 'replace_image',
+          slideId: activeSlide.slideId,
+          elementId,
+          dataUrl: `data:${mime};base64,${res.base64}`
+        }
+      ])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   const deleteSlide = async (slideId: string): Promise<void> => {
     if (!deck || deck.slides.length <= 1) return
     if (!window.confirm('删除这一页？删除后可以用工具栏的「撤销」恢复。')) return
@@ -897,6 +924,18 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
           style={{ left: menu.x, top: menu.y }}
           onMouseLeave={() => setMenu(null)}
         >
+          {activeSlide.elements.find((el) => el.elementId === menu.elementId)?.kind === 'image' && (
+            <button
+              type="button"
+              onClick={() => {
+                void replaceImage(menu.elementId)
+                setMenu(null)
+              }}
+              className="w-full text-left px-3 py-1.5 hover:bg-surface-hover cursor-pointer"
+            >
+              换图
+            </button>
+          )}
           {[
             ['置顶', 'front'],
             ['置底', 'back']
