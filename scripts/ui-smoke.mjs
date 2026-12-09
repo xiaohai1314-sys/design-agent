@@ -85,9 +85,47 @@ async function waitTarget(timeoutMs) {
   throw new Error('CDP target 未出现（应用未启动成功）')
 }
 
+/** 在独立 userData 里放一份最小规范语料包：规范库默认目录在无内置语料时就是这个目录。
+ *  规范检索与新旧对照断言都依赖它，不能指望仓库里存在示例语料。 */
+function seedRegulationCorpus(userDataDir) {
+  const dir = join(userDataDir, 'regulations')
+  mkdirSync(dir, { recursive: true })
+  const citations = [
+    {
+      cite: 'GB50763-2012-3.9.3',
+      standardName: '无障碍设计规范',
+      standardNo: 'GB50763-2012',
+      clauseId: '3.9.3',
+      validityStatus: '现行',
+      isMandatory: false,
+      text: '无障碍厕所应方便乘轮椅者进入和进行回转，回转直径不小于1.50m；面积不应小于4.00㎡；门的通行净宽度不应小于800mm。'
+    },
+    {
+      cite: 'GB50763-2012-3.9.2',
+      standardName: '无障碍设计规范',
+      standardNo: 'GB50763-2012',
+      clauseId: '3.9.2',
+      validityStatus: '现行',
+      isMandatory: false,
+      text: '无障碍厕位应方便乘轮椅者到达和进出，尺寸宜做到2.00m×1.50m，不应小于1.80m×1.00m；厕位两侧应设安全抓杆。'
+    },
+    {
+      cite: 'GB50763-2012-3.9.4',
+      standardName: '无障碍设计规范',
+      standardNo: 'GB50763-2012',
+      clauseId: '3.9.4',
+      validityStatus: '现行',
+      isMandatory: false,
+      text: '洗手盆下部应留出宽750mm、高650mm、深450mm的容膝容脚空间；安全抓杆直径30mm～40mm，内侧距墙不小于40mm。'
+    }
+  ]
+  writeFileSync(join(dir, 'ui-smoke-corpus.json'), JSON.stringify({ citations }, null, 2))
+}
+
 async function main() {
   const userDataDir = mkdtempSync(join(tmpdir(), 'design-agent-ui-smoke-'))
   seedHistoryTask(userDataDir)
+  seedRegulationCorpus(userDataDir)
   // 独立实例直接拉起 electron 二进制（electron 包在非 electron 进程里 require 出来就是可执行文件路径）
   // 本机 Node 24 的 spawn 对反斜杠可执行路径会 ENOENT，统一转正斜杠
   const electronBin = String(createRequire(import.meta.url)('electron')).replace(/\\/g, '/')

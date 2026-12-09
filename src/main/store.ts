@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
   AppGeneralSettings,
@@ -48,7 +48,6 @@ export class LocalAppStore {
   private readonly defaultWorkspaceRoot: string
   private readonly defaultRegulationDir: string
 
-  private readonly managedRegulationDir: string
   private readonly defaultDocumentsDir: string
   private readonly defaultInspirationDir: string
   private readonly defaultClipModelDir: string
@@ -71,8 +70,10 @@ export class LocalAppStore {
     this.defaultWorkspaceRoot = join(defaultProjectsHome, 'DesignAgentProjects', 'default-workspace')
     const bundledReg = join(bundledResourcesDir, 'regulations')
     const userReg = join(userDataDir, 'regulations')
-    this.defaultRegulationDir = existsSync(bundledReg) ? bundledReg : userReg
-    this.managedRegulationDir = join(userDataDir, 'regulations-corpus')
+    // 内置目录可能是空的或只剩旧索引库（隐藏文件），这些都不该让用户目录里的语料失效
+    const hasBundledReg =
+      existsSync(bundledReg) && readdirSync(bundledReg).some((name) => !name.startsWith('.'))
+    this.defaultRegulationDir = hasBundledReg ? bundledReg : userReg
     this.defaultDocumentsDir = join(userDataDir, 'documents')
     this.defaultInspirationDir = join(userDataDir, 'inspiration')
     this.defaultClipModelDir = join(userDataDir, 'models', 'chinese-clip-vit-b16')
@@ -88,7 +89,6 @@ export class LocalAppStore {
       workspacesDir: string
       defaultWorkspaceRoot: string
       defaultRegulationDir: string
-      managedRegulationDir: string
       defaultDocumentsDir: string
       defaultInspirationDir: string
       defaultClipModelDir: string

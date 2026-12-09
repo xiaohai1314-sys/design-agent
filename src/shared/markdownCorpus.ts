@@ -98,6 +98,14 @@ export function parseMarkdownCorpus(
   let currentExpl: { clauseId: string; parts: string[] } | null = null
   let detailsBuf: string[] | null = null
 
+  // 两个游标只在闭包里赋值，控制流分析会把外层的读取收窄成 null，统一从这两个入口写
+  const pushExplLine = (line: string): void => {
+    if (currentExpl) currentExpl.parts.push(line)
+  }
+  const pushBodyLine = (line: string): void => {
+    if (current) current.parts.push(line)
+  }
+
   const flushExpl = (): void => {
     if (!currentExpl) return
     // 说明小节的标题行（裸条号，如「4.1.1」或「4.1.1 条文说明」）不算说明正文，去掉
@@ -190,9 +198,9 @@ export function parseMarkdownCorpus(
       continue
     }
     if (mode === 'explanation') {
-      if (currentExpl) currentExpl.parts.push(rawLine)
-    } else if (current) {
-      current.parts.push(rawLine)
+      pushExplLine(rawLine)
+    } else {
+      pushBodyLine(rawLine)
     }
     // 第一条之前的前置内容（标题、前言、目录）不入记录
   }

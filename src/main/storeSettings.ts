@@ -30,7 +30,6 @@ export class SettingsDomain {
   constructor(private store: {
     baseDir: string
     defaultRegulationDir: string
-    managedRegulationDir: string
     defaultDocumentsDir: string
     defaultInspirationDir: string
     defaultClipModelDir: string
@@ -251,12 +250,11 @@ export class SettingsDomain {
     return normalized
   }
 
-  /** 实际生效的规范目录：用户自定义目录 > 在线更新的托管语料 > 内置示例 */
+  /** 实际生效的规范目录：用户自定义目录 > 内置/用户默认目录 */
   resolveRegulationFolder(): string {
     const custom = this.getModelSettings().regulation?.folderPath?.trim()
     // Windows 路径大小写不敏感：用 samePath 比较，避免 `C:\Regulations` 变体被当成自定义目录
     if (custom && !samePath(custom, this.store.defaultRegulationDir)) return custom
-    if (existsSync(join(this.store.managedRegulationDir, '.corpus-meta.json'))) return this.store.managedRegulationDir
     return this.store.defaultRegulationDir
   }
 
