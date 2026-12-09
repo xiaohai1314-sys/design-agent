@@ -1,15 +1,15 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { extname, join } from 'node:path'
+import { extname, isAbsolute, join } from 'node:path'
 import type { RegulationChunk } from '@shared/protocol'
-import { inferClauseMandatory } from '@shared/regulationMandatory'
-import { extractDocx } from './documentTool'
-import { htmlToPlainText } from '@shared/htmlText'
+import { extractHtmlCorpusData, markdownCorpusMeta, parseMarkdownCorpus } from '@shared/markdownCorpus'
 
-const execFileAsync = promisify(execFile)
+/**
+ * 运行时侧的整理语料加载（与主进程 regulationClauseService 同口径）：
+ * 规范库只认语料包——.json、含 corpus-data 数据块的 .html/.htm、按条文结构
+ * 整理的 .md。未整理来源（PDF / docx / 普通网页 / 散装文本）不再切分入库。
+ */
 
-/** 本地规范库支持的文件类型（索引器已支持 pdf/md/txt/json/docx/html） */
+/** 本地规范库的语料包文件类型 */
 export function collectRegulationFiles(root: string, acc: string[] = []): string[] {
   if (!root || !existsSync(root)) return acc
   try {
@@ -20,7 +20,7 @@ export function collectRegulationFiles(root: string, acc: string[] = []): string
         collectRegulationFiles(full, acc)
       } else if (entry.isFile()) {
         const ext = extname(entry.name).toLowerCase()
-        if (['.json', '.md', '.txt', '.pdf', '.docx', '.html', '.htm'].includes(ext)) acc.push(full)
+        if (['.json', '.html', '.htm', '.md'].includes(ext)) acc.push(full)
       }
     }
   } catch {
@@ -29,124 +29,62 @@ export function collectRegulationFiles(root: string, acc: string[] = []): string
   return acc
 }
 
-async function tryExtractPdfText(
-  pdfPath: string,
-  pythonExe: string,
-  signal?: AbortSignal
-): Promise<string | null> {
-  const pyCode = `
-import sys
-p = sys.argv[1]
-txt = ""
-try:
-    import fitz
-    doc = fitz.open(p)
-    txt = "\\n".join(page.get_text() for page in doc[:120])
-except Exception:
-    try:
-        from pypdf import PdfReader
-        r = PdfReader(p)
-        txt = "\\n".join((pg.extract_text() or "") for pg in r.pages[:120])
-    except Exception:
-        txt = ""
-print(txt)
-`
-  try {
-    const { stdout: out } = await execFileAsync(pythonExe, ['-c', pyCode, pdfPath], {
-      timeout: 15000,
-      encoding: 'utf8',
-      windowsHide: true,
-      maxBuffer: 8 * 1024 * 1024,
-      signal
-    })
-    return out.trim() || null
-  } catch {
-    return null
-  }
-}
-
-/** 读单个语料文件（json/md/txt/html/docx/pdf）并切分成检索段落 */
+/** 读单个语料包文件并返回条文记录；不是语料包（HTML 无数据块 / MD 无条文结构）返回空 */
 export async function loadChunksFromFile(
   filePath: string,
-  pythonExe: string,
-  signal?: AbortSignal
+  folder: string
 ): Promise<RegulationChunk[]> {
   const ext = extname(filePath).toLowerCase()
   const baseName = filePath.split(/[\\/]/).pop() ?? '规范文档'
 
-  if (ext === '.json') {
-    try {
-      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
-        citations?: Array<Record<string, unknown>>
-        chunks?: Array<Record<string, unknown>>
-      }
-      const list = Array.isArray(parsed)
-        ? (parsed as Array<Record<string, unknown>>)
-        : parsed.citations ?? parsed.chunks ?? []
-      return list
-        .filter((item) => item && typeof item.text === 'string')
-        .map((item) => ({
-          cite: String(item.cite ?? `${baseName}#${item.clauseId ?? ''}`),
-          standardName: String(item.standardName ?? item.guifanName ?? baseName),
-          standardNo: String(item.standardNo ?? ''),
-          clauseId: String(item.clauseId ?? ''),
-          text: String(item.text ?? ''),
-          explanation: typeof item.explanation === 'string' ? item.explanation : undefined,
-          validityStatus: String(item.validityStatus ?? '现行'),
-          isMandatory: Boolean(item.isMandatory),
-          sourceFile: filePath
-        }))
-    } catch {
-      return []
-    }
+  let raw: string
+  try {
+    raw = readFileSync(filePath, 'utf8')
+  } catch {
+    return []
   }
 
-  let rawText = ''
-  if (ext === '.md' || ext === '.txt') {
-    try {
-      rawText = readFileSync(filePath, 'utf8')
-    } catch {
+  if (ext === '.md') {
+    // MD 语料包：按条文结构切分；识别不出条文结构整份跳过并留痕，不切碎硬塞
+    const parsed = parseMarkdownCorpus(raw, markdownCorpusMeta(raw, baseName))
+    if (!parsed) {
+      console.warn(`[regulation] 跳过无条文结构的 Markdown 语料：${filePath}`)
       return []
     }
-  } else if (ext === '.html' || ext === '.htm') {
-    try {
-      rawText = htmlToPlainText(readFileSync(filePath, 'utf8'))
-    } catch {
-      return []
-    }
-  } else if (ext === '.docx') {
-    try {
-      rawText = await extractDocx(filePath)
-    } catch {
-      return []
-    }
-  } else if (ext === '.pdf') {
-    rawText = (await tryExtractPdfText(filePath, pythonExe, signal)) ?? ''
+    return parsed.map((chunk) => ({ ...chunk, sourceFile: filePath }))
   }
 
-  if (!rawText) return []
-
-  // 按空行或条文号切分成 300~800 字检索段落
-  const paragraphs = rawText
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter((p) => p.length > 20)
-
-  const stdMatch = /([A-Z]{1,4}\s*\/?[A-Z]?\s*\d{4,6}(?:[-—]\d{4})?)/.exec(baseName)
-  const standardNo = stdMatch ? stdMatch[1] : baseName.replace(/\.[^.]+$/, '')
-
-  return paragraphs.map((p, idx) => {
-    const clauseMatch = /^第?\s*(\d+\.\d+(?:\.\d+)?)\s*[条款]?/.exec(p)
-    const clauseId = clauseMatch ? clauseMatch[1] : `P${idx + 1}`
-    return {
-      cite: `${standardNo}-${clauseId}`,
-      standardName: baseName.replace(/\.[^.]+$/, ''),
-      standardNo,
-      clauseId,
-      text: p.slice(0, 1500),
-      validityStatus: '本地规范库',
-      isMandatory: inferClauseMandatory(p),
-      sourceFile: filePath
-    }
-  })
+  const jsonText = ext === '.json' ? raw : extractHtmlCorpusData(raw)
+  if (jsonText === null) return []
+  try {
+    const parsed = JSON.parse(jsonText) as
+      | Array<Record<string, unknown>>
+      | { citations?: Array<Record<string, unknown>>; chunks?: Array<Record<string, unknown>> }
+    const list = Array.isArray(parsed) ? parsed : (parsed.citations ?? parsed.chunks ?? [])
+    return list
+      .filter((item) => item && typeof item.text === 'string' && item.text.trim())
+      .map((item) => ({
+        cite: String(item.cite ?? `${String(item.standardNo ?? '')}-${String(item.clauseId ?? '')}`),
+        standardName: String(item.standardName ?? item.guifanName ?? ''),
+        standardNo: String(item.standardNo ?? ''),
+        clauseId: String(item.clauseId ?? ''),
+        ...(typeof item.pageNo === 'number' ? { pageNo: item.pageNo } : {}),
+        ...((): { sourcePdf?: string } => {
+          // 语料里的 path 指向原始 PDF 时，只有文件真的存在才带上——否则会出现点不开的跳页入口
+          const rawPath = typeof item.path === 'string' ? item.path.trim() : ''
+          if (!rawPath || !rawPath.toLowerCase().endsWith('.pdf')) return {}
+          const resolved = isAbsolute(rawPath) ? rawPath : join(folder, rawPath)
+          return existsSync(resolved) ? { sourcePdf: resolved } : {}
+        })(),
+        text: String(item.text ?? ''),
+        ...(typeof item.explanation === 'string' ? { explanation: item.explanation } : {}),
+        validityStatus: String(item.validityStatus ?? '现行'),
+        ...(typeof item.supersededBy === 'string' ? { supersededBy: item.supersededBy } : {}),
+        ...(typeof item.warningText === 'string' ? { warningText: item.warningText } : {}),
+        isMandatory: Boolean(item.isMandatory),
+        sourceFile: filePath
+      }))
+  } catch {
+    return []
+  }
 }

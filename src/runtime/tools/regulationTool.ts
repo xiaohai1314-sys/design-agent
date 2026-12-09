@@ -1,14 +1,13 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { existsSync, mkdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { resolveToolCallId } from './callId'
 import { scoreText, tokenizeQuery } from './textSearch'
 import { fuseRrf, regSemanticKey } from '@shared/regSemantic'
 import { TEXT_EMBED_QUERY_PREFIX, textEmbedModelPaths } from '@shared/textEmbedModel'
-import { inferClauseMandatory } from '@shared/regulationMandatory'
 import type {
   RegulationChunk,
   RegulationClauseVerificationData,
@@ -17,81 +16,8 @@ import type {
 import { TOOL_NAMES } from './toolNames'
 import { collectRegulationFiles, loadChunksFromFile } from './regulationFallback'
 
-function findRegIndexerExe(pythonExe: string): string | null {
-  const candidates = [
-    process.env.DESIGN_AGENT_RT_DIR ? join(process.env.DESIGN_AGENT_RT_DIR, 'reg-indexer.exe') : '',
-    process.env.DESIGN_AGENT_SKILLS_ROOT ? join(dirname(process.env.DESIGN_AGENT_SKILLS_ROOT), 'runtime', 'reg-indexer.exe') : '',
-    pythonExe && pythonExe !== 'python' ? join(dirname(dirname(pythonExe)), 'reg-indexer.exe') : '',
-    join(process.cwd(), 'resources', 'runtime', 'reg-indexer.exe'),
-    join(process.cwd(), 'tools', 'RegIndexerCs', 'publish', 'reg-indexer.exe')
-  ].filter(Boolean)
-  for (const p of candidates) {
-    if (existsSync(p)) return p
-  }
-  return null
-}
-
 // R15：改为异步子进程，检索期间不再冻结整个 runtime（其他会话的流式输出、停止按钮照常工作）
 const execFileAsync = promisify(execFile)
-
-interface NativeRegQueryResult {
-  indexedDocs: number
-  indexedPages: number
-  totalHits: number
-  queryMs: number
-  chunks: RegulationChunk[]
-}
-
-async function queryWithNativeIndexer(params: {
-  signal?: AbortSignal
-  exePath: string
-  folder: string
-  pythonExe: string
-  query: string
-  standard?: string
-  currentOnly?: boolean
-  mandatoryOnly?: boolean
-}): Promise<NativeRegQueryResult | null> {
-  try {
-    const dbPath = join(params.folder, '.design-agent-reg-index.db')
-    const args = [
-      'query',
-      '--folder',
-      params.folder,
-      '--db',
-      dbPath,
-      '--python',
-      params.pythonExe,
-      '--q',
-      params.query,
-      '--limit',
-      '8'
-    ]
-    if (params.standard?.trim()) {
-      args.push('--standard', params.standard.trim())
-    }
-    if (params.currentOnly) {
-      args.push('--current-only')
-    }
-    if (params.mandatoryOnly) {
-      args.push('--mandatory-only')
-    }
-    const { stdout: raw } = await execFileAsync(params.exePath, args, {
-      timeout: 60000,
-      encoding: 'utf8',
-      windowsHide: true,
-      maxBuffer: 12 * 1024 * 1024,
-      signal: params.signal
-    })
-    const parsed = JSON.parse(raw) as NativeRegQueryResult
-    if (parsed && Array.isArray(parsed.chunks)) {
-      return parsed
-    }
-    return null
-  } catch {
-    return null
-  }
-}
 
 /**
  * 语义向量召回：模型与侧车索引都存在时才启用；任何失败都静默退回 BM25。
@@ -161,7 +87,7 @@ export interface RegulationEvidenceTracker {
   submitted: boolean
 }
 
-/** 规范检索核心：工具与「规范检索」直连入口共用同一套索引 / 混合检索逻辑。 */
+/** 规范检索核心：工具与「规范检索」直连入口共用同一套语料加载 / 混合检索逻辑。 */
 export interface RegulationSearchOptions {
   folder?: string
   pythonExe: string
@@ -181,6 +107,15 @@ export interface RegulationSearchOutcome {
   chunks: RegulationChunk[]
 }
 
+/** 加载规范库目录里的全部整理语料条文 */
+async function loadCorpusChunks(folder: string): Promise<RegulationChunk[]> {
+  const allChunks: RegulationChunk[] = []
+  for (const f of collectRegulationFiles(folder)) {
+    allChunks.push(...(await loadChunksFromFile(f, folder)))
+  }
+  return allChunks
+}
+
 export async function searchRegulationChunks(
   options: RegulationSearchOptions
 ): Promise<RegulationSearchOutcome> {
@@ -194,104 +129,21 @@ export async function searchRegulationChunks(
   const folder = options.folder?.trim()
   if (!folder || !existsSync(folder)) {
     return empty(
-      '本地规范库目录尚未配置或为空。可在「设置 → 本地规范库目录」指定存放国标/地标 PDF 或 Markdown 文档的文件夹。'
+      '本地规范库目录尚未配置或为空。可在「设置 → 本地规范库目录」指定存放整理好的语料包（.json / .html / .md）的文件夹。'
     )
-  }
-
-  const nativeExe = findRegIndexerExe(options.pythonExe)
-  if (nativeExe) {
-    const nativeRes = await queryWithNativeIndexer({
-      signal: options.signal,
-      exePath: nativeExe,
-      folder,
-      pythonExe: options.pythonExe,
-      query,
-      standard: options.standard,
-      currentOnly: options.currentOnly,
-      mandatoryOnly: options.mandatoryOnly
-    })
-    if (nativeRes && nativeRes.indexedDocs > 0) {
-      let chunks = nativeRes.chunks
-      let engineLabel = 'sqlite-fts5'
-      let queryMs = nativeRes.queryMs
-      const semantic = await querySemanticChunks({
-        modelDir: options.textEmbedModelDir,
-        indexDir: options.regSemanticDir,
-        query,
-        signal: options.signal
-      })
-      if (semantic && semantic.length > 0) {
-        const started = Date.now()
-        chunks = fuseRrf(
-          [nativeRes.chunks, semantic],
-          (chunk) =>
-            regSemanticKey({
-              sourceFile: chunk.sourceFile ?? '',
-              pageNo: chunk.pageNo ?? 0,
-              clauseId: chunk.clauseId,
-              cite: chunk.cite
-            })
-        ).slice(0, 8)
-        engineLabel = 'hybrid-bm25-vector'
-        queryMs += Date.now() - started
-      }
-      const data: RegulationToolData = {
-        kind: 'regulation_chunks',
-        queriesUsed: [query],
-        total: chunks.length,
-        retrievedChunks: chunks
-      }
-      if (chunks.length === 0) {
-        return {
-          text: `在本地规范持久化索引库（共 ${nativeRes.indexedDocs} 份规范 / ${nativeRes.indexedPages} 页，耗时 ${nativeRes.queryMs.toFixed(1)}ms）中未检索到与“${query}”直接匹配的条文。请补充本地规范或调整检索词。`,
-          data,
-          chunks
-        }
-      }
-      return {
-        text: JSON.stringify(
-          {
-            engine: engineLabel,
-            sourceFolder: folder,
-            indexedDocs: nativeRes.indexedDocs,
-            indexedPages: nativeRes.indexedPages,
-            queryMs: Number(queryMs.toFixed(2)),
-            total: chunks.length,
-            chunks: chunks.map((c) => ({
-              cite: c.cite,
-              standardName: c.standardName,
-              standardNo: c.standardNo,
-              clauseId: c.clauseId,
-              ...(typeof c.pageNo === 'number' ? { pageNo: c.pageNo } : {}),
-              validityStatus: c.validityStatus,
-              ...(c.supersededBy ? { supersededBy: c.supersededBy } : {}),
-              ...(c.warningText ? { warningText: c.warningText } : {}),
-              isMandatory: Boolean(c.isMandatory),
-              text: c.text,
-              ...(c.explanation ? { explanation: c.explanation } : {})
-            }))
-          },
-          null,
-          2
-        ),
-        data,
-        chunks
-      }
-    }
   }
 
   const files = collectRegulationFiles(folder)
   if (files.length === 0) {
-    return empty(`本地规范库目录（${folder}）内暂无可检索的 .json/.md/.txt/.pdf/.docx/.html/.htm 规范文件。`)
+    return empty(
+      `本地规范库目录（${folder}）内暂无语料包文件（.json / .html / .htm / .md）。规范库只加载整理好的语料包。`
+    )
   }
 
-  const allChunks: RegulationChunk[] = []
-  for (const f of files) {
-    allChunks.push(...(await loadChunksFromFile(f, options.pythonExe, options.signal)))
-  }
+  const allChunks = await loadCorpusChunks(folder)
 
   const tokens = tokenizeQuery(query)
-  const scored = allChunks
+  const ranked = allChunks
     .filter((c) => {
       if (
         options.standard &&
@@ -313,18 +165,47 @@ export async function searchRegulationChunks(
     }))
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 8)
     .map((x) => x.chunk)
+
+  // BM25 前 30 条作融合池：语义召回存在时用 RRF 融合（语义命中的条文即使
+  // 关键词分低也能靠向量排名上来），否则直接取 BM25 前 8 条。
+  let chunks = ranked.slice(0, 8)
+  let engineLabel = 'bm25'
+  const semantic = await querySemanticChunks({
+    modelDir: options.textEmbedModelDir,
+    indexDir: options.regSemanticDir,
+    query,
+    signal: options.signal
+  })
+  if (semantic && semantic.length > 0) {
+    if (ranked.length > 0) {
+      chunks = fuseRrf(
+        [ranked.slice(0, 30), semantic],
+        (chunk) =>
+          regSemanticKey({
+            sourceFile: chunk.sourceFile ?? '',
+            pageNo: chunk.pageNo ?? 0,
+            clauseId: chunk.clauseId,
+            cite: chunk.cite
+          })
+      ).slice(0, 8)
+      engineLabel = 'hybrid-bm25-vector'
+    } else {
+      // 关键词零命中时向量召回兜底（换说法提问靠它），与旧索引路径的行为一致
+      chunks = semantic.slice(0, 8)
+      engineLabel = 'vector'
+    }
+  }
 
   const data: RegulationToolData = {
     kind: 'regulation_chunks',
     queriesUsed: [query],
-    total: scored.length,
-    retrievedChunks: scored
+    total: chunks.length,
+    retrievedChunks: chunks
   }
-  if (scored.length === 0) {
+  if (chunks.length === 0) {
     return {
-      text: `在本地规范库（${files.length} 份文件）中未检索到与“${query}”直接匹配的条文。请补充更完整的本地规范文档，或尝试调整检索词。`,
+      text: `在本地规范库（${files.length} 份语料包）中未检索到与“${query}”直接匹配的条文。请补充整理好的语料包，或尝试调整检索词。`,
       data,
       chunks: []
     }
@@ -332,15 +213,19 @@ export async function searchRegulationChunks(
   return {
     text: JSON.stringify(
       {
+        engine: engineLabel,
         sourceFolder: folder,
-        total: scored.length,
-        chunks: scored.map((c) => ({
+        total: chunks.length,
+        chunks: chunks.map((c) => ({
           cite: c.cite,
           standardName: c.standardName,
           standardNo: c.standardNo,
           clauseId: c.clauseId,
+          ...(typeof c.pageNo === 'number' ? { pageNo: c.pageNo } : {}),
           validityStatus: c.validityStatus,
-          isMandatory: c.isMandatory,
+          ...(c.supersededBy ? { supersededBy: c.supersededBy } : {}),
+          ...(c.warningText ? { warningText: c.warningText } : {}),
+          isMandatory: Boolean(c.isMandatory),
           text: c.text,
           ...(c.explanation ? { explanation: c.explanation } : {})
         }))
@@ -349,7 +234,7 @@ export async function searchRegulationChunks(
       2
     ),
     data,
-    chunks: scored
+    chunks
   }
 }
 
@@ -357,66 +242,17 @@ function normalizeCite(value: string): string {
   return value.replace(/[\s第条]/g, '').toLowerCase()
 }
 
-/** 按 cite 回查单条：优先走 SQLite 索引的 neighbors（radius=0 即目标条本身），失败再退回文本检索精确匹配 */
+/** 按 cite 回查单条：直接在整理语料里精确匹配（cite 本身，或标准号-条号拼写） */
 async function fetchClauseByCite(params: {
   folder: string
-  pythonExe: string
   cite: string
-  signal?: AbortSignal
 }): Promise<RegulationChunk | null> {
-  const { folder, pythonExe, cite, signal } = params
-  const nativeExe = findRegIndexerExe(pythonExe)
-  if (nativeExe) {
-    const dbPath = join(folder, '.design-agent-reg-index.db')
-    if (existsSync(dbPath)) {
-      try {
-        const { stdout } = await execFileAsync(
-          nativeExe,
-          ['neighbors', '--db', dbPath, '--cite', cite, '--radius', '0'],
-          { timeout: 8000, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024, signal }
-        )
-        const parsed = JSON.parse(stdout) as {
-          found?: boolean
-          chunks?: Array<Record<string, unknown>>
-        }
-        const item = parsed.found ? parsed.chunks?.[0] : undefined
-        if (item) {
-          const sourceFile = typeof item.sourceFile === 'string' ? item.sourceFile : ''
-          return {
-            cite: String(item.cite ?? cite),
-            standardName: String(item.standardName ?? ''),
-            standardNo: String(item.standardNo ?? ''),
-            clauseId: String(item.clauseId ?? ''),
-            ...(typeof item.pageNo === 'number' ? { pageNo: item.pageNo } : {}),
-            text: String(item.text ?? ''),
-            ...(typeof item.explanation === 'string' && item.explanation
-              ? { explanation: item.explanation }
-              : {}),
-            validityStatus: String(item.validityStatus ?? ''),
-            ...(typeof item.supersededBy === 'string' && item.supersededBy
-              ? { supersededBy: item.supersededBy }
-              : {}),
-            ...(typeof item.warningText === 'string' && item.warningText
-              ? { warningText: item.warningText }
-              : {}),
-            isMandatory: Boolean(item.isMandatory),
-            ...(sourceFile ? { sourceFile } : {}),
-            ...(sourceFile.toLowerCase().endsWith('.pdf') && existsSync(sourceFile)
-              ? { sourcePdf: sourceFile }
-              : {})
-          }
-        }
-      } catch {
-        // 索引不可用时退回文本检索
-      }
-    }
-  }
-
-  const outcome = await searchRegulationChunks({ folder, pythonExe, query: cite, signal })
+  const { folder, cite } = params
+  const all = await loadCorpusChunks(folder)
   const target = normalizeCite(cite)
   return (
-    outcome.chunks.find((chunk) => normalizeCite(chunk.cite) === target) ??
-    outcome.chunks.find((chunk) => normalizeCite(`${chunk.standardNo}-${chunk.clauseId}`) === target) ??
+    all.find((chunk) => normalizeCite(chunk.cite) === target) ??
+    all.find((chunk) => normalizeCite(`${chunk.standardNo}-${chunk.clauseId}`) === target) ??
     null
   )
 }
@@ -497,7 +333,7 @@ export function createLocalRegulationTools(params: {
   const retrieveTool = new DynamicStructuredTool({
     name: TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS,
     description:
-      '本地建筑规范知识库检索：检索本地规范库目录中存放的国标/行标/地标条文（JSON、Markdown、TXT、HTML、DOCX 或 PDF），返回可核验的规范名称、编号、条号、正文及效力状态。查询规范限值或合规依据前必须先阅读 regulation-consultation 技能再调用本工具。',
+      '本地建筑规范知识库检索：检索本地规范库目录中整理好的语料包（JSON、含 corpus-data 数据块的 HTML、Markdown）里的国标/行标/地标条文，返回可核验的规范名称、编号、条号、正文及效力状态。查询规范限值或合规依据前必须先阅读 regulation-consultation 技能再调用本工具。',
     schema: z.object({
       query: z.string().min(1).describe('检索查询语句（建议包含建筑用途、空间对象与具体指标，如“无障碍厕所 轮椅回转空间 扶手”）'),
       standard: z.string().optional().describe('限定规范编号或名称关键词（仅当用户点名规范时填写）'),
@@ -554,12 +390,7 @@ export function createLocalRegulationTools(params: {
       const verified: Array<RegulationChunk & { found: true; pageImage?: string }> = []
       const missing: string[] = []
       for (const key of [...new Set(clause_keys)]) {
-        const chunk = await fetchClauseByCite({
-          folder,
-          pythonExe: params.pythonExe,
-          cite: key,
-          signal
-        })
+        const chunk = await fetchClauseByCite({ folder, cite: key })
         if (!chunk) {
           missing.push(key)
           continue
@@ -598,7 +429,7 @@ export function createLocalRegulationTools(params: {
           missing,
           instruction:
             missing.length > 0
-              ? 'missing 里的条号没有在本地索引中核验到，不能作为已核实引用；请重新检索或如实说明缺口。'
+              ? 'missing 里的条号没有在本地语料中核验到，不能作为已核实引用；请重新检索或如实说明缺口。'
               : '条文已核验。表格数值只能来自 pageImage 实际读取，不能从正文推断。'
         },
         null,
@@ -638,7 +469,7 @@ export function createLocalRegulationTools(params: {
       const available = [...retrieved.keys()]
       const used = [...new Set([...selected_clause_keys, ...coverage.flatMap((entry) => entry.clause_keys)])]
       const unknown = used.filter((key) => !retrieved.has(key))
-      // 二次核验只是提醒，不阻断：避免没配索引器的语料卡在登记这一步
+      // 二次核验只是提醒，不阻断：避免条文卡在登记这一步
       const unverified = used.filter((key) => !verifiedCites.has(key))
       const covered = new Set(coverage.flatMap((entry) => entry.clause_keys))
       const uncovered = selected_clause_keys.filter((key) => !covered.has(key))
