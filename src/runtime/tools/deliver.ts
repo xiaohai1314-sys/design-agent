@@ -19,6 +19,8 @@ export function createDeliverTool(params: {
   onDeliver: (items: Deliverable[]) => void
   /** 本轮 review_image 的裁决：未通过的图片禁止交付（硬闸门），未审图的图片只做提醒 */
   getReviewVerdict?: (path: string) => { pass: boolean; issues: string[] } | undefined
+  /** 闸门强度：hard（默认）拦截未通过审图的图；soft 只提示不拦截 */
+  reviewGate?: 'hard' | 'soft'
 }): DynamicStructuredTool {
   return new DynamicStructuredTool({
     name: TOOL_NAMES.DELIVER,
@@ -37,6 +39,7 @@ export function createDeliverTool(params: {
       const valid: Deliverable[] = []
       const problems: string[] = []
       const unreviewedImages: string[] = []
+      const softFailed: string[] = []
 
       for (const item of items) {
         const cleaned = normalizeWinDrivePath(item.path.trim())
@@ -55,10 +58,16 @@ export function createDeliverTool(params: {
           const kind = fileCategoryOf(title, resolved)
           const verdict = kind === 'image' ? params.getReviewVerdict?.(resolved) : undefined
           if (verdict && !verdict.pass) {
-            problems.push(
-              `- ${item.path}：未通过自动审图${verdict.issues.length ? `（${verdict.issues.join('；')}）` : ''}。请按审图建议调整提示词重出并再审，或如实告知用户问题；不要把不合格的图当成品交付。`
-            )
-            continue
+            const detail = verdict.issues.length ? `（${verdict.issues.join('；')}）` : ''
+            if (params.reviewGate === 'soft') {
+              // 软闸门：不拦截，但仍把未通过写进交付备注，提醒用户过目
+              softFailed.push(`${title}${detail}`)
+            } else {
+              problems.push(
+                `- ${item.path}：未通过自动审图${detail}。请按审图建议调整提示词重出并再审，或如实告知用户问题；不要把不合格的图当成品交付。`
+              )
+              continue
+            }
           }
           if (kind === 'image' && !verdict) unreviewedImages.push(title)
           valid.push({
@@ -86,10 +95,18 @@ export function createDeliverTool(params: {
         params.onDeliver(valid)
       }
 
-      const reviewNote =
-        unreviewedImages.length > 0
-          ? `；其中 ${unreviewedImages.length} 张图片未经自动审图（${unreviewedImages.join('、')}），请在回复里提醒用户过目确认`
-          : ''
+      const notes: string[] = []
+      if (unreviewedImages.length > 0) {
+        notes.push(
+          `其中 ${unreviewedImages.length} 张图片未经自动审图（${unreviewedImages.join('、')}），请在回复里提醒用户过目确认`
+        )
+      }
+      if (softFailed.length > 0) {
+        notes.push(
+          `其中 ${softFailed.length} 张未通过自动审图（${softFailed.join('；')}），已按软闸门交付，请在回复里如实说明问题`
+        )
+      }
+      const reviewNote = notes.length > 0 ? `；${notes.join('；')}` : ''
       return valid.length > 0
         ? `已把 ${valid.length} 项成品交付给用户（${valid.map((v) => v.title).join('、')}）${reviewNote}。若之后又修改了已交付的文件，改完要重新交付。`
         : '未交付任何成品（items 为空）。'

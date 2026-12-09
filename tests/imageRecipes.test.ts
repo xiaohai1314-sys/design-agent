@@ -101,6 +101,28 @@ describe('imageRecipes · 回合对账', () => {
     expect(out[0].finalPrompt).toContain('最终词')
   })
 
+  it('批量出图（imagePaths）→ 全部成图写入 resultPaths', () => {
+    const turns: RecipeTurnLike[] = [
+      { id: 'u1', role: 'user', text: '画一栋玻璃幕墙办公楼', createdAt: 1000 },
+      {
+        id: 'a1',
+        role: 'assistant',
+        status: 'completed',
+        toolCalls: [
+          {
+            args: { size: '1024x1024' },
+            toolData: genTd('/renders/a_1.png', {
+              imagePaths: ['/renders/a_1.png', '/renders/a_2.png', '/renders/a_3.png']
+            })
+          }
+        ]
+      }
+    ]
+    const out = reconcileRecipes([recipe()], turns)
+    expect(out[0].status).toBe('success')
+    expect(out[0].resultPaths).toEqual(['/renders/a_1.png', '/renders/a_2.png', '/renders/a_3.png'])
+  })
+
   it('assistant 回合终态但无出图 → failed', () => {
     const turns: RecipeTurnLike[] = [
       { id: 'u1', role: 'user', text: '画一栋玻璃幕墙办公楼', createdAt: 1000 },

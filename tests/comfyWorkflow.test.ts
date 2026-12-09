@@ -1,5 +1,6 @@
 import { describe, expect, it as test } from 'vitest'
 import {
+  buildComfyWorkflow,
   normalizeComfyBaseUrl,
   renderCustomComfyWorkflow,
   inferControlType
@@ -54,6 +55,53 @@ describe('ComfyUI 自定义 workflow', () => {
     expect(normalizeComfyBaseUrl('http://localhost:8188/')).toBe('http://localhost:8188')
     expect(inferControlType('depth_map.png')).toBe('depth')
     expect(inferControlType('草图线稿.png')).toBe('lineart')
+  })
+})
+
+describe('ComfyUI 内置工作流预处理', () => {
+  const base = {
+    checkpoint: 'sd.safetensors',
+    controlnetModel: 'ctrl.safetensors',
+    controlImage: 'ctrl.png',
+    prompt: '现代客厅',
+    width: 1024,
+    height: 768
+  }
+  const node = (wf: Record<string, unknown>, id: string) =>
+    wf[id] as { class_type: string; inputs: Record<string, unknown> } | undefined
+  const controlSource = (wf: Record<string, unknown>) =>
+    (node(wf, '6')!.inputs.image as [string, number])[0]
+
+  test('auto + canny 插入内置 Canny 节点', () => {
+    const wf = buildComfyWorkflow({ ...base, controlType: 'canny' })
+    expect(node(wf, '12')?.class_type).toBe('Canny')
+    expect(controlSource(wf)).toBe('12')
+  })
+
+  test('auto + depth 视为已是控制图，不插预处理', () => {
+    const wf = buildComfyWorkflow({ ...base, controlType: 'depth' })
+    expect(node(wf, '12')).toBeUndefined()
+    expect(controlSource(wf)).toBe('4')
+  })
+
+  test('显式 none 不插预处理', () => {
+    const wf = buildComfyWorkflow({ ...base, preprocess: 'none' })
+    expect(node(wf, '12')).toBeUndefined()
+    expect(controlSource(wf)).toBe('4')
+  })
+
+  test('显式 depth / lineart 插入对应 aux 预处理器', () => {
+    const depth = buildComfyWorkflow({ ...base, preprocess: 'depth' })
+    expect(node(depth, '12')?.class_type).toBe('MiDaS-DepthMapPreprocessor')
+    expect(controlSource(depth)).toBe('12')
+    const lineart = buildComfyWorkflow({ ...base, preprocess: 'lineart' })
+    expect(node(lineart, '12')?.class_type).toBe('LineArtPreprocessor')
+    expect(controlSource(lineart)).toBe('12')
+  })
+
+  test('显式 canny 覆盖 auto 推断（即使 controlType=depth）', () => {
+    const wf = buildComfyWorkflow({ ...base, controlType: 'depth', preprocess: 'canny' })
+    expect(node(wf, '12')?.class_type).toBe('Canny')
   })
 })
 

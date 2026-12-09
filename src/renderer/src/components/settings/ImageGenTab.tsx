@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
 import { SecretInput } from './SecretInput'
+import { ComfyWorkflowFields } from './ComfyWorkflowFields'
 import clsx from 'clsx'
 import type { CcSwitchCandidate, ModelSettingsState } from '@shared/ipc'
 import type {
@@ -433,6 +434,21 @@ export function ImageGenTab({
         </div>
 
         <div>
+          <label className="block font-medium text-secondary-ink mb-1">出图自动审图闸门</label>
+          <select
+            value={draft.imageGen.reviewGate ?? 'hard'}
+            onChange={(e) => onUpdateImageGen({ reviewGate: e.target.value as 'hard' | 'soft' })}
+            className="w-full px-3 py-2 rounded-lg border border-line bg-surface outline-none focus:border-brand"
+          >
+            <option value="hard">硬闸门：审图未通过的图禁止交付（推荐）</option>
+            <option value="soft">软闸门：仅提示不拦截，由用户自行判断</option>
+          </select>
+          <div className="text-[11px] text-subtle-ink mt-1">
+            仅在已配置独立视觉模型、智能体调用 review_image 后生效；未审图的成品始终只提示不拦截。
+          </div>
+        </div>
+
+        <div>
           <label className="block font-medium text-secondary-ink mb-1">协议偏好（主渠道）</label>
           <select
             value={imageChannelsOf(draft.imageGen)[0]?.protocol ?? 'auto'}
@@ -505,27 +521,10 @@ export function ImageGenTab({
             </span>
           </div>
           {imageChannelsOf(draft.imageGen)[0]?.protocol === 'controlnet' && (
-            <div className="space-y-1.5">
-              <label className="block font-medium text-secondary-ink">
-                自定义 ComfyUI Workflow（可选，API 格式 JSON）
-              </label>
-              <textarea
-                rows={5}
-                value={imageChannelsOf(draft.imageGen)[0]?.comfyWorkflow ?? ''}
-                onChange={(e) => {
-                  const primary = imageChannelsOf(draft.imageGen)[0]
-                  if (primary) onUpdateChannel(primary.id, { comfyWorkflow: e.target.value })
-                }}
-                spellCheck={false}
-                placeholder={'{\n  "1": { "class_type": "...", "inputs": { "text": "{{prompt}}" } }\n}'}
-                className="w-full px-2.5 py-2 rounded-lg border border-line font-mono text-xs outline-none focus:border-brand resize-y"
-              />
-              <div className="text-[11px] text-subtle-ink">
-                留空用内置 ControlNet 工作流。占位符：{'{{prompt}}'} / {'{{negative_prompt}}'} /{' '}
-                {'{{image}}'} / {'{{checkpoint}}'} / {'{{controlnet_model}}'} /{' '}
-                {'{{width}}'} / {'{{height}}'} / {'{{seed}}'}（字符串写在引号内）。
-              </div>
-            </div>
+            <ComfyWorkflowFields
+              channel={imageChannelsOf(draft.imageGen)[0]!}
+              onUpdateChannel={onUpdateChannel}
+            />
           )}
         </div>
       </div>

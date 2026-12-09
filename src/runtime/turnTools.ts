@@ -273,7 +273,8 @@ export function createTurnTools(params: TurnToolsParams): {
   const deliverTool = createDeliverTool({
     rootDir,
     onDeliver: params.onDeliver as never,
-    getReviewVerdict: (path) => reviewVerdicts.get(reviewKey(path))
+    getReviewVerdict: (path) => reviewVerdicts.get(reviewKey(path)),
+    reviewGate: params.imageGenConfig?.reviewGate
   })
 
   // 子智能体可能换了模型（subagentModel），能不能看图要按它自己的模型判断，不能沿用主模型的结论。

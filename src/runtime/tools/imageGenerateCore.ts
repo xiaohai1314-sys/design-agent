@@ -4,7 +4,7 @@ import type { ImageChannelRole, ImageGenChannel, ImageGenConfig, ModelProviderPr
 import { capturePreEditSnapshot } from '@shared/fileSnapshots'
 import { resolveImageGenChannels, sortChannelsForRole } from '@shared/imageChannels'
 import { imagePathWithMagicExt } from './imageMagic'
-import { channelMaxRefImages, runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
+import { channelHonorsMask, channelMaxRefImages, runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
 import { profileGeneratesImages } from './imageCapability'
 
 /**
@@ -70,6 +70,11 @@ export async function runImageWithChannelChain(params: {
   // 用户显式指定的单次渠道始终置顶（明确意图优先，即便其参考图能力不足）
   const head = preferred ? [preferred] : []
   const body = preferred ? roleOrdered.filter((c) => c.id !== preferred.id) : roleOrdered
+  // 局部重绘：优先把能真正用上 mask 的渠道排前面（chat/ark/comfy 会忽略 mask，等于整图重绘）
+  const orderByMask = (list: ImageGenChannel[]): ImageGenChannel[] =>
+    params.req.maskBuf !== undefined
+      ? [...list.filter(channelHonorsMask), ...list.filter((c) => !channelHonorsMask(c))]
+      : list
   // 多参考图：先走「能一次吃下全部参考图」的渠道，避免首选渠道裁成 1 张导致参考信息丢失；
   // 能力不足的渠道仍留在队尾兜底（届时按 maxRefImages 裁剪）
   const refCount = params.req.refPaths?.length ?? 0
@@ -77,10 +82,10 @@ export async function runImageWithChannelChain(params: {
     refCount >= 2
       ? [
           ...head,
-          ...body.filter((c) => channelMaxRefImages(c) >= refCount),
-          ...body.filter((c) => channelMaxRefImages(c) < refCount)
+          ...orderByMask(body.filter((c) => channelMaxRefImages(c) >= refCount)),
+          ...orderByMask(body.filter((c) => channelMaxRefImages(c) < refCount))
         ]
-      : [...head, ...body]
+      : [...head, ...orderByMask(body)]
   const failures: string[] = []
   for (const channel of ordered) {
     try {

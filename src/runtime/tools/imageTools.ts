@@ -20,7 +20,7 @@ import { decodeImageToGray, scoreStructure, type StructureScore } from '@shared/
 import { imagePathWithMagicExt } from './imageMagic'
 import { resolveImageGenChannels, sortChannelsForRole } from '@shared/imageChannels'
 import { resolveImageTaskRoute } from '../imageRouting'
-import { channelMaxRefImages, runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
+import { channelHonorsMask, channelMaxRefImages, runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
 import type { ApprovalGate } from './workspaceTools'
 import { runImageWithChannelChain } from './imageGenerateCore'
 import { TOOL_NAMES } from './toolNames'
@@ -309,8 +309,13 @@ export function createImageTools(params: {
           kind: 'generate_image',
           prompt,
           imagePath: finalPaths[0],
+          imagePaths: finalPaths,
           channelName: channel.name,
-          model
+          channelId: channel.id,
+          model,
+          ...(size ? { size } : {}),
+          ...(seed !== undefined ? { seed } : {}),
+          ...(negative_prompt ? { negativePrompt: negative_prompt } : {})
         })
 
         const pathText = finalPaths.map((p) => p.replace(/\\/g, '/')).join('、')
@@ -333,10 +338,18 @@ export function createImageTools(params: {
           .optional()
           .describe(
             '可选：局部重绘的选区 mask 图路径（与底图同尺寸的 PNG，透明区=待编辑区）。仅 /images/edits 路径会把它作为 mask 参数提交；chat 出图与 Ark/Comfy 渠道会忽略 mask。'
+          ),
+        strength: z
+          .number()
+          .min(0)
+          .max(1)
+          .optional()
+          .describe(
+            '可选：重绘强度 0–1（越小越贴近原图、越大改动越多）。仅 /images/edits 路径会透传，chat/Ark/Comfy 渠道忽略；不支持的渠道报未知参数时会自动去掉重试。'
           )
       }),
       func: async (
-        { reference_image_path, prompt, image_name, size, mask_image_path },
+        { reference_image_path, prompt, image_name, size, mask_image_path, strength },
         runManager,
         config
       ) => {
@@ -373,7 +386,8 @@ export function createImageTools(params: {
           refPath,
           fileBuf,
           maskBuf,
-          size
+          size,
+          strength
         })
 
         const finalPath = imagePathWithMagicExt(outPath, imgBuf)
@@ -399,11 +413,16 @@ export function createImageTools(params: {
           imagePath: finalPath,
           referenceImagePath: refPath,
           channelName: channel.name,
-          model
+          channelId: channel.id,
+          model,
+          ...(size ? { size } : {}),
+          ...(strength !== undefined ? { strength } : {})
         })
 
         const maskNote = maskBuf
-          ? '（本次调用附带了局部重绘 mask：仅当命中渠道实际走 /images/edits 时 mask 生效；若命中 chat 出图或 Ark/Comfy 渠道，mask 被忽略、结果为整图编辑）'
+          ? channelHonorsMask(channel)
+            ? '（本次调用附带了局部重绘 mask，命中渠道走 /images/edits，mask 已生效）'
+            : '（本次调用附带了局部重绘 mask，但命中渠道会忽略 mask、按整图重绘处理；如需严格局部修改请改用支持 /images/edits 的渠道）'
           : ''
         return `图生图完成，结果已保存至：${finalPath.replace(/\\/g, '/')}（${bytesLen} bytes，出图渠道：${channel.name} / ${model}）${maskNote}。若作为最终成品交付给用户，请调用 deliver 工具。`
       }
@@ -430,9 +449,17 @@ export function createImageTools(params: {
             .min(1)
             .describe('效果图提示词：说明材质、光影、时间与氛围；不要描述结构，结构由参考图锁定'),
           image_name: z.string().optional().describe('输出文件名（不含扩展名）'),
-          size: z.string().optional().describe('输出尺寸，如 2K 或 1024x1024')
+          size: z.string().optional().describe('输出尺寸，如 2K 或 1024x1024'),
+          iou_threshold: z
+            .number()
+            .min(0.3)
+            .max(0.9)
+            .optional()
+            .describe(
+              '结构贴合合格线 IoU（默认 0.6）。写实材质/高频边缘多（木纹、布艺、植物）时可调低到 0.5，避免误判为结构漂移而白跑一次重试'
+            )
         }),
-        func: async ({ reference_images, prompt, image_name, size }, runManager, config) => {
+        func: async ({ reference_images, prompt, image_name, size, iou_threshold }, runManager, config) => {
           const refPaths = reference_images.map((p) => resolveLocalFile(params.rootDir, p, params.allowedReadPaths, params.readOnlyRoots))
           const missing = refPaths.filter((p) => !existsSync(p))
           if (missing.length > 0) {
@@ -465,7 +492,11 @@ export function createImageTools(params: {
           const scoreOf = (buf: Buffer): StructureScore | null => {
             if (!refGray) return null
             try {
-              return scoreStructure(refGray, decodeImageToGray(buf))
+              return scoreStructure(
+                refGray,
+                decodeImageToGray(buf),
+                iou_threshold !== undefined ? { iouThreshold: iou_threshold } : undefined
+              )
             } catch {
               return null
             }
@@ -531,7 +562,9 @@ export function createImageTools(params: {
             imagePath: finalPath,
             referenceImagePath: refPaths[0],
             channelName: channel.name,
-            model
+            channelId: channel.id,
+            model,
+            ...(size ? { size } : {})
           })
 
           return `结构锁定出图完成，结果已保存至：${finalPath.replace(/\\/g, '/')}（${bytesLen} bytes，出图渠道：${channel.name} / ${model}）${scoreNote}。若作为最终成品交付给用户，请调用 deliver 工具。`

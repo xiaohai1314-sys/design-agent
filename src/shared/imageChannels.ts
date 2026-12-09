@@ -133,6 +133,11 @@ function sanitizeChannel(raw: Partial<ImageGenChannel>, index: number): ImageGen
     // 自定义 ComfyUI API Workflow JSON（protocol=controlnet 生效）：不保留会被全链路剥离
     ...(typeof raw.comfyWorkflow === 'string' && raw.comfyWorkflow
       ? { comfyWorkflow: raw.comfyWorkflow }
+      : {}),
+    // ComfyUI 控制图预处理方式：不保留会被规范化剥掉
+    ...(raw.comfyPreprocess &&
+    ['auto', 'none', 'canny', 'depth', 'lineart'].includes(raw.comfyPreprocess)
+      ? { comfyPreprocess: raw.comfyPreprocess }
       : {})
   }
 }
@@ -194,6 +199,7 @@ export function normalizeImageGenConfig(config: ImageGenConfig): ImageGenConfig 
     editModel: primary.editModel,
     defaultSize: primary.defaultSize,
     ...(primary.ccUid ? { ccUid: primary.ccUid } : {}),
+    ...(config.reviewGate ? { reviewGate: config.reviewGate } : {}),
     channels
   }
 }

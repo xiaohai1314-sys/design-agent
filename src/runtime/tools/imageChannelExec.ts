@@ -205,6 +205,8 @@ export interface ImageRunRequest {
   seed?: number
   /** 负向提示词（仅部分渠道支持，同上） */
   negativePrompt?: string
+  /** 重绘强度（图生图/局部重绘，0–1；仅 /images/edits 路径透传，400 未知参数时自动去掉重试） */
+  strength?: number
 }
 
 /** 生图/改图参考图的单张上限：超过即等比压缩，避免大图 base64 触发 413 */
@@ -230,6 +232,21 @@ function compressRefImage(buf: Buffer, p: string): { buf: Buffer; mime: string }
 /** 该渠道单次最多能接受的参考图数量（口径在 @shared/imageChannels，界面与运行时共用） */
 export function channelMaxRefImages(channel: ImageGenChannel): number {
   return channelRefCapacity(channel)
+}
+
+/**
+ * 该渠道是否可能把局部重绘 mask 真正送到模型：
+ * 只有会走 /images/edits 的渠道（images-first，或 auto 且模型名不是 Gemini/Nano 类对话出图）才认 mask；
+ * controlnet / ark / chat-first 一律忽略 mask。
+ */
+export function channelHonorsMask(channel: ImageGenChannel): boolean {
+  if (channel.protocol === 'controlnet' || channel.protocol === 'ark' || channel.protocol === 'chat-first') {
+    return false
+  }
+  if (channel.protocol === 'images-first') return true
+  // auto：按 edit 实际使用的模型名判断是否走对话出图
+  const model = (channel.editModel || channel.model || '').trim()
+  return !CHAT_IMAGE_FIRST_RE.test(model)
 }
 
 /**
@@ -332,7 +349,7 @@ export async function runImageOnChannel(params: {
       let resp: Response
       if (req.kind === 'edit') {
         const paths = refPaths.length > 0 ? refPaths : req.refPath ? [req.refPath] : []
-        const sendEdit = (use: string[]): Promise<Response> => {
+        const sendEdit = (use: string[], withStrength: boolean): Promise<Response> => {
           const form = new FormData()
           if (use.length === 1) {
             const p = use[0]
@@ -357,6 +374,10 @@ export async function runImageOnChannel(params: {
               'mask.png'
             )
           }
+          // 重绘强度：仅部分兼容层（SD 系）认这个字段，官方 OpenAI 会以 400 拒绝——见下方去掉重试
+          if (withStrength && req.strength !== undefined) {
+            form.append('strength', String(req.strength))
+          }
           return fetch(`${baseUrl}/images/edits`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${channel.apiKey}` },
@@ -364,12 +385,16 @@ export async function runImageOnChannel(params: {
             signal: withRequestTimeout(signal, IMAGE_REQUEST_TIMEOUT_MS)
           })
         }
-        resp = await sendEdit(paths)
+        resp = await sendEdit(paths, true)
+        if (!resp.ok && resp.status === 400 && req.strength !== undefined) {
+          // 渠道不认识 strength：去掉重试，主体出图不受影响
+          resp = await sendEdit(paths, false)
+        }
         if (!resp.ok && resp.status === 400 && paths.length > 1) {
           submittedEditRefs = 1
           // 部分兼容层只认单图 image 字段、不认 image[]：退化为首图重试，
           // 避免多图请求被 400 拒绝后整条渠道作废（参考图能力差异在此吸收）
-          resp = await sendEdit(paths.slice(0, 1))
+          resp = await sendEdit(paths.slice(0, 1), false)
         }
       } else {
         const baseBody: Record<string, unknown> = {

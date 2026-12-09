@@ -47,4 +47,12 @@ describe('imageGenParams · 出图参数段', () => {
     expect(stripVideoSegment(both)).toContain('「出图参数」')
     expect(stripImageGenParams(both)).toContain('「视频生成」')
   })
+
+  it('重绘强度：写入两位小数并可读回', () => {
+    const t = applyImageGenParams('局部改地毯', { strength: 0.45 })
+    expect(t).toContain('重绘强度 0.45')
+    expect(extractImageGenParams(t).strength).toBe(0.45)
+    // 越界值夹取到 [0,1]
+    expect(extractImageGenParams(applyImageGenParams('x', { strength: 1.7 })).strength).toBe(1)
+  })
 })

@@ -111,11 +111,20 @@ export interface GenerateImageToolData {
   kind: 'generate_image'
   prompt: string
   imagePath: string
+  /** 一次调用产出多张（batch>1）时的全部成图路径；imagePath 恒等于首张，兼容旧消费方 */
+  imagePaths?: string[]
   referenceImagePath?: string
   /** 实际出图的渠道名（多渠道降级链中命中的渠道） */
   channelName?: string
   /** 实际出图的模型名 */
   model?: string
+  /** 实际命中的渠道 id（「再来一张」据此恢复单次渠道） */
+  channelId?: string
+  /** 出图参数（「再来一张」据此恢复画幅/种子/负向词/重绘强度） */
+  size?: string
+  seed?: number
+  negativePrompt?: string
+  strength?: number
 }
 
 export interface RegulationChunk {

@@ -34,6 +34,8 @@ export interface ImageGenChannel {
   meshGen?: import('./modelingTypes').MeshGenProtocol
   /** 自定义 ComfyUI workflow（API JSON，protocol=controlnet 生效；占位符 {{prompt}}/{{negative_prompt}}/{{image}}/{{checkpoint}}/{{controlnet_model}}/{{width}}/{{height}}/{{seed}}） */
   comfyWorkflow?: string
+  /** ComfyUI 控制图预处理：auto=按文件名（canny 才插 Canny 节点）；none=不处理；canny/depth/lineart=强制插对应预处理器（depth/lineart 需安装 comfyui_controlnet_aux 自定义节点包） */
+  comfyPreprocess?: 'auto' | 'none' | 'canny' | 'depth' | 'lineart'
 }
 
 export interface ImageGenConfig {
@@ -48,6 +50,8 @@ export interface ImageGenConfig {
   /** 多渠道列表（按顺序即降级链顺序）。channels[0] 与上方平铺字段互为镜像（主渠道），
    * 旧版单槽配置在 store 加载时自动迁移为一条渠道，见 @shared/imageChannels。 */
   channels?: ImageGenChannel[]
+  /** 自动审图闸门：hard=审图未通过禁止交付（默认）；soft=仅提示不拦截 */
+  reviewGate?: 'hard' | 'soft'
 }
 
 /**

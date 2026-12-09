@@ -865,10 +865,15 @@ export const App: React.FC = () => {
           imagePath={directImageEdit}
           rootDir={activeTask?.rootDir}
           onConfirm={async (result) => {
+            const original = directImageEdit
             setDirectImageEdit(null)
+            if (!original) return
+            // 编辑底图必须用原图（result.imagePath 是叠了半透明红笔的标注预览，
+            // 不能当参考底图送去重绘，否则红笔会被烧进成图）
             const text = [
               '请对这张图做局部修改，只改标注区域，其余部分保持不变。',
-              `原图：${result.imagePath}`,
+              `原图：${original}`,
+              `标注预览：${result.imagePath}`,
               ...(result.maskPath ? [`标注蒙版：${result.maskPath}`] : []),
               '修改要求：'
             ].join('\n')

@@ -1,8 +1,9 @@
 /**
- * 对话生图「出图参数」段（功能一补全）：画幅 / 张数 / Seed / 负向词。
+ * 对话生图「出图参数」段（功能一补全）：画幅 / 张数 / Seed / 负向词 / 重绘强度。
  * 与渲染器参数、全景、视频开关同一「定界段」约定——托管在输入文本末尾，
  * 开启时整段替换、关闭时整段剥离；智能体读到该段后把值传给 generate_image 的
- * size / batch / seed / negative_prompt 参数，而不是只当成提示词正文。
+ * size / batch / seed / negative_prompt 参数，重绘强度传给 edit_image_with_ref 的 strength，
+ * 而不是只当成提示词正文。
  */
 
 export interface ImageGenParamSelection {
@@ -14,6 +15,8 @@ export interface ImageGenParamSelection {
   seed?: number
   /** 负向提示词（支持 negative_prompt 的渠道生效） */
   negative?: string
+  /** 重绘强度 0–1（图生图/局部重绘生效，越小越贴近原图） */
+  strength?: number
 }
 
 export const IMAGE_SIZE_OPTIONS: Array<{ label: string; size: string }> = [
@@ -49,6 +52,8 @@ export function extractImageGenParams(text: string): ImageGenParamSelection {
   if (seed) sel.seed = Number(seed[1])
   const neg = /负向词：([^；。]+)/.exec(body)
   if (neg) sel.negative = neg[1].trim()
+  const strength = /重绘强度\s*(0?\.\d+|1(?:\.0+)?|0|1)/.exec(body)
+  if (strength) sel.strength = Math.min(1, Math.max(0, Number(strength[1])))
   return sel
 }
 
@@ -64,7 +69,10 @@ export function applyImageGenParams(text: string, sel: ImageGenParamSelection): 
   if (sel.seed !== undefined && Number.isFinite(sel.seed)) parts.push(`Seed ${Math.trunc(sel.seed)}`)
   const neg = sel.negative?.trim()
   if (neg) parts.push(`负向词：${neg}`)
+  if (sel.strength !== undefined && Number.isFinite(sel.strength)) {
+    parts.push(`重绘强度 ${Math.min(1, Math.max(0, sel.strength)).toFixed(2)}`)
+  }
   if (parts.length === 0) return base
-  const segment = `${SEGMENT_MARKER}${parts.join('；')}。调用 generate_image 时必须把这些值传进对应参数（size / batch / seed / negative_prompt），不要只当提示词正文；不支持的渠道会忽略相应参数。`
+  const segment = `${SEGMENT_MARKER}${parts.join('；')}。调用 generate_image 时必须把 size / batch / seed / negative_prompt 传进对应参数；重绘强度传给 edit_image_with_ref 的 strength（仅图生图/局部修改有效）；不要只当提示词正文，不支持的渠道会忽略相应参数。`
   return base ? `${base}\n${segment}` : segment
 }

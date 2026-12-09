@@ -19,7 +19,8 @@ export const ImageGenParamsButton: React.FC<{
     selection.size,
     selection.count && selection.count > 1 ? selection.count : undefined,
     selection.seed,
-    selection.negative?.trim() || undefined
+    selection.negative?.trim() || undefined,
+    selection.strength
   ].filter((v) => v !== undefined).length
 
   return (
@@ -69,6 +70,7 @@ const ImageGenParamsPanelBody: React.FC<{
   const [count, setCount] = useState(initial.count ?? 1)
   const [seedText, setSeedText] = useState(initial.seed !== undefined ? String(initial.seed) : '')
   const [negative, setNegative] = useState(initial.negative ?? '')
+  const [strength, setStrength] = useState<number | undefined>(initial.strength)
 
   const seed = (() => {
     const t = seedText.trim()
@@ -147,6 +149,38 @@ const ImageGenParamsPanelBody: React.FC<{
         Seed 与负向词仅部分渠道支持（如方舟 / DashScope）；不支持的渠道会忽略，接口报未知参数时自动重试。
       </div>
 
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <div className="text-xs font-medium text-secondary-ink">重绘强度（图生图 / 局部修改）</div>
+          {strength !== undefined && (
+            <button
+              type="button"
+              onClick={() => setStrength(undefined)}
+              className="text-[11px] text-muted-ink hover:text-ink cursor-pointer"
+            >
+              恢复默认
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="range"
+            min={0.1}
+            max={1}
+            step={0.05}
+            value={strength ?? 0.65}
+            onChange={(e) => setStrength(Number(e.target.value))}
+            className="flex-1 accent-[#1F4E5F]"
+          />
+          <span className="w-10 text-right text-xs tabular-nums text-secondary-ink">
+            {strength === undefined ? '默认' : `${Math.round(strength * 100)}%`}
+          </span>
+        </div>
+        <div className="text-[11px] text-subtle-ink mt-1">
+          越小越贴近原图；仅图生图 / 局部修改生效，文生图忽略。
+        </div>
+      </div>
+
       <div className="flex items-center justify-end gap-2 pt-1 border-t border-line">
         <button
           type="button"
@@ -169,7 +203,8 @@ const ImageGenParamsPanelBody: React.FC<{
               size: size || undefined,
               count,
               seed,
-              negative: negative.trim() || undefined
+              negative: negative.trim() || undefined,
+              strength
             })
           }
           className="px-3 py-1 rounded-lg bg-brand text-white text-xs font-medium hover:bg-brand-deep cursor-pointer"

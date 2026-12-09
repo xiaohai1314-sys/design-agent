@@ -24,7 +24,7 @@ import {
   stripImageGenParams
 } from '../imageGenParams'
 import { ImageGenParamsButton } from './ImageGenParamsPanel'
-import { resolveImageChannels } from '@shared/imageChannels'
+import { imageChannelsOf, resolveImageChannels } from '@shared/imageChannels'
 import { useWorkspaceStore } from '../store/useWorkspaceStore'
 
 /**
@@ -122,6 +122,14 @@ export const ComposerPromptTools: React.FC<{
   const hasVideoChannel = resolveImageChannels(modelSettings?.imageGen).some(
     (c) => c.enabled && c.video?.enabled === true
   )
+  // 输入区直接选本轮生图渠道（不再只能经模版/一键同款间接触发）
+  const pendingChannelId = useWorkspaceStore((s) => s.pendingImageChannelId)
+  const setPendingChannelId = useWorkspaceStore((s) => s.setPendingImageChannelId)
+  const enabledImageChannels = modelSettings?.imageGen?.enabled
+    ? imageChannelsOf(modelSettings.imageGen).filter((c) => c.enabled)
+    : []
+  const channelLabel = (c: (typeof enabledImageChannels)[number]): string =>
+    c.name || c.model || c.id
 
   const toggleBtnCls = (on: boolean): string =>
     `inline-flex items-center gap-1 px-2 py-1 rounded-chip border text-xs cursor-pointer ${
@@ -164,6 +172,26 @@ export const ComposerPromptTools: React.FC<{
           onConfirm={handleConfirmImageParams}
           onClear={handleClearImageParams}
         />
+        {enabledImageChannels.length >= 1 && (
+          <label
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-chip border border-line bg-surface text-xs text-muted-ink cursor-pointer"
+            title="本轮生图渠道：只影响这一条消息，不改全局主渠道"
+          >
+            <span>渠道</span>
+            <select
+              value={pendingChannelId ?? ''}
+              onChange={(e) => setPendingChannelId(e.target.value || null)}
+              className="bg-transparent text-xs text-ink outline-none cursor-pointer max-w-[8rem]"
+            >
+              <option value="">自动（主渠道）</option>
+              {enabledImageChannels.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {channelLabel(c)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button
           type="button"
           onClick={() => void window.designAgent.eyedropper.open()}

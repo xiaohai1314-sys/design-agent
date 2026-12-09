@@ -943,18 +943,22 @@ const ToolCallItem: React.FC<{
 interface DeliverableCardProps {
   item: Deliverable
   onPreview: (path: string, title: string) => void
-  /** 这张图当时的生图提示词（来自本轮 generate_image toolData） */
-  imagePrompt?: string
-  /** 把一段文本回填到输入区（再来一张 / 局部修改） */
+  /** 这张图的出图元数据（提示词 + 画幅/种子/负向词/强度 + 渠道） */
+  genMeta?: ReuseImageMeta
+  /** 「再来一张」：带上出图参数回填输入区 */
+  onReuseImage?: (meta: ReuseImageMeta) => void
+  /** 兜底：只回填提示词文本 */
   onReusePrompt?: (text: string) => void
 }
 
 const DeliverableCard: React.FC<DeliverableCardProps> = ({
   item,
   onPreview,
-  imagePrompt,
+  genMeta,
+  onReuseImage,
   onReusePrompt
 }) => {
+  const imagePrompt = genMeta?.prompt
   const [menuOpen, setMenuOpen] = useState(false)
   const [promptOpen, setPromptOpen] = useState(false)
   const [copiedImg, setCopiedImg] = useState(false)
@@ -1056,12 +1060,13 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({
               )}
               {item.kind === 'image' && (
                 <>
-                  {imagePrompt && onReusePrompt && (
+                  {imagePrompt && (onReuseImage || onReusePrompt) && (
                     <button
                       type="button"
                       onClick={() => {
                         setMenuOpen(false)
-                        onReusePrompt(imagePrompt)
+                        if (onReuseImage && genMeta) onReuseImage(genMeta)
+                        else onReusePrompt?.(imagePrompt)
                       }}
                       className="w-full text-left px-2.5 py-1.5 rounded-lg text-secondary-ink hover:bg-surface-hover cursor-pointer"
                     >
@@ -1173,6 +1178,16 @@ function writeTurnFeedback(turnId: string, value: 'up' | 'down' | null): void {
   }
 }
 
+/** 「再来一张」恢复用的出图元数据（来自该图的 generate_image 工具数据） */
+export interface ReuseImageMeta {
+  prompt: string
+  size?: string
+  seed?: number
+  negative?: string
+  strength?: number
+  channelId?: string
+}
+
 interface AssistantTurnViewProps {
   turn: Extract<PersistedTurnItem, { role: 'assistant' }>
   /** 这是第几轮助手回复（从 1 开始），用于轮次标识与引用 */
@@ -1180,6 +1195,8 @@ interface AssistantTurnViewProps {
   isLastTurn: boolean
   onPreviewDeliverable: PreviewDeliverableFn
   onPickSuggestion: (text: string) => void
+  /** 「再来一张」：带上出图参数回填输入区（size/seed/负向词/强度 + 单次渠道） */
+  onReuseImage?: (meta: ReuseImageMeta) => void
   onContinueInterrupted?: () => void
   onRetry?: () => void
   /** 追问分支：从当前回答分叉出一个继承上下文的新任务继续问 */
@@ -1194,6 +1211,7 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
   isLastTurn,
   onPreviewDeliverable,
   onPickSuggestion,
+  onReuseImage,
   onContinueInterrupted,
   onRetry,
   onBranch,
@@ -1280,11 +1298,33 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
   const imageDeliverables = (turn.deliverables ?? []).filter((d) => d.kind === 'image')
   const docDeliverables = (turn.deliverables ?? []).filter((d) => d.kind !== 'image')
   // 交付图卡快捷操作：按路径找回当时的生图提示词
-  const promptByPath = new Map<string, string>()
+  const genByPath = new Map<string, ReuseImageMeta>()
   for (const tc of turn.toolCalls ?? []) {
-    const td = tc.toolData as { kind?: string; imagePath?: string; prompt?: string } | undefined
-    if (td?.kind === 'generate_image' && td.imagePath && td.prompt) {
-      promptByPath.set(td.imagePath.replace(/\\/g, '/'), td.prompt)
+    const td = tc.toolData as
+      | {
+          kind?: string
+          imagePath?: string
+          imagePaths?: string[]
+          prompt?: string
+          size?: string
+          seed?: number
+          negativePrompt?: string
+          strength?: number
+          channelId?: string
+        }
+      | undefined
+    if (td?.kind === 'generate_image' && td.prompt) {
+      const meta: ReuseImageMeta = {
+        prompt: td.prompt,
+        ...(td.size ? { size: td.size } : {}),
+        ...(td.seed !== undefined ? { seed: td.seed } : {}),
+        ...(td.negativePrompt ? { negative: td.negativePrompt } : {}),
+        ...(td.strength !== undefined ? { strength: td.strength } : {}),
+        ...(td.channelId ? { channelId: td.channelId } : {})
+      }
+      // 批量出图时 imagePaths 含全部成图，逐张登记，让每张交付卡都能「再来一张 / 查看提示词」
+      const paths = td.imagePaths?.length ? td.imagePaths : td.imagePath ? [td.imagePath] : []
+      for (const p of paths) genByPath.set(p.replace(/\\/g, '/'), meta)
     }
   }
 
@@ -1427,7 +1467,8 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
                   key={`img-${idx}`}
                   item={item}
                   onPreview={onPreviewDeliverable}
-                  imagePrompt={promptByPath.get(item.path.replace(/\\/g, '/'))}
+                  genMeta={genByPath.get(item.path.replace(/\\/g, '/'))}
+                  onReuseImage={onReuseImage}
                   onReusePrompt={onPickSuggestion}
                 />
               ))}

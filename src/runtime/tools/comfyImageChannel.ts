@@ -41,25 +41,47 @@ export interface ComfyWorkflowParams {
   cfg?: number
   seed?: number
   strength?: number
-  /** 预处理：canny 走 ComfyUI 内置 Canny 节点；depth/lineart 视为已是控制图，不再处理 */
+  /** 按文件名推断的控制类型（仅用于 auto 模式选默认预处理器） */
   controlType?: ControlType
+  /** 预处理方式：auto=按 controlType（canny 才插 Canny 节点，depth/lineart 视为已是控制图）；none=不处理；canny/depth/lineart=强制插对应预处理器 */
+  preprocess?: 'auto' | 'none' | 'canny' | 'depth' | 'lineart'
 }
 
 /** 构建 ComfyUI API 格式的 workflow（node id → { class_type, inputs }） */
 export function buildComfyWorkflow(params: ComfyWorkflowParams): Record<string, unknown> {
   const negative = params.negativePrompt ?? 'low quality, blurry, distorted structure, watermark, text'
-  // 原图（非现成深度图/线稿）先过内置 Canny 预处理，再喂给 ControlNet
-  // 未指定类型时保持旧行为（直接接控制图），只有明确判为 canny 才插预处理
-  const needCanny = params.controlType === 'canny'
-  const preprocess: Record<string, unknown> = needCanny
-    ? {
-        '12': {
-          class_type: 'Canny',
-          inputs: { image: ['4', 0], low_threshold: 0.4, high_threshold: 0.8 }
+  // auto：只有明确判为 canny 才插内置 Canny 预处理；depth/lineart 视为用户已提供控制图，不处理。
+  // 显式指定 none/canny/depth/lineart 时按指定方式插节点（depth/lineart 依赖 comfyui_controlnet_aux）。
+  const mode: 'none' | 'canny' | 'depth' | 'lineart' =
+    params.preprocess && params.preprocess !== 'auto'
+      ? params.preprocess
+      : params.controlType === 'canny'
+        ? 'canny'
+        : 'none'
+  const preprocess: Record<string, unknown> =
+    mode === 'canny'
+      ? {
+          '12': {
+            class_type: 'Canny',
+            inputs: { image: ['4', 0], low_threshold: 0.4, high_threshold: 0.8 }
+          }
         }
-      }
-    : {}
-  const controlSource = needCanny ? ['12', 0] : ['4', 0]
+      : mode === 'depth'
+        ? {
+            '12': {
+              class_type: 'MiDaS-DepthMapPreprocessor',
+              inputs: { image: ['4', 0], a: 6.283185307179586, bg_threshold: 0.1, resolution: 512 }
+            }
+          }
+        : mode === 'lineart'
+          ? {
+              '12': {
+                class_type: 'LineArtPreprocessor',
+                inputs: { image: ['4', 0], resolution: 512 }
+              }
+            }
+          : {}
+  const controlSource = mode === 'none' ? ['4', 0] : ['12', 0]
   return {
     ...preprocess,
     '1': {
@@ -303,6 +325,7 @@ export async function runImageOnComfyChannel(params: {
         controlnetModel,
         controlImage: uploaded,
         controlType: controlPath ? inferControlType(controlPath) : undefined,
+        preprocess: channel.comfyPreprocess,
         prompt: req.prompt,
         width,
         height,

@@ -169,17 +169,32 @@ interface GenerateToolDataLike {
   kind?: string
   prompt?: string
   imagePath?: string
+  /** 批量出图（batch>1）的全部成图；imagePath 恒为首张 */
+  imagePaths?: string[]
   channelName?: string
   model?: string
+}
+
+/** 一次工具调用产出的全部成图路径（去重、去空）；imagePaths 缺失时回退单张 imagePath */
+export function generatedImagePaths(td: GenerateToolDataLike): string[] {
+  const list = td.imagePaths?.length ? td.imagePaths : td.imagePath ? [td.imagePath] : []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const p of list) {
+    if (!p || seen.has(p)) continue
+    seen.add(p)
+    out.push(p)
+  }
+  return out
 }
 
 function asGenerateToolData(toolData: unknown): GenerateToolDataLike | null {
   if (!toolData || typeof toolData !== 'object') return null
   const td = toolData as GenerateToolDataLike
-  if (td.kind !== 'generate_image' || typeof td.imagePath !== 'string' || !td.imagePath) {
-    return null
-  }
-  return td
+  if (td.kind !== 'generate_image') return null
+  const hasSingle = typeof td.imagePath === 'string' && Boolean(td.imagePath)
+  const hasMulti = Array.isArray(td.imagePaths) && td.imagePaths.length > 0
+  return hasSingle || hasMulti ? td : null
 }
 
 /**
@@ -226,7 +241,7 @@ export function reconcileRecipes(
       })
     }
     if (startIdx < 0) continue
-    let matched: { td: GenerateToolDataLike; size?: string } | null = null
+    let matched: { td: GenerateToolDataLike; size?: string; freshPaths: string[] } | null = null
     let sawTerminal = false
     for (let i = startIdx + 1; i < turns.length; i++) {
       const turn = turns[i]
@@ -236,8 +251,10 @@ export function reconcileRecipes(
       // 同一回合可能先出废图、审图后再重出：取该回合最后一张成图，而不是第一张
       for (const tc of turn.toolCalls ?? []) {
         const td = asGenerateToolData(tc.toolData)
-        if (td && !usedPaths.has(td.imagePath!)) {
-          matched = { td, size: extractToolSize(tc.args) }
+        if (!td) continue
+        const fresh = generatedImagePaths(td).filter((p) => !usedPaths.has(p))
+        if (fresh.length > 0) {
+          matched = { td, size: extractToolSize(tc.args), freshPaths: fresh }
         }
       }
       if (turn.status === 'completed' || turn.status === 'error' || turn.status === 'aborted') {
@@ -247,7 +264,7 @@ export function reconcileRecipes(
     }
     // 必须等到回合终态（sawTerminal）才锁定 success，避免流式态抢先锁死首张废图
     if (matched && sawTerminal) {
-      usedPaths.add(matched.td.imagePath!)
+      for (const p of matched.freshPaths) usedPaths.add(p)
       updates.set(recipe.id, {
         ...recipe,
         status: 'success',
@@ -255,7 +272,7 @@ export function reconcileRecipes(
         channelName: matched.td.channelName || recipe.channelName,
         model: matched.td.model || recipe.model,
         size: matched.size || recipe.size,
-        resultPaths: [matched.td.imagePath!]
+        resultPaths: matched.freshPaths
       })
     } else if (sawTerminal) {
       updates.set(recipe.id, { ...recipe, status: 'failed' })

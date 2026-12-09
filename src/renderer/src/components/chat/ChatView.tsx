@@ -14,6 +14,7 @@ import type { TaskSummary, McpConnectorInfo, PersistedTurnItem } from '@shared/i
 import type { PendingInterruptState, PendingAskUserState } from '../../store/workspaceState'
 import type { TodoItem, AskAnswer } from '@shared/protocol'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
+import { applyImageGenParams } from '../../imageGenParams'
 
 const EMPTY_TURNS: PersistedTurnItem[] = []
 
@@ -271,6 +272,18 @@ export const ChatView: React.FC<{
                     isLastTurn={idx === turns.length - 1}
                     onPreviewDeliverable={(path, title, opts) => openFilePreview(path, title, opts)}
                     onPickSuggestion={(sugText) => setInputText(sugText)}
+                    onReuseImage={(meta) => {
+                      // 再来一张：提示词 + 画幅/种子/负向词/重绘强度一并回填，并恢复当次渠道
+                      setInputText(
+                        applyImageGenParams(meta.prompt, {
+                          size: meta.size,
+                          seed: meta.seed,
+                          negative: meta.negative,
+                          strength: meta.strength
+                        })
+                      )
+                      useWorkspaceStore.getState().setPendingImageChannelId(meta.channelId ?? null)
+                    }}
                     onContinueInterrupted={() => handleSend('请从上次中断的步骤继续执行剩余任务。')}
                     onRetry={() => {
                       if (running) {
