@@ -9,7 +9,8 @@ import { MANIFEST_PATH, buildManifest, formatBytes, hashFile } from './lib/resou
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const version = pkg.version ?? '0.0.0'
+// 资源包版本可以和应用版本不同步：只重打资源时用 RESOURCES_VERSION 覆盖，避免为了资源改动去动 package.json
+const version = process.env.RESOURCES_VERSION?.trim() || pkg.version || '0.0.0'
 
 // 对应 check-resources.mjs 的检查项，但只打包被 .gitignore 排除的资源；
 // Revit 连接器的 build/ 随仓库分发，只做检查、不进资源包。
