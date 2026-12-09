@@ -24,8 +24,6 @@ function makeFullResources(): string {
   mkdirSync(join(root, 'runtime', 'node'), { recursive: true })
   writeFileSync(join(root, 'runtime', 'python', 'python.exe'), 'py')
   writeFileSync(join(root, 'runtime', 'node', 'node.exe'), 'node')
-  writeFileSync(join(root, 'runtime', 'reg-indexer.exe'), 'idx')
-  writeFileSync(join(root, 'runtime', 'design_native.dll'), 'dll')
   mkdirSync(join(root, 'skills', 'cad', 'vendor', 'win64'), { recursive: true })
   mkdirSync(join(root, 'skills', 'cad', 'vendor', 'web'), { recursive: true })
   mkdirSync(join(root, 'regulations'), { recursive: true })
@@ -112,12 +110,12 @@ describe('provisionResources（启动体检入口）', () => {
     const dir = makeFullResources()
     const userData = tmpRoot()
     cleanups.push(userData)
-    rmSync(join(dir, 'runtime', 'reg-indexer.exe'))
+    rmSync(join(dir, 'runtime', 'python', 'python.exe'))
     const report = provisionResources(dir, userData, '1.0.0')
     expect(report.ok).toBe(false)
     const stamp = readStamp(join(userData, '.resources-version.json'))
     expect(stamp?.ok).toBe(false)
-    expect(stamp?.degradedRel).toEqual(['runtime/reg-indexer.exe'])
+    expect(stamp?.degradedRel).toEqual(['runtime/python/python.exe'])
   })
 
   it('同版本无降级二次启动走快路径（checks 为空、沿用上次时间）', () => {

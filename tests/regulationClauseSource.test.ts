@@ -93,7 +93,7 @@ describe('pdfPathOf（PDF 索引语料没有 sourcePdf 字段）', () => {
     expect(pdfPathOf({ ...base, sourcePdf: 'D:/a.pdf', sourceFile: 'D:/b.pdf' })).toBe('D:/a.pdf')
   })
 
-  it('只有 sourceFile 且是 PDF 时也能跳页（reg-indexer 的结果就是这样）', () => {
+  it('只有 sourceFile 且是 PDF 时也能跳页（语料条目可只带来源文件）', () => {
     expect(pdfPathOf({ ...base, sourceFile: 'F:/regs/GB55037-2022.pdf' })).toBe('F:/regs/GB55037-2022.pdf')
   })
 

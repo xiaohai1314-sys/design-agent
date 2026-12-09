@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,51 +13,39 @@ import {
   searchRegSemantic
 } from '../src/runtime/tools/regSemanticStore'
 
-const python = join(process.cwd(), 'resources', 'runtime', 'python', 'python.exe')
+/**
+ * 语义侧车直接从整理语料包（JSON citations）构建，不再经索引器 SQLite 导出。
+ * 夹具与旧 SQLite 夹具同内容：无障碍 3.1.2（第 12 页、强条）与楼梯 5.2.1。
+ */
+function corpusJson(clause312Text: string): string {
+  return JSON.stringify({
+    schema: 'design-agent/regulations@1',
+    citations: [
+      {
+        cite: 'GB 50763-2012 3.1.2',
+        standardNo: 'GB 50763-2012',
+        standardName: '无障碍设计规范',
+        clauseId: '3.1.2',
+        pageNo: 12,
+        text: clause312Text,
+        validityStatus: '现行',
+        isMandatory: true
+      },
+      {
+        cite: 'GB 50763-2012 5.2.1',
+        standardNo: 'GB 50763-2012',
+        standardName: '无障碍设计规范',
+        clauseId: '5.2.1',
+        pageNo: 20,
+        text: '住宅楼梯踏步宽度不应小于0.26m。',
+        validityStatus: '现行',
+        isMandatory: false
+      }
+    ]
+  })
+}
 
-const CREATE_DB = `
-import sqlite3, sys
-con = sqlite3.connect(sys.argv[1])
-con.executescript("""
-CREATE TABLE reg_documents (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, file_path TEXT NOT NULL UNIQUE,
-  doc_title TEXT NOT NULL, standard_code TEXT NOT NULL, status TEXT NOT NULL,
-  status_label TEXT NOT NULL, is_full_text_mandatory INTEGER NOT NULL DEFAULT 0,
-  superseded_by TEXT, warning_text TEXT, file_size INTEGER NOT NULL DEFAULT 0,
-  file_mtime INTEGER NOT NULL DEFAULT 0, file_hash TEXT NOT NULL DEFAULT '',
-  source_format TEXT NOT NULL DEFAULT 'pdf', page_count INTEGER NOT NULL DEFAULT 0,
-  text_page_count INTEGER NOT NULL DEFAULT 0, index_status TEXT NOT NULL DEFAULT 'indexed',
-  schema_version INTEGER NOT NULL DEFAULT 2, indexed_at INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE reg_pages (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id INTEGER NOT NULL,
-  page_no INTEGER NOT NULL, clause_id TEXT NOT NULL DEFAULT '', cite TEXT NOT NULL DEFAULT '',
-  row_std_name TEXT NOT NULL DEFAULT '', row_std_no TEXT NOT NULL DEFAULT '',
-  row_validity TEXT NOT NULL DEFAULT '', explanation TEXT NOT NULL DEFAULT '',
-  is_mandatory INTEGER NOT NULL DEFAULT 0, page_text TEXT NOT NULL
-);
-""")
-con.execute(
-  "INSERT INTO reg_documents(file_path, doc_title, standard_code, status, status_label) VALUES (?,?,?,?,?)",
-  ("C:/regs/wza.pdf", "无障碍设计规范", "GB 50763-2012", "current", "现行")
-)
-con.execute(
-  "INSERT INTO reg_pages(doc_id,page_no,clause_id,cite,page_text,is_mandatory) VALUES (1,12,'3.1.2','GB 50763-2012 3.1.2','无障碍卫生间应设置轮椅回转空间，回转直径不应小于1.50m。',1)"
-)
-con.execute(
-  "INSERT INTO reg_pages(doc_id,page_no,clause_id,cite,page_text) VALUES (1,20,'5.2.1','GB 50763-2012 5.2.1','住宅楼梯踏步宽度不应小于0.26m。')"
-)
-con.commit()
-`
-
-const UPDATE_PAGE = `
-import sqlite3, sys
-con = sqlite3.connect(sys.argv[1])
-con.execute("UPDATE reg_pages SET page_text=? WHERE clause_id='3.1.2'", (sys.argv[2],))
-con.commit()
-`
-
-describe.skipIf(!existsSync(python))('regSemanticIndex（语义侧车构建）', () => {
+describe('regSemanticIndex（语义侧车构建）', () => {
   let root = ''
   let folder = ''
 
@@ -66,15 +53,18 @@ describe.skipIf(!existsSync(python))('regSemanticIndex（语义侧车构建）',
     root = mkdtempSync(join(tmpdir(), 'reg-sem-'))
     folder = join(root, 'regs')
     mkdirSync(folder, { recursive: true })
-    execFileSync(python, ['-I', '-c', CREATE_DB, join(folder, '.design-agent-reg-index.db')], {
-      windowsHide: true
-    })
+    writeFileSync(
+      join(folder, 'GB50763-2012.json'),
+      corpusJson('无障碍卫生间应设置轮椅回转空间，回转直径不应小于1.50m。'),
+      'utf8'
+    )
     embedMock.mockReset()
+    // 嵌入文本含标准名/编号前缀，判别词用条文正文独有词，避免前缀撞车
     embedMock.mockImplementation(async (_dir: string, texts: string[]) =>
       texts.map((text) => {
         const vec = new Float32Array(512)
-        if (text.includes('无障碍')) vec[0] = 1
-        else if (text.includes('楼梯')) vec[1] = 1
+        if (text.includes('轮椅回转')) vec[0] = 1
+        else if (text.includes('设置扶手')) vec[1] = 1
         else vec[2] = 1
         return vec
       })
@@ -85,11 +75,10 @@ describe.skipIf(!existsSync(python))('regSemanticIndex（语义侧车构建）',
     rmSync(root, { recursive: true, force: true })
   })
 
-  it('导出 reg_pages → 嵌入 → 写侧车，并按向量检索', async () => {
+  it('语料条文 → 嵌入 → 写侧车，并按向量检索', async () => {
     const res = await buildRegSemanticIndex({
       userData: root,
       folder,
-      pythonExe: python,
       modelDir: 'unused'
     })
     expect(res).toMatchObject({ ok: true, count: 2, embedded: 2, reused: 0 })
@@ -115,16 +104,16 @@ describe.skipIf(!existsSync(python))('regSemanticIndex（语义侧车构建）',
     expect(hits[0].score).toBeCloseTo(1, 5)
   })
 
-  it('增量更新：只重新嵌入正文变化的页面', async () => {
-    const first = await buildRegSemanticIndex({ userData: root, folder, pythonExe: python, modelDir: 'unused' })
+  it('增量更新：只重新嵌入正文变化的条文', async () => {
+    const first = await buildRegSemanticIndex({ userData: root, folder, modelDir: 'unused' })
     expect(first.ok).toBe(true)
 
-    execFileSync(
-      python,
-      ['-I', '-c', UPDATE_PAGE, join(folder, '.design-agent-reg-index.db'), '住宅楼梯踏步宽度不应小于0.26m，且应设置扶手。'],
-      { windowsHide: true }
+    writeFileSync(
+      join(folder, 'GB50763-2012.json'),
+      corpusJson('住宅楼梯踏步宽度不应小于0.26m，且应设置扶手。'),
+      'utf8'
     )
-    const second = await buildRegSemanticIndex({ userData: root, folder, pythonExe: python, modelDir: 'unused' })
+    const second = await buildRegSemanticIndex({ userData: root, folder, modelDir: 'unused' })
     expect(second).toMatchObject({ ok: true, count: 2, embedded: 1, reused: 1 })
     expect(embedMock).toHaveBeenLastCalledWith('unused', ['住宅楼梯踏步宽度不应小于0.26m，且应设置扶手。'])
 
@@ -134,10 +123,10 @@ describe.skipIf(!existsSync(python))('regSemanticIndex（语义侧车构建）',
     expect(hits[0].entry.clauseId).toBe('3.1.2')
   })
 
-  it('索引库缺失时给出可定位的错误', async () => {
-    rmSync(join(folder, '.design-agent-reg-index.db'))
-    const res = await buildRegSemanticIndex({ userData: root, folder, pythonExe: python, modelDir: 'unused' })
+  it('语料为空时给出可定位的错误', async () => {
+    rmSync(join(folder, 'GB50763-2012.json'))
+    const res = await buildRegSemanticIndex({ userData: root, folder, modelDir: 'unused' })
     expect(res.ok).toBe(false)
-    expect(res.error).toContain('索引库不存在')
+    expect(res.error).toContain('没有可嵌入')
   })
 })
