@@ -276,7 +276,7 @@ export class SettingsDomain {
     const folderPath = this.resolveRegulationFolder()
     const sampleFiles: string[] = []
     let fileCount = 0
-    let chunkCount = 0
+    const citeSet = new Set<string>()
     let latestMtime = 0
 
     const walk = (dir: string): void => {
@@ -296,10 +296,10 @@ export class SettingsDomain {
             } catch {
               continue
             }
-            const counted = this.countCorpusText(text, ext, entry.name)
-            if (counted === null) continue
+            const cites = this.corpusCites(text, ext, entry.name)
+            if (cites === null) continue
             fileCount += 1
-            chunkCount += counted
+            for (const cite of cites) citeSet.add(cite)
             if (sampleFiles.length < 12) sampleFiles.push(entry.name)
             try {
               const mtime = statSync(full).mtimeMs
@@ -318,31 +318,38 @@ export class SettingsDomain {
     return {
       folderPath,
       fileCount,
-      chunkCount,
+      chunkCount: citeSet.size,
       sampleFiles,
       ...(latestMtime > 0 ? { updatedAt: new Date(latestMtime).toISOString() } : {})
     }
   }
 
   /**
-   * 一份语料文件的条文数；不是语料包（HTML 无数据块 / MD 无条文结构）返回 null，统计里整份不计。
-   * JSON 解析失败按 0 条计（文件在、内容坏，不产生条文）。
+   * 一份语料文件的条文 cite 列表；不是语料包（HTML 无数据块 / MD 无条文结构）返回 null，统计里整份不计。
+   * JSON 解析失败按空列表计（文件在、内容坏，不产生条文）。统计按 cite 去重，
+   * 同一规范的 JSON/HTML/MD 多载体同目录时不重复计数，与加载侧口径一致。
    */
-  private countCorpusText(text: string, ext: string, baseName: string): number | null {
+  private corpusCites(text: string, ext: string, baseName: string): string[] | null {
     if (ext === '.md') {
       const parsed = parseMarkdownCorpus(text, markdownCorpusMeta(text, baseName))
-      return parsed ? parsed.length : null
+      return parsed ? parsed.map((c) => c.cite) : null
     }
     const jsonText = ext === '.json' ? text : extractHtmlCorpusData(text)
     if (jsonText === null) return null
     const parsed = this.parseJsonForStats(jsonText)
-    if (Array.isArray(parsed)) return parsed.length
-    if (parsed && typeof parsed === 'object') {
-      const obj = parsed as { citations?: unknown[]; chunks?: unknown[] }
-      if (Array.isArray(obj.citations)) return obj.citations.length
-      if (Array.isArray(obj.chunks)) return obj.chunks.length
-    }
-    return 0
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object'
+        ? ((parsed as { citations?: unknown[]; chunks?: unknown[] }).citations ??
+          (parsed as { citations?: unknown[]; chunks?: unknown[] }).chunks ??
+          [])
+        : []
+    return list
+      .filter(
+        (item): item is Record<string, unknown> =>
+          !!item && typeof item === 'object' && typeof item.text === 'string' && !!item.text.trim()
+      )
+      .map((item) => String(item.cite ?? `${String(item.standardNo ?? '')}-${String(item.clauseId ?? '')}`))
   }
 
   /**
@@ -357,7 +364,7 @@ export class SettingsDomain {
     const folderPath = this.resolveRegulationFolder()
     const sampleFiles: string[] = []
     let fileCount = 0
-    let chunkCount = 0
+    const citeSet = new Set<string>()
     let latestMtime = 0
 
     const walk = async (dir: string): Promise<void> => {
@@ -384,10 +391,10 @@ export class SettingsDomain {
         } catch {
           continue
         }
-        const counted = this.countCorpusText(text, ext, entry.name)
-        if (counted === null) continue
+        const cites = this.corpusCites(text, ext, entry.name)
+        if (cites === null) continue
         fileCount += 1
-        chunkCount += counted
+        for (const cite of cites) citeSet.add(cite)
         if (sampleFiles.length < 12) sampleFiles.push(entry.name)
         try {
           const mtime = (await statAsync(full)).mtimeMs
@@ -402,7 +409,7 @@ export class SettingsDomain {
     return {
       folderPath,
       fileCount,
-      chunkCount,
+      chunkCount: citeSet.size,
       sampleFiles,
       ...(latestMtime > 0 ? { updatedAt: new Date(latestMtime).toISOString() } : {})
     }

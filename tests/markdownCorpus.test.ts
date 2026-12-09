@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  dedupeCorpusChunks,
   extractHtmlCorpusData,
   markdownCorpusMeta,
   parseMarkdownCorpus
@@ -123,6 +124,35 @@ describe('markdownCorpusMeta', () => {
     expect(all.allMandatory).toBe(true)
     const partial = markdownCorpusMeta('# 某规范\n\n其中第3.2.1条为强制性条文。\n\n1.0.1 …', 'x.md')
     expect(partial.allMandatory).toBe(false)
+  })
+})
+
+describe('dedupeCorpusChunks', () => {
+  const base = {
+    standardName: '住宅项目规范',
+    standardNo: 'GB55038-2025',
+    clauseId: '7.4.5',
+    cite: 'GB55038-2025-7.4.5',
+    text: '住宅的电源插座均应采用安全型插座。',
+    validityStatus: '现行',
+    isMandatory: true
+  }
+
+  it('同一规范多载体同 cite 只留一份，带页码的胜出', () => {
+    const mdCopy = { ...base, sourceFile: 'GB55038-2025.md' }
+    const jsonCopy = { ...base, pageNo: 25, sourcePdf: '/x/官方.pdf', explanation: '说明', sourceFile: 'GB55038-2025.json' }
+    const out = dedupeCorpusChunks([mdCopy, jsonCopy])
+    expect(out).toHaveLength(1)
+    expect(out[0].pageNo).toBe(25)
+    expect(out[0].sourceFile).toBe('GB55038-2025.json')
+  })
+
+  it('不同 cite 不受影响，顺序保持首次出现', () => {
+    const a = { ...base, clauseId: '4.1.1', cite: 'GB55038-2025-4.1.1' }
+    const b = { ...base, clauseId: '4.1.2', cite: 'GB55038-2025-4.1.2' }
+    const out = dedupeCorpusChunks([b, a, { ...b, pageNo: 12 }])
+    expect(out.map((c) => c.clauseId)).toEqual(['4.1.2', '4.1.1'])
+    expect(out[0].pageNo).toBe(12)
   })
 })
 

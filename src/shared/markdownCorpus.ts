@@ -24,6 +24,29 @@ export function extractHtmlCorpusData(html: string): string | null {
   return match ? match[1] : null
 }
 
+/**
+ * 同一规范多载体同目录（JSON + HTML 底本 + MD 是同一份语料的三种形态）时，
+ * 按 cite 去重：保留信息最完整的那份（带页码/PDF 跳转/说明的优先），
+ * 避免检索前 8 名被同一条文的多个副本占满、阅读器相邻条重复。
+ */
+export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[] {
+  const richness = (c: RegulationChunk): number =>
+    (c.pageNo ? 4 : 0) + (c.sourcePdf ? 2 : 0) + (c.explanation ? 1 : 0) + (c.isMandatory ? 1 : 0)
+  const best = new Map<string, RegulationChunk>()
+  for (const chunk of chunks) {
+    const existing = best.get(chunk.cite)
+    if (!existing || richness(chunk) > richness(existing)) best.set(chunk.cite, chunk)
+  }
+  const seen = new Set<string>()
+  const out: RegulationChunk[] = []
+  for (const chunk of chunks) {
+    if (seen.has(chunk.cite)) continue
+    seen.add(chunk.cite)
+    out.push(best.get(chunk.cite)!)
+  }
+  return out
+}
+
 /** 条号：至少两级点分（5.2.1）；条号后紧跟「条」的多是引用而非条首，另行排除 */
 const CLAUSE_START_RE = /^(?:第\s*)?(\d{1,3}(?:\.\d{1,3}){2,4}[A-Za-z]?)(?![\d条])/
 const STANDARD_NO_RE = /([A-Z]{1,4}\s*\/?[A-Z]?\s*\d{1,6}(?:[-—]\d{4})?)/

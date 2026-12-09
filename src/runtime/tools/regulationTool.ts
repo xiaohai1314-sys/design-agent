@@ -15,6 +15,7 @@ import type {
 } from '@shared/protocol'
 import { TOOL_NAMES } from './toolNames'
 import { collectRegulationFiles, loadChunksFromFile } from './regulationFallback'
+import { dedupeCorpusChunks } from '@shared/markdownCorpus'
 
 // R15：改为异步子进程，检索期间不再冻结整个 runtime（其他会话的流式输出、停止按钮照常工作）
 const execFileAsync = promisify(execFile)
@@ -126,10 +127,12 @@ async function loadCorpusChunks(folder: string): Promise<RegulationChunk[]> {
   if (corpusCache && corpusCache.folder === folder && corpusCache.stamp === stamp) {
     return corpusCache.chunks
   }
-  const allChunks: RegulationChunk[] = []
+  const loaded: RegulationChunk[] = []
   for (const f of files) {
-    allChunks.push(...(await loadChunksFromFile(f, folder)))
+    loaded.push(...(await loadChunksFromFile(f, folder)))
   }
+  // 同一规范的 JSON/HTML/MD 多载体同目录时按 cite 去重，检索池只留一份
+  const allChunks = dedupeCorpusChunks(loaded)
   corpusCache = { folder, stamp, chunks: allChunks }
   return allChunks
 }

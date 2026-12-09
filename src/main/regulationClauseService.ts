@@ -13,7 +13,12 @@ import {
   standardNameFromSupersededBy,
   standardNoFromSupersededBy
 } from '@shared/regulationCompare'
-import { extractHtmlCorpusData, markdownCorpusMeta, parseMarkdownCorpus } from '@shared/markdownCorpus'
+import {
+  dedupeCorpusChunks,
+  extractHtmlCorpusData,
+  markdownCorpusMeta,
+  parseMarkdownCorpus
+} from '@shared/markdownCorpus'
 
 /**
  * 规范原文上下文：按 cite 在本地语料里定位条文，返回相邻条文。
@@ -222,7 +227,8 @@ export async function loadRegulationChunks(folder: string): Promise<RegulationCh
   const files = collectCorpusFiles(folder)
   // 逐文件异步读取：避免主线程同步读大 JSON 语料（最长阻塞可达秒级）
   const groups = await Promise.all(files.map((file) => parseCorpusFile(file, folder)))
-  return groups.flat()
+  // 同一规范的 JSON/HTML/MD 多载体同目录时按 cite 去重，阅读器与语义索引只留一份
+  return dedupeCorpusChunks(groups.flat())
 }
 
 function collectCorpusFiles(root: string, acc: string[] = []): string[] {
