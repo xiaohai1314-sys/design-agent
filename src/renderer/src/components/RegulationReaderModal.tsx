@@ -12,6 +12,16 @@ interface RegulationReaderModalProps {
   onOpenPdf?: (path: string, page: number) => void
 }
 
+/**
+ * 条文对应的原文 PDF：JSON 语料给的是 sourcePdf；PDF 索引语料只在 sourceFile 里带路径。
+ * 两种情况都要能跳页，否则「PDF 已索引但点不到原文」。
+ */
+export function pdfPathOf(chunk: RegulationChunk | null | undefined): string | undefined {
+  if (!chunk) return undefined
+  if (chunk.sourcePdf) return chunk.sourcePdf
+  return chunk.sourceFile && /\.pdf$/i.test(chunk.sourceFile) ? chunk.sourceFile : undefined
+}
+
 function ValidityBadge({ status }: { status: string }): React.JSX.Element {
   return (
     <span
@@ -156,10 +166,10 @@ export function RegulationReaderModal({
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            {onOpenPdf && current?.sourcePdf && typeof current.pageNo === 'number' && current.pageNo > 0 && (
+            {onOpenPdf && pdfPathOf(current) && typeof current?.pageNo === 'number' && current.pageNo > 0 && (
               <button
                 type="button"
-                onClick={() => onOpenPdf(current.sourcePdf as string, current.pageNo as number)}
+                onClick={() => onOpenPdf(pdfPathOf(current) as string, current.pageNo as number)}
                 title={`打开原文 PDF 并跳到第 ${current.pageNo} 页`}
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
               >

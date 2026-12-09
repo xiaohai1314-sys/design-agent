@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { RegulationClauseService } from '../src/main/regulationClauseService'
+import { pdfPathOf } from '../src/renderer/src/components/RegulationReaderModal'
 
 /**
  * 条文跳页：只有语料里给了 path 且该 PDF 真实存在时才带 sourcePdf。
@@ -75,5 +76,33 @@ describe('RegulationClauseService 源 PDF 解析', () => {
     const res = await new RegulationClauseService(() => folder).context('GB50763-2012-3.9.3')
     expect(res.before.map((c) => c.clauseId)).toEqual(['3.9.2'])
     expect(res.after.map((c) => c.clauseId)).toEqual(['3.9.4'])
+  })
+})
+
+describe('pdfPathOf（PDF 索引语料没有 sourcePdf 字段）', () => {
+  const base = {
+    cite: 'GB55037-2022-7.1.8',
+    standardName: '建筑防火通用规范',
+    standardNo: 'GB55037-2022',
+    clauseId: '7.1.8',
+    text: '室内疏散楼梯间应符合下列规定…',
+    validityStatus: '现行'
+  }
+
+  it('优先用 sourcePdf', () => {
+    expect(pdfPathOf({ ...base, sourcePdf: 'D:/a.pdf', sourceFile: 'D:/b.pdf' })).toBe('D:/a.pdf')
+  })
+
+  it('只有 sourceFile 且是 PDF 时也能跳页（reg-indexer 的结果就是这样）', () => {
+    expect(pdfPathOf({ ...base, sourceFile: 'F:/regs/GB55037-2022.pdf' })).toBe('F:/regs/GB55037-2022.pdf')
+  })
+
+  it('sourceFile 不是 PDF 时不跳页', () => {
+    expect(pdfPathOf({ ...base, sourceFile: 'F:/regs/corpus.json' })).toBeUndefined()
+  })
+
+  it('两者都没有时返回 undefined', () => {
+    expect(pdfPathOf(base)).toBeUndefined()
+    expect(pdfPathOf(null)).toBeUndefined()
   })
 })
