@@ -16,6 +16,9 @@ import type {
   CalibrationProgressEvent
 } from '@shared/ipc'
 
+/** 单个 Python 脚本的执行上限；超时后杀整棵进程树（含派生转换子进程） */
+const PY_TIMEOUT_MS = 300000
+
 
 const BUILTIN_TEMPLATES: CalibrationLayerTemplate[] = [
   {
@@ -133,14 +136,20 @@ export class CalibrationService {
     for (const child of this.running) {
       if (child.killed || child.exitCode !== null) continue
       this.cancelledProcs.add(child)
-      if (process.platform === 'win32' && child.pid) {
-        execFile('taskkill', ['/F', '/T', '/PID', String(child.pid)], { windowsHide: true }, () => {})
-      } else {
-        child.kill()
-      }
+      this.killProcessTree(child)
       n += 1
     }
     return n
+  }
+
+  /** 杀整棵进程树：Windows 用 taskkill /T，其余平台 kill 直接子进程 */
+  private killProcessTree(child: ChildProcess): void {
+    if (child.killed || child.exitCode !== null) return
+    if (process.platform === 'win32' && child.pid) {
+      execFile('taskkill', ['/F', '/T', '/PID', String(child.pid)], { windowsHide: true }, () => {})
+    } else {
+      child.kill()
+    }
   }
 
   private assertNotCancelled(epoch: number): void {
@@ -161,6 +170,8 @@ export class CalibrationService {
 
   private async runPy(script: string, args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
     let childRef: ChildProcess | null = null
+    let timedOut = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
         const child = execFile(
@@ -171,10 +182,10 @@ export class CalibrationService {
             encoding: 'utf8',
             windowsHide: true,
             maxBuffer: 32 * 1024 * 1024,
-            timeout: 300000,
             env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
           },
           (err, out, errOut) => {
+            if (timer) clearTimeout(timer)
             this.running.delete(child)
             if (err) reject(err)
             else resolve({ stdout: out ?? '', stderr: errOut ?? '' })
@@ -182,6 +193,12 @@ export class CalibrationService {
         )
         childRef = child
         this.running.add(child)
+        // execFile 自带 timeout 只杀直接子进程；手动计时并杀整棵进程树，
+        // 避免 Python 卡死时其派生的转换子进程成为孤儿
+        timer = setTimeout(() => {
+          timedOut = true
+          this.killProcessTree(child)
+        }, PY_TIMEOUT_MS)
       })
       return { code: 0, stdout: stdout ?? '', stderr: stderr ?? '' }
     } catch (err) {
@@ -192,7 +209,7 @@ export class CalibrationService {
         stdout: e.stdout ?? '',
         stderr: cancelled
           ? '校准任务已取消'
-          : e.killed
+          : timedOut || e.killed
             ? '脚本执行超时（300 秒）'
             : (e.stderr ?? e.message ?? '脚本执行失败')
       }

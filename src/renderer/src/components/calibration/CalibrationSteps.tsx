@@ -45,6 +45,8 @@ export const CalibrationHeader: React.FC<
     onSendToCanvas?: () => void
     /** 以校准后的白模线稿做结构锁定出图（可选） */
     onSendToStructureRender?: () => void
+    /** 当前层缺少白模底图（review.json 无 image 或文件已丢失）：按钮置灰并说明原因，而非静默隐藏 */
+    missingBackdrop?: boolean
   }
 > = ({
   busyText,
@@ -62,7 +64,8 @@ export const CalibrationHeader: React.FC<
   onSendToAI,
   onCancel,
   onSendToCanvas,
-  onSendToStructureRender
+  onSendToStructureRender,
+  missingBackdrop
 }) => (
   <>
     <header className="h-13 shrink-0 px-4 bg-surface border-b border-line flex items-center justify-between gap-3">
@@ -81,8 +84,8 @@ export const CalibrationHeader: React.FC<
             <Compass className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-ink truncate">图纸校准台 · AI 建模前处理</div>
-            <div className="text-xs text-subtle-ink truncate">把原始 CAD 洗成毫米级精准数据包，再交由 AI / SketchUp 一键建模</div>
+            <div className="text-xs font-semibold text-ink truncate">图纸校准台 · 建模前处理与出图</div>
+            <div className="text-xs text-subtle-ink truncate">把原始 CAD 洗成毫米级精准数据包，可送 AI / SketchUp 建模，也可直接出效果图或送到 AI 画布</div>
           </div>
         </div>
       </div>
@@ -154,23 +157,33 @@ export const CalibrationHeader: React.FC<
               <Building2 className="w-3.5 h-3.5" />
               <span>3D 预览 / GLB</span>
             </button>
-            {onSendToStructureRender && (
+            {(onSendToStructureRender || missingBackdrop) && (
               <button
                 type="button"
+                disabled={!onSendToStructureRender}
                 onClick={onSendToStructureRender}
-                title="以校准后的白模线稿为结构参考，调用 render_with_structure 出效果图"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                title={
+                  onSendToStructureRender
+                    ? '以校准后的白模线稿为结构参考，调用 render_with_structure 出效果图'
+                    : '当前层缺少白模底图（review.json 无 image 或文件已丢失），无法送结构出图'
+                }
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-surface"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>结构出图</span>
               </button>
             )}
-            {onSendToCanvas && (
+            {(onSendToCanvas || missingBackdrop) && (
               <button
                 type="button"
+                disabled={!onSendToCanvas}
                 onClick={onSendToCanvas}
-                title="把校准后的白模线稿发送到 AI 画布继续编辑"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                title={
+                  onSendToCanvas
+                    ? '把校准后的白模线稿发送到 AI 画布继续编辑'
+                    : '当前层缺少白模底图（review.json 无 image 或文件已丢失），无法发送到画布'
+                }
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-surface"
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
                 <span>发送到画布</span>

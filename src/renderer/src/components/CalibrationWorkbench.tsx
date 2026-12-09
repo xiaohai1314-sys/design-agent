@@ -582,6 +582,9 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
     report, buildResult, activeReviewFloor,
     onSendToModeling, onSendToCanvas, onSendToStructureRender
   })
+  // 有校准结果但当前层拿不到白模底图（review.json 无 image / 文件丢失）时，
+  // 头部按钮置灰并说明原因，避免静默消失让人以为功能不存在
+  const missingBackdrop = Boolean(buildResult) && !activeReviewFloor?.backdropPath
   const cancelCalibration = (): void => {
     void window.designAgent.calibration.cancel()
     flashToast('已请求取消当前校准任务')
@@ -616,6 +619,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
         onSendToAI={sendActions.toModeling}
         onSendToCanvas={sendActions.toCanvas}
         onSendToStructureRender={sendActions.toStructureRender}
+        missingBackdrop={missingBackdrop}
         onCancel={cancelCalibration}
       />
 
