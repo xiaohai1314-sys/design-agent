@@ -15,16 +15,21 @@ import { markRecipeDone, registerRecipe } from '../../imageRecipeTracker'
 /** 直连出图进行中（不占 pendingAiJobRef，避免交付物监听误认领；单独防并发） */
 let directImageBusy = false
 /** 在飞请求的占位卡与任务 id，供占位卡「停止」按钮定位取消 */
-let activeRun: { placeholderId: string; taskId: string } | null = null
+let activeRun: { placeholderId: string; taskId: string; cancelRequested?: boolean } | null = null
 
 /** 是否有直连出图在执行（板内并发锁需与 pendingAiJobRef 一并判断） */
 export function isDirectImageBusy(): boolean {
   return directImageBusy
 }
 
-/** 任务切换时终止在飞的直连出图（结果不再写回当前画布） */
+/**
+ * 任务切换时终止在飞的直连出图（结果不再写回当前画布）。
+ * 切到首页（taskId=null）同样要取消，否则请求会空跑完；同一轮只下发一次取消，
+ * 防止 effect 重入导致重复调用。
+ */
 export function cancelActiveDirectImageIfTaskChanged(taskId: string | null): boolean {
-  if (!activeRun || !taskId || activeRun.taskId === taskId) return false
+  if (!activeRun || activeRun.taskId === taskId || activeRun.cancelRequested) return false
+  activeRun.cancelRequested = true
   const cancel = window.designAgent?.agent?.cancelDirectImage
   if (typeof cancel === 'function') void cancel({ threadId: activeRun.taskId }).catch(() => {})
   return true
