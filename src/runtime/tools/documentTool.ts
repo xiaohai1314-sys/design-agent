@@ -36,6 +36,8 @@ interface DocFileEntry {
   chunks: DocChunk[]
   /** 抽取失败原因；有值时 chunks 为空，避免每次查询都重试同一个坏文件 */
   error?: string
+  /** 抽取不完整的原因（如 PDF 超页数上限）：索引里留痕，查询时一并告知 */
+  truncated?: string
 }
 
 interface DocIndex {
@@ -66,7 +68,39 @@ function stripHtml(raw: string): string {
     .replace(/&gt;/g, '>')
 }
 
-function chunkText(raw: string): string[] {
+/** 切分偏好：优先在句末/换行/条文号处断开，避免把一句话劈成两半 */
+const SENTENCE_END = /[。！？；!?;\n]/
+/** 跨块重叠字数：让被切断的句子在相邻块里仍能读到完整上下文 */
+const CHUNK_OVERLAP = 120
+
+/**
+ * 超长块按句子边界切；找不到合适边界才退化为等长硬切。
+ * 之前是纯等长硬切（每 1500 字一刀，且相邻块不重叠），条文/长句被劈开后
+ * 两侧都读不全，检索命中反而答不准。
+ */
+function splitLongBlock(block: string): string[] {
+  const parts: string[] = []
+  let rest = block
+  while (rest.length > MAX_CHUNK) {
+    // 在窗口后半段找最后一个句末，实在没有就按上限硬切
+    const window = rest.slice(0, MAX_CHUNK)
+    let cut = -1
+    for (let i = window.length - 1; i >= Math.floor(MAX_CHUNK * 0.5); i--) {
+      if (SENTENCE_END.test(window[i])) {
+        cut = i + 1
+        break
+      }
+    }
+    if (cut <= 0) cut = MAX_CHUNK
+    parts.push(rest.slice(0, cut).trim())
+    // 下一块回退 overlap 字，保证跨块的句子能补全
+    rest = rest.slice(Math.max(0, cut - CHUNK_OVERLAP))
+  }
+  if (rest.trim()) parts.push(rest.trim())
+  return parts.filter(Boolean)
+}
+
+export function chunkText(raw: string): string[] {
   const blocks = raw
     .replace(/\r\n/g, '\n')
     .replace(/[ \t]+/g, ' ')
@@ -82,7 +116,7 @@ function chunkText(raw: string): string[] {
         chunks.push(buf)
         buf = ''
       }
-      for (let i = 0; i < block.length; i += MAX_CHUNK) chunks.push(block.slice(i, i + MAX_CHUNK))
+      chunks.push(...splitLongBlock(block))
       continue
     }
     if (buf && buf.length + block.length + 1 > TARGET_CHUNK) {
@@ -96,7 +130,11 @@ function chunkText(raw: string): string[] {
   return chunks.filter((c) => c.trim().length >= MIN_CHUNK)
 }
 
-async function extractPdf(pdfPath: string, pythonExe: string, signal?: AbortSignal): Promise<string[]> {
+async function extractPdf(
+  pdfPath: string,
+  pythonExe: string,
+  signal?: AbortSignal
+): Promise<{ pages: string[]; warning?: string }> {
   // 逐页抽取并按 \f 分页，好让命中结果能标出页码
   const pyCode = `
 import sys
@@ -107,19 +145,24 @@ for _s in (sys.stdout, sys.stderr):
         pass
 p = sys.argv[1]
 pages = []
+total = 0
 try:
     import fitz
     doc = fitz.open(p)
+    total = len(doc)
     for page in doc[:300]:
         pages.append(page.get_text())
 except Exception:
     try:
         from pypdf import PdfReader
         r = PdfReader(p)
+        total = len(r.pages)
         for pg in r.pages[:300]:
             pages.append(pg.extract_text() or "")
     except Exception:
         pages = []
+# 首行报告总页数：超过 300 页时下游要显式告知，不能静默截断
+print("__PAGES__:%d" % total)
 print("\\f".join(pages))
 `
   const { stdout } = await execFileAsync(pythonExe, ['-c', pyCode, pdfPath], {
@@ -134,7 +177,17 @@ print("\\f".join(pages))
     },
     signal
   })
-  return stdout.split('\f')
+  const nl = stdout.indexOf('\n')
+  const header = nl >= 0 ? stdout.slice(0, nl) : ''
+  const body = nl >= 0 ? stdout.slice(nl + 1) : stdout
+  const matched = /^__PAGES__:(\d+)$/.exec(header.trim())
+  const total = matched ? Number(matched[1]) : 0
+  const pages = body.split('\f')
+  const warning =
+    total > pages.length
+      ? `PDF 共 ${total} 页，只索引了前 ${pages.length} 页（单文件上限），后续页条文可能检索不到`
+      : undefined
+  return { pages, warning }
 }
 
 async function extractDocx(docxPath: string): Promise<string> {
@@ -214,19 +267,32 @@ interface DocSection {
   page?: number
 }
 
-async function extractFile(filePath: string, pythonExe: string, signal?: AbortSignal): Promise<DocSection[]> {
+interface ExtractedDoc {
+  sections: DocSection[]
+  /** 抽取不完整的原因（例如 PDF 超页数上限），要随索引一起留给查询提示 */
+  warning?: string
+}
+
+async function extractFile(
+  filePath: string,
+  pythonExe: string,
+  signal?: AbortSignal
+): Promise<ExtractedDoc> {
   const ext = extname(filePath).toLowerCase()
   if (TEXT_EXT.has(ext)) {
     const raw = readFileSync(filePath, 'utf8')
-    return [{ text: ext === '.html' || ext === '.htm' ? stripHtml(raw) : raw }]
+    return { sections: [{ text: ext === '.html' || ext === '.htm' ? stripHtml(raw) : raw }] }
   }
   if (ext === '.pdf') {
     // 逐页抽，页码才有意义
-    const pages = await extractPdf(filePath, pythonExe, signal)
-    return pages.map((text, i) => ({ text, page: i + 1 }))
+    const { pages, warning } = await extractPdf(filePath, pythonExe, signal)
+    return {
+      sections: pages.map((text, i) => ({ text, page: i + 1 })),
+      ...(warning ? { warning } : {})
+    }
   }
-  if (ext === '.docx') return [{ text: await extractDocx(filePath) }]
-  if (ext === '.xlsx') return [{ text: await extractXlsx(filePath) }]
+  if (ext === '.docx') return { sections: [{ text: await extractDocx(filePath) }] }
+  if (ext === '.xlsx') return { sections: [{ text: await extractXlsx(filePath) }] }
   throw new Error(`不支持的文档类型：${ext}`)
 }
 
@@ -386,7 +452,7 @@ export async function buildIndex(
       }
       try {
         // 所有等待者都离开后内部 signal 被 abort，extractFile 的 PDF 子进程会随之终止
-        const sections = await extractFile(filePath, pythonExe, controller.signal)
+        const { sections, warning } = await extractFile(filePath, pythonExe, controller.signal)
         const chunks: DocChunk[] = []
         for (const section of sections) {
           for (const text of chunkText(section.text)) {
@@ -399,7 +465,8 @@ export async function buildIndex(
           mtimeMs: stat.mtimeMs,
           size: stat.size,
           chunks,
-          ...(chunks.length === 0 ? { error: '抽取不到正文（可能是扫描件或加密文档）' } : {})
+          ...(chunks.length === 0 ? { error: '抽取不到正文（可能是扫描件或加密文档）' } : {}),
+          ...(warning ? { truncated: warning } : {})
         }
       } catch (err) {
         // AbortError：绝不把取消错误写进索引缓存，否则该文件条目被永久污染
@@ -566,7 +633,8 @@ export function createDocumentTools(params: {
           .map(([p, e]) => ({
             file: fileLabel(folder, p),
             chunks: e.chunks.length,
-            ...(e.error ? { error: e.error } : {})
+            ...(e.error ? { error: e.error } : {}),
+            ...(e.truncated ? { truncated: e.truncated } : {})
           }))
           .sort((a, b) => a.file.localeCompare(b.file))
         return JSON.stringify(
@@ -614,6 +682,15 @@ export function createDocumentTools(params: {
       }
       scored.sort((a, b) => b.score - a.score)
       const hits = scored.slice(0, limit ?? DEFAULT_LIMIT)
+      const partialFiles = [
+        ...new Set(
+          hits
+            // hit.file 是展示用的相对名，索引键是完整路径，必须用 hit.path 匹配
+            .map((hit) => entries.find(([p]) => p === hit.path)?.[1])
+            .filter((entry): entry is DocFileEntry => Boolean(entry?.truncated))
+            .map((entry) => entry.truncated as string)
+        )
+      ]
 
       return JSON.stringify(
         {
@@ -623,6 +700,8 @@ export function createDocumentTools(params: {
           vectorUsed: false,
           vectorNote: '关键词检索（中文按 2/3-gram 切分）；没有文本向量模型，换说法可能召回不到',
           ...(index.truncated ? { truncated: index.truncated } : {}),
+          // 命中文件里有抽取不全的（如 PDF 超 300 页）要一并说明，否则用户会以为"没查到"= 没有
+          ...(partialFiles.length ? { partialFiles } : {}),
           total: hits.length,
           hits
         },

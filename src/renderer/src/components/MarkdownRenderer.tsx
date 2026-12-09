@@ -8,7 +8,7 @@ import { BookOpen, Check, Copy } from 'lucide-react'
 import { ErrorBoundary } from './ErrorBoundary'
 
 /** 规范引用 → 链接：代码块/行内代码里的 <source> 保持原样，不转链接 */
-function prepareCitationLinks(content: string): string {
+export function prepareCitationLinks(content: string, verifiedCites?: ReadonlySet<string>): string {
   const parts = content.split(/(```[\s\S]*?```|`[^`\n]*`)/g)
   return parts
     .map((part, idx) => {
@@ -17,7 +17,9 @@ function prepareCitationLinks(content: string): string {
         const text = cite.trim()
         // encodeURIComponent 不转义括号，而 markdown 链接目标里的裸括号会截断 URL
         const encoded = encodeURIComponent(text).replace(/\(/g, '%28').replace(/\)/g, '%29')
-        return `[${text}](regulation://cite/${encoded})`
+        // 后置门禁：本轮检索没返回过的条号单独标出来，别让它伪装成已核实引用
+        const unknown = verifiedCites ? !verifiedCites.has(text) : false
+        return `[${text}](regulation://${unknown ? 'unverified' : 'cite'}/${encoded})`
       })
     })
     .join('')
@@ -88,11 +90,16 @@ export const MarkdownRenderer: React.FC<{
   content: string
   /** 点击正文中的规范引用芯片（<source>cite</source>）时回调，打开 RegulationReaderModal */
   onOpenCitation?: (cite: string) => void
-}> = ({ content, onOpenCitation }) => {
+  /**
+   * 本轮真正检索到过的条号集合（后置门禁）：不在集合里的 <source> 会标成「未核实」。
+   * 不传则全部按已核实渲染（保持旧行为）。
+   */
+  verifiedCites?: ReadonlySet<string>
+}> = ({ content, onOpenCitation, verifiedCites }) => {
   // 规范引用 <source>GB50763-2012-3.9.3</source>：后端要求句末标注，前端先转成
   // regulation://cite/ 链接，否则 react-markdown 把 HTML 原样当文本裸显；
   // 用链接而不是占位符能保留引用在段落内的原位。
-  const prepared = onOpenCitation ? prepareCitationLinks(content) : content
+  const prepared = onOpenCitation ? prepareCitationLinks(content, verifiedCites) : content
 
   return (
     <ErrorBoundary name="Markdown 渲染">
@@ -101,14 +108,20 @@ export const MarkdownRenderer: React.FC<{
         rehypePlugins={[rehypeKatex]}
         // react-markdown 10 的 defaultUrlTransform 只放行 http/https/mailto 等，
         // 会把 regulation://cite/ 静默清成空串——引用芯片就永远点不开
-        urlTransform={(url) => (url.startsWith('regulation://cite/') ? url : defaultUrlTransform(url))}
+        urlTransform={(url) =>
+          url.startsWith('regulation://cite/') || url.startsWith('regulation://unverified/')
+            ? url
+            : defaultUrlTransform(url)
+        }
         components={{
           code: ({ className, children }) => (
             <CodeBlockWithCopy className={className}>{children}</CodeBlockWithCopy>
           ),
           a: ({ href, children }) => {
-            if (href?.startsWith('regulation://cite/') && onOpenCitation) {
-              const raw = href.slice('regulation://cite/'.length)
+            const isUnverified = Boolean(href?.startsWith('regulation://unverified/'))
+            if ((href?.startsWith('regulation://cite/') || isUnverified) && onOpenCitation) {
+              const prefix = isUnverified ? 'regulation://unverified/' : 'regulation://cite/'
+              const raw = href!.slice(prefix.length)
               let cite = raw
               try {
                 cite = decodeURIComponent(raw)
@@ -119,11 +132,20 @@ export const MarkdownRenderer: React.FC<{
                 <button
                   type="button"
                   onClick={() => onOpenCitation(cite)}
-                  title={`查看规范原文 ${cite}`}
-                  className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 text-xs font-mono align-middle cursor-pointer"
+                  title={
+                    isUnverified
+                      ? `本轮检索没有返回 ${cite}，该引用可能不准确——点击可查看规范原文核对`
+                      : `查看规范原文 ${cite}`
+                  }
+                  className={
+                    isUnverified
+                      ? 'inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100 text-xs font-mono align-middle cursor-pointer'
+                      : 'inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 text-xs font-mono align-middle cursor-pointer'
+                  }
                 >
                   <BookOpen className="w-3 h-3" />
                   <span>{cite}</span>
+                  {isUnverified && <span className="not-italic">未核实</span>}
                 </button>
               )
             }

@@ -1195,6 +1195,23 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
   const [nowTs, setNowTs] = useState(() => Date.now())
   // 正文 <source>cite</source> 引用芯片点开的规范原文阅读器
   const [bodyCite, setBodyCite] = useState<string | null>(null)
+  /**
+   * 后置门禁：本轮真正检索到过的条号。正文里 <source> 引了集合外的条号时，
+   * 芯片会标成「未核实」——模型凭记忆补条号是规范问答最危险的幻觉。
+   */
+  const verifiedCites = React.useMemo(() => {
+    const set = new Set<string>()
+    for (const tc of turn.toolCalls) {
+      const data = tc.toolData as
+        | { kind?: string; retrievedChunks?: Array<{ cite?: string }> }
+        | undefined
+      if (data?.kind !== 'regulation_chunks' || !Array.isArray(data.retrievedChunks)) continue
+      for (const chunk of data.retrievedChunks) {
+        if (chunk?.cite) set.add(chunk.cite)
+      }
+    }
+    return set
+  }, [turn.toolCalls])
 
   const toggleFeedback = (next: 'up' | 'down'): void => {
     const value = feedback === next ? null : next
@@ -1345,7 +1362,11 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
       {/* 主回答内容（直接铺在白底，无边框/黑色头像框） */}
       {turn.content ? (
         <div className="design-agent-markdown text-[15px] leading-[1.7] text-ink">
-          <MarkdownRenderer content={turn.content} onOpenCitation={setBodyCite} />
+          <MarkdownRenderer
+            content={turn.content}
+            onOpenCitation={setBodyCite}
+            {...(verifiedCites.size > 0 ? { verifiedCites } : {})}
+          />
         </div>
       ) : isStreaming && !hasProcess ? (
         <div className="inline-flex items-center gap-2 text-[13px] text-subtle-ink">
