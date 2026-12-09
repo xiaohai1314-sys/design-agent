@@ -86,6 +86,10 @@ internal static partial class RegDatabase
     [GeneratedRegex(@"^第?\s*(\d{1,3}(?:\.\d{1,3}){1,4})\s*[条款]?")]
     private static partial Regex ClauseLineRegex();
 
+    /// <summary>短标题行（5.2.1 / 第5.2.1条）：HTML 的 h 标签常把条号单独成段，需要拼回下一条正文</summary>
+    [GeneratedRegex(@"^(?:第\s*)?\d{1,3}(?:\.\d{1,3}){1,4}\s*[条款]?$")]
+    private static partial Regex ClauseHeadingRegex();
+
     [GeneratedRegex(@"^(\d{1,3}(?:\.\d{1,3}){2,})([A-Za-z])?$")]
     private static partial Regex ClauseAnchorRegex();
 
@@ -328,6 +332,10 @@ internal static partial class RegDatabase
                 else if (ext == "docx")
                 {
                     pageRows = ExtractDocxChunks(fi.FullName);
+                }
+                else if (ext is "html" or "htm")
+                {
+                    pageRows = ExtractHtmlChunks(fi.FullName);
                 }
                 else if (ext == "json")
                 {
@@ -972,7 +980,7 @@ internal static partial class RegDatabase
                 else if (item is FileInfo fi)
                 {
                     var ext = fi.Extension.ToLowerInvariant();
-                    if (ext is ".pdf" or ".md" or ".txt" or ".json" or ".docx") yield return fi;
+                    if (ext is ".pdf" or ".md" or ".txt" or ".json" or ".docx" or ".html" or ".htm") yield return fi;
                 }
             }
         }
@@ -1018,6 +1026,41 @@ internal static partial class RegDatabase
     }
 
     /// <summary>
+    /// .html / .htm：保留段落与表格行（td/th 用「：」连接，行末分段），
+    /// 与 docx 的「表头：值」口径一致，再交给 ChunkPlainText 按条文切块。
+    /// </summary>
+    private static List<ParsedPageRow> ExtractHtmlChunks(string filePath)
+    {
+        var raw = File.ReadAllText(filePath, Encoding.UTF8);
+        return ChunkPlainText(HtmlToText(raw));
+    }
+
+    private static string HtmlToText(string html)
+    {
+        if (string.IsNullOrWhiteSpace(html)) return string.Empty;
+        var text = Regex.Replace(html, @"<!--.*?-->", " ", RegexOptions.Singleline);
+        text = Regex.Replace(text, @"<(script|style|noscript|svg|head)[^>]*>.*?</\1>", " ",
+            RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        // 表格单元格：同一行用「：」连接，行末分段
+        text = Regex.Replace(text, @"</t[dh]\s*>", "：", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"</tr\s*>", "\n\n", RegexOptions.IgnoreCase);
+        // 块级元素结束 → 段落分隔
+        text = Regex.Replace(text,
+            @"</(p|div|section|article|li|ul|ol|table|thead|tbody|h[1-6]|blockquote|pre|dl|dt|dd)\s*>",
+            "\n\n", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"<[^>]+>", " ");
+        text = System.Net.WebUtility.HtmlDecode(text);
+        text = text.Replace(' ', ' ').Replace('　', ' ');
+        text = Regex.Replace(text, @"[ \t]*：\s*", "：");
+        text = Regex.Replace(text, @"[ \t\f\v]+", " ");
+        text = Regex.Replace(text, @" *\n *", "\n");
+        text = Regex.Replace(text, @"：\n", "\n");
+        text = Regex.Replace(text, @"\n{3,}", "\n\n");
+        return text.Trim();
+    }
+
+    /// <summary>
     /// 纯文本切块：按空行分段，累计到 ~950 字切一条；条号取段首条文号，缺省 P{n}。
     /// Markdown / txt 与 docx 提取出的文本共用这一套，避免两条链路切法漂移。
     /// </summary>
@@ -1026,11 +1069,24 @@ internal static partial class RegDatabase
         var outRows = new List<ParsedPageRow>();
         uint secNo = 1;
         var buf = new StringBuilder();
+        var pendingHeading = "";
 
         foreach (var para in raw.Split(["\r\n\r\n", "\n\n"], StringSplitOptions.None))
         {
             var t = para.Trim();
+            if (t.Length == 0) continue;
+            // HTML 的 h 标签常把「5.2.1」单独成段：短标题先暂存，拼到下一条正文，避免条号丢失
+            if (t.Length < 12 && ClauseHeadingRegex().IsMatch(t))
+            {
+                pendingHeading = t;
+                continue;
+            }
             if (t.Length < 12) continue;
+            if (pendingHeading.Length > 0)
+            {
+                t = $"{pendingHeading} {t}";
+                pendingHeading = "";
+            }
             if (buf.Length > 0 && buf.Length + t.Length > 950)
             {
                 var s = buf.ToString();

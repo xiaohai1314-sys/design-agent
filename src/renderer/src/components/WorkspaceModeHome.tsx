@@ -784,7 +784,7 @@ export const ModeEcosystemPanel: React.FC<{
           </div>
           <div className="rounded-xl bg-surface-muted border border-line/80 px-3 py-2.5 col-span-2 sm:col-span-1">
             <div className="text-xs text-muted-ink">支持本地扩展格式</div>
-            <div className="text-xs text-secondary-ink font-mono mt-1">.json / .md / .txt / .pdf</div>
+            <div className="text-xs text-secondary-ink font-mono mt-1">.json / .md / .txt / .pdf / .docx / .html</div>
           </div>
         </div>
 

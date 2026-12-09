@@ -15,6 +15,8 @@ import type {
   RegulationToolData
 } from '@shared/protocol'
 import { TOOL_NAMES } from './toolNames'
+import { extractDocx } from './documentTool'
+import { htmlToPlainText } from '@shared/htmlText'
 
 function findRegIndexerExe(pythonExe: string): string | null {
   const candidates = [
@@ -142,7 +144,7 @@ function collectRegulationFiles(root: string, acc: string[] = []): string[] {
         collectRegulationFiles(full, acc)
       } else if (entry.isFile()) {
         const ext = extname(entry.name).toLowerCase()
-        if (['.json', '.md', '.txt', '.pdf'].includes(ext)) acc.push(full)
+        if (['.json', '.md', '.txt', '.pdf', '.docx', '.html', '.htm'].includes(ext)) acc.push(full)
       }
     }
   } catch {
@@ -218,6 +220,18 @@ async function loadChunksFromFile(filePath: string, pythonExe: string, signal?: 
   if (ext === '.md' || ext === '.txt') {
     try {
       rawText = readFileSync(filePath, 'utf8')
+    } catch {
+      return []
+    }
+  } else if (ext === '.html' || ext === '.htm') {
+    try {
+      rawText = htmlToPlainText(readFileSync(filePath, 'utf8'))
+    } catch {
+      return []
+    }
+  } else if (ext === '.docx') {
+    try {
+      rawText = await extractDocx(filePath)
     } catch {
       return []
     }
@@ -401,7 +415,7 @@ export async function searchRegulationChunks(
 
   const files = collectRegulationFiles(folder)
   if (files.length === 0) {
-    return empty(`本地规范库目录（${folder}）内暂无可检索的 .json/.md/.txt/.pdf 规范文件。`)
+    return empty(`本地规范库目录（${folder}）内暂无可检索的 .json/.md/.txt/.pdf/.docx/.html/.htm 规范文件。`)
   }
 
   const allChunks: RegulationChunk[] = []
@@ -616,7 +630,7 @@ export function createLocalRegulationTools(params: {
   const retrieveTool = new DynamicStructuredTool({
     name: TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS,
     description:
-      '本地建筑规范知识库检索：检索本地规范库目录中存放的国标/行标/地标条文（JSON、Markdown、TXT 或 PDF），返回可核验的规范名称、编号、条号、正文及效力状态。查询规范限值或合规依据前必须先阅读 regulation-consultation 技能再调用本工具。',
+      '本地建筑规范知识库检索：检索本地规范库目录中存放的国标/行标/地标条文（JSON、Markdown、TXT、HTML、DOCX 或 PDF），返回可核验的规范名称、编号、条号、正文及效力状态。查询规范限值或合规依据前必须先阅读 regulation-consultation 技能再调用本工具。',
     schema: z.object({
       query: z.string().min(1).describe('检索查询语句（建议包含建筑用途、空间对象与具体指标，如“无障碍厕所 轮椅回转空间 扶手”）'),
       standard: z.string().optional().describe('限定规范编号或名称关键词（仅当用户点名规范时填写）'),

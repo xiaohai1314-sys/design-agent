@@ -9,6 +9,7 @@ import type { RuntimeJobEvent } from '@shared/jobs'
 import { scoreText, tokenizeQuery } from './textSearch'
 import { extractPptx, extractXls, unsupportedDocError } from './documentOffice'
 import { TOOL_NAMES } from './toolNames'
+import { htmlToPlainText } from '@shared/htmlText'
 
 const execFileAsync = promisify(execFile)
 
@@ -58,17 +59,6 @@ export interface DocumentHit {
   page?: number
   score: number
   text: string
-}
-
-function stripHtml(raw: string): string {
-  return raw
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
 }
 
 /** 切分偏好：优先在句末/换行/条文号处断开，避免把一句话劈成两半 */
@@ -193,7 +183,7 @@ print("\\f".join(pages))
   return { pages, warning }
 }
 
-async function extractDocx(docxPath: string): Promise<string> {
+export async function extractDocx(docxPath: string): Promise<string> {
   // mammoth 无自带类型（package.json 无 types 字段），这里手动声明用到的唯一方法
   const mammoth = (await import('mammoth')) as { extractRawText: (opts: { path: string }) => Promise<{ value: string }> }
   const res = await mammoth.extractRawText({ path: docxPath })
@@ -284,7 +274,7 @@ async function extractFile(
   const ext = extname(filePath).toLowerCase()
   if (TEXT_EXT.has(ext)) {
     const raw = readFileSync(filePath, 'utf8')
-    return { sections: [{ text: ext === '.html' || ext === '.htm' ? stripHtml(raw) : raw }] }
+    return { sections: [{ text: ext === '.html' || ext === '.htm' ? htmlToPlainText(raw) : raw }] }
   }
   if (ext === '.pdf') {
     // 逐页抽，页码才有意义

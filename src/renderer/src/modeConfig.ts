@@ -68,7 +68,7 @@ export const MODE_CONFIG: Record<ComposerMode, ModeConfigEntry> = {
     icon: BookOpenCheck,
     headline: {
       title: '国标、行标、地方规范一站查',
-      subtitle: '优先检索本地规范知识库（PDF / MD / JSON），严格带条文号与原文依据回答'
+      subtitle: '优先检索本地规范知识库（PDF / DOCX / HTML / JSON），严格带条文号与原文依据回答'
     },
     placeholder: '输入要查询的建筑/消防/无障碍/装修规范问题，如：建筑内部装修设计防火规范…'
   }

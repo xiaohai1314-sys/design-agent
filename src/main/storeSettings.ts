@@ -293,7 +293,7 @@ export class SettingsDomain {
             walk(full)
           } else if (entry.isFile()) {
             const ext = extname(entry.name).toLowerCase()
-            if (['.json', '.md', '.txt', '.pdf'].includes(ext)) {
+            if (['.json', '.md', '.txt', '.pdf', '.docx', '.html', '.htm'].includes(ext)) {
               fileCount += 1
               if (sampleFiles.length < 12) sampleFiles.push(entry.name)
               try {
@@ -382,7 +382,7 @@ export class SettingsDomain {
         }
         if (!entry.isFile()) continue
         const ext = extname(entry.name).toLowerCase()
-        if (!['.json', '.md', '.txt', '.pdf'].includes(ext)) continue
+        if (!['.json', '.md', '.txt', '.pdf', '.docx', '.html', '.htm'].includes(ext)) continue
         fileCount += 1
         if (sampleFiles.length < 12) sampleFiles.push(entry.name)
         try {

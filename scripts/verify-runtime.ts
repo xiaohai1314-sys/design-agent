@@ -1445,6 +1445,11 @@ experimental_bearer_token = "sk-test-token"
     '7.1.4 公共建筑内每个防火分区或一个防火分区的每个楼层，其安全出口的数量应经计算确定，且不应少于2个。房间建筑面积大于 200㎡ 时至少设两个疏散门。',
     'utf8'
   )
+  writeFileSync(
+    join(regSandbox, 'GB55038-2025《住宅项目规范》.html'),
+    '<html><head><style>.x{color:red}</style></head><body><h2>5.2.1</h2><p>住宅层高不应小于 3.00m。</p><table><tr><th>部位</th><th>限值</th></tr><tr><td>层高</td><td>3.00m</td></tr></table><script>alert(1)</script></body></html>',
+    'utf8'
+  )
   const regCapture: { data: { retrievedChunks: Array<{ standardNo: string; pageNo?: number; supersededBy?: string; clauseId: string }> } | null } = { data: null }
   const regTools = createLocalRegulationTools({
     rootDir: regSandbox,
@@ -1481,6 +1486,17 @@ experimental_bearer_token = "sk-test-token"
     throw new Error(`Portable regulation search fallback failed: ${unitOut}`)
   } else {
     console.warn('⚠️ [Hardening] Native SQLite FTS5 indexer unavailable; portable regulation search fallback smoke-check passed')
+  }
+  // HTML 规范：保留段落与表格，条号从 h 标签拼回正文
+  if (nativeFts5Available) {
+    const htmlOut = String(await regTool.invoke({ query: '住宅层高 3.00' }))
+    const htmlJson = JSON.parse(htmlOut) as {
+      chunks: Array<{ standardNo: string; clauseId: string; text: string }>
+    }
+    const htmlHit = htmlJson.chunks.find((c) => c.standardNo.includes('55038'))
+    if (!htmlHit || htmlHit.clauseId !== '5.2.1' || !htmlHit.text.includes('3.00m')) {
+      throw new Error(`HTML regulation indexing failed: ${htmlOut}`)
+    }
   }
   // 测试排除词 -55037 过滤
   const excludeOut = JSON.parse(String(await regTool.invoke({ query: '疏散门 -55037' }))) as {

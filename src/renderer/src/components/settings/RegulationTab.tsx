@@ -260,7 +260,8 @@ export function RegulationTab({
     <div className="flex-1 p-6 space-y-4 overflow-y-auto text-[13px]">
       <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-100 text-emerald-900 leading-relaxed">
         内置 <code className="font-mono">retrieve_regulation_chunks</code> 工具会检索您本机目录中的规范文档（支持{' '}
-        <code className="font-mono">.pdf</code>、<code className="font-mono">.md</code>、
+        <code className="font-mono">.pdf</code>、<code className="font-mono">.docx</code>、
+        <code className="font-mono">.html</code>、<code className="font-mono">.md</code>、
         <code className="font-mono">.txt</code> 及结构化 <code className="font-mono">.json</code>
         ），完全离线私有。已默认附带一份无障碍设计规范示例库。
       </div>
