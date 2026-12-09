@@ -592,12 +592,6 @@ async function resolveSlideXmlPaths(zip: JSZip): Promise<string[]> {
 }
 
 /** 把一组编辑操作写回 .pptx（原子：先在内存生成完整 zip，再一次写盘） */
-/**
- * 换图：把指定图片元素的媒体文件替换成新图。
- * 不新增元素、不动 XML 结构——只换 media 字节与（必要时）rels 的 Target，
- * 这样既保住原有裁剪/尺寸/层级，也不会在页面上多出一张图。
- */
-/** 在 presentation.xml.rels 里按目标文件名找某页的 rId（删/增/排序都要用） */
 export async function applyPptOperationsToFile(
   pptPath: string,
   operations: PptOperation[]

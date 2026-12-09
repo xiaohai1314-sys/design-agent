@@ -744,19 +744,8 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                       `${sl.elements.length} 元素`}
                   </div>
                 </button>
-                {deck.slides.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      void deleteSlide(sl.slideId)
-                    }}
-                    className="absolute top-1 right-1 p-0.5 rounded text-subtle-ink opacity-0 group-hover:opacity-100 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                    title="删除这一页"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                )}
+                {/* 上移/下移/删除必须同处一列：它们都定位在右上角，拆成两个
+                    absolute 容器会互相盖住，删除按钮就点不到了 */}
                 <div className="absolute top-1 right-1 flex flex-col gap-0.5 opacity-0 group-hover:opacity-100">
                   {sl.index > 1 && (
                     <button
@@ -782,6 +771,19 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                       title="下移一页"
                     >
                       <ArrowDown className="w-3 h-3" />
+                    </button>
+                  )}
+                  {deck.slides.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void deleteSlide(sl.slideId)
+                      }}
+                      className="p-0.5 rounded text-subtle-ink hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      title="删除这一页"
+                    >
+                      <Trash2 className="w-3 h-3" />
                     </button>
                   )}
                 </div>
@@ -949,7 +951,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                           )}
                         </div>
                       )}
-                      {selected && !isEditing && el.kind === 'text' && (
+                      {selected && !isEditing && el.kind !== 'table' && (
                         <div
                           onPointerDown={(e) => startDrag(e, el, 'resize')}
                           className="absolute right-1 bottom-1 w-3 h-3 rounded-sm bg-brand cursor-nwse-resize z-40"
