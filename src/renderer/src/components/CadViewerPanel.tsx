@@ -9,6 +9,7 @@ import {
   MousePointer,
   Ruler,
   Search,
+  Shapes,
   SquarePen,
   Trash2
 } from 'lucide-react'
@@ -68,13 +69,19 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
   const [layerSearch, setLayerSearch] = useState('')
   const [inspectedEntity, setInspectedEntity] = useState<CadEntity | null>(null)
 
-  const [toolMode, setToolMode] = useState<'pan' | 'measure' | 'annotate' | 'inspect'>('pan')
+  const [toolMode, setToolMode] = useState<'pan' | 'measure' | 'area' | 'annotate' | 'inspect'>('pan')
   const [snapEnabled, setSnapEnabled] = useState(true)
   const [hoverSnap, setHoverSnap] = useState<DynamicSnapPoint | null>(null)
   const [cursorWorld, setCursorWorld] = useState<[number, number] | null>(null)
 
   // 测量状态
   const [measurePts, setMeasurePts] = useState<Array<[number, number]>>([])
+  // 面积测量：逐点拾取，双击闭合
+  const [areaPts, setAreaPts] = useState<Array<[number, number]>>([])
+  const [areaClosed, setAreaClosed] = useState(false)
+  // 文字搜索
+  const [textQuery, setTextQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
   // 框选批注状态
   const [dragStartWorld, setDragStartWorld] = useState<[number, number] | null>(null)
   const [pendingBox, setPendingBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null)
@@ -117,12 +124,30 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
     [triggerRedraw]
   )
 
+  /** 把视口居中到某点；文字定位时保证字号至少约 8px，避免跳过去仍看不清 */
+  const focusOn = useCallback(
+    (x: number, y: number, textHeight?: number) => {
+      const minScale = textHeight && textHeight > 0 ? 8 / textHeight : 0
+      viewRef.current = {
+        centerX: x,
+        centerY: y,
+        scale: Math.max(viewRef.current.scale, minScale)
+      }
+      triggerRedraw()
+    },
+    [triggerRedraw]
+  )
+
   useEffect(() => {
     let cancelled = false
     let fitTimer: ReturnType<typeof setTimeout> | null = null
     setLoading(true)
     setAnnotations([])
     setMeasurePts([])
+    setAreaPts([])
+    setAreaClosed(false)
+    setTextQuery('')
+    setSearchOpen(false)
     setPendingBox(null)
 
     window.designAgent.cadPreview
@@ -158,6 +183,20 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
     for (const l of data?.layers ?? []) m.set(l.name, l.color)
     return m
   }, [data?.layers])
+
+  // 文字搜索：只在已展开的 TEXT/MTEXT/ATTRIB 实体里做子串匹配，最多列 80 条
+  const textMatches = useMemo(() => {
+    const q = textQuery.trim().toLowerCase()
+    if (!q || !data?.entities) return []
+    const out: Array<Extract<CadEntity, { kind: 'text' }>> = []
+    for (const ent of data.entities) {
+      if (ent.kind !== 'text') continue
+      if (!ent.text.toLowerCase().includes(q)) continue
+      out.push(ent)
+      if (out.length >= 80) break
+    }
+    return out
+  }, [data?.entities, textQuery])
 
   // 静态层缓存键的图层部分预计算：不能每次鼠标移动都 JSON.stringify 图层表
   const layerStyleKey = useMemo(
@@ -371,6 +410,41 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
       }
     }
 
+    // 绘制面积测量多边形
+    if (toolMode === 'area' && areaPts.length > 0) {
+      const pts = [...areaPts]
+      if (!areaClosed) {
+        const preview: [number, number] | null = hoverSnap
+          ? [hoverSnap.x, hoverSnap.y]
+          : cursorWorld
+        if (preview) pts.push(preview)
+      }
+      if (pts.length >= 2) {
+        ctx.beginPath()
+        const [sx0, sy0] = worldToScreen(pts[0][0], pts[0][1], w, h)
+        ctx.moveTo(sx0, sy0)
+        for (let i = 1; i < pts.length; i++) {
+          const [sx, sy] = worldToScreen(pts[i][0], pts[i][1], w, h)
+          ctx.lineTo(sx, sy)
+        }
+        if (areaClosed || areaPts.length >= 3) ctx.closePath()
+        if (areaPts.length >= 3) {
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.16)'
+          ctx.fill()
+        }
+        ctx.strokeStyle = '#10b981'
+        ctx.lineWidth = 1.5
+        ctx.stroke()
+      }
+      for (const [px, py] of areaPts) {
+        const [sx, sy] = worldToScreen(px, py, w, h)
+        ctx.fillStyle = '#10b981'
+        ctx.beginPath()
+        ctx.arc(sx, sy, 3.5, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+
     // 绘制捕捉特征点标记（端点方框 / 中点三角 / 圆心圆圈）
     if (hoverSnap && (toolMode === 'measure' || snapEnabled)) {
       const [hx, hy] = worldToScreen(hoverSnap.x, hoverSnap.y, w, h)
@@ -456,6 +530,8 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
     dragStartWorld,
     cursorWorld,
     measurePts,
+    areaPts,
+    areaClosed,
     hoverSnap,
     toolMode,
     snapEnabled
@@ -577,6 +653,22 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
       return
     }
 
+    if (toolMode === 'area' && e.button === 0) {
+      // 双击（detail>1）闭合当前多边形；闭合后再点一下开始新的一次测量
+      if (e.detail > 1 && areaPts.length >= 3) {
+        setAreaClosed(true)
+        return
+      }
+      const pt: [number, number] = hoverSnap ? [hoverSnap.x, hoverSnap.y] : [wx, wy]
+      if (areaClosed) {
+        setAreaPts([pt])
+        setAreaClosed(false)
+      } else {
+        setAreaPts((prev) => [...prev, pt])
+      }
+      return
+    }
+
     if (toolMode === 'annotate' && e.button === 0) {
       setPendingBox(null)
       setDragStartWorld([wx, wy])
@@ -607,7 +699,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
       return
     }
 
-    if (toolMode === 'measure' || snapEnabled) {
+    if (toolMode === 'measure' || toolMode === 'area' || snapEnabled) {
       setHoverSnap(findNearestSnap(wx, wy))
     }
   }
@@ -691,6 +783,20 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
         }
       : null
 
+  // 面积测量：按 shoelace 公式算多边形面积，周长按闭合边累加
+  const areaInfo = (() => {
+    if (areaPts.length < 3) return null
+    let twice = 0
+    let perimeter = 0
+    for (let i = 0; i < areaPts.length; i++) {
+      const [x1, y1] = areaPts[i]
+      const [x2, y2] = areaPts[(i + 1) % areaPts.length]
+      twice += x1 * y2 - x2 * y1
+      perimeter += Math.hypot(x2 - x1, y2 - y1)
+    }
+    return { area: Math.abs(twice) / 2, perimeter }
+  })()
+
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2">
       {/* CAD 交互工具条 */}
@@ -720,6 +826,22 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
           >
             <Ruler className="w-3.5 h-3.5" />
             <span>量尺</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setToolMode('area')
+              setAreaPts([])
+              setAreaClosed(false)
+            }}
+            title="逐点拾取围合区域，双击闭合"
+            className={clsx(
+              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
+              toolMode === 'area' ? 'bg-emerald-600 text-white' : 'hover:bg-zinc-800'
+            )}
+          >
+            <Shapes className="w-3.5 h-3.5" />
+            <span>面积</span>
           </button>
           <button
             type="button"
@@ -762,6 +884,37 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
         </div>
 
         <div className="flex items-center gap-1">
+          {data.frames && data.frames.length > 0 && (
+            <select
+              value=""
+              onChange={(e) => {
+                const frame = data.frames?.[Number(e.target.value)]
+                if (frame) fitView(frame)
+              }}
+              title="跳转到识别到的图幅"
+              className="bg-zinc-800 border border-zinc-700 rounded-md px-1.5 py-1 text-[11px] text-zinc-200 cursor-pointer"
+            >
+              <option value="" disabled>
+                图幅 ({data.frames.length})
+              </option>
+              {data.frames.map((f, idx) => (
+                <option key={`${f.name}-${idx}`} value={idx}>
+                  {f.name} #{idx + 1}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => setSearchOpen(!searchOpen)}
+            title="搜索图纸文字并定位"
+            className={clsx(
+              'p-1 rounded-md cursor-pointer',
+              searchOpen ? 'bg-zinc-700 text-white' : 'hover:bg-zinc-800'
+            )}
+          >
+            <Search className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => setLayerPanelOpen(!layerPanelOpen)}
@@ -783,6 +936,21 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
           </button>
         </div>
       </div>
+
+      {/* 外部参照 / 缺失块告警：图面不完整必须说清楚，不能静默少画 */}
+      {(data.xrefs?.length || data.unresolvedBlocks?.length) && (
+        <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/50 text-[11px] text-amber-400 flex items-start gap-1.5">
+          <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <span>
+            {data.xrefs?.length ? `${data.xrefs.length} 个外部参照未加载` : ''}
+            {data.xrefs?.length && data.unresolvedBlocks?.length ? '，' : ''}
+            {data.unresolvedBlocks?.length ? `${data.unresolvedBlocks.length} 个块引用缺少定义` : ''}
+            ：{[...(data.xrefs ?? []), ...(data.unresolvedBlocks ?? [])].slice(0, 5).join('、')}
+            {[...(data.xrefs ?? []), ...(data.unresolvedBlocks ?? [])].length > 5 ? ' 等' : ''}
+            。图面可能不完整，请用本机 CAD 打开核对。
+          </span>
+        </div>
+      )}
 
       {/* 图元截断告警横幅 */}
       {data.truncated && (
@@ -820,6 +988,65 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
             <span className="text-emerald-400">● {SNAP_LABELS[hoverSnap.kind]}</span>
           )}
         </div>
+
+        {/* 文字搜索浮层 */}
+        {searchOpen && (
+          <div className="absolute right-2.5 top-2.5 z-10 w-64 rounded-lg bg-zinc-900/95 border border-zinc-700 shadow-lg text-[11px]">
+            <div className="flex items-center gap-1 px-2 py-1.5 border-b border-zinc-800">
+              <Search className="w-3 h-3 text-zinc-500" />
+              <input
+                autoFocus
+                value={textQuery}
+                onChange={(e) => setTextQuery(e.target.value)}
+                placeholder="搜索图纸文字"
+                className="flex-1 min-w-0 bg-transparent outline-none text-zinc-200 placeholder:text-zinc-500"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchOpen(false)
+                  setTextQuery('')
+                }}
+                className="text-zinc-400 hover:text-white cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+            <div className="max-h-56 overflow-y-auto">
+              {!textQuery.trim() ? (
+                <div className="px-2 py-1.5 text-zinc-500">输入关键词后列出匹配文字</div>
+              ) : textMatches.length === 0 ? (
+                <div className="px-2 py-1.5 text-zinc-500">没有匹配文字</div>
+              ) : (
+                textMatches.map((m, idx) => (
+                  <button
+                    key={`${m.x}-${m.y}-${idx}`}
+                    type="button"
+                    onClick={() => focusOn(m.x, m.y, m.height)}
+                    className="w-full text-left px-2 py-1 hover:bg-zinc-800 cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <span className="truncate text-zinc-200">{m.text}</span>
+                    <span className="text-zinc-500 shrink-0">{m.layer}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 面积测量结果浮窗 */}
+        {toolMode === 'area' && areaInfo && (
+          <div className="absolute left-2.5 top-2.5 rounded-lg bg-zinc-900/95 border border-emerald-500/50 px-3 py-2 text-[11px] text-zinc-100 shadow-lg space-y-0.5">
+            <div className="font-semibold text-emerald-400">
+              面积：{areaInfo.area.toFixed(1)} {data.unitLabel}²
+            </div>
+            <div className="text-zinc-300 font-mono text-[10px]">
+              周长：{areaInfo.perimeter.toFixed(1)} {data.unitLabel} · {areaPts.length} 点
+              {areaClosed ? ' · 已闭合' : ''}
+            </div>
+            {!areaClosed && <div className="text-zinc-500 text-[10px]">双击闭合 · 单击继续加点</div>}
+          </div>
+        )}
 
         {/* MeasureCard 测量结果浮窗 */}
         {measureInfo && (

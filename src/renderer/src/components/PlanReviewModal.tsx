@@ -62,6 +62,7 @@ import {
   snapPoint,
   sub,
   tempId,
+  translateSiteItem,
   translateWall,
   wallLength,
   wallPolyline
@@ -160,6 +161,10 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
   useEffect(() => {
     let cancelled = false
     const load = async (): Promise<void> => {
+      // 重提失败后运行时会带着失败原因重新弹审核框：解除上一轮的提交锁，
+      // 否则按钮会一直停在「提交中」
+      setSubmitting(false)
+      setError(null)
       try {
         const [planRes, prepRes] = await Promise.all([
           window.designAgent.files.readPreview(planPath),
@@ -181,7 +186,13 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
         setNewWallThickness(mostCommon(plan.walls.map((w) => w.thickness), 200))
         const roles: Record<string, string> = {}
         for (const layer of prepData.layers ?? []) roles[layer.name] = layer.role ?? ''
-        setLayerRoles(roles)
+        // 重新识别失败会带着同一份图纸重新弹框：保留用户已改好的图层映射，
+        // 只对新增图层使用自动识别结果（此前整份映射被重置，用户得从头再配一遍）
+        setLayerRoles((prev) => {
+          const next: Record<string, string> = {}
+          for (const name of Object.keys(roles)) next[name] = prev[name] ?? roles[name]
+          return next
+        })
         const [x0, y0, x1, y1] = prepData.extent
         setView({ x: x0, y: -y1, w: x1 - x0, h: y1 - y0 })
         if (prepData.image) {
@@ -619,6 +630,13 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
         const s = snapPoint(p, drag.base, { tol })
         setSnapHint(s.hint)
         setDoc(moveRoofRidgeEnd(drag.base, drag.id, drag.end, s.point))
+        break
+      }
+      case 'site-step':
+      case 'site-ramp':
+      case 'site-canopy':
+      case 'site-trim': {
+        setDoc(translateSiteItem(drag.base, drag.kind, drag.id, sub(p, drag.grab)))
         break
       }
     }

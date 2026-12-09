@@ -24,7 +24,8 @@ export class CadPreviewService {
 
   constructor(
     private readonly cacheDir: string,
-    private readonly skillsRoot: string
+    private readonly skillsRoot: string,
+    private readonly pythonExe: string = 'python'
   ) {
     mkdirSync(this.cacheDir, { recursive: true })
   }
@@ -98,11 +99,6 @@ export class CadPreviewService {
       }
     }
 
-    const converter = this.findDwgConverter()
-    if (!converter) {
-      throw new Error('缺少 LibreDWG 转换组件（dwg2dxf.exe），无法转换 DWG 图纸')
-    }
-
     // Windows 下 dwg2dxf 对非 ASCII（中文）路径支持不稳：先中转成缓存目录内的 ASCII 临时文件
     let sourcePath = filePath
     let tempSource: string | null = null
@@ -115,33 +111,98 @@ export class CadPreviewService {
     // 原子写：先输出到同目录临时 .dxf，校验通过再 rename 成正式缓存，
     // 转换中途崩溃只会留下临时文件，不会被当作有效缓存命中
     const tmpDxf = join(this.cacheDir, `${key}.tmp.dxf`)
+    const errors: string[] = []
     try {
-      await new Promise<void>((resolveConv, rejectConv) => {
-        execFile(
-          converter,
-          ['-y', '-o', tmpDxf, sourcePath],
-          { timeout: 60000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
-          (err, _stdout, stderr) => {
-            if (this.isValidDxfCache(tmpDxf)) {
-              resolveConv()
-            } else {
-              rejectConv(new Error(`DWG 转换失败：${err?.message || String(stderr).slice(-200)}`))
-            }
-          }
-        )
-      })
-      renameSync(tmpDxf, cachedDxf)
-      return cachedDxf
+      const converter = this.findDwgConverter()
+      if (converter) {
+        try {
+          await this.runConverter(converter, sourcePath, tmpDxf)
+          renameSync(tmpDxf, cachedDxf)
+          return cachedDxf
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err))
+          this.removeQuietly(tmpDxf)
+        }
+      } else {
+        errors.push('未找到 dwg2dxf.exe')
+      }
+
+      // 与技能脚本同源的兜底：cad_core.convert_dwg 依次尝试 Windows DLL 与 LibreDWG WASM，
+      // 覆盖 dwg2dxf 对中文路径 / 新版 DWG 失败的情况（脚本侧早已具备，预览侧此前未接）
+      try {
+        await this.runPythonConverter(sourcePath, tmpDxf)
+        renameSync(tmpDxf, cachedDxf)
+        return cachedDxf
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : String(err))
+      }
+      throw new Error(`DWG 转换失败：${errors.join('；')}`)
     } finally {
       for (const p of [tmpDxf, tempSource]) {
         if (!p) continue
-        try {
-          if (existsSync(p)) unlinkSync(p)
-        } catch {
-          // ignore
-        }
+        this.removeQuietly(p)
       }
     }
+  }
+
+  private removeQuietly(path: string): void {
+    try {
+      if (existsSync(path)) unlinkSync(path)
+    } catch {
+      // ignore
+    }
+  }
+
+  private runConverter(converter: string, sourcePath: string, tmpDxf: string): Promise<void> {
+    return new Promise<void>((resolveConv, rejectConv) => {
+      execFile(
+        converter,
+        ['-y', '-o', tmpDxf, sourcePath],
+        { timeout: 60000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+        (err, _stdout, stderr) => {
+          if (this.isValidDxfCache(tmpDxf)) resolveConv()
+          else rejectConv(new Error(`dwg2dxf：${err?.message || String(stderr).slice(-200)}`))
+        }
+      )
+    })
+  }
+
+  private runPythonConverter(sourcePath: string, tmpDxf: string): Promise<void> {
+    const scriptsDir = join(this.skillsRoot, 'cad', 'scripts')
+    const script = [
+      'import sys',
+      'sys.path.insert(0, sys.argv[1])',
+      'from pathlib import Path',
+      'import cad_core',
+      'cad_core.convert_dwg(Path(sys.argv[2]), Path(sys.argv[3]))'
+    ].join('\n')
+    return new Promise<void>((resolveConv, rejectConv) => {
+      execFile(
+        this.pythonExe,
+        ['-c', script, scriptsDir, sourcePath, tmpDxf],
+        {
+          timeout: 180000,
+          windowsHide: true,
+          maxBuffer: 8 * 1024 * 1024,
+          env: {
+            ...process.env,
+            PYTHONIOENCODING: 'utf-8',
+            PYTHONUTF8: '1',
+            // cad_core 的 WASM 回退通过 node 跑 dwg_to_dxf.mjs：打包环境没有独立 node，
+            // 用 Electron 自带二进制以 ELECTRON_RUN_AS_NODE 方式执行
+            ELECTRON_RUN_AS_NODE: '1',
+            DESIGN_AGENT_NODE: process.execPath
+          }
+        },
+        (err, _stdout, stderr) => {
+          if (this.isValidDxfCache(tmpDxf)) resolveConv()
+          else {
+            const detail = String(stderr || '').trim().slice(-400)
+            rejectConv(new Error(`LibreDWG 回退（DLL/WASM）：${detail || err?.message || '未产出完整 DXF'}`))
+          }
+        }
+      )
+    })
   }
 
   async prepare(filePath: string): Promise<CadPreviewResult> {

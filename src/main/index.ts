@@ -397,7 +397,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   skillSyncService.scheduleBackgroundSync(3000)
 
   store = new LocalAppStore(userData, app.getPath('documents'), resourcesDir)
-  cadService = new CadPreviewService(join(userData, 'cache', 'cad'), skillsRoot)
+  cadService = new CadPreviewService(join(userData, 'cache', 'cad'), skillsRoot, pythonExe())
   const bundledPy = join(runtimeDir, 'python', 'python.exe')
   calibrationService = new CalibrationService({
     pythonExe: existsSync(bundledPy) ? bundledPy : 'python',

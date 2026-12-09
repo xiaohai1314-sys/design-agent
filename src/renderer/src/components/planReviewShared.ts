@@ -31,6 +31,10 @@ export type Drag =
   | { kind: 'room-vertex'; id: string; index: number; base: PlanDoc }
   | { kind: 'roof-vertex'; id: string; index: number; base: PlanDoc }
   | { kind: 'roof-ridge'; id: string; end: 0 | 1; base: PlanDoc }
+  | { kind: 'site-step'; id: string; grab: Pt; base: PlanDoc }
+  | { kind: 'site-ramp'; id: string; grab: Pt; base: PlanDoc }
+  | { kind: 'site-canopy'; id: string; grab: Pt; base: PlanDoc }
+  | { kind: 'site-trim'; id: string; grab: Pt; base: PlanDoc }
 
 export interface View {
   x: number

@@ -197,7 +197,7 @@ def dwg_to_dxf_with_wasm(src: Path, target: Path) -> str | None:
     converter = Path(__file__).with_name("dwg_to_dxf.mjs")
     if not converter.exists():
         return "未找到 LibreDWG WASM 转换脚本"
-    node = shutil.which("node")
+    node = os.environ.get("DESIGN_AGENT_NODE") or shutil.which("node")
     if node is None:
         return "未找到 Node 运行时"
 

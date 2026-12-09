@@ -479,6 +479,42 @@ export function translateWall(doc: PlanDoc, wallId: string, delta: Pt): PlanDoc 
   return next
 }
 
+/** 平移室外构件（台阶 / 坡道 / 雨篷 / 壁柱）：几何整体移动，台阶踏步与坡道分段一并跟随 */
+export function translateSiteItem(doc: PlanDoc, kind: SelKind, id: string, delta: Pt): PlanDoc {
+  const next = clone(doc)
+  const dx = Math.round(delta[0] / 10) * 10
+  const dy = Math.round(delta[1] / 10) * 10
+  const move = (p: Pt): Pt => [p[0] + dx, p[1] + dy]
+  if (kind === 'site-step') {
+    const step = next.site?.steps?.find((x) => x.id === id)
+    if (step) {
+      step.box = step.box.map(move)
+      for (const tread of step.treads ?? []) tread.polygon = tread.polygon.map(move)
+      step.manual = true
+    }
+  } else if (kind === 'site-ramp') {
+    const ramp = next.site?.ramps?.find((x) => x.id === id)
+    if (ramp) {
+      ramp.points = ramp.points.map(move)
+      for (const seg of ramp.segments ?? []) seg.polygon = seg.polygon.map(move)
+      ramp.manual = true
+    }
+  } else if (kind === 'site-canopy') {
+    const canopy = next.site?.canopies?.find((x) => x.id === id)
+    if (canopy) {
+      canopy.polygon = canopy.polygon.map(move)
+      canopy.manual = true
+    }
+  } else if (kind === 'site-trim') {
+    const trim = next.site?.trims?.find((x) => x.id === id)
+    if (trim) {
+      trim.polygon = trim.polygon.map(move)
+      trim.manual = true
+    }
+  }
+  return next
+}
+
 export function addWall(doc: PlanDoc, start: Pt, end: Pt, thickness: number): { doc: PlanDoc; id: string } {
   const next = clone(doc)
   const id = tempId('W')

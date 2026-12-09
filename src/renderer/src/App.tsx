@@ -825,7 +825,8 @@ export const App: React.FC = () => {
 
       {pendingPlanReview && activeTaskId && (
         <ErrorBoundary name="平面审核"><React.Suspense fallback={<div className="p-6 text-center text-xs text-muted-ink">加载中…</div>}><PlanReviewModal
-          key={pendingPlanReview.id}
+          // 用 planPath 作 key：重提失败会带新 id 重弹，重建组件会丢已配好的图层映射
+          key={pendingPlanReview.planPath}
           hint={pendingPlanReview.hint}
           planPath={pendingPlanReview.planPath}
           prepPath={pendingPlanReview.prepPath}

@@ -754,6 +754,15 @@ export interface CadSnapPoint {
   layer: string
 }
 
+export interface CadFrame {
+  /** 识别依据：图框所在图层名或块名 */
+  name: string
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
 export interface CadPreviewResult {
   ok: boolean
   error?: string
@@ -765,6 +774,12 @@ export interface CadPreviewResult {
   entityTotal?: number
   /** 图元超过 65000 展开上限时为 true：前端据此提示「图元过多已截断」而不是静默丢图 */
   truncated?: boolean
+  /** 按图框图层/块名识别到的图幅，用于快速跳转 */
+  frames?: CadFrame[]
+  /** 文件内声明为外部参照（XREF）的块名：内容未加载，图面可能不完整 */
+  xrefs?: string[]
+  /** INSERT 引用但文件中没有定义的块名（外部参照或缺失块） */
+  unresolvedBlocks?: string[]
 }
 
 export interface ModelPreviewResult {

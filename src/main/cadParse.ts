@@ -1,5 +1,7 @@
 import type { CadEntity, CadLayerInfo, CadPreviewResult, CadSnapPoint } from '@shared/ipc'
 import { discretizeBulge, parseHatchBoundary } from './cadHatch'
+import { applyAffine, insertAffine, mulAffine, type Affine } from './cadAffine'
+import { detectCadFrames, findUnresolvedBlocks } from './cadFrameDetect'
 
 /** AutoCAD ACI 标准色号到浅色/深色高对比可读颜色映射 */
 const ACI_PALETTE: Record<number, string> = {
@@ -412,51 +414,12 @@ function parseEntityList(
   return { entities, inserts, nextIdx: i }
 }
 
-/** 2×3 仿射矩阵：x' = a·x + c·y + e，y' = b·x + d·y + f */
-interface Affine {
-  a: number
-  b: number
-  c: number
-  d: number
-  e: number
-  f: number
-}
-
-const applyAffine = (m: Affine, x: number, y: number): [number, number] => [
-  m.a * x + m.c * y + m.e,
-  m.b * x + m.d * y + m.f
-]
-
-/** 矩阵复合：outer ∘ inner（inner 先作用，outer 后作用） */
-const mulAffine = (outer: Affine, inner: Affine): Affine => ({
-  a: outer.a * inner.a + outer.c * inner.b,
-  b: outer.b * inner.a + outer.d * inner.b,
-  c: outer.a * inner.c + outer.c * inner.d,
-  d: outer.b * inner.c + outer.d * inner.d,
-  e: outer.a * inner.e + outer.c * inner.f + outer.e,
-  f: outer.b * inner.e + outer.d * inner.f + outer.f
-})
-
-/** INSERT 变换矩阵：局部点 p → R(rot)·S(sx,sy)·(p - 块基点) + 插入点 */
-function insertAffine(
-  ins: { x: number; y: number; sx: number; sy: number; rot: number },
-  baseX: number,
-  baseY: number
-): Affine {
-  const cos = Math.cos(ins.rot)
-  const sin = Math.sin(ins.rot)
-  const a = cos * ins.sx
-  const b = sin * ins.sx
-  const c = -sin * ins.sy
-  const d = cos * ins.sy
-  return { a, b, c, d, e: ins.x - (a * baseX + c * baseY), f: ins.y - (b * baseX + d * baseY) }
-}
-
 /** 纯解析：DXF 文本 → 可预览图元/图层/包围盒（无文件 IO，可在 worker 中执行） */
 export function parseDxfPreview(text: string): CadPreviewResult {
   try {
     const pairs = tokenizeDxf(text), layerColors = new Map<string, string>()
     const layerVisible = new Map<string, boolean>(), blocks = new Map<string, RawBlock>()
+    const xrefNames = new Set<string>()
     let topEntities: CadEntity[] = []
     let topInserts: Array<{ block: string; layer: string; x: number; y: number; sx: number; sy: number; rot: number }> = []
     let insUnits = 4 // 默认毫米
@@ -496,14 +459,20 @@ export function parseDxfPreview(text: string): CadPreviewResult {
               i++
               let bname = ''
               let bx = 0, by = 0
+              let bflags = 0
+              let xrefPath = ''
               while (i < pairs.length && pairs[i].code !== 0) {
                 const { code, value } = pairs[i++]
                 if (code === 2) bname = value
                 else if (code === 10) bx = num(value)
                 else if (code === 20) by = num(value)
+                else if (code === 70) bflags = parseInt(value, 10) || 0
+                else if (code === 1) xrefPath = value
               }
               const parsed = parseEntityList(pairs, i, 'ENDBLK')
               i = parsed.nextIdx
+              // 组码 70 的 bit4 = 外部参照块；组码 1 = 参照路径（部分写出器只给路径）
+              if (bname && ((bflags & 4) !== 0 || xrefPath)) xrefNames.add(bname)
               if (bname && !bname.startsWith('*Model_Space') && !bname.startsWith('*Paper_Space')) {
                 blocks.set(bname, {
                   name: bname,
@@ -690,6 +659,10 @@ export function parseDxfPreview(text: string): CadPreviewResult {
       } else if (ent.kind === 'text') { extendBox(ent.x, ent.y)
       }
     }
+    // 图幅与未加载外部参照：识别逻辑在 cadFrameDetect，这里只负责把解析结果交给它
+    const frameList = detectCadFrames(expanded, topInserts, blocks)
+    const unresolvedNames = findUnresolvedBlocks(topInserts, blocks, MAX_DEPTH)
+
     const layers: CadLayerInfo[] = [...layerCounts.entries()]
       .map(([name, entityCount]) => ({
         name,
@@ -707,7 +680,10 @@ export function parseDxfPreview(text: string): CadPreviewResult {
       bbox: { minX, minY, maxX, maxY },
       unitLabel: unitMap[insUnits] ?? 'mm',
       entityTotal: expanded.length,
-      ...(truncated ? { truncated: true } : {})
+      ...(truncated ? { truncated: true } : {}),
+      ...(frameList.length ? { frames: frameList } : {}),
+      ...(xrefNames.size ? { xrefs: [...xrefNames] } : {}),
+      ...(unresolvedNames.length ? { unresolvedBlocks: unresolvedNames } : {})
     }
   } catch (err) { return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }

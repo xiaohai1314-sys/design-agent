@@ -191,7 +191,7 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = (props) => {
                   {(doc.site.steps ?? []).map((st) => {
                     const selected = sel?.kind === 'site-step' && sel.id === st.id
                     return (
-                      <g key={`sstep-${st.id}`} onPointerDown={(e) => onPick(e, { kind: 'site-step', id: st.id })}>
+                      <g key={`sstep-${st.id}`} onPointerDown={(e) => onPick(e, { kind: 'site-step', id: st.id }, { kind: 'site-step', id: st.id, grab: toPlan(e.clientX, e.clientY), base: doc })}>
                         <polygon points={st.box.map((p) => S(p).join(',')).join(' ')} fill="rgba(217,119,6,0.10)" stroke={selected ? '#b45309' : '#d97706'} strokeWidth={(selected ? 2.4 : 1.2) * px} />
                         {(st.treads ?? []).map((t, ti) => (
                           <polygon key={`st-tr-${ti}`} points={t.polygon.map((p) => S(p).join(',')).join(' ')} fill="none" stroke="#f59e0b" strokeWidth={0.8 * px} style={{ pointerEvents: 'none' }} />
@@ -210,7 +210,7 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = (props) => {
                   {(doc.site.ramps ?? []).map((rm) => {
                     const selected = sel?.kind === 'site-ramp' && sel.id === rm.id
                     return (
-                      <g key={`sramp-${rm.id}`} onPointerDown={(e) => onPick(e, { kind: 'site-ramp', id: rm.id })}>
+                      <g key={`sramp-${rm.id}`} onPointerDown={(e) => onPick(e, { kind: 'site-ramp', id: rm.id }, { kind: 'site-ramp', id: rm.id, grab: toPlan(e.clientX, e.clientY), base: doc })}>
                         {(rm.segments ?? []).map((seg, si) => (
                           <polygon key={`rm-seg-${si}`} points={seg.polygon.map((p) => S(p).join(',')).join(' ')} fill="rgba(14,165,233,0.12)" stroke={selected ? '#0369a1' : '#0284c7'} strokeWidth={(selected ? 2.4 : 1.2) * px} />
                         ))}
@@ -224,7 +224,7 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = (props) => {
                     const selected = sel?.kind === 'site-canopy' && sel.id === cp.id
                     const c = S(polygonCentroid(cp.polygon))
                     return (
-                      <g key={`scan-${cp.id}`} onPointerDown={(e) => onPick(e, { kind: 'site-canopy', id: cp.id })}>
+                      <g key={`scan-${cp.id}`} onPointerDown={(e) => onPick(e, { kind: 'site-canopy', id: cp.id }, { kind: 'site-canopy', id: cp.id, grab: toPlan(e.clientX, e.clientY), base: doc })}>
                         <polygon points={cp.polygon.map((p) => S(p).join(',')).join(' ')} fill="rgba(139,92,246,0.08)" stroke={selected ? '#6d28d9' : '#8b5cf6'} strokeWidth={(selected ? 2.4 : 1.3) * px} strokeDasharray={`${7 * px} ${4 * px}`} />
                         <text x={c[0]} y={c[1]} fontSize={fontSize * 0.9} textAnchor="middle" fill="#6d28d9" style={{ pointerEvents: 'none' }}>
                           {`雨篷 ${cp.id} (z=${cp.z})`}
@@ -241,7 +241,7 @@ export const PlanCanvas: React.FC<PlanCanvasProps> = (props) => {
                         fill={selected ? '#b45309' : '#78716c'}
                         stroke="#292524"
                         strokeWidth={px}
-                        onPointerDown={(e) => onPick(e, { kind: 'site-trim', id: tm.id })}
+                        onPointerDown={(e) => onPick(e, { kind: 'site-trim', id: tm.id }, { kind: 'site-trim', id: tm.id, grab: toPlan(e.clientX, e.clientY), base: doc })}
                       />
                     )
                   })}

@@ -1089,3 +1089,180 @@ EOF
     expect(res.ok).toBe(false)
   })
 })
+
+describe('parseDxfPreview（外部参照 / 图幅识别）', () => {
+  it('BLOCK 标记为外部参照时在结果里显式列出', () => {
+    const dxf = `0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+XREF_A
+70
+4
+10
+0
+20
+0
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+LINE
+8
+0
+10
+0
+20
+0
+11
+10
+21
+10
+0
+INSERT
+8
+0
+2
+XREF_A
+10
+0
+20
+0
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(dxf)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.xrefs).toEqual(['XREF_A'])
+  })
+
+  it('INSERT 引用未定义块时列入 unresolvedBlocks，而不是静默少画', () => {
+    const dxf = `0
+SECTION
+2
+ENTITIES
+0
+LINE
+8
+0
+10
+0
+20
+0
+11
+10
+21
+10
+0
+INSERT
+8
+0
+2
+MISSING_BLOCK
+10
+0
+20
+0
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(dxf)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.unresolvedBlocks).toEqual(['MISSING_BLOCK'])
+  })
+
+  it('图框图层上的闭合多段线被识别为图幅', () => {
+    const dxf = `0
+SECTION
+2
+ENTITIES
+0
+LWPOLYLINE
+8
+图框
+90
+4
+70
+1
+10
+0
+20
+0
+10
+1000
+20
+0
+10
+1000
+20
+1000
+10
+0
+20
+1000
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(dxf)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.frames).toHaveLength(1)
+    expect(res.frames?.[0]).toMatchObject({ name: '图框', minX: 0, minY: 0, maxX: 1000, maxY: 1000 })
+  })
+
+  it('普通图层上的闭合多段线不会被误判成图幅', () => {
+    const dxf = `0
+SECTION
+2
+ENTITIES
+0
+LWPOLYLINE
+8
+0
+90
+4
+70
+1
+10
+0
+20
+0
+10
+1000
+20
+0
+10
+1000
+20
+1000
+10
+0
+20
+1000
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(dxf)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.frames).toBeUndefined()
+  })
+})
