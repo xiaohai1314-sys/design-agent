@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Activity,
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import type { McpConnectorInfo } from '@shared/ipc'
+import type { McpQuarantineEntry } from '@shared/protocol'
 
 export const MCP_APP_THEME: Record<string, { bg: string; short: string; fg: string }> = {
   sketchup: {
@@ -208,6 +209,31 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
   const [installingName, setInstallingName] = useState<string | null>(null)
   const [testingName, setTestingName] = useState<string | null>(null)
   const [checkingUpdates, setCheckingUpdates] = useState(false)
+  const [quarantine, setQuarantine] = useState<McpQuarantineEntry[]>([])
+  const [resumingName, setResumingName] = useState<string | null>(null)
+
+  const refreshQuarantine = useCallback(async (): Promise<void> => {
+    try {
+      setQuarantine(await window.designAgent.mcp.getQuarantine())
+    } catch {
+      // 运行时尚未启动时查询会失败：保持当前展示即可
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshQuarantine()
+    // 熔断有 10 分钟时效，面板打开期间定时刷新剩余时间；运行时推送则即时更新
+    const timer = window.setInterval(() => {
+      void refreshQuarantine()
+    }, 15000)
+    const off = window.designAgent.agent.onEvent((event) => {
+      if (event.type === 'mcp_quarantine') setQuarantine(event.entries)
+    })
+    return () => {
+      window.clearInterval(timer)
+      off()
+    }
+  }, [refreshQuarantine])
 
   const handleRefresh = async (): Promise<void> => {
     if (!onRefresh) return
@@ -250,6 +276,26 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
       showMcpToast('error', `${conn.label} 连接失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setTestingName(null)
+      // 健康检查会绕过熔断并在成功后解除它：刷新一次让「已暂停」及时消失
+      void refreshQuarantine()
+    }
+  }
+
+  const handleResumeQuarantine = async (name: string): Promise<void> => {
+    if (resumingName) return
+    setResumingName(name)
+    try {
+      const entries = await window.designAgent.mcp.resetQuarantine(name)
+      setQuarantine(entries)
+      if (entries.some((e) => e.name === name)) {
+        showMcpToast('error', '解除熔断失败，请稍后重试')
+      } else {
+        showMcpToast('success', `已恢复连接，下次调用时会重新握手`)
+      }
+    } catch (err) {
+      showMcpToast('error', `解除熔断失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setResumingName(null)
     }
   }
 
@@ -335,6 +381,7 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
               ? '操作浏览器，控制电脑屏幕'
               : c.requirement || c.description
           const isBusy = busyName === c.name
+          const quarantineEntry = quarantine.find((e) => e.name === c.name)
           const showPluginAction =
             c.hostInstalled && !c.pluginInstalled && (c.canInstallPlugin || Boolean(c.pluginTargetDir))
 
@@ -426,6 +473,28 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
                   </button>
                 </div>
               </div>
+
+              {quarantineEntry && (
+                <div className="px-2.5 pb-2 pl-[52px] flex items-center justify-between gap-2">
+                  <span className="text-xs text-amber-700">
+                    连续连接失败，已暂停自动重连 · 约{' '}
+                    {Math.max(1, Math.ceil((quarantineEntry.until - Date.now()) / 60000))} 分钟后重试
+                  </span>
+                  <button
+                    type="button"
+                    disabled={resumingName === c.name}
+                    onClick={() => void handleResumeQuarantine(c.name)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-control border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 text-xs font-medium cursor-pointer shrink-0 disabled:opacity-60"
+                  >
+                    {resumingName === c.name ? (
+                      <LoaderCircle className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3 h-3" />
+                    )}
+                    <span>立即恢复</span>
+                  </button>
+                </div>
+              )}
 
               {showPluginAction && (
                 <div className="px-2.5 pb-2 pl-[52px] flex items-center justify-between gap-2">

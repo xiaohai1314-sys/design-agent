@@ -21,6 +21,10 @@ export function registerMcpPreviewIpc(deps: MainIpcDeps): void {
     mcpManager.installPlugin(name)
   )
   ipcMain.handle(IPC_CHANNELS.McpCheckUpdates, () => mcpManager.checkPackageUpdates())
+  ipcMain.handle(IPC_CHANNELS.McpQuarantineGet, () => runtimeHost.getMcpQuarantine())
+  ipcMain.handle(IPC_CHANNELS.McpQuarantineReset, (_e, name?: string) =>
+    runtimeHost.resetMcpQuarantine(name)
+  )
 
   ipcMain.handle(IPC_CHANNELS.CadPreviewPrepare, (_e, filePath: string) =>
     deps.cadService.prepare(assertAuthorizedReadPath(filePath))

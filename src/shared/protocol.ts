@@ -468,6 +468,15 @@ export interface RuntimeMcpServerSpec {
   hostState?: McpHostState
 }
 
+/** 运行时侧 MCP 熔断状态（同一连接器连续握手失败后暂停重连） */
+export interface McpQuarantineEntry {
+  name: string
+  /** 熔断到期时间戳（ms） */
+  until: number
+  /** 查询时刻的剩余毫秒数 */
+  remainingMs: number
+}
+
 export interface SelectedModel {
   provider: string
   model: string
@@ -609,6 +618,10 @@ export type RuntimeInbound =
   /** 取消本轮内某个后台异步子任务（用户在前端卡片点「取消」） */
   | { type: 'cancel_async_task'; threadId: string; taskId: string }
   | { type: 'mcp_check'; requestId: string; server: RuntimeMcpServerSpec }
+  /** 查询运行时侧 MCP 熔断状态 */
+  | { type: 'mcp_quarantine_get'; requestId: string }
+  /** 解除熔断：给定 name 只解该连接器，缺省清空全部 */
+  | { type: 'mcp_quarantine_reset'; requestId: string; name?: string }
   /** 画布 AI 节点直连出图：不经自然语言 Agent，直接走生图公共函数（降级链 + 落盘） */
   | {
       type: 'direct_image'
@@ -639,6 +652,8 @@ export type RuntimeInbound =
 export type RuntimeOutbound =
   | { type: 'ready' }
   | { type: 'mcp_check_done'; requestId: string; ok: boolean; toolCount?: number; reason?: string }
+  /** 熔断状态变化或查询回执；requestId 仅查询/重置时有，主动推送时缺省 */
+  | { type: 'mcp_quarantine'; requestId?: string; entries: McpQuarantineEntry[] }
   | {
       type: 'direct_image_done'
       requestId: string

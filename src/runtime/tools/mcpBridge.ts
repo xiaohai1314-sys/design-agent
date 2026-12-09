@@ -5,7 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
-import type { RuntimeMcpServerSpec } from '@shared/protocol'
+import type { McpQuarantineEntry, RuntimeMcpServerSpec } from '@shared/protocol'
 import type { ApprovalGate } from './workspaceTools'
 import { resolveToolCallId } from './callId'
 import { jsonSchemaToZodObject } from './mcpSchema'
@@ -55,6 +55,29 @@ const MCP_QUARANTINE_MS = 10 * 60 * 1000
 const mcpFailureStreak = new Map<string, number>()
 const mcpQuarantinedUntil = new Map<string, number>()
 
+type QuarantineListener = (entries: McpQuarantineEntry[]) => void
+const quarantineListeners = new Set<QuarantineListener>()
+
+/** 订阅熔断状态变化（运行时把快照转发给渲染进程展示） */
+export function onMcpQuarantineChange(listener: QuarantineListener): () => void {
+  quarantineListeners.add(listener)
+  return () => {
+    quarantineListeners.delete(listener)
+  }
+}
+
+function emitQuarantineChange(): void {
+  if (quarantineListeners.size === 0) return
+  const snapshot = getMcpQuarantineSnapshot()
+  for (const listener of quarantineListeners) {
+    try {
+      listener(snapshot)
+    } catch {
+      // 单个订阅方异常不影响连接流程
+    }
+  }
+}
+
 export class McpQuarantinedError extends Error {
   readonly until: number
   constructor(name: string, until: number) {
@@ -74,6 +97,7 @@ function quarantineRemainingMs(name: string): number {
   if (remaining <= 0) {
     mcpQuarantinedUntil.delete(name)
     mcpFailureStreak.delete(name)
+    emitQuarantineChange()
     return 0
   }
   return remaining
@@ -86,17 +110,19 @@ function recordMcpConnectFailure(name: string): boolean {
   if (streak < MCP_FAILURE_THRESHOLD) return false
   mcpQuarantinedUntil.set(name, Date.now() + MCP_QUARANTINE_MS)
   mcpFailureStreak.set(name, 0)
+  emitQuarantineChange()
   return true
 }
 
 function clearMcpConnectFailure(name: string): void {
+  const wasQuarantined = mcpQuarantinedUntil.delete(name)
   mcpFailureStreak.delete(name)
-  mcpQuarantinedUntil.delete(name)
+  if (wasQuarantined) emitQuarantineChange()
 }
 
 /** 供诊断与测试查看当前熔断状态 */
-export function getMcpQuarantineSnapshot(): Array<{ name: string; until: number; remainingMs: number }> {
-  const out: Array<{ name: string; until: number; remainingMs: number }> = []
+export function getMcpQuarantineSnapshot(): McpQuarantineEntry[] {
+  const out: McpQuarantineEntry[] = []
   for (const [name, until] of [...mcpQuarantinedUntil.entries()]) {
     const remaining = quarantineRemainingMs(name)
     if (remaining > 0) out.push({ name, until, remainingMs: remaining })
@@ -104,10 +130,16 @@ export function getMcpQuarantineSnapshot(): Array<{ name: string; until: number;
   return out
 }
 
-/** 清空熔断与失败计数（测试或用户手动恢复时使用） */
-export function resetMcpQuarantine(): void {
-  mcpFailureStreak.clear()
-  mcpQuarantinedUntil.clear()
+/** 清空熔断与失败计数；给定 name 只解该连接器（测试或用户手动恢复时使用） */
+export function resetMcpQuarantine(name?: string): void {
+  if (name) {
+    mcpFailureStreak.delete(name)
+    mcpQuarantinedUntil.delete(name)
+  } else {
+    mcpFailureStreak.clear()
+    mcpQuarantinedUntil.clear()
+  }
+  emitQuarantineChange()
 }
 
 /** 供测试调整空闲回收时间（生产默认 5 分钟） */
@@ -406,12 +438,20 @@ export async function connectMcpServers(
 ): Promise<ConnectedMcpBundle> {
   // 用户关掉某个连接器后，它的失败计数与熔断一并清空；重新打开即从零开始
   const activeNames = new Set(specs.map((spec) => spec.name))
+  let pruned = false
   for (const name of [...mcpFailureStreak.keys()]) {
-    if (!activeNames.has(name)) mcpFailureStreak.delete(name)
+    if (!activeNames.has(name)) {
+      mcpFailureStreak.delete(name)
+      pruned = true
+    }
   }
   for (const name of [...mcpQuarantinedUntil.keys()]) {
-    if (!activeNames.has(name)) mcpQuarantinedUntil.delete(name)
+    if (!activeNames.has(name)) {
+      mcpQuarantinedUntil.delete(name)
+      pruned = true
+    }
   }
+  if (pruned) emitQuarantineChange()
 
   const leasedEntries: PooledMcpEntry[] = []
   const tools: DynamicStructuredTool[] = []

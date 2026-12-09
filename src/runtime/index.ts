@@ -73,7 +73,10 @@ import {
   checkSingleMcpServer,
   closeAllPooledMcpServers,
   connectMcpServers,
-  createDeferredMcpTools
+  createDeferredMcpTools,
+  getMcpQuarantineSnapshot,
+  onMcpQuarantineChange,
+  resetMcpQuarantine
 } from './tools/mcpBridge'
 import { TOOL_NAMES } from './tools/toolNames'
 import {
@@ -148,6 +151,9 @@ function post(msg: RuntimeOutbound): void {
     process.send(msg)
   }
 }
+
+// MCP 熔断状态变化实时推给主进程 → 渲染进程（连接器面板展示「已暂停」与恢复入口）
+onMcpQuarantineChange((entries) => post({ type: 'mcp_quarantine', entries }))
 
 function onInbound(handler: (msg: RuntimeInbound) => void): void {
   if (parentPort) {
@@ -1579,6 +1585,13 @@ onInbound((msg) => {
             reason: err instanceof Error ? err.message : String(err)
           })
         )
+      break
+    case 'mcp_quarantine_get':
+      post({ type: 'mcp_quarantine', requestId: msg.requestId, entries: getMcpQuarantineSnapshot() })
+      break
+    case 'mcp_quarantine_reset':
+      resetMcpQuarantine(msg.name)
+      post({ type: 'mcp_quarantine', requestId: msg.requestId, entries: getMcpQuarantineSnapshot() })
       break
     case 'direct_image': {
       const ctrl = new AbortController()

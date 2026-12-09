@@ -22,6 +22,7 @@ import type {
   ComposerMode,
   ModelAnnotationRef,
   ModelProviderProfile,
+  McpQuarantineEntry,
   PermissionMode,
   PersistedPendingInteraction,
   PptProposal,
@@ -129,6 +130,8 @@ export const IPC_CHANNELS = {
   McpCheckConnection: 'mcp:check-connection',
   McpInstallPlugin: 'mcp:install-plugin',
   McpCheckUpdates: 'mcp:check-updates',
+  McpQuarantineGet: 'mcp:quarantine-get',
+  McpQuarantineReset: 'mcp:quarantine-reset',
 
   CadPreviewPrepare: 'cad-preview:prepare',
   ModelPreviewPrepare: 'model-preview:prepare',
@@ -1096,6 +1099,10 @@ export interface DesignAgentBridgeApi {
     installPlugin: (name: string) => Promise<{ ok: boolean; message: string }>
     /** 只读检查连接器包是否有新版本（不下载、不覆盖） */
     checkUpdates: () => Promise<McpUpdateCheckResult>
+    /** 查询运行时侧 MCP 熔断（连续连接失败后暂停重连） */
+    getQuarantine: () => Promise<McpQuarantineEntry[]>
+    /** 解除熔断；缺省 name 时清空全部 */
+    resetQuarantine: (name?: string) => Promise<McpQuarantineEntry[]>
   }
   cadPreview: {
     prepare: (filePath: string) => Promise<CadPreviewResult>

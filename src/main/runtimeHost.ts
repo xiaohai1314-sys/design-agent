@@ -3,7 +3,13 @@ import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { appLog, logRuntimePipe } from './appLogger'
-import type { ModelProviderProfile, RuntimeInbound, RuntimeMcpServerSpec, RuntimeOutbound } from '@shared/protocol'
+import type {
+  McpQuarantineEntry,
+  ModelProviderProfile,
+  RuntimeInbound,
+  RuntimeMcpServerSpec,
+  RuntimeOutbound
+} from '@shared/protocol'
 import type { DirectImageResult, ForceCompactResult, SideAskPayload, SideAskResult } from '@shared/ipc'
 
 export class AgentRuntimeHost extends EventEmitter {
@@ -101,6 +107,16 @@ export class AgentRuntimeHost extends EventEmitter {
         }
         return
       }
+      if (msg.type === 'mcp_quarantine') {
+        const cb = msg.requestId ? this.pendingReplies.get(msg.requestId) : undefined
+        if (cb && msg.requestId) {
+          this.pendingReplies.delete(msg.requestId)
+          cb(msg)
+        }
+        // 主动推送同样转发给渲染进程，连接器面板才能实时显示「已暂停」
+        this.emit('outbound', msg)
+        return
+      }
       if (msg.type === 'force_compact_done' || msg.type === 'side_answer' || msg.type === 'direct_image_done') {
         const cb = this.pendingReplies.get(msg.requestId)
         if (cb) {
@@ -156,6 +172,43 @@ export class AgentRuntimeHost extends EventEmitter {
         resolveCheck(res)
       })
       this.send({ type: 'mcp_check', requestId, server: spec })
+    })
+  }
+
+  /**
+   * 查询 / 解除运行时侧 MCP 熔断（连续握手失败后暂停重连）。
+   * 运行时就绪前不做等待：直接返回空快照，避免打开面板时卡住。
+   */
+  getMcpQuarantine(): Promise<McpQuarantineEntry[]> {
+    if (!this.running) return Promise.resolve([])
+    const requestId = randomUUID()
+    return new Promise((resolveEntries) => {
+      const timer = setTimeout(() => {
+        this.pendingReplies.delete(requestId)
+        resolveEntries([])
+      }, 3000)
+      this.pendingReplies.set(requestId, (msg) => {
+        clearTimeout(timer)
+        resolveEntries(msg.type === 'mcp_quarantine' ? msg.entries : [])
+      })
+      this.send({ type: 'mcp_quarantine_get', requestId })
+    })
+  }
+
+  /** 解除熔断；缺省 name 时清空全部。返回解除后的快照 */
+  resetMcpQuarantine(name?: string): Promise<McpQuarantineEntry[]> {
+    if (!this.running) return Promise.resolve([])
+    const requestId = randomUUID()
+    return new Promise((resolveEntries) => {
+      const timer = setTimeout(() => {
+        this.pendingReplies.delete(requestId)
+        resolveEntries([])
+      }, 3000)
+      this.pendingReplies.set(requestId, (msg) => {
+        clearTimeout(timer)
+        resolveEntries(msg.type === 'mcp_quarantine' ? msg.entries : [])
+      })
+      this.send({ type: 'mcp_quarantine_reset', requestId, name })
     })
   }
 
