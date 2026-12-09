@@ -47,8 +47,6 @@ export interface ResourceStamp {
 const CHECKS: Array<{ label: string; rel: string; dir?: boolean; impact: string }> = [
   { label: '内置 Python', rel: 'runtime/python/python.exe', impact: '技能脚本与 Python 类连接器回退到系统 python' },
   { label: '内置 Node', rel: 'runtime/node/node.exe', impact: 'Photoshop 连接器回退到 Electron 自带的 Node' },
-  { label: '规范索引器', rel: 'runtime/reg-indexer.exe', impact: '规范检索回退到逐文件扫描（较慢）' },
-  { label: '原生分词库', rel: 'runtime/design_native.dll', impact: '规范索引器无法运行' },
   { label: 'DWG 转换（LibreDWG）', rel: 'skills/cad/vendor/win64', dir: true, impact: '无法解析 .dwg 图纸（.dxf 不受影响）' },
   { label: 'DWG WASM 回退', rel: 'skills/cad/vendor/web', dir: true, impact: 'LibreDWG WASM 第三级回退不可用（原生 exe/DLL 仍可工作）' },
   { label: '规范语料包', rel: 'regulations', dir: true, impact: '规范检索走用户自配目录' }

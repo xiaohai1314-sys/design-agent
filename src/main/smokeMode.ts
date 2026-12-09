@@ -59,8 +59,7 @@ export async function runSmokeMode(
     const required = [
       join(res, 'skills'),
       join(res, 'presets'),
-      join(res, 'runtime', 'python', 'python.exe'),
-      join(res, 'runtime', 'reg-indexer.exe')
+      join(res, 'runtime', 'python', 'python.exe')
     ]
     for (const p of required) {
       check(`resource:${p.slice(res.length + 1)}`, existsSync(p))

@@ -25,7 +25,6 @@ import { UpdateService, broadcastUpdateState } from './updateService'
 import { PptEditService } from './pptEditService'
 import { resolveCcSwitchKey, type CcSwitchKeyResolver } from './ccSwitchService'
 import { SkillSyncService } from './skillSyncService'
-import { RegulationCorpusService } from './regulationCorpusService'
 import { RegulationClauseService } from './regulationClauseService'
 import { readPriceLibraryStatsFromPath } from './priceLibrary'
 import { appLog, initAppLogger } from './appLogger'
@@ -93,7 +92,6 @@ let modelService: ModelPreviewService
 let mcpManager: McpConnectorManager
 let updateService: UpdateService | null = null
 let skillSyncService: SkillSyncService | null = null
-let regulationCorpusService: RegulationCorpusService | null = null
 let regulationClauseService: RegulationClauseService | null = null
 let pptEditService: PptEditService | null = null
 const pickedFiles = new Set<string>()
@@ -312,7 +310,6 @@ const mainIpcDeps: MainIpcDeps = {
   get jobManager() { return jobManager },
   get updateService() { return updateService },
   get skillSyncService() { return skillSyncService },
-  get regulationCorpusService() { return regulationCorpusService },
   get regulationClauseService() { return regulationClauseService }, set regulationClauseService(value) { regulationClauseService = value },
   get pptEditService() { return pptEditService }, set pptEditService(value) { pptEditService = value },
   getMainWindow: () => mainWindow,
@@ -413,21 +410,6 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   jobManager.load()
   modelService = new ModelPreviewService(join(userData, 'cache', 'models'))
   mcpManager = new McpConnectorManager(userData, resourcesDir)
-  regulationCorpusService = new RegulationCorpusService({
-    userDataDir: userData,
-    managedDir: join(userData, 'regulations-corpus'),
-    bundledDir: join(resourcesDir, 'regulations'),
-    defaultDir: store.getDefaultRegulationDir(),
-    resolveFolder: () => store.resolveRegulationFolder(),
-    resolveManifestUrl: () => {
-      const configured = store.getModelSettings().regulation?.corpusManifestUrl?.trim()
-      return configured || process.env.DESIGN_AGENT_REGULATIONS_SYNC_URL?.trim() || null
-    },
-    getStats: () => store.getRegulationStatsAsync(),
-    regIndexerExe: join(runtimeDir, 'reg-indexer.exe'),
-    pythonExe: existsSync(bundledPy) ? bundledPy : 'python'
-  })
-
   updateService = new UpdateService({ countActiveJobs: () => jobManager.countActive() })
   updateService.onChange(broadcastUpdateState)
 

@@ -13,7 +13,6 @@ const RESUMABLE_KINDS = new Set([
   'inspiration-rebuild',
   'clip-download',
   'calibration-build',
-  'regulation-corpus-update',
   'skill-sync'
 ])
 
@@ -47,8 +46,7 @@ async function runResumedJob(deps: MainIpcDeps, job: JobRecord): Promise<void> {
   const resumed = jm.resume(job.id, {
     cancellable:
       job.kind === 'clip-download' ||
-      job.kind === 'calibration-build' ||
-      job.kind === 'regulation-corpus-update'
+      job.kind === 'calibration-build'
   })
   if (!resumed) return
   const report = (p: JobReport): void => jm.report(job.id, p)
@@ -101,32 +99,6 @@ async function runResumedJob(deps: MainIpcDeps, job: JobRecord): Promise<void> {
         )
         jm.finish(job.id, 'succeeded', { artifactPath: result.outputPath })
         return
-      }
-      case 'regulation-corpus-update': {
-        const service = deps.regulationCorpusService
-        if (!service) throw new Error('语料服务未初始化')
-        // 续跑没有 track 的 controller：本地建一个，取消时中止下载并如实落 cancelled
-        const controller = new AbortController()
-        jm.registerCanceller(job.id, () => {
-          cancelled = true
-          controller.abort()
-        })
-        const result = await service.update(
-          typeof input.manifestUrl === 'string' ? input.manifestUrl : undefined,
-          {
-            signal: controller.signal,
-            onProgress: (p) =>
-              report({
-                step:
-                  p.phase === 'download'
-                    ? `下载语料 ${p.done}/${p.total}${p.file ? `：${p.file}` : ''}`
-                    : `替换语料文件 ${p.done}/${p.total}`,
-                progress: p.total > 0 ? (p.done / p.total) * 100 : undefined
-              })
-          }
-        )
-        if (!result.ok) throw new Error(result.error ?? '语料更新失败')
-        break
       }
       case 'skill-sync': {
         const service = deps.skillSyncService
