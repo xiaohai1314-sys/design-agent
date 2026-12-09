@@ -52,7 +52,6 @@ export class LocalAppStore {
   private readonly defaultDocumentsDir: string
   private readonly defaultInspirationDir: string
   private readonly defaultClipModelDir: string
-  private readonly regIndexerExe: string
 
   private readonly transcriptCache = new Map<string, PersistedTurnItem[]>()
   private readonly dirtyTranscripts = new Set<string>()
@@ -77,7 +76,6 @@ export class LocalAppStore {
     this.defaultDocumentsDir = join(userDataDir, 'documents')
     this.defaultInspirationDir = join(userDataDir, 'inspiration')
     this.defaultClipModelDir = join(userDataDir, 'models', 'chinese-clip-vit-b16')
-    this.regIndexerExe = join(bundledResourcesDir, 'runtime', 'reg-indexer.exe')
     mkdirSync(this.workspacesDir, { recursive: true })
     mkdirSync(this.defaultWorkspaceRoot, { recursive: true })
     mkdirSync(this.defaultRegulationDir, { recursive: true })
@@ -94,7 +92,6 @@ export class LocalAppStore {
       defaultDocumentsDir: string
       defaultInspirationDir: string
       defaultClipModelDir: string
-      regIndexerExe: string
       transcriptCache: Map<string, PersistedTurnItem[]>
       dirtyTranscripts: Set<string>
       transcriptFlushTimer: NodeJS.Timeout | null

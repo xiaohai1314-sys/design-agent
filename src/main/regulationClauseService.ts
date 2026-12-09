@@ -1,35 +1,31 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { extname, isAbsolute, join } from 'node:path'
 import type {
   RegulationChunk,
   RegulationClauseContextResult,
   RegulationCompareResult
 } from '@shared/protocol'
+import type { RegulationDocumentRow } from '@shared/ipc'
 import {
   normalizeStandardNo,
   pickSuccessorClauses,
   standardNameFromSupersededBy,
   standardNoFromSupersededBy
 } from '@shared/regulationCompare'
-
-const execFileAsync = promisify(execFile)
+import { extractHtmlCorpusData, markdownCorpusMeta, parseMarkdownCorpus } from '@shared/markdownCorpus'
 
 /**
  * 规范原文上下文：按 cite 在本地语料里定位条文，返回相邻条文。
  *
- * 优先读 JSON 语料；PDF / Markdown 语料由 reg-indexer 建到条文级，JSON 未命中时
- * 回退查 SQLite 索引（neighbors），让「PDF 第 N 页」和相邻条文对索引语料同样可用。
+ * 规范库只加载整理好的语料包：.json 语料文件、含 corpus-data 数据块的
+ * .html / .htm 底本（数据块内容即同一份语料 JSON）、按条文结构整理的 .md。
+ * 未整理来源（扫描 PDF、随手存的网页、docx 等）不再自动入库——不是整理过的，不如不要。
  */
 export class RegulationClauseService {
   private cache: { folder: string; stamp: string; chunks: RegulationChunk[] } | null = null
 
-  constructor(
-    private readonly getFolder: () => string,
-    private readonly options: { exePath?: string } = {}
-  ) {}
+  constructor(private readonly getFolder: () => string) {}
 
   async context(cite: string, radius = 2): Promise<RegulationClauseContextResult> {
     const empty: RegulationClauseContextResult = {
@@ -49,15 +45,9 @@ export class RegulationClauseService {
 
     const chunks = await this.load(folder)
     if (chunks.length === 0) {
-      const indexed = await this.contextFromIndex(folder, cite, radius)
-      if (indexed) return indexed
       return {
         ...empty,
-        // PDF 语料其实已由 reg-indexer 建到条文级，只是本服务只读 JSON 语料。
-        // 不能直接说「用 PDF 第 N 页按钮」——未核实引用没有本轮检索结果兜底时，
-        // 阅读器里根本没有这个按钮，那句话会把用户指向不存在的控件。
-        error:
-          '本地语料里没有该条文的 JSON 记录（当前规范库是 PDF 索引）；如条文来自本轮检索结果，可用「PDF 第 N 页」查看原文版面，否则请重新检索核实后再作答'
+        error: '本地语料里没有条文记录（规范库只加载整理好的语料包：.json、含 corpus-data 数据块的 .html、按条文结构整理的 .md）'
       }
     }
 
@@ -71,8 +61,6 @@ export class RegulationClauseService {
             compactCite(`${c.standardNo}${c.clauseId}`) === target)
       )
     if (!current) {
-      const indexed = await this.contextFromIndex(folder, cite, radius)
-      if (indexed) return indexed
       return { ...empty, error: `未在本地语料中找到条文：${cite}` }
     }
 
@@ -91,47 +79,6 @@ export class RegulationClauseService {
       current,
       before: siblings.slice(Math.max(0, from - radius), from),
       after: siblings.slice(from + 1, from + 1 + radius)
-    }
-  }
-
-  /** PDF 索引语料：查 reg-indexer 的条文级邻居；失败或未命中返回 null，由调用方给原错误 */
-  private async contextFromIndex(
-    folder: string,
-    cite: string,
-    radius: number
-  ): Promise<RegulationClauseContextResult | null> {
-    const exe = this.options.exePath
-    if (!exe || !existsSync(exe)) return null
-    const dbPath = join(folder, '.design-agent-reg-index.db')
-    if (!existsSync(dbPath)) return null
-    try {
-      const { stdout } = await execFileAsync(
-        exe,
-        ['neighbors', '--db', dbPath, '--cite', cite, '--radius', String(radius)],
-        { timeout: 5000, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024 }
-      )
-      const parsed = JSON.parse(stdout) as {
-        found?: boolean
-        chunks?: Array<Record<string, unknown>>
-      }
-      if (!parsed.found || !Array.isArray(parsed.chunks)) return null
-      const mapped = parsed.chunks.map(mapIndexChunk)
-      const target = compactCite(cite)
-      const index = mapped.findIndex((c) => compactCite(c.cite) === target)
-      if (index < 0) return null
-      const current = mapped[index]
-      return {
-        ok: true,
-        cite: current.cite,
-        standardNo: current.standardNo,
-        standardName: current.standardName,
-        clauseId: current.clauseId,
-        current,
-        before: mapped.slice(0, index),
-        after: mapped.slice(index + 1)
-      }
-    } catch {
-      return null
     }
   }
 
@@ -161,10 +108,7 @@ export class RegulationClauseService {
     const successorNo = standardNoFromSupersededBy(current.supersededBy)
     if (successorNo) {
       const targetNo = normalizeStandardNo(successorNo)
-      let candidates = all.filter((chunk) => normalizeStandardNo(chunk.standardNo) === targetNo)
-      if (candidates.length === 0) {
-        candidates = await this.queryIndex(folder, current.text, successorNo, 6)
-      }
+      const candidates = all.filter((chunk) => normalizeStandardNo(chunk.standardNo) === targetNo)
       const picked = pickSuccessorClauses(current, candidates)
       const standardName =
         candidates[0]?.standardName || standardNameFromSupersededBy(current.supersededBy) || ''
@@ -213,44 +157,47 @@ export class RegulationClauseService {
     }
   }
 
-  /** 按标准号 + 文本在 reg-indexer 里找继任候选（PDF 索引语料用） */
-  private async queryIndex(
-    folder: string,
-    query: string,
-    standard: string,
-    limit: number
-  ): Promise<RegulationChunk[]> {
-    const exe = this.options.exePath
-    if (!exe || !existsSync(exe)) return []
-    const dbPath = join(folder, '.design-agent-reg-index.db')
-    if (!existsSync(dbPath)) return []
-    try {
-      const { stdout } = await execFileAsync(
-        exe,
-        [
-          'query',
-          '--folder',
-          folder,
-          '--db',
-          dbPath,
-          '--q',
-          query,
-          '--standard',
-          standard,
-          '--limit',
-          String(limit)
-        ],
-        { timeout: 15000, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024 }
-      )
-      const parsed = JSON.parse(stdout) as { chunks?: Array<Record<string, unknown>> }
-      return (parsed.chunks ?? []).map(mapIndexChunk)
-    } catch {
-      return []
+  /** 规范库列表：按语料包文件聚合（名称 / 编号 / 效力 / 条数），供规范库列表页展示 */
+  async documents(): Promise<RegulationDocumentRow[]> {
+    const folder = this.getFolder().trim()
+    if (!folder || !existsSync(folder)) return []
+    const chunks = await this.load(folder)
+    const byFile = new Map<string, RegulationChunk[]>()
+    for (const chunk of chunks) {
+      if (!chunk.sourceFile) continue
+      const list = byFile.get(chunk.sourceFile) ?? []
+      list.push(chunk)
+      byFile.set(chunk.sourceFile, list)
     }
+    const rows: RegulationDocumentRow[] = []
+    for (const [filePath, list] of byFile) {
+      let fileSize = 0
+      let fileMtime = 0
+      try {
+        const s = statSync(filePath)
+        fileSize = s.size
+        fileMtime = s.mtimeMs
+      } catch {
+        // 文件刚被替换/删除时统计失败，清单仍给出条文聚合信息
+      }
+      const first = list[0]
+      rows.push({
+        filePath,
+        title: first.standardName || first.standardNo || filePath,
+        standardCode: first.standardNo,
+        status: first.validityStatus,
+        statusLabel: first.validityStatus,
+        pageCount: list.length,
+        indexStatus: 'ok',
+        fileSize,
+        fileMtime
+      })
+    }
+    return rows.sort((a, b) => b.fileMtime - a.fileMtime)
   }
 
   private async load(folder: string): Promise<RegulationChunk[]> {
-    const files = collectJsonFiles(folder)
+    const files = collectCorpusFiles(folder)
     const stamp = files
       .map((file) => {
         try {
@@ -264,42 +211,21 @@ export class RegulationClauseService {
     if (this.cache && this.cache.folder === folder && this.cache.stamp === stamp) {
       return this.cache.chunks
     }
-    // 逐文件异步读取：避免主线程同步读大 JSON 语料（最长阻塞可达秒级）
-    const groups = await Promise.all(files.map((file) => parseJsonFile(file, folder)))
-    const chunks: RegulationChunk[] = groups.flat()
+    const chunks = await loadRegulationChunks(folder)
     this.cache = { folder, stamp, chunks }
     return chunks
   }
 }
 
-function mapIndexChunk(item: Record<string, unknown>): RegulationChunk {
-  const sourceFile = typeof item.sourceFile === 'string' ? item.sourceFile : ''
-  return {
-    cite: String(item.cite ?? ''),
-    standardName: String(item.standardName ?? ''),
-    standardNo: String(item.standardNo ?? ''),
-    clauseId: String(item.clauseId ?? ''),
-    ...(typeof item.pageNo === 'number' ? { pageNo: item.pageNo } : {}),
-    ...(sourceFile.toLowerCase().endsWith('.pdf') && existsSync(sourceFile)
-      ? { sourcePdf: sourceFile }
-      : {}),
-    text: String(item.text ?? ''),
-    ...(typeof item.explanation === 'string' && item.explanation
-      ? { explanation: item.explanation }
-      : {}),
-    validityStatus: String(item.validityStatus ?? ''),
-    ...(typeof item.supersededBy === 'string' && item.supersededBy
-      ? { supersededBy: item.supersededBy }
-      : {}),
-    ...(typeof item.warningText === 'string' && item.warningText
-      ? { warningText: item.warningText }
-      : {}),
-    isMandatory: Boolean(item.isMandatory),
-    ...(sourceFile ? { sourceFile } : {})
-  }
+/** 加载一个规范库目录里的全部整理语料（语义索引构建等主进程消费者共用） */
+export async function loadRegulationChunks(folder: string): Promise<RegulationChunk[]> {
+  const files = collectCorpusFiles(folder)
+  // 逐文件异步读取：避免主线程同步读大 JSON 语料（最长阻塞可达秒级）
+  const groups = await Promise.all(files.map((file) => parseCorpusFile(file, folder)))
+  return groups.flat()
 }
 
-function collectJsonFiles(root: string, acc: string[] = []): string[] {
+function collectCorpusFiles(root: string, acc: string[] = []): string[] {
   let entries
   try {
     entries = readdirSync(root, { withFileTypes: true })
@@ -310,22 +236,35 @@ function collectJsonFiles(root: string, acc: string[] = []): string[] {
     if (entry.name.startsWith('.')) continue
     const full = join(root, entry.name)
     if (entry.isDirectory()) {
-      collectJsonFiles(full, acc)
-    } else if (entry.isFile() && extname(entry.name).toLowerCase() === '.json') {
-      acc.push(full)
+      collectCorpusFiles(full, acc)
+    } else if (entry.isFile()) {
+      const ext = extname(entry.name).toLowerCase()
+      if (ext === '.json' || ext === '.html' || ext === '.htm' || ext === '.md') acc.push(full)
     }
   }
   return acc
 }
 
-async function parseJsonFile(filePath: string, folder: string): Promise<RegulationChunk[]> {
+async function parseCorpusFile(filePath: string, folder: string): Promise<RegulationChunk[]> {
   try {
-    const parsed = JSON.parse(await readFile(filePath, 'utf8')) as
+    const raw = await readFile(filePath, 'utf8')
+    const ext = extname(filePath).toLowerCase()
+    if (ext === '.md') {
+      // MD 语料包：按条文结构切分；识别不出条文结构整份跳过并留痕，不切碎硬塞
+      const base = filePath.split(/[\\/]/).pop() ?? ''
+      const parsed = parseMarkdownCorpus(raw, markdownCorpusMeta(raw, base))
+      if (!parsed) {
+        console.warn(`[regulation] 跳过无条文结构的 Markdown 语料：${filePath}`)
+        return []
+      }
+      return parsed.map((chunk) => ({ ...chunk, sourceFile: filePath }))
+    }
+    const jsonText = ext === '.json' ? raw : extractHtmlCorpusData(raw)
+    if (jsonText === null) return []
+    const parsed = JSON.parse(jsonText) as
       | Array<Record<string, unknown>>
       | { citations?: Array<Record<string, unknown>>; chunks?: Array<Record<string, unknown>> }
-    const list = Array.isArray(parsed)
-      ? parsed
-      : (parsed.citations ?? parsed.chunks ?? [])
+    const list = Array.isArray(parsed) ? parsed : (parsed.citations ?? parsed.chunks ?? [])
     return list
       .filter((item) => item && typeof item.text === 'string' && item.text.trim())
       .map((item) => ({
@@ -336,9 +275,9 @@ async function parseJsonFile(filePath: string, folder: string): Promise<Regulati
         ...(typeof item.pageNo === 'number' ? { pageNo: item.pageNo } : {}),
         ...((): { sourcePdf?: string } => {
           // 语料里的 path 指向原始 PDF 时，只有文件真的存在才带上——否则界面上会出现点不开的按钮
-          const raw = typeof item.path === 'string' ? item.path.trim() : ''
-          if (!raw || !raw.toLowerCase().endsWith('.pdf')) return {}
-          const resolved = isAbsolute(raw) ? raw : join(folder, raw)
+          const rawPath = typeof item.path === 'string' ? item.path.trim() : ''
+          if (!rawPath || !rawPath.toLowerCase().endsWith('.pdf')) return {}
+          const resolved = isAbsolute(rawPath) ? rawPath : join(folder, rawPath)
           return existsSync(resolved) ? { sourcePdf: resolved } : {}
         })(),
         text: String(item.text ?? ''),

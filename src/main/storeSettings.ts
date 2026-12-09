@@ -1,7 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { readFile, readdir, stat as statAsync } from 'node:fs/promises'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { extname, join } from 'node:path'
 import type {
   AppGeneralSettings,
@@ -18,9 +16,11 @@ import type {
 } from '@shared/protocol'
 import { samePath } from '@shared/workspacePaths'
 import { normalizeImageGenConfig } from '@shared/imageChannels'
+import { extractHtmlCorpusData, markdownCorpusMeta, parseMarkdownCorpus } from '@shared/markdownCorpus'
 import { readJsonSafe, writeJsonAtomic, mapApiKeys, encryptSecret, decryptSecret, getSafeStorage, hasPlaintextKeys } from './storeInternals'
 
-const execFileAsync = promisify(execFile)
+/** 规范库只认整理语料包：JSON / 含 corpus-data 的 HTML 底本 / 按条文结构整理的 MD */
+const CORPUS_EXTENSIONS = ['.json', '.html', '.htm', '.md']
 
 /**
  * 设置域（权限模式 / 通用设置 / 模型设置 / 规范目录）从 LocalAppStore 拆出（ADR #13 拆分纪律）。
@@ -34,7 +34,6 @@ export class SettingsDomain {
     defaultDocumentsDir: string
     defaultInspirationDir: string
     defaultClipModelDir: string
-    regIndexerExe: string
   }) {}
 
   settingsPath(): string {
@@ -98,8 +97,7 @@ export class SettingsDomain {
       defaultSize: '1024x1024'
     }
     const defaultRegulation: RegulationConfig = {
-      folderPath: this.store.defaultRegulationDir,
-      corpusManifestUrl: ''
+      folderPath: this.store.defaultRegulationDir
     }
     const defaultDocuments: RegulationConfig = {
       folderPath: this.store.defaultDocumentsDir
@@ -293,27 +291,23 @@ export class SettingsDomain {
             walk(full)
           } else if (entry.isFile()) {
             const ext = extname(entry.name).toLowerCase()
-            if (['.json', '.md', '.txt', '.pdf', '.docx', '.html', '.htm'].includes(ext)) {
-              fileCount += 1
-              if (sampleFiles.length < 12) sampleFiles.push(entry.name)
-              try {
-                const mtime = statSync(full).mtimeMs
-                if (mtime > latestMtime) latestMtime = mtime
-              } catch {
-                // 忽略单个文件的时间读取失败
-              }
-              if (ext === '.json') {
-                const parsed = this.parseJsonForStats(readFileSync(full, 'utf8'))
-                if (Array.isArray(parsed)) {
-                  chunkCount += parsed.length
-                } else if (parsed && typeof parsed === 'object') {
-                  const obj = parsed as { citations?: unknown[]; chunks?: unknown[] }
-                  if (Array.isArray(obj.citations)) chunkCount += obj.citations.length
-                  else if (Array.isArray(obj.chunks)) chunkCount += obj.chunks.length
-                }
-              } else {
-                chunkCount += 1
-              }
+            if (!CORPUS_EXTENSIONS.includes(ext)) continue
+            let text: string
+            try {
+              text = readFileSync(full, 'utf8')
+            } catch {
+              continue
+            }
+            const counted = this.countCorpusText(text, ext, entry.name)
+            if (counted === null) continue
+            fileCount += 1
+            chunkCount += counted
+            if (sampleFiles.length < 12) sampleFiles.push(entry.name)
+            try {
+              const mtime = statSync(full).mtimeMs
+              if (mtime > latestMtime) latestMtime = mtime
+            } catch {
+              // 忽略单个文件的时间读取失败
             }
           }
         }
@@ -333,29 +327,32 @@ export class SettingsDomain {
   }
 
   /**
-   * 规范库统计：目录遍历与 JSON 解析全部异步（fs/promises），不再在主线程同步读大 JSON；
-   * DB stats 子进程异步执行，避免在 Electron 主线程上阻塞。
+   * 一份语料文件的条文数；不是语料包（HTML 无数据块 / MD 无条文结构）返回 null，统计里整份不计。
+   * JSON 解析失败按 0 条计（文件在、内容坏，不产生条文）。
+   */
+  private countCorpusText(text: string, ext: string, baseName: string): number | null {
+    if (ext === '.md') {
+      const parsed = parseMarkdownCorpus(text, markdownCorpusMeta(text, baseName))
+      return parsed ? parsed.length : null
+    }
+    const jsonText = ext === '.json' ? text : extractHtmlCorpusData(text)
+    if (jsonText === null) return null
+    const parsed = this.parseJsonForStats(jsonText)
+    if (Array.isArray(parsed)) return parsed.length
+    if (parsed && typeof parsed === 'object') {
+      const obj = parsed as { citations?: unknown[]; chunks?: unknown[] }
+      if (Array.isArray(obj.citations)) return obj.citations.length
+      if (Array.isArray(obj.chunks)) return obj.chunks.length
+    }
+    return 0
+  }
+
+  /**
+   * 规范库统计：目录遍历与语料解析全部异步（fs/promises），不在主线程同步读大文件。
+   * 只统计整理语料包（JSON / HTML 底本 / MD），与加载侧口径一致。
    */
   async getRegulationStatsAsync(): Promise<RegulationStatsResult> {
-    const stats = await this.getRegulationStatsFsAsync()
-    const folderPath = this.resolveRegulationFolder()
-    const dbPath = join(folderPath, '.design-agent-reg-index.db')
-    if (!existsSync(dbPath) || !existsSync(this.store.regIndexerExe)) return stats
-    try {
-      const { stdout } = await execFileAsync(this.store.regIndexerExe, ['stats', '--db', dbPath], {
-        timeout: 2500,
-        encoding: 'utf8',
-        windowsHide: true,
-        maxBuffer: 4 * 1024 * 1024
-      })
-      const dbStats = JSON.parse(stdout) as { totalPages?: number }
-      if (typeof dbStats.totalPages === 'number' && dbStats.totalPages > stats.chunkCount) {
-        return { ...stats, chunkCount: dbStats.totalPages }
-      }
-    } catch {
-      // fallback to file-walk count
-    }
-    return stats
+    return this.getRegulationStatsFsAsync()
   }
 
   private async getRegulationStatsFsAsync(): Promise<RegulationStatsResult> {
@@ -382,32 +379,23 @@ export class SettingsDomain {
         }
         if (!entry.isFile()) continue
         const ext = extname(entry.name).toLowerCase()
-        if (!['.json', '.md', '.txt', '.pdf', '.docx', '.html', '.htm'].includes(ext)) continue
+        if (!CORPUS_EXTENSIONS.includes(ext)) continue
+        let text: string
+        try {
+          text = await readFile(full, 'utf8')
+        } catch {
+          continue
+        }
+        const counted = this.countCorpusText(text, ext, entry.name)
+        if (counted === null) continue
         fileCount += 1
+        chunkCount += counted
         if (sampleFiles.length < 12) sampleFiles.push(entry.name)
         try {
           const mtime = (await statAsync(full)).mtimeMs
           if (mtime > latestMtime) latestMtime = mtime
         } catch {
           // 忽略单个文件的时间读取失败
-        }
-        if (ext === '.json') {
-          let text = ''
-          try {
-            text = await readFile(full, 'utf8')
-          } catch {
-            continue
-          }
-          const parsed = this.parseJsonForStats(text)
-          if (Array.isArray(parsed)) {
-            chunkCount += parsed.length
-          } else if (parsed && typeof parsed === 'object') {
-            const obj = parsed as { citations?: unknown[]; chunks?: unknown[] }
-            if (Array.isArray(obj.citations)) chunkCount += obj.citations.length
-            else if (Array.isArray(obj.chunks)) chunkCount += obj.chunks.length
-          }
-        } else {
-          chunkCount += 1
         }
       }
     }

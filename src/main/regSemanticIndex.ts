@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto'
-import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import {
   REG_SEMANTIC_MANIFEST_FILE,
   REG_SEMANTIC_SNIPPET_CHARS,
@@ -16,11 +14,10 @@ import {
 } from '@shared/regSemantic'
 import { TEXT_EMBED_DIM, TEXT_EMBED_MODEL_ID } from '@shared/textEmbedModel'
 import { textEmbedMany } from './textEmbedCompute'
+import { loadRegulationChunks } from './regulationClauseService'
 import { loadRegSemanticIndex, readRegSemanticStatus, invalidateRegSemanticCache } from '../runtime/tools/regSemanticStore'
 
-const execFileAsync = promisify(execFile)
 const EMBED_BATCH = 16
-const DB_FILE = '.design-agent-reg-index.db'
 
 export interface RegSemanticPaths {
   dir: string
@@ -51,78 +48,9 @@ export function getRegSemanticBuildState(): RegSemanticBuildState {
   return { ...buildState }
 }
 
-interface ExportedPage {
-  sourceFile: string
-  docTitle: string
-  standardCode: string
-  statusLabel: string
-  pageNo: number
-  clauseId: string
-  cite: string
-  stdName: string
-  stdNo: string
-  validity: string
-  explanation: string
-  isMandatory: boolean
-  text: string
-}
-
-const EXPORT_SCRIPT = `
-import sqlite3, sys, json
-from pathlib import Path
-db, out = sys.argv[1], sys.argv[2]
-con = sqlite3.connect(Path(db).as_uri() + '?mode=ro', uri=True)
-rows = con.execute("""
-SELECT d.file_path, d.doc_title, d.standard_code, d.status_label,
-       p.page_no, p.clause_id, p.cite, p.row_std_name, p.row_std_no, p.row_validity,
-       p.explanation, p.is_mandatory, p.page_text
-FROM reg_pages p JOIN reg_documents d ON d.id = p.doc_id
-ORDER BY d.file_path, p.page_no
-""")
-n = 0
-with open(out, 'w', encoding='utf-8') as f:
-    for r in rows:
-        obj = {
-            'sourceFile': r[0] or '', 'docTitle': r[1] or '', 'standardCode': r[2] or '',
-            'statusLabel': r[3] or '', 'pageNo': int(r[4] or 1), 'clauseId': r[5] or '',
-            'cite': r[6] or '', 'stdName': r[7] or '', 'stdNo': r[8] or '',
-            'validity': r[9] or '', 'explanation': r[10] or '',
-            'isMandatory': bool(r[11]), 'text': r[12] or ''
-        }
-        f.write(json.dumps(obj, ensure_ascii=False) + '\\n')
-        n += 1
-print(n)
-`
-
-async function exportPages(
-  pythonExe: string,
-  dbPath: string,
-  outPath: string
-): Promise<ExportedPage[]> {
-  await execFileAsync(pythonExe, ['-I', '-c', EXPORT_SCRIPT, dbPath, outPath], {
-    timeout: 180_000,
-    encoding: 'utf8',
-    windowsHide: true,
-    maxBuffer: 2 * 1024 * 1024
-  })
-  const lines = readFileSync(outPath, 'utf8').split('\n')
-  const pages: ExportedPage[] = []
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    try {
-      pages.push(JSON.parse(trimmed) as ExportedPage)
-    } catch {
-      // 单行损坏不阻断整批
-    }
-  }
-  return pages
-}
-
 export interface BuildRegSemanticOptions {
   userData: string
   folder: string
-  pythonExe: string
   modelDir: string
   onProgress?: (progress: RegSemanticBuildProgress) => void
 }
@@ -137,7 +65,7 @@ export interface BuildRegSemanticResult {
 
 /**
  * 构建/增量更新语义侧车：
- * Python 只读导出 reg_pages（不碰 C# 索引）→ 按正文哈希复用旧向量 → 只嵌入新增/变更页。
+ * 直接读规范库目录里的整理语料包（JSON / HTML 底本）→ 按正文哈希复用旧向量 → 只嵌入新增/变更条。
  */
 export async function buildRegSemanticIndex(
   options: BuildRegSemanticOptions
@@ -150,52 +78,53 @@ export async function buildRegSemanticIndex(
   }
   const paths = regSemanticPaths(options.userData, options.folder)
   try {
-    const dbPath = join(options.folder, DB_FILE)
-    if (!existsSync(dbPath)) {
-      throw new Error('规范索引库不存在：请先在规范库页面刷新统计（会建立索引）后再建语义索引')
-    }
     mkdirSync(paths.dir, { recursive: true })
-    const pagesFile = join(paths.dir, 'pages.jsonl')
     report('export', 0, 0)
-    const pages = await exportPages(options.pythonExe, dbPath, pagesFile)
-    rmSync(pagesFile, { force: true })
-    const unique = new Map<string, ExportedPage>()
-    for (const page of pages) {
-      const key = regSemanticKey(page)
-      if (!unique.has(key)) unique.set(key, page)
+    const chunks = await loadRegulationChunks(options.folder)
+    const unique = new Map<string, (typeof chunks)[number]>()
+    for (const chunk of chunks) {
+      const key = regSemanticKey({
+        sourceFile: chunk.sourceFile ?? '',
+        pageNo: chunk.pageNo ?? 0,
+        clauseId: chunk.clauseId,
+        cite: chunk.cite
+      })
+      if (!unique.has(key)) unique.set(key, chunk)
     }
-    const list = [...unique.entries()].filter(([, page]) => page.text.trim().length > 0)
-    if (list.length === 0) throw new Error('索引库里没有可嵌入的正文（请确认规范文档已成功解析）')
+    const list = [...unique.entries()].filter(([, chunk]) => chunk.text.trim().length > 0)
+    if (list.length === 0) {
+      throw new Error('语料里没有可嵌入的正文（请确认规范库目录里有整理好的语料包）')
+    }
 
     const previous = loadRegSemanticIndex(paths.dir)
     const oldByKey = new Map(previous?.manifest.entries.map((entry) => [entry.key, entry]) ?? [])
     const vectors = new Float32Array(list.length * TEXT_EMBED_DIM)
     const entries: RegSemanticEntry[] = []
-    const pending: Array<{ index: number; text: string; page: ExportedPage; key: string; hash: string }> = []
+    const pending: Array<{ index: number; text: string; key: string; hash: string }> = []
     let reused = 0
 
-    list.forEach(([key, page], index) => {
-      const hash = createHash('sha1').update(page.text).digest('hex')
+    list.forEach(([key, chunk], index) => {
+      const hash = createHash('sha1').update(chunk.text).digest('hex')
       const old = oldByKey.get(key)
       if (old && old.hash === hash && previous) {
         vectors.set(previous.vectors.subarray(old.offset, old.offset + TEXT_EMBED_DIM), index * TEXT_EMBED_DIM)
         reused += 1
       } else {
-        pending.push({ index, text: page.text, page, key, hash })
+        pending.push({ index, text: chunk.text, key, hash })
       }
       entries.push({
         key,
-        sourceFile: page.sourceFile,
-        pageNo: page.pageNo,
-        clauseId: page.clauseId,
-        cite: page.cite,
-        standardName: page.stdName || page.docTitle,
-        standardNo: page.stdNo || page.standardCode,
-        validityStatus: page.validity || page.statusLabel,
-        isMandatory: page.isMandatory,
+        sourceFile: chunk.sourceFile ?? '',
+        pageNo: chunk.pageNo ?? 0,
+        clauseId: chunk.clauseId,
+        cite: chunk.cite,
+        standardName: chunk.standardName,
+        standardNo: chunk.standardNo,
+        validityStatus: chunk.validityStatus,
+        isMandatory: Boolean(chunk.isMandatory),
         hash,
         offset: index * TEXT_EMBED_DIM,
-        text: page.text.slice(0, REG_SEMANTIC_SNIPPET_CHARS)
+        text: chunk.text.slice(0, REG_SEMANTIC_SNIPPET_CHARS)
       })
     })
 
