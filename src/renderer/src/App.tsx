@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import type { AgentAttachment, SceneParam } from '@shared/protocol'
+import type { SceneParam } from '@shared/protocol'
 import type { CalibrationLayerTemplate, ProjectSummary } from '@shared/ipc'
-import type { FeatureSubmission } from './features/taskForm/compose'
 import {
   filterActiveRecognizedCandidates,
   useWorkspaceStore,
@@ -38,6 +37,8 @@ import { MODE_HEADLINE } from './components/WorkspaceModeHome'
 import { LocalLibraryView } from './components/LocalLibraryView'
 import { ProjectListView } from './components/ProjectListView'
 import { useQueuedSend } from './hooks/useQueuedSend'
+import { useAttachmentHandlers } from './hooks/useAttachmentHandlers'
+import { useFeatureActions } from './hooks/useFeatureActions'
 // 重型面板按需加载：首屏只保留聊天壳，画布/校准台/平面审核进入时再拉取对应 chunk
 const PlanReviewModal = React.lazy(() => import('./components/PlanReviewModal').then((m) => ({ default: m.PlanReviewModal })))
 const CalibrationWorkbench = React.lazy(() => import('./components/CalibrationWorkbench').then((m) => ({ default: m.CalibrationWorkbench })))
@@ -134,7 +135,6 @@ export const App: React.FC = () => {
     setSettingsInitialTab(tab)
     setSettingsModalOpen(true)
   }
-  const [attachments, setAttachments] = useState<AgentAttachment[]>([])
   const [todoOpen, setTodoOpen] = useState(false)
   const [plusMenuOpen, setPlusMenuOpen] = useState(false)
   const [plusSubmenu, setPlusSubmenu] = useState<'none' | 'recent' | 'conv' | 'mcp'>('none')
@@ -165,6 +165,14 @@ export const App: React.FC = () => {
   }, [init])
 
   const activeTask = tasks.find((t) => t.id === activeTaskId) ?? null
+  const {
+    attachments,
+    setAttachments,
+    appendAttachedFiles,
+    handlePickFiles,
+    handleDropFiles,
+    handlePaste
+  } = useAttachmentHandlers({ rootDir: activeTask?.rootDir, openFilePreview, setDragOver })
   const configuredProfiles = (modelSettings?.profiles ?? []).filter((p) =>
     Boolean(p.apiKey?.trim())
   )
@@ -178,68 +186,25 @@ export const App: React.FC = () => {
     configuredProfiles
   )
 
-  const handlePickFiles = async (role?: 'project_material' | 'ppt_template'): Promise<void> => {
-    const picked = await window.designAgent.agent.pickFiles()
-    if (picked.length > 0) {
-      const withRole = role ? picked.map((p) => ({ ...p, role })) : picked
-      setAttachments((prev) => {
-        const existing = new Set(prev.map((p) => p.path))
-        return [...prev, ...withRole.filter((p) => !existing.has(p.path))]
-      })
-      const firstPreviewable = withRole.find((p) =>
-        /\.(dwg|dxf|skp|3dm|glb|gltf|obj|fbx|stl|ply|dae|3ds|blend|max|pdf|xlsx|xls|docx|pptx)$/i.test(p.name)
-      )
-      if (firstPreviewable) {
-        openFilePreview(firstPreviewable.path, firstPreviewable.name)
-      }
-    }
-  }
-
-  const handleSubmitFeature = async (sub: FeatureSubmission): Promise<void> => {
-    if (!hasApiKey) {
-      openSettingsAt('llm')
-      return
-    }
-    setSendError(null)
-    await createNewTask({ title: sub.title })
-    setActiveView('chat')
-    setActiveScenePreset(null)
-    setSceneParamValues({})
-    const res = await sendMessage({
-      text: sub.text,
-      attachments: sub.attachments.length > 0 ? sub.attachments : undefined,
-      sceneParam: sub.sceneParam
-    })
-    if (!res.ok && res.error) {
-      setSendError(res.error)
-      setInputText(sub.text)
-      setAttachments(sub.attachments)
-    }
-  }
+  const { handleSubmitFeature, handleFillFeature } = useFeatureActions({
+    hasApiKey,
+    openSettingsAt,
+    setSendError,
+    createNewTask,
+    setActiveView,
+    setComposerMode,
+    setInputText,
+    setAttachments,
+    setActiveScenePreset,
+    setSceneParamValues,
+    sendMessage,
+    activeTaskId,
+    turnCount,
+    composerMode
+  })
 
   // 交付图卡「局部修改」直开标注弹窗（与智能体发起的 ask_image_edit 互斥）
   const [directImageEdit, setDirectImageEdit] = useDirectImageEditPath()
-
-  const handleFillFeature = async (sub: FeatureSubmission): Promise<void> => {
-    if (!activeTaskId || turnCount > 0) {
-      await createNewTask({ title: sub.title })
-    } else if (composerMode !== 'general') {
-      setComposerMode('general')
-    }
-    setActiveView('chat')
-    setInputText(sub.text)
-    setAttachments(sub.attachments)
-    setActiveScenePreset({
-      id: 'catalog-feature',
-      category: '专业工作流',
-      title: sub.sceneParam.toolTitle || sub.title,
-      desc: '',
-      prompt: sub.text,
-      params: [],
-      sceneParam: sub.sceneParam
-    })
-    setSceneParamValues({})
-  }
 
   const handleOpenFeatureCode = (code: string): void => {
     setInitialToolboxCode(code)
@@ -273,63 +238,6 @@ export const App: React.FC = () => {
   // 项目列表页「资料导入」：在系统文件管理器中打开项目文件夹
   const handleImportProjectAssets = async (project: ProjectSummary): Promise<void> => {
     await window.designAgent.shell.openPath(project.folderPath)
-  }
-
-  const appendAttachedFiles = (items: AgentAttachment[], autoPreview = true): void => {
-    if (items.length === 0) return
-    setAttachments((prev) => {
-      const existing = new Set(prev.map((p) => p.path))
-      return [...prev, ...items.filter((p) => !existing.has(p.path))]
-    })
-    if (!autoPreview) return
-    const firstPreviewable = items.find((p) =>
-      /\.(dwg|dxf|skp|3dm|glb|gltf|obj|fbx|stl|ply|dae|3ds|blend|max|pdf|xlsx|xls|docx|pptx|png|jpg|jpeg|webp)$/i.test(p.name)
-    )
-    if (firstPreviewable) {
-      openFilePreview(firstPreviewable.path, firstPreviewable.name)
-    }
-  }
-
-  const handleDropFiles = async (e: React.DragEvent): Promise<void> => {
-    e.preventDefault()
-    setDragOver(false)
-    const files = Array.from(e.dataTransfer.files)
-    if (files.length === 0) return
-    const imgExts = /\.(png|jpg|jpeg|webp|gif|bmp|svg)$/i
-    const mapped: AgentAttachment[] = []
-    for (const file of files) {
-      const filePath = (await window.designAgent.app?.getPathForFile(file)) || ''
-      if (!filePath) continue
-      mapped.push({
-        path: filePath,
-        name: file.name,
-        kind: imgExts.test(file.name) ? 'image' : 'file',
-        size: file.size
-      })
-    }
-    appendAttachedFiles(mapped)
-  }
-
-  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>): void => {
-    const items = Array.from(e.clipboardData?.items ?? [])
-    const imgItem = items.find((it) => it.type.startsWith('image/'))
-    if (!imgItem) return
-    const blob = imgItem.getAsFile()
-    if (!blob) return
-    e.preventDefault()
-    const reader = new FileReader()
-    reader.onload = async () => {
-      const dataUrl = String(reader.result ?? '')
-      const b64 = dataUrl.replace(/^data:image\/[a-z0-9+.-]+;base64,/i, '')
-      if (!b64) return
-      const att = await window.designAgent.agent.writeTempImage({
-        base64: b64,
-        name: `clipboard_${Date.now()}.png`,
-        rootDir: activeTask?.rootDir
-      })
-      appendAttachedFiles([att])
-    }
-    reader.readAsDataURL(blob)
   }
 
   const handleOpenCharter = async (): Promise<void> => {

@@ -7,11 +7,14 @@ import { WebSearchTab } from './settings/WebSearchTab'
 import { VisionTab } from './settings/VisionTab'
 import { MemoryTab } from './settings/MemoryTab'
 import { DesktopTab } from './settings/DesktopTab'
+import { useCcSwitchImport } from './settings/useCcSwitchImport'
+import { useProfileProbe } from './settings/useProfileProbe'
+import { useProfileCrud } from './settings/useProfileCrud'
+import { ImageChannelProbeResult, ImageChannelTestButtons } from './settings/ImageChannelProbe'
 import { applyThemeMode } from '../lib/theme'
 import { Button } from './ui/Button'
 import type { ImageProbeState, ProbeResultState } from './settings/types'
 import {
-  Activity,
   BookMarked,
   BrainCircuit,
   Check,
@@ -22,7 +25,6 @@ import {
   Image as ImageIcon,
   Import,
   KeyRound,
-  LoaderCircle,
   Plus,
   Search,
   Settings2,
@@ -38,13 +40,10 @@ import type {
   ImageChannelTestLevel,
   ImageChannelTestResult,
   ImageGenChannel,
-  InspirationRebuildResult,
-  ModelProviderProfile
+  InspirationRebuildResult
 } from '@shared/protocol'
 import { isProtocolOnlyChannel, normalizeImageGenConfig } from '@shared/imageChannels'
 import {
-  candidateToProfile,
-  ccCandidateProfileId,
   filterActiveRecognizedCandidates,
   useWorkspaceStore
 } from '../store/useWorkspaceStore'
@@ -170,156 +169,41 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     }
   }, [open, tab, clipDirForStatus])
 
+  const { openCcSwitchPicker, probeCandidate, probeCheckedCandidates, confirmImportCcSwitch } =
+    useCcSwitchImport({
+      draft,
+      setDraft,
+      setSelectedId,
+      ccCandidates,
+      ccChecked,
+      setCcPickerOpen,
+      setCcLoading,
+      setCcError,
+      setCcCandidates,
+      setCcChecked,
+      setCcSearch,
+      setCcProbes
+    })
+
+  const current = draft?.profiles.find((p) => p.id === selectedId) ?? draft?.profiles[0]
+
+  const { testCurrentProfile, testCurrentVision, updateCurrent } = useProfileProbe({
+    current,
+    draft,
+    setDraft,
+    setProfileProbe,
+    setVisionProbe
+  })
+
+  const {
+    addNewProfile,
+    removeCurrent,
+    handlePickRegulationFolder,
+    handlePickDocumentsFolder,
+    handlePickInspirationFolder
+  } = useProfileCrud({ draft, current, setDraft, setSelectedId })
+
   if (!open || !draft) return null
-
-  const current = draft.profiles.find((p) => p.id === selectedId) ?? draft.profiles[0]
-
-  const openCcSwitchPicker = async (): Promise<void> => {
-    setCcPickerOpen(true)
-    setCcLoading(true)
-    setCcError(null)
-    setCcProbes({})
-    setCcSearch('')
-    try {
-      const res = await window.designAgent.models.discoverCcSwitch()
-      setCcCandidates(res.candidates)
-      if (res.error) setCcError(res.error)
-      // 打开 CC 配置时不自动预选任何节点，全部留给用户自己勾选
-      setCcChecked({})
-    } catch (err) {
-      setCcError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setCcLoading(false)
-    }
-  }
-
-  const probeCandidate = async (c: CcSwitchCandidate): Promise<void> => {
-    setCcProbes((prev) => ({ ...prev, [c.uid]: { status: 'testing' } }))
-    const res = await window.designAgent.models.testConnection(candidateToProfile(c))
-    if (
-      res.ok &&
-      (res.resolvedBaseUrl !== undefined ||
-        res.resolvedUseResponsesApi !== undefined ||
-        res.resolvedAuthStyle !== undefined)
-    ) {
-      setCcCandidates((prev) =>
-        prev.map((item) =>
-          item.uid === c.uid
-            ? {
-                ...item,
-                ...(res.resolvedBaseUrl !== undefined ? { baseUrl: res.resolvedBaseUrl } : {}),
-                ...(res.resolvedUseResponsesApi !== undefined
-                  ? { useResponsesApi: res.resolvedUseResponsesApi }
-                  : {}),
-                ...(res.resolvedAuthStyle !== undefined
-                  ? { authStyle: res.resolvedAuthStyle }
-                  : {})
-              }
-            : item
-        )
-      )
-    }
-    setCcProbes((prev) => ({
-      ...prev,
-      [c.uid]: res.ok
-        ? { status: 'ok', latencyMs: res.latencyMs, message: res.detail }
-        : { status: 'fail', latencyMs: res.latencyMs, message: res.error }
-    }))
-  }
-
-  const probeCheckedCandidates = async (): Promise<void> => {
-    const targets = ccCandidates.filter((c) => ccChecked[c.uid])
-    for (let i = 0; i < targets.length; i += 3) {
-      await Promise.all(targets.slice(i, i + 3).map((c) => probeCandidate(c)))
-    }
-  }
-
-  const confirmImportCcSwitch = (): void => {
-    const picked = ccCandidates.filter((c) => ccChecked[c.uid])
-    if (picked.length === 0) return
-
-    const nextProfiles = [...draft.profiles]
-    let firstImportedId = ''
-
-    for (const c of picked) {
-      const generatedId = ccCandidateProfileId(c.uid)
-      const matchIdx = nextProfiles.findIndex(
-        (p) =>
-          p.id === generatedId ||
-          (p.label === c.name && p.baseUrl.replace(/\/+$/, '') === c.baseUrl.replace(/\/+$/, ''))
-      )
-      if (matchIdx >= 0) {
-        const updated = candidateToProfile(c, nextProfiles[matchIdx].id)
-        nextProfiles[matchIdx] = { ...nextProfiles[matchIdx], ...updated }
-        if (!firstImportedId) firstImportedId = nextProfiles[matchIdx].id
-      } else {
-        const created = candidateToProfile(c)
-        nextProfiles.push(created)
-        if (!firstImportedId) firstImportedId = created.id
-      }
-    }
-
-    setDraft({
-      ...draft,
-      activeProfileId: firstImportedId || draft.activeProfileId,
-      profiles: nextProfiles
-    })
-    if (firstImportedId) setSelectedId(firstImportedId)
-    setCcPickerOpen(false)
-  }
-
-  const testCurrentProfile = async (): Promise<void> => {
-    if (!current) return
-    setProfileProbe({ status: 'testing' })
-    const res = await window.designAgent.models.testConnection(current)
-    if (
-      res.ok &&
-      (res.resolvedBaseUrl !== undefined ||
-        res.resolvedUseResponsesApi !== undefined ||
-        res.resolvedAuthStyle !== undefined)
-    ) {
-      updateCurrent({
-        ...(res.resolvedBaseUrl !== undefined ? { baseUrl: res.resolvedBaseUrl } : {}),
-        ...(res.resolvedUseResponsesApi !== undefined
-          ? { useResponsesApi: res.resolvedUseResponsesApi }
-          : {}),
-        ...(res.resolvedAuthStyle !== undefined ? { authStyle: res.resolvedAuthStyle } : {})
-      })
-    }
-    setProfileProbe(
-      res.ok
-        ? { status: 'ok', latencyMs: res.latencyMs, message: res.detail }
-        : { status: 'fail', latencyMs: res.latencyMs, message: res.error }
-    )
-  }
-
-  /** 实测这个对话模型能不能看图，结果直接写回配置的 supportsVision */
-  const testCurrentVision = async (): Promise<void> => {
-    if (!current) return
-    setVisionProbe({ status: 'testing' })
-    const res = await window.designAgent.models.testVision(current)
-    if (res.visionSupported !== undefined) {
-      updateCurrent({
-        supportsVision: res.visionSupported,
-        ...(res.resolvedBaseUrl !== undefined ? { baseUrl: res.resolvedBaseUrl } : {}),
-        ...(res.resolvedUseResponsesApi !== undefined ? { useResponsesApi: res.resolvedUseResponsesApi } : {}),
-        ...(res.resolvedAuthStyle !== undefined ? { authStyle: res.resolvedAuthStyle } : {})
-      })
-    }
-    setVisionProbe(
-      res.ok
-        ? { status: 'ok', latencyMs: res.latencyMs, message: res.detail }
-        : { status: 'fail', latencyMs: res.latencyMs, message: res.error ?? '连接失败，无法判断' }
-    )
-  }
-
-  const updateCurrent = (patch: Partial<ModelProviderProfile>): void => {
-    if (!current) return
-    setDraft({
-      ...draft,
-      profiles: draft.profiles.map((p) => (p.id === current.id ? { ...p, ...patch } : p))
-    })
-  }
 
   const clearImageProbe = (channelId: string): void => {
     setImageProbes((prev) => {
@@ -395,69 +279,16 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     }
   }
 
-  const renderImageTestButtons = (channel: ImageGenChannel): React.ReactNode => {
-    const probe = imageProbes[channel.id]
-    const testing = probe?.status === 'testing'
-    return (
-      <div className="flex items-center gap-2 flex-wrap">
-        <button
-          type="button"
-          disabled={testing}
-          onClick={() => void probeImageChannel(channel, 'probe')}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line-strong bg-surface text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
-        >
-          {testing && probe.level === 'probe' ? (
-            <LoaderCircle className="w-3.5 h-3.5 animate-spin text-brand" />
-          ) : (
-            <Activity className="w-3.5 h-3.5 text-brand" />
-          )}
-          <span>{testing && probe.level === 'probe' ? '测试中…' : '测试'}</span>
-        </button>
-        <button
-          type="button"
-          disabled={testing}
-          onClick={() => void probeImageChannel(channel, 'generate')}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line-strong bg-surface text-secondary-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
-        >
-          {testing && probe.level === 'generate' ? (
-            <LoaderCircle className="w-3.5 h-3.5 animate-spin text-brand" />
-          ) : (
-            <ImageIcon className="w-3.5 h-3.5 text-brand" />
-          )}
-          <span>{testing && probe.level === 'generate' ? '出图测试中…' : '真实出图测试'}</span>
-        </button>
-        <span className="text-xs text-subtle-ink">
-          「测试」为免费探活；「真实出图测试」会实际生成一张图、消耗一次出图调用
-        </span>
-      </div>
-    )
-  }
+  const renderImageTestButtons = (channel: ImageGenChannel): React.ReactNode => (
+    <ImageChannelTestButtons
+      probe={imageProbes[channel.id]}
+      onProbe={(level) => void probeImageChannel(channel, level)}
+    />
+  )
 
-  const renderImageProbeResult = (channel: ImageGenChannel): React.ReactNode => {
-    const probe = imageProbes[channel.id]
-    if (!probe || probe.status === 'testing') return null
-    const levelLabel = probe.level === 'generate' ? '真实出图测试' : '探活'
-    return (
-      <div
-        className={clsx(
-          'rounded-lg px-3 py-2 text-xs border leading-relaxed',
-          probe.status === 'ok'
-            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-            : probe.status === 'warn'
-              ? 'bg-amber-50 border-amber-200 text-amber-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
-        )}
-      >
-        {probe.status === 'ok'
-          ? `✅ ${levelLabel}通过`
-          : probe.status === 'warn'
-            ? `⚠️ ${levelLabel}未完全通过`
-            : `❌ ${levelLabel}失败`}
-        {probe.latencyMs !== undefined ? ` (${probe.latencyMs}ms)` : ''}
-        {probe.message ? `：${probe.message}` : ''}
-      </div>
-    )
-  }
+  const renderImageProbeResult = (channel: ImageGenChannel): React.ReactNode => (
+    <ImageChannelProbeResult probe={imageProbes[channel.id]} />
+  )
 
   const addImageChannel = (): void => {
     const channels = imageChannelsOf(draft.imageGen)
@@ -499,61 +330,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     })
   }
 
-  const addNewProfile = (): void => {
-    const id = `custom_${Date.now()}`
-    const item: ModelProviderProfile = {
-      id,
-      label: '自定义 OpenAI 兼容渠道',
-      protocol: 'openai',
-      baseUrl: 'https://api.openai.com/v1',
-      apiKey: '',
-      model: 'gpt-4o',
-      subagentModel: '',
-      supportsThinking: true,
-      maxOutputTokens: 16384
-    }
-    setDraft({
-      ...draft,
-      activeProfileId: id,
-      profiles: [...draft.profiles, item]
-    })
-    setSelectedId(id)
-  }
 
-  const removeCurrent = (): void => {
-    if (!current) return
-    const rest = draft.profiles.filter((p) => p.id !== current.id)
-    const nextActive =
-      draft.activeProfileId === current.id ? (rest[0]?.id ?? '') : draft.activeProfileId
-    setDraft({
-      ...draft,
-      activeProfileId: nextActive,
-      profiles: rest
-    })
-    setSelectedId(rest[0]?.id ?? '')
-  }
-
-  const handlePickRegulationFolder = async (): Promise<void> => {
-    const folder = await window.designAgent.agent.pickFolder('model-settings')
-    if (folder) {
-      // 保留 regulation 下其他字段（corpusManifestUrl 等），只改 folderPath
-      setDraft({ ...draft, regulation: { ...draft.regulation, folderPath: folder } })
-    }
-  }
-
-  const handlePickDocumentsFolder = async (): Promise<void> => {
-    const folder = await window.designAgent.agent.pickFolder('model-settings')
-    if (folder) {
-      setDraft({ ...draft, documents: { folderPath: folder } })
-    }
-  }
-
-  const handlePickInspirationFolder = async (): Promise<void> => {
-    const folder = await window.designAgent.agent.pickFolder('model-settings')
-    if (folder) {
-      setDraft({ ...draft, inspiration: { ...draft.inspiration, folderPath: folder } })
-    }
-  }
 
   const handlePickClipModelDir = async (): Promise<void> => {
     const folder = await window.designAgent.agent.pickFolder('model-settings')

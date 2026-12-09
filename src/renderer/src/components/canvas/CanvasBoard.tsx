@@ -22,7 +22,6 @@ import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import {
   CANVAS_DEFAULT_VIEW,
   CANVAS_MIN_SIZE,
-  alignSelectedNodes,
   baseName,
   canvasStorageKey,
   computeSnap,
@@ -30,7 +29,6 @@ import {
   shouldCullNode,
   createNodeFromPath,
   decideCanvasLoad,
-  defaultNodeSize,
   emptyCanvas,
   fitImageDimensions,
   getNodesBoundingBox,
@@ -42,15 +40,12 @@ import {
   saveNoticeTransition,
   serializeCanvas,
   toAttachment,
-  type AlignMode,
   type CanvasEdge,
   type CanvasNode,
   type CanvasView,
   type DragState,
-  type NoteTone,
   type SnapGuide
 } from './canvasModel'
-import { findFreeNodePlacement } from './canvasPlacement'
 import { renderCanvasToHiResPng } from './canvasExport'
 import { CanvasNodeView } from './CanvasNodeView'
 import { useCanvasNodeRun, usePendingAiJob, type CanvasJobFinishedPayload, type CanvasPendingAiJob } from './CanvasActionNodes'
@@ -63,12 +58,13 @@ import { CanvasContextMenu } from './CanvasContextMenu'
 import { CanvasToolbar } from './CanvasToolbar'
 import { CanvasDock } from './CanvasDock'
 import { CanvasSearchOverlay } from './CanvasSearchOverlay'
-import { computeFocusView } from './canvasSearch'
-import { computeFitView } from './canvasFit'
 import { useCanvasPackage } from './useCanvasPackage'
 import { useCanvasPersistence } from './useCanvasPersistence'
 import { useCanvasViewportFit } from './useCanvasViewportFit'
 import { useCanvasCapture } from './useCanvasCapture'
+import { useCanvasSelectionOps } from './useCanvasSelectionOps'
+import { useCanvasViewOps } from './useCanvasViewOps'
+import { useCanvasNoteOps } from './useCanvasNoteOps'
 import {
   CanvasAiBar,
   CanvasAlignBar,
@@ -488,191 +484,38 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     return () => window.removeEventListener('pointerdown', close)
   }, [menu])
 
-  const deleteSelected = useCallback(() => {
-    if (selectedEdgeRef.current) {
-      pushHistory()
-      applyGraph(
-        nodesRef.current,
-        edgesRef.current.filter((e) => e.id !== selectedEdgeRef.current)
-      )
-      setSelectedEdgeId(null)
-      return
-    }
-    const sel = selectionRef.current
-    if (sel.size === 0) return
-    const deletable = new Set(
-      nodesRef.current.filter((n) => sel.has(n.id) && !n.locked).map((n) => n.id)
-    )
-    if (deletable.size === 0) {
-      setNotice('选中节点已锁定，请先右键解锁')
-      return
-    }
-    pushHistory()
-    const remainingNodes = nodesRef.current
-      .filter((node) => !deletable.has(node.id))
-      .map((node) => (node.groupId && deletable.has(node.groupId) ? { ...node, groupId: undefined } : node))
-    const remainingEdges = edgesRef.current.filter(
-      (edge) => !deletable.has(edge.from) && !deletable.has(edge.to)
-    )
-    applyGraph(remainingNodes, remainingEdges)
-    setSelection(new Set([...sel].filter((id) => !deletable.has(id))))
-  }, [applyGraph, pushHistory])
+  const {
+    deleteSelected,
+    duplicateSelected,
+    toggleLockSelected,
+    groupSelected,
+    ungroupSelected,
+    bringToFront,
+    handleAlign
+  } = useCanvasSelectionOps({
+    applyGraph,
+    pushHistory,
+    nodesRef,
+    edgesRef,
+    selectionRef,
+    selectedEdgeRef,
+    setSelection,
+    setSelectedEdgeId,
+    setNotice
+  })
 
-  const duplicateSelected = useCallback(
-    (sourceList?: CanvasNode[]) => {
-      const targets =
-        sourceList ?? nodesRef.current.filter((n) => selectionRef.current.has(n.id) && n.status !== 'generating')
-      if (targets.length === 0) return
-      pushHistory()
-      let z = nextZ(nodesRef.current)
-      const idMap = new Map<string, string>()
-      for (const n of targets) idMap.set(n.id, newNodeId())
-      const clones: CanvasNode[] = targets.map((n) => ({
-        ...n,
-        id: idMap.get(n.id)!,
-        x: n.x + 28,
-        y: n.y + 28,
-        z: z++,
-        locked: false,
-        groupId: n.groupId ? idMap.get(n.groupId) : undefined,
-        createdAt: Date.now()
-      }))
-      applyGraph([...nodesRef.current, ...clones])
-      setSelection(new Set(clones.map((c) => c.id)))
-    },
-    [applyGraph, pushHistory]
-  )
-
-  const toggleLockSelected = useCallback(
-    (nodeId?: string) => {
-      const ids = nodeId ? new Set([nodeId]) : selectionRef.current
-      if (ids.size === 0) return
-      const anyUnlocked = nodesRef.current.some((n) => ids.has(n.id) && !n.locked)
-      pushHistory()
-      applyGraph(
-        nodesRef.current.map((n) => (ids.has(n.id) ? { ...n, locked: anyUnlocked } : n))
-      )
-      setNotice(anyUnlocked ? '已锁定节点（防误拖）' : '已解锁节点')
-    },
-    [applyGraph, pushHistory]
-  )
-
-  const groupSelected = useCallback(() => {
-    const sel = nodesRef.current.filter(
-      (node) => selectionRef.current.has(node.id) && node.type !== 'group' && node.status !== 'generating'
-    )
-    if (sel.length < 2) {
-      setNotice('至少选中两个节点才能分组')
-      return
-    }
-    pushHistory()
-    const minX = Math.min(...sel.map((n) => n.x)) - 20
-    const minY = Math.min(...sel.map((n) => n.y)) - 44
-    const maxX = Math.max(...sel.map((n) => n.x + n.w)) + 20
-    const maxY = Math.max(...sel.map((n) => n.y + n.h)) + 20
-    const group: CanvasNode = {
-      id: newNodeId(),
-      type: 'group',
-      x: minX,
-      y: minY,
-      w: maxX - minX,
-      h: maxY - minY,
-      z: Math.max(0, Math.min(...sel.map((n) => n.z)) - 1),
-      title: '方案分组',
-      createdAt: Date.now()
-    }
-    const selIds = new Set(sel.map((n) => n.id))
-    applyGraph([
-      ...nodesRef.current.map((node) => (selIds.has(node.id) ? { ...node, groupId: group.id } : node)),
-      group
-    ])
-    setSelection(new Set([group.id]))
-  }, [applyGraph, pushHistory])
-
-  const ungroupSelected = useCallback(() => {
-    const groups = nodesRef.current.filter(
-      (node) => node.type === 'group' && selectionRef.current.has(node.id)
-    )
-    if (groups.length === 0) return
-    pushHistory()
-    const ids = new Set(groups.map((g) => g.id))
-    applyGraph(
-      nodesRef.current
-        .filter((node) => !ids.has(node.id))
-        .map((node) => (node.groupId && ids.has(node.groupId) ? { ...node, groupId: undefined } : node))
-    )
-    setSelection(new Set())
-  }, [applyGraph, pushHistory])
-
-  const bringToFront = useCallback(
-    (id?: string) => {
-      const targets = id ? [id] : [...selectionRef.current]
-      if (targets.length === 0) return
-      pushHistory()
-      let z = nextZ(nodesRef.current)
-      const set = new Set(targets)
-      applyGraph(nodesRef.current.map((node) => (set.has(node.id) ? { ...node, z: z++ } : node)))
-    },
-    [applyGraph, pushHistory]
-  )
-
-  const handleAlign = useCallback(
-    (mode: AlignMode) => {
-      if (selectionRef.current.size < 2) return
-      pushHistory()
-      applyGraph(alignSelectedNodes(nodesRef.current, selectionRef.current, mode))
-    },
-    [applyGraph, pushHistory]
-  )
-
-  const fitView = useCallback(() => {
-    const rect = viewportRef.current?.getBoundingClientRect()
-    const bounds = getNodesBoundingBox(nodesRef.current)
-    if (!rect || !bounds) {
-      if (nodesRef.current.length === 0) setNotice('画布为空，没有可适应的内容')
-      return
-    }
-    applyView(computeFitView(bounds, { w: rect.width, h: rect.height }))
-  }, [applyView])
-
-  /** 搜索定位：节点平移到视口中心（保持缩放）+ 选中 + 闪烁高亮 */
-  const locateNode = useCallback(
-    (node: CanvasNode) => {
-      const rect = viewportRef.current?.getBoundingClientRect()
-      const size = rect ? { w: rect.width, h: rect.height } : viewportSize
-      applyView(computeFocusView(node, size, viewRef.current.scale))
-      setSelection(new Set([node.id]))
-      setSearchOpen(false)
-      window.clearTimeout(flashTimerRef.current)
-      setFlashNodeId(node.id)
-      flashTimerRef.current = window.setTimeout(() => setFlashNodeId(null), 1800)
-    },
-    [applyView, viewportSize]
-  )
-
-  const zoomBy = useCallback(
-    (factor: number) => {
-      const rect = viewportRef.current?.getBoundingClientRect()
-      const v = viewRef.current
-      const cx = rect ? rect.width / 2 : 400
-      const cy = rect ? rect.height / 2 : 300
-      const nextScale = Math.min(4, Math.max(0.1, v.scale * factor))
-      const wx = (cx - v.x) / v.scale
-      const wy = (cy - v.y) / v.scale
-      applyView({ scale: nextScale, x: cx - wx * nextScale, y: cy - wy * nextScale })
-    },
-    [applyView]
-  )
-
-  const resetZoom = useCallback(() => {
-    const rect = viewportRef.current?.getBoundingClientRect()
-    const v = viewRef.current
-    const cx = rect ? rect.width / 2 : 400
-    const cy = rect ? rect.height / 2 : 300
-    const wx = (cx - v.x) / v.scale
-    const wy = (cy - v.y) / v.scale
-    applyView({ scale: 1, x: cx - wx, y: cy - wy })
-  }, [applyView])
+  const { fitView, locateNode, zoomBy, resetZoom } = useCanvasViewOps({
+    viewportRef,
+    viewRef,
+    nodesRef,
+    viewportSize,
+    applyView,
+    setSelection,
+    setSearchOpen,
+    flashTimerRef,
+    setFlashNodeId,
+    setNotice
+  })
 
   // 键盘快捷键（带完整依赖，输入态完全不劫持）
   useEffect(() => {
@@ -1320,53 +1163,18 @@ export const CanvasBoard: React.FC<CanvasBoardProps> = ({
     setMenu({ x, y, nodeId })
   }
 
-  const addNote = (tone: NoteTone = 'amber'): void => {
-    const size = defaultNodeSize('note')
-    const rect = viewportRef.current?.getBoundingClientRect()
-    const center = rect
-      ? clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2)
-      : { x: 120, y: 120 }
-    const pos = findFreeNodePlacement(nodesRef.current, size, center)
-    pushHistory()
-    const node: CanvasNode = {
-      id: newNodeId(),
-      type: 'note',
-      tone,
-      x: pos.x,
-      y: pos.y,
-      w: size.w,
-      h: size.h,
-      z: nextZ(nodesRef.current),
-      title: '设计备注',
-      note: '',
-      createdAt: Date.now()
-    }
-    applyGraph([...nodesRef.current, node])
-    setSelection(new Set([node.id]))
-  }
-
-  const updateNote = (id: string, note: string): void => {
-    applyGraph(nodesRef.current.map((node) => (node.id === id ? { ...node, note } : node)))
-  }
-
-  const updateNoteTone = (id: string, tone: NoteTone): void => {
-    pushHistory()
-    applyGraph(nodesRef.current.map((node) => (node.id === id ? { ...node, tone } : node)))
-  }
-
-  const startRename = (node: CanvasNode): void => {
-    setRenamingId(node.id)
-    setRenameValue(node.title || '分组')
-  }
-
-  const commitRename = (): void => {
-    const id = renamingId
-    if (!id) return
-    const next = renameValue.trim() || '分组'
-    pushHistory()
-    applyGraph(nodesRef.current.map((node) => (node.id === id ? { ...node, title: next } : node)))
-    setRenamingId(null)
-  }
+  const { addNote, updateNote, updateNoteTone, startRename, commitRename } = useCanvasNoteOps({
+    viewportRef,
+    nodesRef,
+    clientToWorld,
+    applyGraph,
+    pushHistory,
+    setSelection,
+    renamingId,
+    renameValue,
+    setRenamingId,
+    setRenameValue
+  })
 
   const sortedNodes = useMemo(() => {
     return [...nodes].sort((a, b) => {
