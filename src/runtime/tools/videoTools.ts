@@ -23,12 +23,42 @@ const MAX_VIDEO_FRAME_BYTES = 6 * 1024 * 1024
 /** 单次 resume_video_tasks 最多续查的任务数：每个任务一次远端轮询，防止工具长时间阻塞 */
 const MAX_RESUME_TASKS = 5
 
+/** 三帧视觉质检的系统提示：要结论，不要完整转述 */
+export const VIDEO_FRAME_QC_SYSTEM = `你负责检查 AI 生成视频的关键帧。只描述画面里真实可见的内容，不做设计建议。
+判断重点：是否全黑 / 全白 / 严重过曝、明显畸变或穿模、主体缺失、文字乱码、严重重复元素。
+先用「正常」或「异常：原因」给结论，再用一句话描述画面。`
+export const VIDEO_FRAME_QC_INSTRUCTION = '检查这一帧视频画面，先给结论，再一句话描述。'
+
 function encodeFrameDataUrl(filePath: string): string {
   const raw = readFileSync(filePath)
   const mime = mimeForExt(filePath)
   const compressed = compressImageUnderLimit(raw, mime, MAX_VIDEO_FRAME_BYTES, 2048)
   const final = compressed ?? { buf: raw, mime }
   return `data:${final.mime};base64,${final.buf.toString('base64')}`
+}
+
+/** 三帧视觉质检：失败只降级为提示，绝不影响已出片的交付 */
+export async function describeFrames(
+  frames: string[],
+  describeFrame: ((imagePath: string) => Promise<string>) | undefined,
+  signal: AbortSignal
+): Promise<string> {
+  if (!describeFrame || frames.length === 0 || signal.aborted) return ''
+  const verdicts: string[] = []
+  let failed = 0
+  for (const [i, frame] of frames.entries()) {
+    try {
+      const verdict = (await describeFrame(frame)).replace(/\s+/g, ' ').trim()
+      if (verdict) verdicts.push(`第 ${i + 1} 帧：${verdict.slice(0, 120)}`)
+      else failed += 1
+    } catch {
+      failed += 1
+    }
+  }
+  let note = ''
+  if (verdicts.length > 0) note += `；视觉质检：${verdicts.join('；')}`
+  if (failed > 0) note += `；${failed} 帧质检失败，未给结论`
+  return note
 }
 
 /**
@@ -89,6 +119,8 @@ export function createVideoTools(params: {
   recordToolData: (toolCallId: string, data: GenerateVideoToolData) => void
   /** 轮询进度推送到前端（工具卡运行态展示）；同时用于把进度回写台账 */
   onProgress?: (callId: string, ev: VideoProgressEvent) => void
+  /** 三帧视觉质检：调用方已按开关与视觉模型可用性决定是否传入 */
+  describeFrame?: (imagePath: string) => Promise<string>
 }): DynamicStructuredTool[] {
   const channels = resolveImageChannels(params.imageGenConfig).filter(
     (c) => c.enabled && resolveVideoProtocol(c) !== null
@@ -226,10 +258,12 @@ export function createVideoTools(params: {
             videoPath: outPath
           })
           const qc = await runVideoQuality(outPath, params.rootDir, safeName)
-          const qcNote = qc.available
+          let qcNote = qc.available
             ? `；质检：${qc.info ? `${qc.info.width}×${qc.info.height} / ${qc.info.durationSec.toFixed(1)}s` : '已读取视频'}` +
               (qc.frames.length > 0 ? `，已抽 ${qc.frames.length} 帧（${join(params.rootDir, 'renders', '.video_frames', safeName).replace(/\\/g, '/')}）` : '')
             : '；未检测到 ffmpeg，已跳过抽帧质检'
+          // 视觉质检是显式开启的额外模型调用：失败只降级为提示，绝不影响已出片的交付
+          qcNote += await describeFrames(qc.frames, params.describeFrame, params.signal)
           params.recordToolData(callId, {
             kind: 'generate_video',
             prompt,
@@ -356,8 +390,10 @@ export function createVideoTools(params: {
               videoPath: outPath,
               error: undefined
             })
+            const rq = await runVideoQuality(outPath, params.rootDir, resumeName)
+            const rqNote = await describeFrames(rq.frames, params.describeFrame, params.signal)
             lines.push(
-              `- ${task.taskId}（${channel.name}）：已完成，已保存至 ${outPath.replace(/\\/g, '/')}（${res.buf.byteLength} bytes）。`
+              `- ${task.taskId}（${channel.name}）：已完成，已保存至 ${outPath.replace(/\\/g, '/')}（${res.buf.byteLength} bytes${rq.frames.length ? `，已抽 ${rq.frames.length} 帧` : ''}${rqNote}）。`
             )
             recovered.push({
               path: outPath,

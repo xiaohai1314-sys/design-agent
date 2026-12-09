@@ -21,6 +21,9 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import { parsePptxDeck, type PptDeckModel, type PptElementModel } from '@shared/pptParser'
+import { pptFillStyle } from './pptFillStyle'
+import { PptSlideMini } from './PptSlideMini'
+import { PptChartView } from './PptChartView'
 import type {
   PptAlign,
   PptOperation,
@@ -68,6 +71,8 @@ interface DragState {
 
 interface PptWorkbenchPanelProps {
   filePath: string
+  /** .potx 模板：解析/编辑能力一致，但改动会写回模板，提示另存为 .pptx */
+  isTemplate?: boolean
   selection: PptWorkbenchSelection | null
   pendingProposal: PptProposal | null
   onChangeSelection: (sel: PptWorkbenchSelection | null) => void
@@ -79,6 +84,7 @@ interface PptWorkbenchPanelProps {
 
 export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
   filePath,
+  isTemplate,
   selection,
   pendingProposal,
   onChangeSelection,
@@ -100,6 +106,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
   const [bgDraft, setBgDraft] = useState('#ffffff')
   const [fontDraft, setFontDraft] = useState('18')
   const [colorDraft, setColorDraft] = useState('#000000')
+  const [savedAsPath, setSavedAsPath] = useState<string | null>(null)
 
   const slideCanvasRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
@@ -112,6 +119,12 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
     setCanUndo(false)
     setCanRedo(false)
   }, [filePath])
+
+  const saveTemplateCopy = async (): Promise<void> => {
+    const res = await window.designAgent.files.saveAs(filePath)
+    if (res.ok && res.savedPath) setSavedAsPath(res.savedPath)
+    else if (!res.canceled && res.error) setError(res.error)
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -594,6 +607,24 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
         </div>
       </div>
 
+      {/* .potx 模板：编辑会写回模板本身，提醒先另存为 .pptx */}
+      {isTemplate && (
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 shrink-0">
+          <span className="flex-1 min-w-0">
+            {savedAsPath
+              ? `已另存为：${savedAsPath.replace(/\\/g, '/')}`
+              : '这是 .potx 模板，工作台的修改会直接写回模板文件；建议先另存为 .pptx 副本再编辑。'}
+          </span>
+          <button
+            type="button"
+            onClick={() => void saveTemplateCopy()}
+            className="shrink-0 px-2 py-1 rounded-md border border-amber-300 bg-white text-amber-800 hover:bg-amber-100 cursor-pointer"
+          >
+            另存为 .pptx
+          </button>
+        </div>
+      )}
+
       {/* 顶部：手动编辑工具 */}
       <div className="flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-xl bg-surface border border-line text-xs shrink-0">
         <button
@@ -739,7 +770,10 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                     <span>第 {sl.index} 页</span>
                     {hasProposal && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
                   </div>
-                  <div className="text-xs text-subtle-ink truncate mt-0.5">
+                  <div className="mt-1 rounded border border-line/70 overflow-hidden">
+                    <PptSlideMini slide={sl} aspectRatio={deck.aspectRatio || 16 / 9} />
+                  </div>
+                  <div className="text-[10px] text-subtle-ink truncate mt-0.5">
                     {sl.elements.find((e) => e.text)?.text.slice(0, 18) ||
                       `${sl.elements.length} 元素`}
                   </div>
@@ -809,7 +843,12 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                 className="relative w-full bg-surface shadow-md rounded-lg overflow-hidden border border-line-strong shrink-0 select-none"
                 style={{
                   aspectRatio: String(deck.aspectRatio || 16 / 9),
-                  backgroundColor: activeSlide.backgroundHex || '#ffffff'
+                  backgroundColor: '#ffffff',
+                  ...pptFillStyle({
+                    hex: activeSlide.backgroundHex,
+                    gradient: activeSlide.backgroundGradient,
+                    imageDataUrl: activeSlide.backgroundImageDataUrl
+                  })
                 }}
                 onClick={() => setSelectedElementId(null)}
               >
@@ -853,7 +892,11 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                         top: `${box.yPct}%`,
                         width: `${box.wPct}%`,
                         height: `${box.hPct}%`,
-                        backgroundColor: el.fillHex || undefined,
+                        ...pptFillStyle({
+                          hex: el.fillHex,
+                          gradient: el.fillGradient,
+                          imageDataUrl: el.fillImageDataUrl
+                        }),
                         borderColor: el.strokeHex || undefined,
                         borderWidth: el.strokeHex ? 1 : undefined,
                         borderStyle: el.strokeHex ? 'solid' : undefined,
@@ -901,6 +944,16 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                           draggable={false}
                           className="w-full h-full object-contain pointer-events-none"
                         />
+                      ) : el.kind === 'chart' && el.chart ? (
+                        <PptChartView chart={el.chart} />
+                      ) : el.kind === 'diagram' ? (
+                        <div className="w-full h-full overflow-hidden text-[9px] leading-tight text-black/80 pointer-events-none">
+                          {(el.diagramItems ?? []).map((item, i) => (
+                            <div key={i} className="truncate">
+                              • {item}
+                            </div>
+                          ))}
+                        </div>
                       ) : el.kind === 'table' && el.tableRows ? (
                         <table className="w-full h-full border-collapse text-[9px] bg-surface/90 pointer-events-none">
                           <tbody>

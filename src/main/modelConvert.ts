@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import type { ModelPreviewResult } from '@shared/ipc'
 import { addExternalResources } from './modelExternalResources'
 import {
@@ -11,221 +11,21 @@ import {
   flattenXformRowMajor,
   mul4
 } from './rhinoTransform'
+import {
+  buildGlbFromMeshes,
+  flipGlbTexcoordV,
+  type RawMatInput,
+  type RawMeshInput
+} from './glbWriter'
 /**
  * 三维模型 → GLB 转换（纯函数，无 Electron 依赖）。
  *
  * 运行在 compute worker 里：assimp / rhino3dm / openskp 的网格提取与 GLB 打包都是
  * 秒级 CPU 工作，放在主进程会让窗口事件与 IPC 一起卡住。
  */
-const GL_ARRAY_BUFFER = 34962
-const GL_ELEMENT_ARRAY_BUFFER = 34963
-const GL_FLOAT = 5126
-const GL_UNSIGNED_INT = 5125
-
-const pad4 = (n: number): number => (4 - (n % 4)) % 4
 function srgbToLinear(v: number): number {
   const x = Math.min(Math.max(v, 0), 255) / 255
   return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
-}
-function computeBounds(pos: Float32Array): { min: [number, number, number]; max: [number, number, number] } {
-  const min: [number, number, number] = [Infinity, Infinity, Infinity]
-  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
-  for (let i = 0; i < pos.length; i += 3) {
-    for (let k = 0; k < 3; k++) {
-      const val = pos[i + k]
-      if (val < min[k]) min[k] = val
-      if (val > max[k]) max[k] = val
-    }
-  }
-  return { min, max }
-}
-interface RawMeshInput {
-  positions: Float32Array
-  normals?: Float32Array
-  indices: Uint32Array
-  material: number
-  name?: string
-  extras?: Record<string, unknown>
-}
-interface RawMatInput {
-  name?: string
-  baseColor: [number, number, number, number]
-  metallic?: number
-  roughness?: number
-}
-function packGlb(jsonObj: Record<string, unknown>, binBuf: Uint8Array): Uint8Array {
-  const jsonBytes = new TextEncoder().encode(JSON.stringify(jsonObj))
-  const jsonLen = jsonBytes.byteLength + pad4(jsonBytes.byteLength)
-  const binLen = binBuf.byteLength + pad4(binBuf.byteLength)
-  const totalLen = 20 + jsonLen + (binLen ? 8 + binLen : 0)
-
-  const out = new Uint8Array(totalLen)
-  const dv = new DataView(out.buffer)
-  dv.setUint32(0, 0x46546c67, true) // 'glTF'
-  dv.setUint32(4, 2, true)
-  dv.setUint32(8, totalLen, true)
-  dv.setUint32(12, jsonLen, true)
-  dv.setUint32(16, 0x4e4f534a, true) // 'JSON'
-  out.set(jsonBytes, 20)
-  out.fill(0x20, 20 + jsonBytes.byteLength, 20 + jsonLen)
-
-  if (binLen > 0) {
-    dv.setUint32(20 + jsonLen, binLen, true)
-    dv.setUint32(24 + jsonLen, 0x004e4942, true) // 'BIN\0'
-    out.set(binBuf, 28 + jsonLen)
-  }
-  return out
-}
-function unpackGlb(glb: Uint8Array): { json: Record<string, any>; bin: Uint8Array } {
-  const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength)
-  if (glb.byteLength < 20 || dv.getUint32(0, true) !== 0x46546c67) {
-    throw new Error('不是有效的 GLB 文件')
-  }
-  const jsonLen = dv.getUint32(12, true)
-  const json = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jsonLen)))
-  const binOffset = 20 + jsonLen
-  const bin =
-    binOffset + 8 <= glb.byteLength && dv.getUint32(binOffset + 4, true) === 0x004e4942
-      ? glb.subarray(binOffset + 8, binOffset + 8 + dv.getUint32(binOffset, true))
-      : new Uint8Array()
-  return { json, bin }
-}
-function buildGlbFromMeshes(meshesIn: RawMeshInput[], materialsIn: RawMatInput[]): Uint8Array {
-  const chunks: Uint8Array[] = []
-  const bufferViews: Array<Record<string, unknown>> = []
-  const accessors: Array<Record<string, unknown>> = []
-  let byteOffset = 0
-
-  const pushView = (arr: Float32Array | Uint32Array, target: number): number => {
-    const pad = pad4(byteOffset)
-    if (pad) {
-      chunks.push(new Uint8Array(pad))
-      byteOffset += pad
-    }
-    const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength)
-    bufferViews.push({
-      buffer: 0,
-      byteOffset,
-      byteLength: bytes.byteLength,
-      target
-    })
-    chunks.push(bytes)
-    byteOffset += bytes.byteLength
-    return bufferViews.length - 1
-  }
-
-  const gltfMeshes: Array<Record<string, unknown>> = []
-  const gltfNodes: Array<Record<string, unknown>> = []
-
-  for (const item of meshesIn) {
-    if (item.positions.length < 9 || item.indices.length < 3) continue
-    const { min, max } = computeBounds(item.positions)
-    accessors.push({
-      bufferView: pushView(item.positions, GL_ARRAY_BUFFER),
-      componentType: GL_FLOAT,
-      count: item.positions.length / 3,
-      type: 'VEC3',
-      min,
-      max
-    })
-    const attributes: Record<string, number> = { POSITION: accessors.length - 1 }
-
-    if (item.normals && item.normals.length === item.positions.length) {
-      accessors.push({
-        bufferView: pushView(item.normals, GL_ARRAY_BUFFER),
-        componentType: GL_FLOAT,
-        count: item.normals.length / 3,
-        type: 'VEC3'
-      })
-      attributes.NORMAL = accessors.length - 1
-    }
-
-    accessors.push({
-      bufferView: pushView(item.indices, GL_ELEMENT_ARRAY_BUFFER),
-      componentType: GL_UNSIGNED_INT,
-      count: item.indices.length,
-      type: 'SCALAR'
-    })
-
-    gltfMeshes.push({
-      primitives: [
-        {
-          attributes,
-          indices: accessors.length - 1,
-          material: item.material
-        }
-      ]
-    })
-
-    gltfNodes.push({
-      mesh: gltfMeshes.length - 1,
-      ...(item.name ? { name: item.name } : {}),
-      ...(item.extras && Object.keys(item.extras).length ? { extras: item.extras } : {})
-    })
-  }
-
-  const binCombined = new Uint8Array(byteOffset)
-  let ptr = 0
-  for (const c of chunks) {
-    binCombined.set(c, ptr)
-    ptr += c.byteLength
-  }
-
-  const gltfJson = {
-    asset: { version: '2.0', generator: 'design-agent model preview' },
-    scene: 0,
-    scenes: [{ nodes: gltfNodes.map((_, idx) => idx) }],
-    nodes: gltfNodes,
-    meshes: gltfMeshes,
-    materials: materialsIn.map((m) => ({
-      ...(m.name ? { name: m.name } : {}),
-      pbrMetallicRoughness: {
-        baseColorFactor: m.baseColor,
-        metallicFactor: m.metallic ?? 0,
-        roughnessFactor: m.roughness ?? 0.8
-      },
-      ...(m.baseColor[3] < 1 ? { alphaMode: 'BLEND' } : {})
-    })),
-    accessors,
-    bufferViews,
-    buffers: [{ byteLength: byteOffset }]
-  }
-
-  return packGlb(gltfJson, binCombined)
-}
-
-/** 对齐原版 modelPreviewWorker.js：修复 openskp 导出的 UV V 轴翻转 */
-function flipGlbTexcoordV(rawGlb: Uint8Array): Uint8Array {
-  const { json, bin } = unpackGlb(rawGlb.slice())
-  const texAccessors = new Set<number>()
-  for (const mesh of json.meshes ?? []) {
-    for (const prim of mesh.primitives ?? []) {
-      for (const [attrName, accIdx] of Object.entries(prim.attributes ?? {})) {
-        if (attrName.startsWith('TEXCOORD_') && typeof accIdx === 'number') {
-          texAccessors.add(accIdx)
-        }
-      }
-    }
-  }
-  const dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength)
-  for (const accIdx of texAccessors) {
-    const acc = json.accessors?.[accIdx]
-    if (!acc || acc.componentType !== GL_FLOAT || acc.type !== 'VEC2' || acc.bufferView === undefined) continue
-    const bv = json.bufferViews?.[acc.bufferView]
-    if (!bv || (bv.buffer ?? 0) !== 0) continue
-    const stride = bv.byteStride || 8
-    const base = (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0) + 4
-    for (let k = 0; k < acc.count; k++) {
-      const off = base + k * stride
-      dv.setFloat32(off, 1 - dv.getFloat32(off, true), true)
-    }
-    if (acc.min && acc.max) {
-      const [minV, maxV] = [acc.min[1], acc.max[1]]
-      acc.min[1] = 1 - maxV
-      acc.max[1] = 1 - minV
-    }
-  }
-  return packGlb(json, bin)
 }
 
 function findLocalBlenderExe(): string | null {
@@ -436,6 +236,31 @@ export async function convertModelToGlb(
         return idx < materials.count ? track(materials.get(idx)) : null
       }
 
+      const resolveBitmapTexture = (mat: any): RawMatInput['baseColorTexture'] => {
+        try {
+          const tex = mat?.getBitmapTexture?.()
+          const fileName = typeof tex?.fileName === 'string' ? tex.fileName.trim() : ''
+          if (!fileName || tex.enabled === false) return undefined
+          // Rhino 只存原机器上的路径：先按原路径，再按 .3dm 同目录找同名文件
+          const candidates = isAbsolute(fileName)
+            ? [fileName, join(dirname(filePath), basename(fileName))]
+            : [join(dirname(filePath), fileName), join(dirname(filePath), basename(fileName))]
+          for (const candidate of candidates) {
+            if (!existsSync(candidate)) continue
+            const st = statSync(candidate)
+            if (!st.isFile() || st.size === 0 || st.size > 20 * 1024 * 1024) continue
+            const ext = extname(candidate).toLowerCase()
+            const mime =
+              ext === '.png' ? 'image/png' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : undefined
+            if (!mime) continue
+            return { bytes: new Uint8Array(readFileSync(candidate)), mime }
+          }
+        } catch {
+          // 贴图缺失不影响几何导出
+        }
+        return undefined
+      }
+
       const resolveMat = (attrs: any): number => {
         const fromObj =
           attrs.materialSource === rhino.ObjectMaterialSource.MaterialFromObject && attrs.materialIndex >= 0
@@ -445,13 +270,15 @@ export async function convertModelToGlb(
         // 删过材质的文档索引稀疏：findIndex 取不到时回退图层颜色，不能直接 .get
         const m = fromObj ? materialAt(attrs.materialIndex) : null
         if (m) {
+          const texture = resolveBitmapTexture(m)
           const pbr = track(m.physicallyBased())
           mItem = pbr.supported
             ? {
                 name: m.name,
                 baseColor: [pbr.baseColor.r, pbr.baseColor.g, pbr.baseColor.b, pbr.opacity ?? 1],
                 metallic: pbr.metallic,
-                roughness: pbr.roughness
+                roughness: pbr.roughness,
+                ...(texture ? { baseColorTexture: texture } : {})
               }
             : {
                 name: m.name,
@@ -460,7 +287,8 @@ export async function convertModelToGlb(
                   srgbToLinear(m.diffuseColor.g),
                   srgbToLinear(m.diffuseColor.b),
                   1 - (m.transparency || 0)
-                ]
+                ],
+                ...(texture ? { baseColorTexture: texture } : {})
               }
         } else {
           const lyr = layerAt(attrs.layerIndex)
@@ -470,13 +298,15 @@ export async function convertModelToGlb(
               ? materialAt(lyr.renderMaterialIndex)
               : null
           if (lyrMat) {
+            const texture = resolveBitmapTexture(lyrMat)
             const pbr = track(lyrMat.physicallyBased())
             mItem = pbr.supported
               ? {
                   name: lyrMat.name,
                   baseColor: [pbr.baseColor.r, pbr.baseColor.g, pbr.baseColor.b, pbr.opacity ?? 1],
                   metallic: pbr.metallic,
-                  roughness: pbr.roughness
+                  roughness: pbr.roughness,
+                  ...(texture ? { baseColorTexture: texture } : {})
                 }
               : {
                   name: lyrMat.name,
@@ -485,7 +315,8 @@ export async function convertModelToGlb(
                     srgbToLinear(lyrMat.diffuseColor.g),
                     srgbToLinear(lyrMat.diffuseColor.b),
                     1 - (lyrMat.transparency || 0)
-                  ]
+                  ],
+                  ...(texture ? { baseColorTexture: texture } : {})
                 }
           } else {
             const col = lyr?.color ?? { r: 200, g: 200, b: 200, a: 255 }
@@ -506,6 +337,7 @@ export async function convertModelToGlb(
         kind: 'mesh'
         positions: Float32Array
         normals?: Float32Array
+        uvs?: Float32Array
         indices: Uint32Array
         material: number
         layer?: string
@@ -556,10 +388,27 @@ export async function convertModelToGlb(
           if (indices.length === 0) continue
           const normals =
             b.normal?.length === b.position.length ? Float32Array.from(b.normal) : undefined
+          // Rhino 的 m_T 与顶点一一对应；数量对不上就不写 UV，避免错位贴图
+          let uvs: Float32Array | undefined
+          try {
+            const tc = rm.textureCoordinates?.()
+            if (tc && tc.count === b.position.length / 3) {
+              const arr = new Float32Array(tc.count * 2)
+              for (let i = 0; i < tc.count; i++) {
+                const uv = tc.get(i)
+                arr[i * 2] = Number(uv?.[0] ?? 0)
+                arr[i * 2 + 1] = Number(uv?.[1] ?? 0)
+              }
+              uvs = arr
+            }
+          } catch {
+            uvs = undefined
+          }
           items.push({
             kind: 'mesh',
             positions: Float32Array.from(b.position),
             normals,
+            uvs,
             indices,
             material,
             layer: lyr?.fullPath,
@@ -634,6 +483,7 @@ export async function convertModelToGlb(
         outMeshes.push({
           positions: applyXformAndYUp(item.positions, xform, false),
           normals: item.normals ? applyXformAndYUp(item.normals, xform, true) : undefined,
+          uvs: item.uvs,
           indices: flip ? flipWinding(item.indices) : item.indices,
           material: item.material,
           name: item.name,
@@ -684,7 +534,9 @@ export async function convertModelToGlb(
         if (outMeshes.length === 0) {
           return { ok: false, error: '该 .3dm 文件未包含渲染网格缓存（请在 Rhino 中切换着色模式保存后再试）' }
         }
-        const glb = buildGlbFromMeshes(outMeshes, outMats)
+        // Rhino 的 UV 是 OpenGL 约定（V 轴朝上），glTF 是朝下，需翻转；无 UV 时跳过
+        const rawGlb = buildGlbFromMeshes(outMeshes, outMats)
+        const glb = outMeshes.some((m) => m.uvs?.length) ? flipGlbTexcoordV(rawGlb) : rawGlb
         const detail = instanceExpanded > 0 ? `rhino3dm (${outMeshes.length} nodes, ${instanceExpanded} instance meshes)` : `rhino3dm (${outMeshes.length} nodes)`
         writeModelCacheAndEvict(cacheDir, cachedGlbPath, glb)
         return { ok: true, glbPath: cachedGlbPath, ...withBase64(glb), detail }

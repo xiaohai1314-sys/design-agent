@@ -13,7 +13,7 @@ A `.pptx` is a ZIP archive of XML files. Choose your approach by task:
 | Task | Approach |
 |---|---|
 | **Create** a new deck | Write a `pptxgenjs` script — see gotchas below |
-| **Edit** an existing deck, or build from a template | unzip → edit `ppt/slides/slideN.xml` → zip |
+| **Edit** an existing deck, or build from a template | `python scripts/office/zip_ops.py unpack` → edit `ppt/slides/slideN.xml` → `zip_ops.py pack` |
 | **Read** content | `markitdown deck.pptx` (one block per slide under `<!-- Slide number: N -->` markers); visual grid: `python scripts/thumbnail.py deck.pptx` |
 
 ## Scripts
@@ -27,6 +27,7 @@ Paths are relative to this skill's directory. Everything else is plain Python, `
 | `scripts/clean.py unpacked/` | Delete slides, media, and rels no longer referenced. Run **after** `<p:sldIdLst>` is final |
 | `scripts/office/validate.py deck.pptx [--original src.pptx]` | Schema, relationship, content-type, chart and slide checks; each failure names its fix. Pass `--original` for any template-derived deck — it baselines the schema checks against the template, so the template's own XSD errors don't read as yours |
 | `scripts/office/soffice.py --headless --convert-to pdf deck.pptx` | LibreOffice wrapper — bare `soffice` hangs in this sandbox. Absent on many machines; see Visual QA |
+| `scripts/office/zip_ops.py unpack/pack/rm/list/search` | 跨平台拆包/回包/删除/检索，替代 `unzip` / `zip` / `rm` / `grep`；仅用标准库，Windows 无需 Git Bash |
 
 ## Creating with pptxgenjs — gotchas
 
@@ -66,14 +67,16 @@ in one pass; longer decks should be split by section.
 Pick layouts first (needs LibreOffice — if `soffice` is missing, skip the grid and map layouts from `markitdown` plus the unpacked slide XML instead): `python scripts/thumbnail.py template.pptx template-thumbs` writes a labeled grid of every slide and prints the file(s) it created — `template-thumbs.jpg`, split into `template-thumbs-N.jpg` past 12 slides. **Always pass that second argument, named after the deck.** It defaults to `thumbnails`, so two decks thumbnailed in one directory silently overwrite each other's grids — the first deck's are simply gone (template analysis only — visual QA needs the full-resolution renders from [Converting to Images](#converting-to-images); it only accepts `.pptx`, so copy a `.potx` to a `.pptx` name first). Use it with `markitdown` to map each content section onto a template slide, and vary the layouts — don't put every section on the same title-and-bullets slide.
 
 ```bash
-python3 -c "import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall('unpacked')" deck.pptx
+python scripts/office/zip_ops.py unpack deck.pptx unpacked/
 python scripts/add_slide.py unpacked/ slide2.xml --after slide2.xml   # duplicate a slide (or slideLayoutN.xml); prints the new slide's path
 # reorder / delete slides = edit <p:sldIdLst> in ppt/presentation.xml
 python scripts/clean.py unpacked/                                     # after deletions: removes orphaned slides, media, rels
 # edit slide content in ppt/slides/slideN.xml
-(cd unpacked && rm -f ../out.pptx && zip -Xr ../out.pptx .)           # zip from INSIDE the dir; rm first or deleted parts survive
+python scripts/office/zip_ops.py pack unpacked/ out.pptx              # pack 会先删掉旧的 out.pptx，避免残留已删部件
 python scripts/office/validate.py out.pptx --original deck.pptx
 ```
+
+`zip_ops.py` 只用 Python 标准库：解包时拒绝绝对路径与 `..` 越界条目、跳过符号链接，回包按文件系统实际内容重建，因此不需要 `unzip` / `zip` / `rm`，Windows 上也不必依赖 Git Bash。
 
 - **Do all structural work — add, delete, reorder — before editing any slide's content.** `add_slide.py` copies a slide file verbatim, so duplicating after you edit clones the edited content; and `clean.py` deletes any slide missing from `<p:sldIdLst>`, including one you just wrote.
 - **Never copy a slide file by hand** — `add_slide.py` does every registration a new slide needs and reports what it made (`Created ppt/slides/slide17.xml from slide2.xml`). It also works directly on a file: `add_slide.py deck.pptx slide2.xml -o out.pptx` — **pass `-o`, or it rewrites the input deck in place.** A duplicated slide still *references* its source's chart/SmartArt/embedded-object parts rather than cloning them, so editing one slide's chart changes the other's.
@@ -190,10 +193,11 @@ Check for missing content, typos, wrong order.
 **When using templates, check for leftover placeholder text:**
 
 ```bash
-markitdown output.pptx | grep -iE "\bx{3,}\b|lorem|ipsum|\bTODO|\[insert|this.*(page|slide).*layout"
+markitdown output.pptx > dump.md
+python scripts/office/zip_ops.py search "\bx{3,}\b|lorem|ipsum|\bTODO|\[insert|this.*(page|slide).*layout" dump.md
 ```
 
-If grep returns results, fix them before declaring success.
+If the search prints matches, fix them before declaring success.
 
 ### File QA (required)
 
@@ -265,9 +269,9 @@ Convert presentations to individual slide images for visual inspection:
 
 ```bash
 python scripts/office/soffice.py --headless --convert-to pdf output.pptx
-rm -f slide-*.jpg
+python scripts/office/zip_ops.py rm "slide-*.jpg"
 pdftoppm -jpeg -r 150 output.pdf slide
-ls -1 "$PWD"/slide-*.jpg
+python scripts/office/zip_ops.py list "slide-*.jpg"
 ```
 
 **Pass the absolute paths printed above directly to the view tool.** The `rm` clears stale images before a first run. `pdftoppm` zero-pads based on page count: `slide-1.jpg` for decks under 10 pages, `slide-01.jpg` for 10-99, `slide-001.jpg` for 100+.
@@ -279,8 +283,10 @@ python scripts/office/soffice.py --headless --convert-to pdf output.pptx
 pdftoppm -jpeg -r 150 -f 3 -l 3 output.pdf slide   # overwrites only slide-3.jpg
 ```
 
-Only fall back to the full `rm -f slide-*.jpg` + unrestricted `pdftoppm` when the slide count itself changed — an added or deleted slide shifts every later slide's number, so the old files no longer line up.
+Only fall back to the full `zip_ops.py rm "slide-*.jpg"` + unrestricted `pdftoppm` when the slide count itself changed — an added or deleted slide shifts every later slide's number, so the old files no longer line up.
 
 ## Dependencies
 
 `pptxgenjs` (npm, preinstalled — install only if `require('pptxgenjs')` fails) · `markitdown[pptx]`, `Pillow`, `defusedxml`, `lxml` (pip — text dump, thumbnail, clean, validate) · LibreOffice (`soffice`, auto-configured for sandboxed environments via `scripts/office/soffice.py`) · `pdftoppm` (Poppler)
+
+拆包/回包/删除/检索用 `scripts/office/zip_ops.py`（仅 Python 标准库），不依赖 `unzip` / `zip` / `grep`；`soffice` 与 `pdftoppm` 仅在渲染质检时需要，缺失时跳过视觉检查即可。

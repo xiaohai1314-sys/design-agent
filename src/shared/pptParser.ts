@@ -1,5 +1,22 @@
 import JSZip from 'jszip'
 import { findAllDesc, findChildren, findFirst, localTag, parseXml, type XmlNode } from './xmlMini'
+import {
+  parseChartModel,
+  parseColorFromNode,
+  parseDiagramItems,
+  parseGradientFill,
+  resolveFillImage,
+  type PptChartModel,
+  type PptGradientFill
+} from './pptRichContent'
+
+export { parseChartModel, parseDiagramItems, parseGradientFill } from './pptRichContent'
+export type {
+  PptChartModel,
+  PptChartSeries,
+  PptGradientFill,
+  PptGradientStop
+} from './pptRichContent'
 
 export interface PptParagraphRun {
   text: string
@@ -14,21 +31,27 @@ export interface PptParagraph {
   runs: PptParagraphRun[]
 }
 
+
 export interface PptElementModel {
   elementId: string
   shapeXmlId: string
   name: string
-  kind: 'text' | 'image' | 'shape' | 'table'
+  kind: 'text' | 'image' | 'shape' | 'table' | 'chart' | 'diagram'
   xPct: number
   yPct: number
   wPct: number
   hPct: number
   fillHex?: string
+  fillGradient?: PptGradientFill
+  fillImageDataUrl?: string
   strokeHex?: string
   text: string
   paragraphs: PptParagraph[]
   imageDataUrl?: string
   tableRows?: string[][]
+  chart?: PptChartModel
+  /** SmartArt 只做文字兜底：版式引擎过于复杂，先保证节点文字不丢 */
+  diagramItems?: string[]
   /** 元素在幻灯片上的有效旋转角（组合旋转 + 自身 rot），渲染层按此旋转 */
   rotationDeg?: number
 }
@@ -38,6 +61,8 @@ export interface PptSlideModel {
   index: number
   slideXmlPath: string
   backgroundHex?: string
+  backgroundGradient?: PptGradientFill
+  backgroundImageDataUrl?: string
   noteText?: string
   elements: PptElementModel[]
 }
@@ -52,16 +77,6 @@ export interface PptDeckModel {
 const DEFAULT_W = 12192000 // 16:9 13.333 in
 const DEFAULT_H = 6858000
 
-function parseColorFromNode(node: XmlNode | undefined, themeColors: Record<string, string>): string | undefined {
-  if (!node) return undefined
-  const srgb = findFirst(node, 'srgbClr')
-  if (srgb?.attrs.val) return `#${srgb.attrs.val}`
-  const scheme = findFirst(node, 'schemeClr')
-  if (scheme?.attrs.val && themeColors[scheme.attrs.val]) {
-    return themeColors[scheme.attrs.val]
-  }
-  return undefined
-}
 
 function parseThemeColors(xml: string): Record<string, string> {
   const map: Record<string, string> = {
@@ -437,6 +452,7 @@ export function parseParagraphs(
   return paras
 }
 
+
 export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Promise<PptDeckModel> {
   const zip = await JSZip.loadAsync(bytes)
 
@@ -524,11 +540,15 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
     const masterPlaceholders = new Map<string, PlaceholderBoxEmu>()
     let layoutBg: string | undefined
     let masterBg: string | undefined
+    let layoutBgGradient: PptGradientFill | undefined
+    let masterBgGradient: PptGradientFill | undefined
     let masterTextStyles: MasterTextStyles = {}
     for (const rel of relMap.values()) {
       if (!rel.type.endsWith('/slideLayout') || !zip.file(rel.target)) continue
       const layoutTree = parseXml(await zip.file(rel.target)!.async('string'))
-      layoutBg = parseColorFromNode(findFirst(findAllDesc(layoutTree, 'bgPr')[0], 'solidFill'), themeColors)
+      const layoutBgNode = findAllDesc(layoutTree, 'bgPr')[0]
+      layoutBg = parseColorFromNode(findFirst(layoutBgNode, 'solidFill'), themeColors)
+      layoutBgGradient = parseGradientFill(layoutBgNode, themeColors)
       collectPlaceholders(layoutTree, layoutPlaceholders, themeColors)
       const layoutBase = rel.target.split('/').pop() ?? ''
       const layoutRelFile = zip.file(`ppt/slideLayouts/_rels/${layoutBase}.rels`)
@@ -540,7 +560,9 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
         const masterFile = zip.file(masterPath)
         if (!masterFile) continue
         const masterTree = parseXml(await masterFile.async('string'))
-        masterBg = parseColorFromNode(findFirst(findAllDesc(masterTree, 'bgPr')[0], 'solidFill'), themeColors)
+        const masterBgNode = findAllDesc(masterTree, 'bgPr')[0]
+        masterBg = parseColorFromNode(findFirst(masterBgNode, 'solidFill'), themeColors)
+        masterBgGradient = parseGradientFill(masterBgNode, themeColors)
         masterTextStyles = readMasterTextStyles(masterTree, themeColors)
         collectPlaceholders(masterTree, masterPlaceholders, themeColors)
       }
@@ -549,6 +571,9 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
     const bgNode = findAllDesc(tree, 'bgPr')[0]
     const backgroundHex =
       parseColorFromNode(findFirst(bgNode, 'solidFill'), themeColors) ?? layoutBg ?? masterBg
+    const backgroundGradient =
+      parseGradientFill(bgNode, themeColors) ?? layoutBgGradient ?? masterBgGradient
+    const backgroundImageDataUrl = await resolveFillImage(bgNode, relMap, zip, includeImages)
 
     const spTree = findAllDesc(tree, 'spTree')[0]
     const elements: PptElementModel[] = []
@@ -591,6 +616,8 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
           const box = resolveBox(node, 'nvSpPr', spPr, transform)
           const totalRot = (((box.rotationDeg + readShapeRotationDeg(spPr)) % 360) + 360) % 360
           const fillHex = parseColorFromNode(findFirst(spPr, 'solidFill'), themeColors)
+          const fillGradient = parseGradientFill(spPr, themeColors)
+          const fillImageDataUrl = await resolveFillImage(spPr, relMap, zip, includeImages)
           const ln = findFirst(spPr, 'ln')
           const strokeHex = parseColorFromNode(findFirst(ln, 'solidFill'), themeColors)
           const phNode = findPlaceholder(node, 'nvSpPr')
@@ -601,7 +628,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
             : undefined
           const paragraphs = parseParagraphs(findFirst(node, 'txBody'), themeColors, inheritedStyle)
           const text = paragraphs.map((p) => p.text).join('\n').trim()
-          if (!text && !fillHex && !strokeHex) continue
+          if (!text && !fillHex && !fillGradient && !fillImageDataUrl && !strokeHex) continue
           elements.push({
             elementId: `${slideId}-el-${shapeXmlId}`,
             shapeXmlId,
@@ -609,6 +636,8 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
             kind: text ? 'text' : 'shape',
             ...box,
             fillHex,
+            ...(fillGradient ? { fillGradient } : {}),
+            ...(fillImageDataUrl ? { fillImageDataUrl } : {}),
             strokeHex,
             text,
             paragraphs,
@@ -648,11 +677,26 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
         } else if (tag === 'graphicFrame') {
           const cNvPr = findFirst(findFirst(node, 'nvGraphicFramePr'), 'cNvPr')
           const shapeXmlId = cNvPr?.attrs.id ?? String(elements.length + 1)
-          const name = cNvPr?.attrs.name || `表格 ${shapeXmlId}`
           const xfrm = findFirst(node, 'xfrm')
           const off = findFirst(xfrm, 'off')
           const ext = findFirst(xfrm, 'ext')
           const tbl = findAllDesc(node, 'tbl')[0]
+          const graphicData = findAllDesc(node, 'graphicData')[0]
+          const uri = graphicData?.attrs.uri ?? ''
+          const name =
+            cNvPr?.attrs.name ||
+            (uri.endsWith('/chart') ? '图表' : uri.endsWith('/diagram') ? 'SmartArt' : `表格 ${shapeXmlId}`)
+          const frameBox = applyGroupXformToBox(
+            {
+              xPct: Math.max(0, Math.min(100, (Number(off?.attrs.x ?? 0) / slideW) * 100)),
+              yPct: Math.max(0, Math.min(100, (Number(off?.attrs.y ?? 0) / slideH) * 100)),
+              wPct: Math.max(5, Math.min(100, (Number(ext?.attrs.cx ?? 0) / slideW) * 100 || 50)),
+              hPct: Math.max(5, Math.min(100, (Number(ext?.attrs.cy ?? 0) / slideH) * 100 || 30))
+            },
+            transform,
+            slideW,
+            slideH
+          )
           if (tbl) {
             const rows: string[][] = []
             for (const tr of findChildren(tbl, 'tr')) {
@@ -666,17 +710,6 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
               }
               rows.push(cells)
             }
-            const frameBox = applyGroupXformToBox(
-              {
-                xPct: Math.max(0, Math.min(100, (Number(off?.attrs.x ?? 0) / slideW) * 100)),
-                yPct: Math.max(0, Math.min(100, (Number(off?.attrs.y ?? 0) / slideH) * 100)),
-                wPct: Math.max(5, Math.min(100, (Number(ext?.attrs.cx ?? 0) / slideW) * 100 || 50)),
-                hPct: Math.max(5, Math.min(100, (Number(ext?.attrs.cy ?? 0) / slideH) * 100 || 30))
-              },
-              transform,
-              slideW,
-              slideH
-            )
             elements.push({
               elementId: `${slideId}-el-${shapeXmlId}`,
               shapeXmlId,
@@ -686,6 +719,42 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
               text: rows.map((r) => r.join(' | ')).join('\n'),
               paragraphs: [],
               tableRows: rows
+            })
+          } else if (uri.endsWith('/chart')) {
+            // 原生图表：读 chartN.xml 里的缓存数值，不依赖外部工作簿
+            const rId = findAllDesc(node, 'chart')[0]?.attrs['r:id']
+            const target = rId ? relMap.get(rId)?.target : undefined
+            const chartFile = target ? zip.file(target) : undefined
+            const chart = chartFile
+              ? parseChartModel(parseXml(await chartFile.async('string')))
+              : undefined
+            elements.push({
+              elementId: `${slideId}-el-${shapeXmlId}`,
+              shapeXmlId,
+              name,
+              kind: 'chart',
+              ...frameBox,
+              text: '',
+              paragraphs: [],
+              ...(chart ? { chart } : {})
+            })
+          } else if (uri.endsWith('/diagram')) {
+            // SmartArt：版式引擎过于复杂，先保证节点文字不丢
+            const rId = findAllDesc(node, 'relIds')[0]?.attrs['r:dm']
+            const target = rId ? relMap.get(rId)?.target : undefined
+            const dataFile = target ? zip.file(target) : undefined
+            const items = dataFile
+              ? parseDiagramItems(parseXml(await dataFile.async('string')))
+              : []
+            elements.push({
+              elementId: `${slideId}-el-${shapeXmlId}`,
+              shapeXmlId,
+              name,
+              kind: 'diagram',
+              ...frameBox,
+              text: items.join('\n'),
+              paragraphs: [],
+              ...(items.length ? { diagramItems: items } : {})
             })
           }
         }
@@ -701,6 +770,8 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
       index: slideNo,
       slideXmlPath,
       backgroundHex,
+      ...(backgroundGradient ? { backgroundGradient } : {}),
+      ...(backgroundImageDataUrl ? { backgroundImageDataUrl } : {}),
       noteText,
       elements
     })

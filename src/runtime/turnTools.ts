@@ -20,7 +20,11 @@ import { createDeliverTool } from './tools/deliver'
 import { createAskUserTool } from './tools/askUser'
 import { createWorkspaceTools } from './tools/workspaceTools'
 import { createImageTools, profileSeesImages, subagentModelProfile } from './tools/imageTools'
-import { createVideoTools } from './tools/videoTools'
+import {
+  createVideoTools,
+  VIDEO_FRAME_QC_INSTRUCTION,
+  VIDEO_FRAME_QC_SYSTEM
+} from './tools/videoTools'
 import { createModelingTools } from './tools/modelingTools'
 import { createModelingGateTool } from './tools/modelingGateTool'
 import { createModelingPrecisionTools } from './tools/modelingPrecisionTools'
@@ -172,6 +176,17 @@ export function createTurnTools(params: TurnToolsParams): {
     signal,
     requireApproval: params.requireApproval,
     recordToolData: params.recordToolData,
+    // 出片视觉质检默认关闭；开启且配了视觉模型时，把首/中/尾三帧交给视觉模型判黑屏/畸变
+    ...(params.imageGenConfig?.videoQc && params.visionProfile
+      ? {
+          describeFrame: createImageDescriber({
+            modelProfile: params.visionProfile,
+            signal,
+            systemPrompt: VIDEO_FRAME_QC_SYSTEM,
+            instruction: VIDEO_FRAME_QC_INSTRUCTION
+          })
+        }
+      : {}),
     // 轮询进度推给前端运行中的工具卡（不落 transcript）
     onProgress: (callId, ev) => {
       params.post({

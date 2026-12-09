@@ -546,6 +546,20 @@ export function ImageGenTab({
         return (
           <>
             <VideoProtocolFields key={`video-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} />
+            <label className="flex items-start gap-2 rounded-xl border border-line p-3 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(draft.imageGen.videoQc)}
+                onChange={(e) => onUpdateImageGen({ videoQc: e.target.checked })}
+                className="mt-0.5 w-4 h-4 rounded accent-[#1F4E5F]"
+              />
+              <span>
+                <span className="font-semibold text-ink">出片后视觉质检</span>
+                <span className="text-subtle-ink">
+                  ：用视觉模型检查首 / 中 / 尾三帧的黑屏、畸变与主体缺失。每支视频多 3 次视觉调用，默认关闭；未配置视觉模型时不生效。
+                </span>
+              </span>
+            </label>
             <DepthProtocolFields key={`depth-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} />
             <MeshGenProtocolFields key={`mesh-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} />
           </>

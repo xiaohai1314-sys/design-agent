@@ -254,7 +254,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   const isPdfTarget = targetExt === 'pdf'
   const isSheetTarget = targetExt === 'xlsx' || targetExt === 'xls' || targetExt === 'xlsm'
   const isDocxTarget = targetExt === 'docx'
-  const isPptxTarget = targetExt === 'pptx'
+  const isPptxTarget = targetExt === 'pptx' || targetExt === 'potx'
   const isHtmlTarget = targetExt === 'html' || targetExt === 'htm'
   const isVideoTarget = ['mp4', 'webm', 'mov', 'm4v'].includes(targetExt)
   // 浏览器内核不支持容器格式：给明确说明，而不是退化成「专业二进制格式」占位
@@ -823,6 +823,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                   <ErrorBoundary name="PPT 工作台" key={previewTarget.path}>
                     <React.Suspense fallback={<SkeletonLines rows={5} />}><PptWorkbenchPanel
                       filePath={previewTarget.path}
+                      isTemplate={targetExt === 'potx'}
                       selection={pptSelection}
                       pendingProposal={
                         pendingPptProposals[previewTarget.path.replace(/\\/g, '/').toLowerCase()] ?? null

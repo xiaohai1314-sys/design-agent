@@ -47,15 +47,21 @@ export function plainTextContent(content: unknown): string {
 export function createImageDescriber(params: {
   modelProfile: ModelProviderProfile
   signal: AbortSignal
+  /** 覆盖默认转述系统提示（如视频截帧质检要的是结论而不是完整转述） */
+  systemPrompt?: string
+  /** 单张图的提问；不同用途必须写不同文案，否则会命中同一张图的转述缓存 */
+  instruction?: string
 }): (imagePath: string) => Promise<string> {
-  // 同一轮里重复读同一张图不该重复计费；按 路径+大小+修改时间 判重
+  const systemPrompt = params.systemPrompt ?? DESCRIBE_PROMPT
+  const instruction = params.instruction ?? '请转述这张图片。'
+  // 同一轮里重复读同一张图不该重复计费；按 用途+路径+大小+修改时间 判重
   const cache = new Map<string, string>()
   return async (imagePath: string): Promise<string> => {
     const ext = extname(imagePath).toLowerCase()
     const mime = MIME[ext]
     if (!mime) throw new Error(`不支持的图片格式：${ext || '未知'}`)
     const st = statSync(imagePath)
-    const cacheKey = `${imagePath}|${st.size}|${st.mtimeMs}`
+    const cacheKey = `${instruction}|${imagePath}|${st.size}|${st.mtimeMs}`
     const cached = cache.get(cacheKey)
     if (cached) return cached
     if (st.size > MAX_DESCRIBE_BYTES) {
@@ -69,10 +75,10 @@ export function createImageDescriber(params: {
     try {
       res = await model.invoke(
         [
-          new SystemMessage(DESCRIBE_PROMPT),
+          new SystemMessage(systemPrompt),
           new HumanMessage({
             content: [
-              { type: 'text', text: '请转述这张图片。' },
+              { type: 'text', text: instruction },
               { type: 'image_url', image_url: { url: dataUrl } }
             ] as never
           })

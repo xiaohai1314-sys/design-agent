@@ -210,6 +210,7 @@ export function normalizeImageGenConfig(config: ImageGenConfig): ImageGenConfig 
     defaultSize: primary.defaultSize,
     ...(primary.ccUid ? { ccUid: primary.ccUid } : {}),
     ...(config.reviewGate ? { reviewGate: config.reviewGate } : {}),
+    ...(config.videoQc ? { videoQc: true } : {}),
     channels
   }
 }

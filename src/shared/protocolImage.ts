@@ -52,6 +52,8 @@ export interface ImageGenConfig {
   channels?: ImageGenChannel[]
   /** 自动审图闸门：hard=审图未通过禁止交付（默认）；soft=仅提示不拦截 */
   reviewGate?: 'hard' | 'soft'
+  /** 出片后用视觉模型检查首/中/尾三帧（黑屏、畸变、主体缺失）；默认关闭，开启后每支视频多 3 次视觉调用 */
+  videoQc?: boolean
 }
 
 /**
