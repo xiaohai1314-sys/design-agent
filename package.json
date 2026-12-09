@@ -21,6 +21,7 @@
     "inspiration:index": "node scripts/build-inspiration-index-v2.mjs",
     "verify:resources": "node scripts/check-resources.mjs --verify",
     "test:resources": "node scripts/test-resources.mjs",
+    "test:golden": "vitest run tests/golden.test.ts",
     "test:unit": "vitest run",
     "test:fast": "npm run test:unit && npm run test:plan && npm run test:builder && npm run test:skill-sync && npm run test:resources && npm run test:replay && npm run test:ui",
     "pack:resources": "node scripts/pack-resources.mjs",

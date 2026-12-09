@@ -1,0 +1,7 @@
+{
+  "entityTotal": 3,
+  "bbox": { "minX": 0, "minY": -50, "maxX": 300, "maxY": 100 },
+  "layers": ["0", "HATCH_LAYER"],
+  "entityKinds": ["polyline", "polyline", "polyline"],
+  "pointCounts": [2, 17, 19]
+}

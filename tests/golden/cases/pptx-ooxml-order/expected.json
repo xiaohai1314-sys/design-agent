@@ -1,0 +1,12 @@
+{
+  "slideCount": 1,
+  "elementCount": 1,
+  "kind": "text",
+  "text": "黄金样例标题\n\n第二段",
+  "paragraphs": ["黄金样例标题", "", "第二段"],
+  "firstRun": { "text": "黄金样例标题", "fontSizePt": 24, "bold": true },
+  "thirdParagraphRuns": [
+    { "text": "", "bold": false },
+    { "text": "第二段", "fontSizePt": 18, "bold": false }
+  ]
+}
