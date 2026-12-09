@@ -8,7 +8,7 @@
 
 - **设计软件连接器**：SketchUp、Blender、3ds Max、Rhino、Revit（2023–2027）、Photoshop、Illustrator（需 Illustrator CC 2024+）、InDesign（需 InDesign CC 2022+）、multicad（AutoCAD / 中望 / 浩辰 / BricsCAD）、computer-use，默认关闭、按需启用。
 - **技能**：`resources/skills/` 下每个子目录一个技能（`SKILL.md` + 脚本），智能体按需读取。
-- **规范库**：本地规范目录 + SQLite 全文索引，完全离线；语料支持 `.json` / `.pdf` / `.md` / `.txt` / `.docx` / `.html` / `.htm`，其中 `.docx` 的表格按「表头：值」展开成文本、HTML 保留段落与表格行，限值表也能被检索（旧版 `.doc` 需先另存为 `.docx`）。**扫描件不在应用内 OCR**：请先用 ABBYY 等工具转成带文本层的可搜索 PDF 再入库，索引报告会标出哪些页没有文本层。检索结果可点开「查看原文」，按 cite 定位条文并显示同标准的前后条文；阅读器里的「新旧对照」会按替代标准定位继任条文，并排展示两边限值。可选启用本地中文语义模型（约 24MB，按需下载），检索升级为 BM25 + 向量 RRF 混合召回；未启用时保持纯 BM25。可选在线语料更新（https 清单 + sha256 校验，只手动检查），格式见下文「规范库语料在线更新」。
+- **规范库**：本地规范目录 + 整理语料包（结构化 `.json`、含 `corpus-data` 数据块的 `.html`、按条文结构整理的 `.md`），完全离线私有；未整理来源（扫描 PDF、docx、随手存的网页）不会自动入库。检索结果可点开「查看原文」，按 cite 定位条文并显示同标准的前后条文；阅读器里的「新旧对照」会按替代标准定位继任条文，并排展示两边限值。可选启用本地中文语义模型（约 24MB，按需下载），检索升级为 BM25 + 向量 RRF 混合召回；未启用时保持纯 BM25。语料怎么整理见 [`docs/规范语料整理指引.md`](docs/规范语料整理指引.md)。
 - **平面转模型**：`cad/scripts/plan_extract.py` 把任意 DWG / DXF 户型平面转成结构化的 `plan.json`（墙体、门窗洞口、柱、房间与面积），`sketchup/scripts/plan_builder.rb` 按它生成白模（墙、门窗构件、柱、地面、顶棚；楼梯间按通高洞口处理），`cad/scripts/plan_verify.py` 把模型实测尺寸与 plan.json 逐项核对。同一份 `plan.json` 也能直接驱动 Revit（`revit/scripts/plan_to_revit.py` 生成建模指令清单）和 Blender / Rhino（`blender/scripts/plan_to_blender.py`、`rhino/scripts/plan_to_rhino.py` 按层建白模），不需要在软件之间转格式。施工图里常并排画着各层平面、剖面、立面，先 `--list-plans` 列出图幅（编号、图名、尺寸、框内图层），再用 `--frame N` 选一个提取；天正把几十个图幅平铺在同一张图纸边框里的出图方式按图名分幅，检测到多个图幅却没指定时会拒绝提取并给出清单。整栋楼用 `cad/scripts/plan_building.py` 把各层合并成 `building.json`（`--auto` 按图名认层号，或 `--level 1=frame-5` 指定），建模时按层堆叠、核对时按层号逐层比。门窗宽度以图上编号为准（门窗块通常比洞口画小一圈，实测与编号差 5% 以内时改用编号的名义值）；房间优先用图上的闭合轮廓线，没有时从房间名出发泛洪取被墙围住的那一片，L 形和走廊都能算对，泛洪没围住的退回矩形并标为低置信度（需人工核对）；房间合计占外包面积不到一半时直接报警，提示房间没识别全、不要直接用于算量。上面四步都封装成了智能体可直接调用的工具（`plan_extract` / `plan_building` / `plan_check` / `plan_quantity` / `plan_furnish`），参数类型化、路径限定在工作区内、直接返回 JSON 摘要。
 - **规范初查与工程量**：`cad/scripts/plan_codecheck.py` 按 plan.json 检查房间面积、门洞、层高净高、窗台防护、采光（按 GB 55038-2025《住宅项目规范》，只作初查），输出问题清单和标注图；规则文件用 `building_types` 声明适用范围，图上的建筑类型不在范围内时不做判定（拿住宅限值去判教室、病房，报出来的「不满足」全是误报），房间没识别全时同样不做判定；`cad/scripts/plan_quantity.py` 计算地面 / 墙面 / 顶棚 / 防水 / 踢脚线工程量和门窗表，套用单价表生成带公式的 Excel 报价单（示例单价表见 `resources/presets/price-table.sample.json`）。
 - **家具布置校验**：`cad/scripts/plan_furnish.py` 拿 plan.json 和一版家具清单，直接算出穿墙、出房间、家具重叠、挡门、无效缝隙（离墙 500mm 以内又贴不上，既卡不进也走不过去），输出 DXF（墙 / 房间 / 家具 / 问题标注四个图层）、问题清单和标注图。家具是已知坐标、墙和洞口也在 plan.json 里，所以是算出来的而不是看图比对。只校验和出图，不生成布置方案；挡门核的是洞口前 门宽×门宽 的通行区，plan.json 没有铰接侧，画不出真实开启弧。
@@ -35,10 +35,9 @@ resources/
   skills/     技能
   presets/    预设工程包
   mcp/        各连接器的配置与依赖
-  regulations/ 示例规范库
-  runtime/    内置运行时（Python、reg-indexer.exe、design_native.dll 等，未纳入 Git）
+  regulations/ 规范语料包（随资源包分发，未纳入 Git）
+  runtime/    内置运行时（Python、Node 等，未纳入 Git）
 scripts/      verify-runtime.ts（端到端测试）、check-resources.mjs、mock-mcp-server.mjs
-tools/        RegIndexerCs（C# 规范索引器）、native-core（C++ 原生库）
 ```
 
 ## 环境要求
@@ -47,7 +46,6 @@ tools/        RegIndexerCs（C# 规范索引器）、native-core（C++ 原生库
 - Node.js 22 及以上、npm
 - 可选：Python 3.10+（未放置内置 Python 时，CAD 解析等技能会使用系统 Python）
 - 可选：LibreOffice（部分文档技能用于格式转换与渲染）
-- 可选：.NET SDK 10 与 MinGW（g++），从源码编译 `reg-indexer.exe` / `design_native.dll` 时需要
 - 使用对应连接器时，需要本机已安装相应设计软件及其插件（见下文）
 
 ## 快速开始
@@ -79,7 +77,7 @@ API Key 保存在用户数据目录的 `model-settings.json` 中，系统支持�
 | `npm run verify:resources` | 按清单逐文件核对运行资源的 sha256 |
 | `npm run pack:resources` | 把内置运行资源打成 `dist-resources/*.tar.gz` |
 | `npm run fetch:resources` | 从 `resources-bundle.json` 配置的地址下载并解压运行资源 |
-| `npm run build:runtime` | 从源码编译 `reg-indexer.exe` 与 `design_native.dll`（需要 .NET SDK 10 与 g++） |
+| `npm run build:runtime` | 解压随包 Python wheels 到 `resources/runtime/` |
 | `npm run dist:win` | 构建并打包 Windows 安装包（输出到 `dist/`） |
 
 ### 持续集成
@@ -96,7 +94,6 @@ API Key 保存在用户数据目录的 `model-settings.json` 中，系统支持�
 |---|---|---|
 | `resources/runtime/python/python.exe` | 内置 Python（技能脚本与 Python 类 MCP 连接器） | 回退到系统 `python`；连接器依赖可能不全 |
 | `resources/runtime/node/node.exe` | 内置 Node（Photoshop 连接器） | 回退到 Electron 自带的 Node |
-| `resources/runtime/reg-indexer.exe`、`design_native.dll` | 规范库 SQLite 全文索引 | 回退到较慢的逐文件扫描 |
 | `resources/skills/cad/vendor/win64/` | dwg2dxf / LibreDWG，DWG 转 DXF | 无法解析 DWG（DXF 不受影响） |
 | `resources/mcp/sketchup/lib/` | `sketchup_mcp` Python 包 | SketchUp 连接器不可用 |
 | `resources/mcp/blender/lib/` | `blender_mcp` Python 包 | Blender 连接器不可用 |
@@ -123,7 +120,7 @@ npm run pack:resources
 
 # 3. 在新机器 clone 之后（私有仓库需先在仓库根目录放好 gh-token.txt，见下文）
 npm run fetch:resources
-npm run check:resources   # 应显示 14 项全部就绪
+npm run check:resources   # 应显示 13 项全部就绪
 npm run verify:resources  # 再逐文件核对 sha256
 ```
 
@@ -154,17 +151,9 @@ RESOURCES_BUNDLE_URL=dist-resources/design-agent-resources-v1.0.0.tar.gz npm run
 
 网盘（115、百度网盘等）的分享链接不能直接填 —— 那类页面需要登录，`fetch` 拿到的是 HTML 而不是文件。用法是先在浏览器里把资源包下载到本地，再按上面的本地路径方式指定。
 
-### 从源码编译
+### 打包
 
-`npm run dist:win` 会先编译 C# 与 C++ 原生组件，再打包安装包。需要以下工具：
-
-| 工具 | winget 包 | 用途 |
-|---|---|---|
-| Node.js | `OpenJS.NodeJS.LTS` | 构建前端与主进程 |
-| .NET SDK 10 | `Microsoft.DotNet.SDK.10` | 编译 C# 的 `reg-indexer.exe` |
-| MinGW（WinLibs） | `BrechtSanders.WinLibs.POSIX.UCRT` | 编译 C++ 的 `design_native.dll` |
-
-.NET 要看的是 `dotnet --list-sdks` 里有没有 10.x，只装 .NET Runtime 时 `dotnet` 命令也在，但编译 `reg-indexer` 会失败。C# 工程目标框架是 `net10.0-windows10.0.19041.0`，Windows 相关引用包由 NuGet 还原，不需要 Visual Studio 或 Windows SDK。
+`npm run dist:win` 会先 `build:runtime`（解压随包 Python wheels），再构建并打包安装包；只需要 Node.js 22+，不再编译 C# / C++ 原生组件。
 
 打包时 electron-builder 要下载 Electron 与签名工具，直连 GitHub 经常中断，可以改用镜像：
 
@@ -176,48 +165,24 @@ npm run dist:win
 
 中途失败直接重跑，已下载的部分有缓存。
 
-`resources/runtime/reg-indexer.exe` 与 `design_native.dll` 可以从源码重建（`npm run build:runtime`，需要 .NET SDK 10 与 g++）；其余资源（Python/Node 运行时、连接器依赖、LibreDWG、cua-driver）只能从资源包获取。
+Python / Node 运行时、连接器依赖、LibreDWG、cua-driver 只能从资源包获取。
 
-## 规范库语料在线更新
+## 规范库语料包
 
-规范库默认使用随包分发的 `resources/regulations/`（目前是一份无障碍设计规范示例）。团队维护自己的语料时，可以把语料和清单放在任意 https 静态托管上，应用按清单检查并更新到用户数据目录，不覆盖内置资源和用户自己指定的目录。
+规范库只加载**整理好的语料包**，不再在应用内解析 PDF / docx / 普通网页：
 
-**启用**：设置 → 规范库 → 「语料更新地址」填 manifest 的 https 地址并保存，然后在同一卡片点「检查更新」。留空则完全不联网。
+- `.json`：`citations[]` 数组（格式见下）；
+- `.html` / `.htm`：页面里带 `<script id="corpus-data">` 数据块，内容就是同一份语料 JSON；
+- `.md`：按条文结构整理的 Markdown，以条号为界切分，「条文说明」并入对应条的 explanation；识别不出条文结构的整份跳过并留痕。
 
-**生效顺序**：用户自定义的「本地建筑规范库目录」 > 在线更新的托管语料（`%APPDATA%/design-agent-desktop/regulations-corpus/`） > 内置 `resources/regulations/`。使用自定义目录时，在线更新不会生效，设置页会提示。
+**目录优先级**：用户自定义的「本地建筑规范库目录」 > 内置/用户默认目录（`resources/regulations/` 或 `%APPDATA%/design-agent-desktop/regulations/`）。内置目录没有语料文件时自动使用用户目录。
 
-本地目录里的语料支持 JSON / PDF / Markdown / 文本 / `.docx` / `.html`；`.docx` 的表格会按「表头：值」展开成文本，HTML 保留段落与表格行后再索引。在线更新清单仍要求一个带 `corpusVersion` 的 JSON 主文件做版本校验，`.docx` / `.html` 可以作为附带文件一起下发。
+整理要求见 [`docs/规范语料整理指引.md`](docs/规范语料整理指引.md)：只录原文与官方条文说明，不手写、不改写、不「总结」条文。
 
-### 清单格式（manifest.json）
-
-```json
-{
-  "schema": "design-agent/regulations-manifest@1",
-  "corpusVersion": "2026.11.30.1",
-  "updatedAt": "2026-11-30T10:00:00+08:00",
-  "notes": "新增 DB11/T xxx；GB 50096 标注为被替代",
-  "region": { "province": "北京", "scope": ["GB", "GB/T", "JGJ", "DB11"] },
-  "corpusFile": "规范库.json",
-  "files": {
-    "规范库.json": { "size": 1234567, "sha256": "<64 位十六进制>" }
-  }
-}
-```
-
-| 字段 | 必填 | 说明 |
-|---|---|---|
-| `corpusVersion` | 是 | 语料版本，按数字段比较，推荐 `YYYY.MM.DD.N` |
-| `files` | 是 | 相对路径 → `{ size, sha256 }`；可以列多个 JSON / PDF 文件 |
-| `corpusFile` | 否 | 语料主文件的相对路径；不填时自动找带 `corpusVersion` 的那个 `.json` |
-| `updatedAt` / `notes` / `region` | 否 | 显示在设置页；`region` 的 `province` / `scope` 用于展示覆盖范围 |
-| `baseUrl` / `files[].url` | 否 | 文件不在清单同目录时指定下载地址，只接受 https |
-
-### 语料格式（规范库.json）
+### 语料格式（JSON）
 
 ```json
 {
-  "schema": "design-agent/regulations@1",
-  "corpusVersion": "2026.11.30.1",
   "citations": [
     {
       "cite": "GB50763-2012-3.9.3",
@@ -225,6 +190,8 @@ npm run dist:win
       "standardName": "无障碍设计规范",
       "standardLevel": "国家强制性标准",
       "clauseId": "3.9.3",
+      "pageNo": 42,
+      "path": "规范原文.pdf",
       "text": "条文正文……",
       "explanation": "条文说明……",
       "validityStatus": "现行",
@@ -235,20 +202,7 @@ npm run dist:win
 }
 ```
 
-`corpusVersion` 必须和清单一致，否则更新会被拒绝。`validityStatus` 用「现行 / 即将实施 / 废止 / 被替代」等；索引器还会把同一标准号里较旧年份的条目自动标为 `superseded_version`，`current_only` 检索时过滤。`isMandatory` 用于强条筛选。
-
-### 生成文件哈希
-
-```bash
-node -e "const fs=require('fs'),c=require('crypto');const b=fs.readFileSync('规范库.json');console.log(JSON.stringify({size:b.length,sha256:c.createHash('sha256').update(b).digest('hex')}))"
-```
-
-### 客户端行为
-
-- 只接受 `https://`；清单上限 1MB、单文件 64MB、总量 512MB。
-- 每个文件必须带 `sha256`；清单里的路径不允许绝对路径、盘符或 `..`。
-- 「检查更新」只拉清单；点「下载并更新」才下载。全部文件校验通过后才写入托管目录，并删除上一版多出的文件。
-- 更新后自动跑 `reg-indexer index` 重建索引；任一步失败都保留旧语料并在设置页显示原因。
+`validityStatus` 用「现行 / 即将实施 / 废止 / 被替代」等；`isMandatory` 用于强条筛选（缺省时按「必须 / 严禁 / 不得 / 不应」推断）。`path` 指向的 PDF 必须真实存在于语料目录，阅读器才会给出「PDF 第 N 页」入口。
 
 ## 灵感 / 素材库导入与离线索引
 
@@ -321,12 +275,11 @@ git tag v1.0.1
 git push origin main --tags
 ```
 
-打 tag 后 `.github/workflows/release.yml` 会自动：拉运行资源 → 编译原生组件 → 构建 → 打包 → 上传安装包、`latest.yml` 和 `.blockmap` 到 Release。整个过程约 30–60 分钟，产物约 540 MB。
+打 tag 后 `.github/workflows/release.yml` 会自动：拉运行资源 → 构建 → 打包 → 上传安装包、`latest.yml` 和 `.blockmap` 到 Release。整个过程约 30–60 分钟，产物约 540 MB。
 
 CI 需要两个配置：
 
 - **Secret `RESOURCES_TOKEN`**：只读的 Fine-grained token，授权 `design-agent-resources` 仓库的 Contents（Read-only），供 `fetch:resources` 拉取那 900 MB 运行资源。仓库自带的 `GITHUB_TOKEN` 跨不到另一个仓库。
-- **`g++`**：`reg-indexer.exe` 的 C++ 部分要编译，workflow 用 MSYS2 的 mingw64 提供。
 
 ### 自动更新行为
 

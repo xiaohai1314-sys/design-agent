@@ -35,6 +35,6 @@ export function clearOutboundRecords(): void {
   records = []
 }
 
-// 主进程内的 fetch（模型下载、语料更新等）统一记录；electron-updater 走自己的
+// 主进程内的 fetch（模型下载等）统一记录；electron-updater 走自己的
 // transport，由 updateService 显式登记。
 installOutboundMonitor((url, method) => recordOutbound('main', url, method))

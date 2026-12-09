@@ -96,7 +96,7 @@ export const RegulationInventoryCard: React.FC<{ folder: string }> = ({ folder }
         <div className="text-rose-700 py-1">读取失败：{error}</div>
       ) : rows.length === 0 ? (
         <div className="text-subtle-ink py-1 leading-relaxed">
-          尚未建立索引；首次检索规范时会自动构建，也可点「检查更新」导入在线语料。
+          规范库目录里还没有语料包。把整理好的语料包（.json / 含 corpus-data 的 .html / .md）放进「本地规范库目录」即可。
         </div>
       ) : (
         <div className="max-h-64 overflow-y-auto divide-y divide-line/60">
