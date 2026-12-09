@@ -177,19 +177,57 @@ function isIdentityXform(t: GroupXform): boolean {
   )
 }
 
+/** 占位符继承的文字样式：slide 里没写的字号/颜色/加粗要回退到 layout → master */
+export interface PlaceholderTextStyle {
+  sizePt?: number
+  colorHex?: string
+  bold?: boolean
+}
+
 /** 占位符继承：slide 里的占位符通常不带 xfrm，位置/尺寸来自 layout，再回退 master */
 interface PlaceholderBoxEmu {
   x: number
   y: number
   cx: number
   cy: number
+  /** 该占位符声明的文字样式（lstStyle/defRPr 或首个 rPr） */
+  style?: PlaceholderTextStyle
+}
+
+/**
+ * 从占位符里读文字样式：优先 defRPr（lstStyle 里声明的级别默认），再退 rPr。
+ * 母版标题常写成 <a:lvl1pPr><a:defRPr sz="4400" b="1">，正文占位符也走同一套。
+ */
+export function readPlaceholderTextStyle(
+  node: XmlNode,
+  themeColors: Record<string, string>
+): PlaceholderTextStyle | null {
+  for (const tag of ['defRPr', 'rPr']) {
+    for (const rPr of findAllDesc(node, tag)) {
+      const sz = rPr.attrs.sz ? Number(rPr.attrs.sz) : undefined
+      const color = parseColorFromNode(findFirst(rPr, 'solidFill'), themeColors)
+      const bold = rPr.attrs.b === '1' ? true : rPr.attrs.b === '0' ? false : undefined
+      if (sz || color || bold !== undefined) {
+        return {
+          ...(sz && Number.isFinite(sz) ? { sizePt: Math.round(sz / 100) } : {}),
+          ...(color ? { colorHex: color } : {}),
+          ...(bold !== undefined ? { bold } : {})
+        }
+      }
+    }
+  }
+  return null
 }
 
 function placeholderKey(ph: XmlNode): string {
   return ph.attrs.idx ?? ph.attrs.type ?? 'body'
 }
 
-function collectPlaceholders(tree: XmlNode, out: Map<string, PlaceholderBoxEmu>): void {
+function collectPlaceholders(
+  tree: XmlNode,
+  out: Map<string, PlaceholderBoxEmu>,
+  themeColors: Record<string, string>
+): void {
   const spTree = findAllDesc(tree, 'spTree')[0]
   if (!spTree) return
   const walk = (nodes: XmlNode[]): void => {
@@ -209,11 +247,13 @@ function collectPlaceholders(tree: XmlNode, out: Map<string, PlaceholderBoxEmu>)
       const off = findFirst(xfrm, 'off')
       const ext = findFirst(xfrm, 'ext')
       if (!off || !ext) continue
+      const style = readPlaceholderTextStyle(node, themeColors)
       out.set(key, {
         x: Number(off.attrs.x ?? 0),
         y: Number(off.attrs.y ?? 0),
         cx: Number(ext.attrs.cx ?? 0),
-        cy: Number(ext.attrs.cy ?? 0)
+        cy: Number(ext.attrs.cy ?? 0),
+        ...(style ? { style } : {})
       })
     }
   }
@@ -264,7 +304,11 @@ function applyGroupXformToBox(
   }
 }
 
-function parseParagraphs(txBody: XmlNode | undefined, themeColors: Record<string, string>): PptParagraph[] {
+export function parseParagraphs(
+  txBody: XmlNode | undefined,
+  themeColors: Record<string, string>,
+  inherited?: PlaceholderTextStyle
+): PptParagraph[] {
   if (!txBody) return []
   const paras: PptParagraph[] = []
   for (const pNode of findChildren(txBody, 'p')) {
@@ -280,11 +324,13 @@ function parseParagraphs(txBody: XmlNode | undefined, themeColors: Record<string
         const txt = tNode?.text ?? ''
         const szRaw = rPr?.attrs.sz ? Number(rPr.attrs.sz) : undefined
         const solidFill = findFirst(rPr, 'solidFill')
+        // 显式写了就用显式的；没写才回退到 layout/master 的占位符样式
+        const explicitBold = rPr?.attrs.b === '1' ? true : rPr?.attrs.b === '0' ? false : undefined
         runs.push({
           text: txt,
-          fontSizePt: szRaw ? Math.round(szRaw / 100) : undefined,
-          colorHex: parseColorFromNode(solidFill, themeColors),
-          bold: rPr?.attrs.b === '1'
+          fontSizePt: szRaw ? Math.round(szRaw / 100) : inherited?.sizePt,
+          colorHex: parseColorFromNode(solidFill, themeColors) ?? inherited?.colorHex,
+          bold: explicitBold ?? inherited?.bold ?? false
         })
       } else if (lTag === 'br') {
         runs.push({ text: '\n' })
@@ -387,7 +433,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
       if (!rel.type.endsWith('/slideLayout') || !zip.file(rel.target)) continue
       const layoutTree = parseXml(await zip.file(rel.target)!.async('string'))
       layoutBg = parseColorFromNode(findFirst(findAllDesc(layoutTree, 'bgPr')[0], 'solidFill'), themeColors)
-      collectPlaceholders(layoutTree, layoutPlaceholders)
+      collectPlaceholders(layoutTree, layoutPlaceholders, themeColors)
       const layoutBase = rel.target.split('/').pop() ?? ''
       const layoutRelFile = zip.file(`ppt/slideLayouts/_rels/${layoutBase}.rels`)
       if (!layoutRelFile) continue
@@ -399,7 +445,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
         if (!masterFile) continue
         const masterTree = parseXml(await masterFile.async('string'))
         masterBg = parseColorFromNode(findFirst(findAllDesc(masterTree, 'bgPr')[0], 'solidFill'), themeColors)
-        collectPlaceholders(masterTree, masterPlaceholders)
+        collectPlaceholders(masterTree, masterPlaceholders, themeColors)
       }
     }
 
@@ -449,7 +495,12 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
           const fillHex = parseColorFromNode(findFirst(spPr, 'solidFill'), themeColors)
           const ln = findFirst(spPr, 'ln')
           const strokeHex = parseColorFromNode(findFirst(ln, 'solidFill'), themeColors)
-          const paragraphs = parseParagraphs(findFirst(node, 'txBody'), themeColors)
+          const phNode = findFirst(findFirst(node, 'nvSpPr'), 'ph')
+          const inheritedStyle = phNode
+            ? (layoutPlaceholders.get(placeholderKey(phNode))?.style ??
+              masterPlaceholders.get(placeholderKey(phNode))?.style)
+            : undefined
+          const paragraphs = parseParagraphs(findFirst(node, 'txBody'), themeColors, inheritedStyle)
           const text = paragraphs.map((p) => p.text).join('\n').trim()
           if (!text && !fillHex && !strokeHex) continue
           elements.push({
