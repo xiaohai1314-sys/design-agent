@@ -5,7 +5,7 @@
   python plan_codecheck.py --plan xxx.plan.json [--rules 规则.json] [--building-type residential]
                            [--ceiling-height 2600] [--out 报告.md]
 
-- 默认规则是同目录的 plan_rules.residential.json（参考 GB 50096-2011 整理）。限值只用于初查：
+- 默认规则是同目录的 plan_rules.residential.json（按 GB 55038-2025《住宅项目规范》整理）。限值只用于初查：
   报告里列出的每一条，出具正式结论前都要用 retrieve_regulation_chunks 检索现行条文核对，地方标准更严时以地方为准。
 - 规则文件用 building_types 声明适用范围。图上判断出的建筑类型不在范围内时不做判定，只出一份说明为什么没判的报告：
   拿住宅限值去判教室、病房，报出来的「不满足」全是误报，比不判更糟。建筑类型按房间名猜，猜不出时用 --building-type 指定。
@@ -72,14 +72,12 @@ def check(plan, rules, ceiling_height=None):
         xy = centroid(room["polygon"])
         note = area_note(room)
         if rtype == "bedroom":
-            double = bool(re.search(r"主卧|双人", room["name"]))
-            rule = area_rules.get("bedroom_double" if double else "bedroom_single")
+            # GB 55038-2025 4.1.1：普通卧室 ≥5㎡；兼起居室的卧室 ≥9㎡
+            combined = bool(re.search(r"兼起居|起居兼|studio", room["name"], re.I))
+            rule = area_rules.get("bedroom_living" if combined else "bedroom")
             if rule:
                 ok = area >= rule["min_m2"]
                 add(area_status(room, ok), "卧室面积", room["name"], xy, f"{area:.2f}㎡ / 要求 ≥{rule['min_m2']}㎡{note}", rule)
-                single_rule = area_rules.get("bedroom_double")
-                if ok and not double and single_rule and area < single_rule["min_m2"]:
-                    add("warn", "卧室面积", room["name"], xy, f"{area:.2f}㎡，按单人卧室满足；如作双人卧室需 ≥{single_rule['min_m2']}㎡{note}", single_rule)
         elif rtype in area_rules:
             rule = area_rules[rtype]
             ok = area >= rule["min_m2"]
@@ -106,7 +104,7 @@ def check(plan, rules, ceiling_height=None):
     height_rules = {r["type"]: r for r in rules.get("height", [])}
     if "storey" in height_rules and storey:
         rule = height_rules["storey"]
-        add("pass" if storey >= rule["min_mm"] else "warn", "层高", "全套", None, f"{storey:.0f}mm / 宜为 {rule['min_mm']}mm", rule)
+        add("pass" if storey >= rule["min_mm"] else "fail", "层高", "全套", None, f"{storey:.0f}mm / 要求 ≥{rule['min_mm']}mm", rule)
     for key, types, label in (("clear_main", ("bedroom", "living"), "卧室 / 起居室净高"), ("clear_wet", ("kitchen", "bathroom"), "厨房 / 卫生间净高")):
         rule = height_rules.get(key)
         if not rule or not any(pg.room_type(r["name"]) in types for r in plan.get("rooms", [])):

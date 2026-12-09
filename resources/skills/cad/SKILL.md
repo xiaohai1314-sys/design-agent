@@ -108,7 +108,7 @@ python <技能目录>/scripts/plan_codecheck.py --plan xxx.plan.json [--building
 python <技能目录>/scripts/plan_quantity.py --plan xxx.plan.json [--prices 单价表.json] [--ceiling-height 2600] [--out 报价.xlsx]
 ```
 
-- **`plan_codecheck.py`**：检查房间面积、门洞宽高（自动区分户门、卧室门、厨房门、卫生间门、阳台门）、层高与净高、外窗窗台防护、直接采光。输出问题清单（.md / .json）和标注图（.png，问题位置画红圈编号）。默认规则 `plan_rules.residential.json` 参考 GB 50096-2011 整理，**只作初查**：对“不满足”的条目，下结论前用 `retrieve_regulation_chunks` 检索现行条文核对；项目所在地有更严的地方标准时，复制规则文件修改后用 `--rules` 指定。
+- **`plan_codecheck.py`**：检查房间面积、门洞宽度（自动区分户门、卧室门、厨房门、卫生间门）、层高与净高、外窗窗台防护、直接采光。输出问题清单（.md / .json）和标注图（.png，问题位置画红圈编号）。默认规则 `plan_rules.residential.json` 按 GB 55038-2025《住宅项目规范》整理，**只作初查**：对“不满足”的条目，下结论前用 `retrieve_regulation_chunks` 检索现行条文核对；项目所在地有更严的地方标准时，复制规则文件修改后用 `--rules` 指定。
 - **建筑类型是项目级设置**：优先用项目档案 `project.json` 里的 `building_type`，提取时用 `--building-type` 写进 plan.json（`plan_building` 会写进每一层），初查时按它选规则库。**不要每层各猜各的**——按房间名逐层猜会出现「三层有会议室就判成办公」，同一栋楼各层结论不一致。只有项目里没定、plan.json 里也没有时才按房间名识别，并在报告里注明来源。
 - **规则库只对声明过的建筑类型生效**：规则文件用 `building_types` 声明适用范围（住宅库是 `["residential"]`）。建筑类型按上面的顺序取（`--building-type` → plan.json → 按房间名猜），识别不出时是 unknown。**类型不在范围内时不判定**，只写一份说明为什么没判的报告、退出码 2 —— 拿住宅限值去判教室和病房，报出来的「不满足」全是误报，比不判更糟。这时要如实告诉用户「这份规则库不适用于这类建筑」，并说明可以复制规则文件改 `building_types` 后按对应规范填限值，**不要自己编规范条文**。
 - **房间没识别全时也不判定**：识别到的房间合计不到外包面积一半时同样退出码 2，报告里说明原因。房间漏了一半，面积、门洞、采光都是拿错数在判。

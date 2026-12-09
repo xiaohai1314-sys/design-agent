@@ -146,26 +146,40 @@ def test_quantity_ceiling_height():
 
 
 def test_codecheck():
-    section("规范初查：主卧 + 900 宽户门")
+    section("规范初查：主卧 + 900 宽户门（GB 55038-2025）")
     findings = pc.check(bedroom_plan(), rules())
     fails = [f for f in findings if f["status"] == "fail"]
-    check("检查项总数", len(findings), 6)
+    check("检查项总数", len(findings), 5)
     check("不满足项数", len(fails), 1)
-    check("不满足的是门洞宽度", fails[0]["item"] if fails else None, "门洞宽度")
-    check("引用条文", fails[0]["clause"] if fails else None, "GB 50096-2011 第 5.8.7 条")
-    check("判定依据含 900mm", "900mm" in (fails[0]["detail"] if fails else ""), True)
+    # 夹具层高 2800：按 GB 55038-2025 第 4.1.2 条层高不应低于 3.00m
+    check("不满足的是层高", fails[0]["item"] if fails else None, "层高")
+    check("引用条文", fails[0]["clause"] if fails else None, "GB 55038-2025 第 4.1.2 条")
     items = {f["item"]: f["status"] for f in findings}
     check("卧室面积判定", items.get("卧室面积"), "pass")
-    check("门洞高度判定", items.get("门洞高度"), "pass")
+    check("门洞宽度判定", items.get("门洞宽度"), "pass")
     check("直接采光判定", items.get("直接采光"), "pass")
 
 
 def test_codecheck_wide_door():
-    section("规范初查：门加宽到 1000 后应全部通过")
+    section("规范初查：层高 3000 + 门宽 1000 后应全部通过")
     plan = bedroom_plan()
+    plan["storey"]["height"] = 3000
     plan["openings"][0]["width"] = 1000
     findings = pc.check(plan, rules())
     check("不满足项数", sum(1 for f in findings if f["status"] == "fail"), 0)
+
+
+def test_codecheck_narrow_door():
+    section("规范初查：户门 850 宽应判不满足（GB 55038-2025 户门 0.90m）")
+    plan = bedroom_plan()
+    plan["storey"]["height"] = 3000
+    plan["openings"][0]["width"] = 850
+    findings = pc.check(plan, rules())
+    fails = [f for f in findings if f["status"] == "fail"]
+    check("不满足项数", len(fails), 1)
+    check("不满足的是门洞宽度", fails[0]["item"] if fails else None, "门洞宽度")
+    check("引用条文", fails[0]["clause"] if fails else None, "GB 55038-2025 第 4.1.14 条")
+    check("判定依据含 900mm", "900mm" in (fails[0]["detail"] if fails else ""), True)
 
 
 def test_price():
@@ -510,8 +524,8 @@ def test_codecheck_uncovered():
         check("写出了说明报告", report.exists(), True)
 
         forced = run("--building-type", "residential")
-        check("指定住宅后照常判定（900 户门 < 1000）", forced.returncode, 1)
-        check("判定里出现门洞宽度", "门洞宽度" in forced.stdout, True)
+        check("指定住宅后照常判定（层高 2800 < 3000）", forced.returncode, 1)
+        check("判定里出现层高", "层高" in forced.stdout, True)
 
 
 def test_frames_tiled_sheet():
@@ -3087,6 +3101,7 @@ def main():
     test_quantity_ceiling_height()
     test_codecheck()
     test_codecheck_wide_door()
+    test_codecheck_narrow_door()
     test_price()
     test_xlsx()
     test_extract_two_rooms()
