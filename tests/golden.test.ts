@@ -1,9 +1,13 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parseDxfPreview } from '../src/main/cadParse'
 import { parsePptxDeck } from '@shared/pptParser'
 import { extFromImageMagic, imagePathWithMagicExt } from '../src/runtime/tools/imageMagic'
+import { convertModelToGlb } from '../src/main/modelConvert'
+import { RegulationClauseService } from '../src/main/regulationClauseService'
+import { isSafeUrlAttr } from '@shared/safeUrl'
 
 /**
  * 黄金样例：输入 + 期望输出放在 tests/golden/cases/<case>/，
@@ -71,3 +75,107 @@ describe('黄金样例：HTML 错误页不得当图片落盘', () => {
     expect(() => imagePathWithMagicExt('out.png', buf)).toThrow(expected.errorPattern)
   })
 })
+
+describe('黄金样例：DXF DIMENSION 组码 12/22 才是块插入平移', () => {
+  it('10/20 尺寸线定义点不产生位移，12/22 才平移匿名块', () => {
+    const expected = readExpected<{
+      entityTotal: number
+      entityKinds: string[]
+      bbox: { minX: number; minY: number; maxX: number; maxY: number }
+      points: number[][]
+    }>('dxf-dimension-offset')
+    const res = parseDxfPreview(readInput('dxf-dimension-offset', 'input.dxf').toString('utf8'))
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.entityTotal).toBe(expected.entityTotal)
+    expect((res.entities ?? []).map((e) => e.kind)).toEqual(expected.entityKinds)
+    expect(res.bbox).toEqual(expected.bbox)
+    const pl = res.entities?.[0]
+    expect(pl?.kind).toBe('polyline')
+    if (pl?.kind === 'polyline') expect(pl.pts).toEqual(expected.points)
+  })
+})
+
+describe('黄金样例：规范条文强条 / 非强条 / 无页码', () => {
+  it('JSON 语料按 cite 定位，保留 isMandatory 与 pageNo，相邻条文按条号排序', async () => {
+    const expected = readExpected<{
+      lookup: string
+      current: { cite: string; isMandatory: boolean; pageNo: number }
+      before: string[]
+      after: string[]
+      mandatory: { cite: string; isMandatory: boolean; pageNo: number }
+      scanned: { cite: string; pageNo: number | null }
+    }>('regulation-clauses')
+    const service = new RegulationClauseService(() =>
+      join(CASES, 'regulation-clauses', 'corpus')
+    )
+
+    const res = await service.context(expected.lookup)
+    expect(res.ok).toBe(true)
+    expect(res.current?.cite).toBe(expected.current.cite)
+    expect(res.current?.isMandatory).toBe(expected.current.isMandatory)
+    expect(res.current?.pageNo).toBe(expected.current.pageNo)
+    expect(res.before.map((c) => c.cite)).toEqual(expected.before)
+    expect(res.after.map((c) => c.cite)).toEqual(expected.after)
+
+    const mandatory = await service.context(expected.mandatory.cite)
+    expect(mandatory.current?.isMandatory).toBe(expected.mandatory.isMandatory)
+    expect(mandatory.current?.pageNo).toBe(expected.mandatory.pageNo)
+
+    const scanned = await service.context(expected.scanned.cite)
+    expect(scanned.current?.pageNo ?? null).toBe(expected.scanned.pageNo)
+  })
+})
+
+describe('黄金样例：.3dm Z-up → GLB Y-up', () => {
+  it('Rhino 的 Z 轴高度落到 GLB 的 Y 轴，且原 Z 轴不再保留高度', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'golden-3dm-'))
+    try {
+      const res = await convertModelToGlb(
+        join(CASES, 'model3dm-yup', 'input.3dm'),
+        join(dir, 'cache')
+      )
+      expect(res.ok).toBe(true)
+      if (!res.ok || !res.glbPath) return
+      const positions = readGlbPositions(readFileSync(res.glbPath))
+      const has = (target: number[]): boolean =>
+        positions.some((p) => p.every((v, i) => Math.abs(v - target[i]) < 1e-5))
+      expect(has([0, 1, 0])).toBe(true)
+      expect(has([0, 0, 1])).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('黄金样例：HTML URL 属性 XSS 白名单', () => {
+  it('javascript:/vbscript:/data:text/html 拒绝，http(s)/相对路径/data:image 放行', () => {
+    const corpus = JSON.parse(readInput('xss-url-attrs', 'input.json').toString('utf8')) as {
+      cases: Array<{ value: string; safe: boolean }>
+    }
+    for (const c of corpus.cases) {
+      expect(isSafeUrlAttr(c.value), JSON.stringify(c.value)).toBe(c.safe)
+    }
+  })
+})
+
+/** 读 GLB 的 POSITION 顶点（JSON 头 + BIN 块 + accessor/bufferView 偏移） */
+function readGlbPositions(glb: Buffer): number[][] {
+  const jsonLen = glb.readUInt32LE(12)
+  const json = JSON.parse(glb.subarray(20, 20 + jsonLen).toString('utf8'))
+  const binHeader = 20 + jsonLen
+  const binLen = glb.readUInt32LE(binHeader)
+  const bin = glb.subarray(binHeader + 8, binHeader + 8 + binLen)
+  const prim = json.meshes[0].primitives[0]
+  const acc = json.accessors[prim.attributes.POSITION]
+  const view = json.bufferViews[acc.bufferView]
+  const start = (view.byteOffset ?? 0) + (acc.byteOffset ?? 0)
+  const floats = new Float32Array(
+    bin.buffer.slice(bin.byteOffset + start, bin.byteOffset + start + acc.count * 3 * 4)
+  )
+  const out: number[][] = []
+  for (let i = 0; i < acc.count; i++) {
+    out.push([floats[i * 3], floats[i * 3 + 1], floats[i * 3 + 2]])
+  }
+  return out
+}

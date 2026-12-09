@@ -9,14 +9,15 @@ import { join } from 'node:path'
 import { parseFragment, serialize } from 'parse5'
 import { describe, expect, it } from 'vitest'
 
-const source = readFileSync(
+const componentSource = readFileSync(
   join(process.cwd(), 'src/renderer/src/components/OfficePreviewPanels.tsx'),
   'utf8'
 )
-const start = source.indexOf('function isSafeUrlAttr')
-const end = source.indexOf('pdfjsLib.GlobalWorkerOptions')
-if (start < 0 || end < 0 || end <= start) throw new Error('sanitizeHtml 源码截取失败')
-const fnSource = source.slice(start, end)
+const safeUrlSource = readFileSync(join(process.cwd(), 'src/shared/safeUrl.ts'), 'utf8')
+const sanitizeStart = componentSource.indexOf('function sanitizeHtml')
+const end = componentSource.indexOf('pdfjsLib.GlobalWorkerOptions')
+if (sanitizeStart < 0 || end < 0 || end <= sanitizeStart) throw new Error('sanitizeHtml 源码截取失败')
+const fnSource = componentSource.slice(sanitizeStart, end)
 
 function extractBody(src: string, header: string): string {
   const i = src.indexOf(header)
@@ -32,7 +33,9 @@ function extractBody(src: string, header: string): string {
   }
   throw new Error(`${header} 花括号不匹配`)
 }
-const isSafeUrlAttrBody = stripTsTypes(extractBody(fnSource, 'function isSafeUrlAttr')).replace(/\r/g, '')
+const isSafeUrlAttrBody = stripTsTypes(
+  extractBody(safeUrlSource, 'function isSafeUrlAttr')
+).replace(/\r/g, '')
 const sanitizeHtmlBody = stripTsTypes(extractBody(fnSource, 'function sanitizeHtml')).replace(/\r/g, '')
 
 /** 剥掉参数与局部变量的 TS 类型注解（const x: Foo = / (a: string) => 等） */

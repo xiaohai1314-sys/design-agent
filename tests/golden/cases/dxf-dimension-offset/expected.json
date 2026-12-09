@@ -1,0 +1,6 @@
+{
+  "entityTotal": 1,
+  "entityKinds": ["polyline"],
+  "bbox": { "minX": 30, "minY": 40, "maxX": 530, "maxY": 40 },
+  "points": [[30, 40], [530, 40]]
+}

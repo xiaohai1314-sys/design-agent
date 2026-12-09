@@ -1,0 +1,8 @@
+{
+  "lookup": "GB50096-2011-5.2.2",
+  "current": { "cite": "GB50096-2011-5.2.2", "isMandatory": false, "pageNo": 13 },
+  "before": ["GB50096-2011-5.2.1"],
+  "after": ["GB50096-2011-5.2.3"],
+  "mandatory": { "cite": "GB50096-2011-5.2.1", "isMandatory": true, "pageNo": 12 },
+  "scanned": { "cite": "GB50096-2011-5.2.3", "pageNo": null }
+}

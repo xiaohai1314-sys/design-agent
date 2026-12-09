@@ -1,0 +1,18 @@
+{
+  "cases": [
+    { "value": "", "safe": true },
+    { "value": "#section-1", "safe": true },
+    { "value": "https://example.com/a?b=1", "safe": true },
+    { "value": "http://example.com", "safe": true },
+    { "value": "mailto:a@example.com", "safe": true },
+    { "value": "images/photo.png", "safe": true },
+    { "value": "/assets/photo.png", "safe": true },
+    { "value": "data:image/png;base64,iVBORw0KGgo=", "safe": true },
+    { "value": "javascript:alert(1)", "safe": false },
+    { "value": "java\tscript:alert(1)", "safe": false },
+    { "value": "JaVaScRiPt:alert(1)", "safe": false },
+    { "value": "vbscript:msgbox(1)", "safe": false },
+    { "value": "data:text/html;base64,PHNjcmlwdD4=", "safe": false },
+    { "value": "  javascript:alert(1)  ", "safe": false }
+  ]
+}
