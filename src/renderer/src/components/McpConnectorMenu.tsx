@@ -258,7 +258,7 @@ export const McpConnectorTogglePanel: React.FC<McpConnectorTogglePanelProps> = (
     try {
       const res = await window.designAgent.mcp.checkUpdates()
       if (!res.configured) {
-        showMcpToast('info', '未配置更新源（DESIGN_AGENT_MCP_INDEX_URL）')
+        showMcpToast('info', '未配置更新源，暂无法检查连接器更新（如需启用请由管理员配置更新源）')
         return
       }
       if (res.error) {
