@@ -204,19 +204,70 @@ export function readPlaceholderTextStyle(
 ): PlaceholderTextStyle | null {
   for (const tag of ['defRPr', 'rPr']) {
     for (const rPr of findAllDesc(node, tag)) {
-      const sz = rPr.attrs.sz ? Number(rPr.attrs.sz) : undefined
-      const color = parseColorFromNode(findFirst(rPr, 'solidFill'), themeColors)
-      const bold = rPr.attrs.b === '1' ? true : rPr.attrs.b === '0' ? false : undefined
-      if (sz || color || bold !== undefined) {
-        return {
-          ...(sz && Number.isFinite(sz) ? { sizePt: Math.round(sz / 100) } : {}),
-          ...(color ? { colorHex: color } : {}),
-          ...(bold !== undefined ? { bold } : {})
-        }
-      }
+      const style = styleFromRPr(rPr, themeColors)
+      if (style) return style
     }
   }
   return null
+}
+
+/** 从单个 rPr/defRPr 节点取字号、颜色、加粗；三个都没写则返回 null */
+function styleFromRPr(rPr: XmlNode, themeColors: Record<string, string>): PlaceholderTextStyle | null {
+  const sz = rPr.attrs.sz ? Number(rPr.attrs.sz) : undefined
+  const color = parseColorFromNode(findFirst(rPr, 'solidFill'), themeColors)
+  const bold = rPr.attrs.b === '1' ? true : rPr.attrs.b === '0' ? false : undefined
+  if (!sz && !color && bold === undefined) return null
+  return {
+    ...(sz && Number.isFinite(sz) ? { sizePt: Math.round(sz / 100) } : {}),
+    ...(color ? { colorHex: color } : {}),
+    ...(bold !== undefined ? { bold } : {})
+  }
+}
+
+/**
+ * 母版的 <p:txStyles>：真实 PPT 里标题/正文的默认字号几乎都写在这里
+ * （titleStyle sz="4400"、bodyStyle sz="3200"），而不是写在版式占位符上。
+ */
+export interface MasterTextStyles {
+  title?: PlaceholderTextStyle
+  body?: PlaceholderTextStyle
+  other?: PlaceholderTextStyle
+}
+
+export function readMasterTextStyles(
+  tree: XmlNode,
+  themeColors: Record<string, string>
+): MasterTextStyles {
+  const pick = (tag: string): PlaceholderTextStyle | undefined => {
+    const node = findAllDesc(tree, tag)[0]
+    if (!node) return undefined
+    const lvl1 = findFirst(node, 'lvl1pPr') ?? node
+    const def = findFirst(lvl1, 'defRPr')
+    return def ? (styleFromRPr(def, themeColors) ?? undefined) : undefined
+  }
+  return {
+    ...(pick('titleStyle') ? { title: pick('titleStyle') } : {}),
+    ...(pick('bodyStyle') ? { body: pick('bodyStyle') } : {}),
+    ...(pick('otherStyle') ? { other: pick('otherStyle') } : {})
+  }
+}
+
+/** 占位符按 type 挑母版样式；只有 idx 没有 type 的按正文处理（PPT 默认行为） */
+export function pickMasterStyle(
+  ph: XmlNode | undefined,
+  styles: MasterTextStyles
+): PlaceholderTextStyle | undefined {
+  const type = ph?.attrs.type ?? ''
+  if (type === 'title' || type === 'ctrTitle') return styles.title ?? styles.other
+  if (type === 'body' || type === 'subTitle' || type === 'obj' || type === '') {
+    return styles.body ?? styles.other
+  }
+  return styles.other ?? styles.body
+}
+
+/** 占位符标记节点：<p:ph> 位于 nvSpPr/nvPicPr → nvPr → ph，必须递归找（findFirst 只看直接子节点） */
+function findPlaceholder(node: XmlNode, nvTag: string): XmlNode | undefined {
+  return findAllDesc(findFirst(node, nvTag), 'ph')[0]
 }
 
 function placeholderKey(ph: XmlNode): string {
@@ -239,15 +290,22 @@ function collectPlaceholders(
       }
       if (tag !== 'sp' && tag !== 'pic') continue
       const nvTag = tag === 'sp' ? 'nvSpPr' : 'nvPicPr'
-      const ph = findFirst(findFirst(node, nvTag), 'ph')
+      const ph = findPlaceholder(node, nvTag)
       if (!ph) continue
       const key = placeholderKey(ph)
       if (out.has(key)) continue
       const xfrm = findFirst(findFirst(node, 'spPr'), 'xfrm')
       const off = findFirst(xfrm, 'off')
       const ext = findFirst(xfrm, 'ext')
-      if (!off || !ext) continue
       const style = readPlaceholderTextStyle(node, themeColors)
+      // 版式里的占位符常常连 xfrm 都不写（尺寸再往母版继承），
+      // 这类条目位置信息为空，但文字样式必须留下
+      if (!off || !ext) {
+        if (style) {
+          out.set(key, { x: 0, y: 0, cx: 0, cy: 0, style })
+        }
+        continue
+      }
       out.set(key, {
         x: Number(off.attrs.x ?? 0),
         y: Number(off.attrs.y ?? 0),
@@ -429,6 +487,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
     const masterPlaceholders = new Map<string, PlaceholderBoxEmu>()
     let layoutBg: string | undefined
     let masterBg: string | undefined
+    let masterTextStyles: MasterTextStyles = {}
     for (const rel of relMap.values()) {
       if (!rel.type.endsWith('/slideLayout') || !zip.file(rel.target)) continue
       const layoutTree = parseXml(await zip.file(rel.target)!.async('string'))
@@ -445,6 +504,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
         if (!masterFile) continue
         const masterTree = parseXml(await masterFile.async('string'))
         masterBg = parseColorFromNode(findFirst(findAllDesc(masterTree, 'bgPr')[0], 'solidFill'), themeColors)
+        masterTextStyles = readMasterTextStyles(masterTree, themeColors)
         collectPlaceholders(masterTree, masterPlaceholders, themeColors)
       }
     }
@@ -464,7 +524,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
       transform: GroupXform
     ): { xPct: number; yPct: number; wPct: number; hPct: number } => {
       if (!hasExplicitXfrm(spPr)) {
-        const ph = findFirst(findFirst(node, nvTag), 'ph')
+        const ph = findPlaceholder(node, nvTag)
         if (ph) {
           const key = placeholderKey(ph)
           const inherited = boxFromEmu(
@@ -495,10 +555,11 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
           const fillHex = parseColorFromNode(findFirst(spPr, 'solidFill'), themeColors)
           const ln = findFirst(spPr, 'ln')
           const strokeHex = parseColorFromNode(findFirst(ln, 'solidFill'), themeColors)
-          const phNode = findFirst(findFirst(node, 'nvSpPr'), 'ph')
+          const phNode = findPlaceholder(node, 'nvSpPr')
           const inheritedStyle = phNode
             ? (layoutPlaceholders.get(placeholderKey(phNode))?.style ??
-              masterPlaceholders.get(placeholderKey(phNode))?.style)
+              masterPlaceholders.get(placeholderKey(phNode))?.style ??
+              pickMasterStyle(phNode, masterTextStyles))
             : undefined
           const paragraphs = parseParagraphs(findFirst(node, 'txBody'), themeColors, inheritedStyle)
           const text = paragraphs.map((p) => p.text).join('\n').trim()

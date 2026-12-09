@@ -104,3 +104,27 @@ describe('parseParagraphs 样式回退', () => {
     expect(paras[1].runs[0].fontSizePt).toBe(10)
   })
 })
+
+describe('真实 pptx：占位符继承端到端', () => {
+  // 用仓库自带样本，锁住「<p:ph> 在 nvSpPr→nvPr→ph 两层下」这个坑：
+  // findFirst 只看直接子节点，曾经导致位置与样式继承在真实文件上全部失效
+  it('标题/正文继承母版字号，位置来自版式', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { parsePptxDeck } = await import('../src/shared/pptParser')
+    const deck = await parsePptxDeck(new Uint8Array(readFileSync('scripts/fixtures/ppt/sample.pptx')))
+    const slide = deck.slides[0]
+    const title = slide.elements.find((e) => e.name.startsWith('Title'))!
+    const body = slide.elements.find((e) => e.kind === 'text' && !e.name.startsWith('Title'))!
+
+    // 字号来自母版 txStyles（titleStyle 4400 / bodyStyle 3200）
+    expect(title.paragraphs?.[0]?.runs?.[0]?.fontSizePt).toBe(44)
+    expect(body.paragraphs?.[0]?.runs?.[0]?.fontSizePt).toBe(32)
+    // 颜色来自母版 defRPr 的 schemeClr tx1
+    expect(title.paragraphs?.[0]?.runs?.[0]?.colorHex).toBeTruthy()
+
+    // 位置/尺寸来自版式占位符（不是默认整页）
+    expect(title.xPct).toBeGreaterThan(0)
+    expect(title.wPct).toBeLessThan(100)
+    expect(body.hPct).toBeGreaterThan(10)
+  })
+})
