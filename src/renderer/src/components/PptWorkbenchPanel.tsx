@@ -855,7 +855,11 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                         borderColor: el.strokeHex || undefined,
                         borderWidth: el.strokeHex ? 1 : undefined,
                         borderStyle: el.strokeHex ? 'solid' : undefined,
-                        touchAction: 'none'
+                        touchAction: 'none',
+                        // 组合被旋转时子元素继承旋转角；不套这层，旋转过的元素会显示成歪的正框
+                        ...(el.rotationDeg
+                          ? { transform: `rotate(${el.rotationDeg}deg)`, transformOrigin: 'center' }
+                          : {})
                       }}
                       className={clsx(
                         'absolute overflow-hidden cursor-move transition-shadow p-1',

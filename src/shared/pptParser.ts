@@ -29,6 +29,8 @@ export interface PptElementModel {
   paragraphs: PptParagraph[]
   imageDataUrl?: string
   tableRows?: string[][]
+  /** 元素在幻灯片上的有效旋转角（组合旋转 + 自身 rot），渲染层按此旋转 */
+  rotationDeg?: number
 }
 
 export interface PptSlideModel {
@@ -118,17 +120,39 @@ function parseXfrmBox(
  * 需经组自身的 off/ext/chOff/chExt 映射回幻灯片坐标，否则组内元素会错位。
  * 支持嵌套组合：父变换先于子变换应用。旋转/翻转暂不处理（解析层只做平移与缩放）。
  */
+/**
+ * 组变换用 2×3 仿射矩阵表示：x' = a·x + c·y + e，y' = b·x + d·y + f。
+ * 之前只存「平移+缩放」，遇到带 rot / flipH / flipV 的组合会把内容画歪——
+ * 真实 PPT 里组合被旋转过的情况并不少见。
+ */
 interface GroupXform {
-  offX: number
-  offY: number
-  scaleX: number
-  scaleY: number
-  chOffX: number
-  chOffY: number
+  a: number
+  b: number
+  c: number
+  d: number
+  e: number
+  f: number
 }
 
-const IDENTITY_GROUP: GroupXform = { offX: 0, offY: 0, scaleX: 1, scaleY: 1, chOffX: 0, chOffY: 0 }
+const IDENTITY_GROUP: GroupXform = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }
 
+/** 矩阵相乘：先应用 inner，再应用 outer */
+function multiplyXform(outer: GroupXform, inner: GroupXform): GroupXform {
+  return {
+    a: outer.a * inner.a + outer.c * inner.b,
+    b: outer.b * inner.a + outer.d * inner.b,
+    c: outer.a * inner.c + outer.c * inner.d,
+    d: outer.b * inner.c + outer.d * inner.d,
+    e: outer.a * inner.e + outer.c * inner.f + outer.e,
+    f: outer.b * inner.e + outer.d * inner.f + outer.f
+  }
+}
+
+function applyXformToPoint(t: GroupXform, x: number, y: number): { x: number; y: number } {
+  return { x: t.a * x + t.c * y + t.e, y: t.b * x + t.d * y + t.f }
+}
+
+/** 由 xfrm 构造矩阵：缩放 → 绕自身中心旋转 → 平移到 off */
 function readGroupXform(grpSpPr: XmlNode | undefined): GroupXform | null {
   const xfrm = findFirst(grpSpPr, 'xfrm')
   if (!xfrm) return null
@@ -144,40 +168,43 @@ function readGroupXform(grpSpPr: XmlNode | undefined): GroupXform | null {
   const chOffY = Number(chOff?.attrs.y ?? 0)
   const chCx = Number(chExt?.attrs.cx ?? 0)
   const chCy = Number(chExt?.attrs.cy ?? 0)
-  return {
-    offX,
-    offY,
-    scaleX: chCx > 0 && cx > 0 ? cx / chCx : 1,
-    scaleY: chCy > 0 && cy > 0 ? cy / chCy : 1,
-    chOffX,
-    chOffY
-  }
+
+  const flipH = xfrm.attrs.flipH === '1'
+  const flipV = xfrm.attrs.flipV === '1'
+  const sx = (chCx > 0 && cx > 0 ? cx / chCx : 1) * (flipH ? -1 : 1)
+  const sy = (chCy > 0 && cy > 0 ? cy / chCy : 1) * (flipV ? -1 : 1)
+  const rot = xfrm.attrs.rot ? (Number(xfrm.attrs.rot) / 60000) * (Math.PI / 180) : 0
+
+  // 语义：子坐标系以 chOff+chExt/2 为中心，缩放/翻转后绕组中心旋转，再落到 off+ext/2
+  // M = T(off + ext/2) · R(rot) · S · T(-(chOff + chExt/2))
+  const childCenterX = chOffX + chCx / 2
+  const childCenterY = chOffY + chCy / 2
+  const cos = Math.cos(rot)
+  const sin = Math.sin(rot)
+  let m: GroupXform = { a: 1, b: 0, c: 0, d: 1, e: offX + cx / 2, f: offY + cy / 2 }
+  m = multiplyXform(m, { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 })
+  m = multiplyXform(m, { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 })
+  m = multiplyXform(m, { a: 1, b: 0, c: 0, d: 1, e: -childCenterX, f: -childCenterY })
+  return m
 }
 
 function composeGroupXform(parent: GroupXform, child: GroupXform): GroupXform {
-  // 子组坐标系先映射到父组的子坐标系，再叠加父变换
-  return {
-    offX: parent.offX + (child.offX - parent.chOffX) * parent.scaleX,
-    offY: parent.offY + (child.offY - parent.chOffY) * parent.scaleY,
-    scaleX: parent.scaleX * child.scaleX,
-    scaleY: parent.scaleY * child.scaleY,
-    chOffX: child.chOffX,
-    chOffY: child.chOffY
-  }
+  return multiplyXform(parent, child)
 }
 
 function isIdentityXform(t: GroupXform): boolean {
-  return (
-    t.offX === 0 &&
-    t.offY === 0 &&
-    t.scaleX === 1 &&
-    t.scaleY === 1 &&
-    t.chOffX === 0 &&
-    t.chOffY === 0
-  )
+  return t.a === 1 && t.b === 0 && t.c === 0 && t.d === 1 && t.e === 0 && t.f === 0
 }
 
-/** 占位符继承的文字样式：slide 里没写的字号/颜色/加粗要回退到 layout → master */
+/** 矩阵里的旋转角（度）与镜像标记，供渲染层套 CSS transform */
+function xformRotationDeg(t: GroupXform): number {
+  return (Math.atan2(t.b, t.a) * 180) / Math.PI
+}
+
+function xformIsFlipped(t: GroupXform): boolean {
+  return t.a * t.d - t.b * t.c < 0
+}
+
 export interface PlaceholderTextStyle {
   sizePt?: number
   colorHex?: string
@@ -339,27 +366,40 @@ function hasExplicitXfrm(spPr: XmlNode | undefined): boolean {
 }
 
 /** 把组内子坐标系的百分比框映射回幻灯片百分比框 */
+
 function applyGroupXformToBox(
   box: { xPct: number; yPct: number; wPct: number; hPct: number },
   t: GroupXform,
   slideW: number,
   slideH: number
-): { xPct: number; yPct: number; wPct: number; hPct: number } {
-  if (isIdentityXform(t)) return box
+): { xPct: number; yPct: number; wPct: number; hPct: number; rotationDeg: number } {
+  if (isIdentityXform(t)) return { ...box, rotationDeg: 0 }
   const xEmu = (box.xPct / 100) * slideW
   const yEmu = (box.yPct / 100) * slideH
   const wEmu = (box.wPct / 100) * slideW
   const hEmu = (box.hPct / 100) * slideH
-  const x = t.offX + (xEmu - t.chOffX) * t.scaleX
-  const y = t.offY + (yEmu - t.chOffY) * t.scaleY
-  const w = wEmu * t.scaleX
-  const h = hEmu * t.scaleY
+  // 变换中心点、按矩阵的缩放幅值缩放尺寸、把旋转角交给渲染层——
+  // 直接对四角取包围盒会让旋转过的元素被二次放大
+  const center = applyXformToPoint(t, xEmu + wEmu / 2, yEmu + hEmu / 2)
+  const w = wEmu * Math.hypot(t.a, t.b)
+  const h = hEmu * Math.hypot(t.c, t.d)
+  const x = center.x - w / 2
+  const y = center.y - h / 2
   return {
     xPct: Math.max(0, Math.min(100, (x / slideW) * 100)),
     yPct: Math.max(0, Math.min(100, (y / slideH) * 100)),
     wPct: Math.max(1, Math.min(100, (w / slideW) * 100)),
-    hPct: Math.max(1, Math.min(100, (h / slideH) * 100))
+    hPct: Math.max(1, Math.min(100, (h / slideH) * 100)),
+    rotationDeg: xformRotationDeg(t)
   }
+}
+
+/** 形状自身的 rot（60000 分之一度） */
+function readShapeRotationDeg(spPr: XmlNode | undefined): number {
+  const raw = findFirst(spPr, 'xfrm')?.attrs.rot
+  if (!raw) return 0
+  const deg = Number(raw) / 60000
+  return Number.isFinite(deg) ? deg : 0
 }
 
 export function parseParagraphs(
@@ -522,7 +562,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
       nvTag: string,
       spPr: XmlNode | undefined,
       transform: GroupXform
-    ): { xPct: number; yPct: number; wPct: number; hPct: number } => {
+    ): { xPct: number; yPct: number; wPct: number; hPct: number; rotationDeg: number } => {
       if (!hasExplicitXfrm(spPr)) {
         const ph = findPlaceholder(node, nvTag)
         if (ph) {
@@ -552,6 +592,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
           const name = cNvPr?.attrs.name || `文本框 ${shapeXmlId}`
           const spPr = findFirst(node, 'spPr')
           const box = resolveBox(node, 'nvSpPr', spPr, transform)
+          const totalRot = (((box.rotationDeg + readShapeRotationDeg(spPr)) % 360) + 360) % 360
           const fillHex = parseColorFromNode(findFirst(spPr, 'solidFill'), themeColors)
           const ln = findFirst(spPr, 'ln')
           const strokeHex = parseColorFromNode(findFirst(ln, 'solidFill'), themeColors)
@@ -573,7 +614,8 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
             fillHex,
             strokeHex,
             text,
-            paragraphs
+            paragraphs,
+            ...(totalRot ? { rotationDeg: totalRot } : {})
           })
         } else if (tag === 'pic') {
           const cNvPr = findFirst(findFirst(node, 'nvPicPr'), 'cNvPr')
@@ -581,6 +623,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
           const name = cNvPr?.attrs.name || `图片 ${shapeXmlId}`
           const spPr = findFirst(node, 'spPr')
           const box = resolveBox(node, 'nvPicPr', spPr, transform)
+          const picRot = (((box.rotationDeg + readShapeRotationDeg(spPr)) % 360) + 360) % 360
           const blip = findAllDesc(findFirst(node, 'blipFill'), 'blip')[0]
           const rEmbed = blip?.attrs['r:embed']
           let imageDataUrl: string | undefined
@@ -600,6 +643,7 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
             name,
             kind: 'image',
             ...box,
+            ...(picRot ? { rotationDeg: picRot } : {}),
             text: '',
             paragraphs: [],
             imageDataUrl
