@@ -98,6 +98,7 @@ function seedRegulationCorpus(userDataDir) {
       clauseId: '3.9.3',
       validityStatus: '现行',
       isMandatory: false,
+      tableImages: ['tables/smoke-table.png'],
       text: '无障碍厕所应方便乘轮椅者进入和进行回转，回转直径不小于1.50m；面积不应小于4.00㎡；门的通行净宽度不应小于800mm。'
     },
     {
@@ -120,6 +121,15 @@ function seedRegulationCorpus(userDataDir) {
     }
   ]
   writeFileSync(join(dir, 'ui-smoke-corpus.json'), JSON.stringify({ citations }, null, 2))
+  // 表格原图冒烟素材：1×1 PNG，断言阅读器能经 agent-preview 协议加载
+  mkdirSync(join(dir, 'tables'), { recursive: true })
+  writeFileSync(
+    join(dir, 'tables', 'smoke-table.png'),
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+      'base64'
+    )
+  )
 }
 
 async function main() {
@@ -644,6 +654,20 @@ async function main() {
       })()`)
       if (readerOpened) {
         await new Promise((r) => setTimeout(r, 500))
+        // 9b. 表格原图：阅读器应内嵌加载语料包 tables/ 下的表格截图
+        const tableImgLoaded = await waitFor(
+          `(() => {
+            const img = [...document.querySelectorAll('img')].find(i => (i.getAttribute('src')||'').startsWith('agent-preview://') && i.offsetParent !== null)
+            return Boolean(img && img.complete && img.naturalWidth > 0)
+          })()`,
+          10000,
+          '阅读器表格原图'
+        ).catch(() => false)
+        record(
+          '阅读器表格原图',
+          Boolean(tableImgLoaded),
+          tableImgLoaded ? '表格原图已内嵌加载' : '阅读器未加载表格原图'
+        )
         const compareClicked = await evalJs(`(() => {
           const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '新旧对照' && b.offsetParent !== null)
           if (!b) return false

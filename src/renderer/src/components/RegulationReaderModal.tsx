@@ -7,6 +7,7 @@ import type {
   RegulationCompareResult
 } from '@shared/protocol'
 import { extractNumericFacts } from '@shared/regulationCompare'
+import { previewUrlFor } from '@shared/previewOrigin'
 
 interface RegulationReaderModalProps {
   cite: string
@@ -62,6 +63,34 @@ function NumericChips({ text, label }: { text: string; label: string }): React.J
   )
 }
 
+/** 条文表格原图：官方 PDF 表格截图，点按切换放大（原图宽横向滚动） */
+function TableImages({ paths }: { paths: string[] }): React.JSX.Element {
+  const [expanded, setExpanded] = useState<number | null>(null)
+  return (
+    <div className="space-y-1.5">
+      {paths.map((p, i) => (
+        <div
+          key={p}
+          className={clsx(
+            'rounded border border-line bg-white',
+            expanded === i ? 'overflow-x-auto cursor-zoom-out' : 'overflow-hidden cursor-zoom-in'
+          )}
+          onClick={() => setExpanded(expanded === i ? null : i)}
+          title={expanded === i ? '点击还原' : '点击放大查看表格原图'}
+        >
+          <img
+            src={previewUrlFor(p)}
+            alt="条文表格原图"
+            loading="lazy"
+            className={expanded === i ? 'max-w-none' : 'w-full'}
+          />
+        </div>
+      ))}
+      <div className="text-[11px] text-subtle-ink">表格原图（官方 PDF 截图），数值转录见上方正文</div>
+    </div>
+  )
+}
+
 function ClauseBlock({
   chunk,
   variant
@@ -105,6 +134,9 @@ function ClauseBlock({
       >
         {chunk.text}
       </div>
+      {current && chunk.tableImages && chunk.tableImages.length > 0 && (
+        <TableImages paths={chunk.tableImages} />
+      )}
       {chunk.explanation && current && (
         <div className="text-xs text-secondary-ink leading-relaxed whitespace-pre-wrap border-t border-emerald-200/60 pt-1.5">
           <span className="font-medium">条文说明：</span>

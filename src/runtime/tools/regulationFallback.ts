@@ -29,6 +29,20 @@ export function collectRegulationFiles(root: string, acc: string[] = []): string
   return acc
 }
 
+/** 表格原图路径解析：相对语料目录解析为绝对路径，只保留真实存在的图片文件 */
+function resolveTableImages(raw: unknown, folder: string): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string' || !item.trim()) continue
+    const p = item.trim()
+    if (!/\.(png|jpe?g|webp|gif|bmp)$/i.test(p)) continue
+    const resolved = isAbsolute(p) ? p : join(folder, p)
+    if (existsSync(resolved)) out.push(resolved)
+  }
+  return out
+}
+
 /** 读单个语料包文件并返回条文记录；不是语料包（HTML 无数据块 / MD 无条文结构）返回空 */
 export async function loadChunksFromFile(
   filePath: string,
@@ -51,7 +65,14 @@ export async function loadChunksFromFile(
       console.warn(`[regulation] 跳过无条文结构的 Markdown 语料：${filePath}`)
       return []
     }
-    return parsed.map((chunk) => ({ ...chunk, sourceFile: filePath }))
+    return parsed.map((chunk) => {
+      const tableImages = resolveTableImages(chunk.tableImages, folder)
+      return {
+        ...chunk,
+        ...(tableImages.length > 0 ? { tableImages } : { tableImages: undefined }),
+        sourceFile: filePath
+      }
+    })
   }
 
   const jsonText = ext === '.json' ? raw : extractHtmlCorpusData(raw)
@@ -77,6 +98,10 @@ export async function loadChunksFromFile(
           return existsSync(resolved) ? { sourcePdf: resolved } : {}
         })(),
         text: String(item.text ?? ''),
+        ...((): { tableImages?: string[] } => {
+          const tableImages = resolveTableImages(item.tableImages, folder)
+          return tableImages.length > 0 ? { tableImages } : {}
+        })(),
         ...(typeof item.explanation === 'string' ? { explanation: item.explanation } : {}),
         validityStatus: String(item.validityStatus ?? '现行'),
         ...(typeof item.supersededBy === 'string' ? { supersededBy: item.supersededBy } : {}),

@@ -11,7 +11,8 @@ import { inferClauseMandatory } from './regulationMandatory'
  * 切分原则与全库一致：以条号为界，一条一记录——条内的款、项、表格行、表注都归
  * 宿主条，绝不按字数切片；「条文说明」（分节或 <details> 块）并入对应条的
  * explanation，不另成记录。识别不出任何条文结构的文本返回 null，调用方整份
- * 跳过——不切碎硬塞。MD 内嵌图片语法保留为文本引用，不做图片处理。
+ * 跳过——不切碎硬塞。整行图片语法（表格原图）抽到 tableImages 并从正文移除，
+ * 路径由加载侧解析为本机绝对路径。
  * 强条标记：前置说明声明「全文强制」的规范整本按强条标记，其余逐条按措辞推断。
  */
 
@@ -31,7 +32,11 @@ export function extractHtmlCorpusData(html: string): string | null {
  */
 export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[] {
   const richness = (c: RegulationChunk): number =>
-    (c.pageNo ? 4 : 0) + (c.sourcePdf ? 2 : 0) + (c.explanation ? 1 : 0) + (c.isMandatory ? 1 : 0)
+    (c.pageNo ? 4 : 0) +
+    (c.sourcePdf ? 2 : 0) +
+    (c.tableImages?.length ? 1 : 0) +
+    (c.explanation ? 1 : 0) +
+    (c.isMandatory ? 1 : 0)
   const best = new Map<string, RegulationChunk>()
   for (const chunk of chunks) {
     const existing = best.get(chunk.cite)
@@ -55,6 +60,8 @@ interface ClauseDraft {
   clauseId: string
   parts: string[]
   explanations: string[]
+  /** 整行图片语法抽出的表格原图相对路径（加载侧解析为绝对路径） */
+  images: string[]
 }
 
 /** 去掉行首的 Markdown 结构符号（标题 #、引用 >、列表标记），露出正文再认条号 */
@@ -165,7 +172,7 @@ export function parseMarkdownCorpus(
       existing.parts.push(firstLine)
       return
     }
-    current = { clauseId, parts: [firstLine], explanations: [] }
+    current = { clauseId, parts: [firstLine], explanations: [], images: [] }
     byId.set(clauseId, current)
     clauses.push(current)
   }
@@ -229,6 +236,14 @@ export function parseMarkdownCorpus(
       startClause(m[1], probe)
       continue
     }
+    // 整行图片语法：表格原图归宿主条的 tableImages，不进正文文本
+    if (mode === 'body' && current) {
+      const img = /^\s*!\[[^\]]*\]\(([^)\s]+)\)\s*$/.exec(rawLine)
+      if (img) {
+        current.images.push(img[1])
+        continue
+      }
+    }
     if (mode === 'explanation') {
       pushExplLine(rawLine)
     } else {
@@ -258,6 +273,7 @@ export function parseMarkdownCorpus(
       standardNo: meta.standardNo,
       clauseId: clause.clauseId,
       text: body,
+      ...(clause.images.length > 0 ? { tableImages: clause.images } : {}),
       ...(explanations.length > 0 ? { explanation: explanations.join('\n\n') } : {}),
       validityStatus: '现行',
       isMandatory: meta.allMandatory ? true : inferClauseMandatory(body)

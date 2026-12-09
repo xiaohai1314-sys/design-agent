@@ -8,6 +8,8 @@ export interface RegulationChunk {
   pageNo?: number
   /** 条文所在 PDF 的本机路径（语料里给了 path 且文件存在时才有，用于跳页看原文版面） */
   sourcePdf?: string
+  /** 条文表格原图的本机路径（语料包 tables/ 下，加载时已解析为绝对路径且确认文件存在） */
+  tableImages?: string[]
   text: string
   explanation?: string
   validityStatus: string

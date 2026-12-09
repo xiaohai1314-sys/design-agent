@@ -83,6 +83,25 @@ describe('parseMarkdownCorpus', () => {
     expect(chunks.map((c) => c.clauseId)).toEqual(['4.1.2', '4.1.3'])
   })
 
+  it('整行图片语法抽到 tableImages，不进正文文本', () => {
+    const md = [
+      '7.4.5 住宅的电源插座均应采用安全型插座。',
+      '',
+      '【表7.4.5 每套住宅电源插座的设置要求及数量',
+      '起居室 | 单相两孔、三孔电源插座 | ≥3】',
+      '',
+      '![表7.4.5](tables/表7.4.5.png)',
+      '',
+      '7.4.6 住宅的照明回路应单独设置。'
+    ].join('\n')
+    const chunks = parseMarkdownCorpus(md, meta)!
+    expect(chunks).toHaveLength(2)
+    expect(chunks[0].tableImages).toEqual(['tables/表7.4.5.png'])
+    expect(chunks[0].text).not.toContain('![')
+    expect(chunks[0].text).toContain('≥3')
+    expect(chunks[1].tableImages).toBeUndefined()
+  })
+
   it('识别不出条文结构返回 null', () => {
     expect(parseMarkdownCorpus('# 随手记\n\n今天看了一下规范。', meta)).toBeNull()
   })
@@ -145,6 +164,14 @@ describe('dedupeCorpusChunks', () => {
     expect(out).toHaveLength(1)
     expect(out[0].pageNo).toBe(25)
     expect(out[0].sourceFile).toBe('GB55038-2025.json')
+  })
+
+  it('同 cite 时带表格原图的那份胜过裸文本份', () => {
+    const bare = { ...base, sourceFile: 'a.md' }
+    const withImg = { ...base, tableImages: ['/x/tables/表7.4.5.png'], sourceFile: 'b.md' }
+    const out = dedupeCorpusChunks([bare, withImg])
+    expect(out).toHaveLength(1)
+    expect(out[0].tableImages).toEqual(['/x/tables/表7.4.5.png'])
   })
 
   it('不同 cite 不受影响，顺序保持首次出现', () => {
