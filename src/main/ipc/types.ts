@@ -11,7 +11,6 @@ import type { ModelPreviewService } from '../modelService'
 import type { McpConnectorManager } from '../mcpManager'
 import type { UpdateService } from '../updateService'
 import type { SkillSyncService } from '../skillSyncService'
-import type { RegulationCorpusService } from '../regulationCorpusService'
 import type { JobManager } from '../jobManager'
 import type { WorkspaceGuards } from '../security'
 import type { CcSwitchKeyResolver } from '../ccSwitchService'
@@ -30,7 +29,6 @@ export interface MainIpcDeps {
   calibrationService: CalibrationService
   updateService: UpdateService | null
   skillSyncService: SkillSyncService | null
-  regulationCorpusService: RegulationCorpusService | null
   /** 统一任务账本（长任务持久化/广播/取消） */
   jobManager: JobManager
   regulationClauseService: import('../regulationClauseService').RegulationClauseService | null

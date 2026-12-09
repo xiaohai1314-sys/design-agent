@@ -187,66 +187,6 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
     )
     return deps.regulationClauseService.compare(value)
   })
-  ipcMain.handle(
-    IPC_CHANNELS.RegulationCorpusStatus,
-    () =>
-      deps.regulationCorpusService?.getStatus() ??
-      Promise.resolve({
-        folderPath: store.resolveRegulationFolder(),
-        source: 'bundled' as const,
-        fileCount: 0,
-        chunkCount: 0
-      })
-  )
-  ipcMain.handle(IPC_CHANNELS.RegulationCorpusCheck, (_e, manifestUrl?: string) =>
-    deps.regulationCorpusService
-      ? deps.regulationCorpusService.check(manifestUrl)
-      : Promise.resolve({ ok: false, manifestUrl: '', hasUpdate: false, error: '语料服务未初始化' })
-  )
-  ipcMain.handle(IPC_CHANNELS.RegulationCorpusUpdate, async (_e, manifestUrl?: string) => {    const service = deps.regulationCorpusService
-    if (!service) {
-      return { ok: false, updatedFiles: 0, removedFiles: 0, error: '语料服务未初始化' }
-    }
-    // 纳入统一任务账本：JobDock 可见、可取消（取消经 track 的 AbortSignal 传到下载循环）。
-    // 服务内部把失败/取消都吞成 ok:false 结果，这里再抛出让账本落 failed / cancelled。
-    try {
-      const tracked = await deps.jobManager.track({
-        kind: 'regulation-corpus-update',
-        title: '更新规范语料',
-        idempotencyKey: 'regulation-corpus-update',
-        input: { manifestUrl },
-        cancellable: true,
-        execute: async ({ report, signal }) => {
-          const result = await service.update(manifestUrl, {
-            signal,
-            onProgress: (p) => {
-              report({
-                step:
-                  p.phase === 'download'
-                    ? `下载语料 ${p.done}/${p.total}${p.file ? `：${p.file}` : ''}`
-                    : `替换语料文件 ${p.done}/${p.total}`,
-                progress: p.total > 0 ? (p.done / p.total) * 100 : undefined
-              })
-            }
-          })
-          if (!result.ok) throw new Error(result.error ?? '语料更新失败')
-          return result
-        }
-      })
-      if (tracked.reused) {
-        return { ok: false, updatedFiles: 0, removedFiles: 0, error: '已有语料更新任务在进行中' }
-      }
-      return tracked.result!
-    } catch (err) {
-      return {
-        ok: false,
-        updatedFiles: 0,
-        removedFiles: 0,
-        error: err instanceof Error ? err.message : String(err)
-      }
-    }
-  })
-
   const semanticStatus = (): RegulationSemanticStatus => {
     const userData = app.getPath('userData')
     const folder = store.resolveRegulationFolder()
