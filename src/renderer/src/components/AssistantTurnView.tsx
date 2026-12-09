@@ -289,6 +289,12 @@ const ToolCallItem: React.FC<{
     (tc.toolData as { kind?: string }).kind === 'generate_video'
       ? (tc.toolData as GenerateVideoToolData)
       : null
+  // 一次续查可能恢复多个视频：videos 有值时逐条渲染，否则回退单条 videoPath
+  const videoList: Array<{ videoPath: string; channelName?: string; model?: string }> = videoData
+    ? videoData.videos?.length
+      ? videoData.videos
+      : [{ videoPath: videoData.videoPath, channelName: videoData.channelName, model: videoData.model }]
+    : []
 
   const pptWbData =
     tc.toolData &&
@@ -730,16 +736,21 @@ const ToolCallItem: React.FC<{
             </div>
           )}
 
-          {videoData && (
+          {videoList.length > 0 && (
             <div className="space-y-1.5">
-              <div className="font-medium text-brand">生成的视频：</div>
-              <video
-                key={videoData.videoPath}
-                controls
-                src={previewUrlFor(videoData.videoPath)}
-                className="w-full max-h-[360px] rounded-lg bg-black"
-              />
-              <div className="text-xs text-subtle-ink font-mono truncate">{videoData.videoPath}</div>
+              <div className="font-medium text-brand">
+                {videoList.length > 1 ? `生成的视频（${videoList.length} 个）：` : '生成的视频：'}
+              </div>
+              {videoList.map((v) => (
+                <div key={v.videoPath} className="space-y-1">
+                  <video
+                    controls
+                    src={previewUrlFor(v.videoPath)}
+                    className="w-full max-h-[360px] rounded-lg bg-black"
+                  />
+                  <div className="text-xs text-subtle-ink font-mono truncate">{v.videoPath}</div>
+                </div>
+              ))}
             </div>
           )}
 

@@ -56,6 +56,8 @@ export interface GenerateVideoToolData {
   kind: 'generate_video'
   prompt: string
   videoPath: string
+  /** 一次续查恢复多个任务时的全部成片；videoPath 恒等于首条，兼容旧消费方 */
+  videos?: Array<{ videoPath: string; channelName?: string; model?: string }>
   /** 首帧图路径（图生视频时记录） */
   firstFramePath?: string
   /** 实际命中的渠道名 / 视频模型名 */

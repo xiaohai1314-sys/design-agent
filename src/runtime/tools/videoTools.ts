@@ -15,7 +15,7 @@ import {
   runVideoGeneration,
   type VideoProgressEvent
 } from './videoChannelExec'
-import { pendingVideoTasks, upsertVideoTaskLedger } from './videoTaskLedger'
+import { pendingVideoTasks, resolveResumeChannel, upsertVideoTaskLedger } from './videoTaskLedger'
 import { extractKeyFrames, probeVideo, type VideoProbeDeps } from './videoProbe'
 import { resolveTarget, type ApprovalGate } from './workspaceTools'
 
@@ -190,6 +190,7 @@ export function createVideoTools(params: {
               upsertVideoTaskLedger(params.rootDir, {
                 taskId: ev.taskId,
                 channelName: channel.name,
+                channelId: channel.id,
                 preset: proto?.preset,
                 model: proto?.model || channel.model,
                 pollUrl: ev.pollUrl,
@@ -214,6 +215,7 @@ export function createVideoTools(params: {
           upsertVideoTaskLedger(params.rootDir, {
             taskId,
             channelName: channel.name,
+            channelId: channel.id,
             preset: proto?.preset,
             model,
             pollUrl: activePollUrl,
@@ -252,6 +254,7 @@ export function createVideoTools(params: {
             upsertVideoTaskLedger(params.rootDir, {
               taskId: activeTaskId,
               channelName: channel.name,
+              channelId: channel.id,
               preset: proto?.preset,
               model: proto?.model || channel.model,
               pollUrl: activePollUrl,
@@ -296,14 +299,15 @@ export function createVideoTools(params: {
       }
 
       const lines: string[] = []
-      let recovered: {
+      const recovered: Array<{
         path: string
         channelName: string
         model: string
         prompt: string
-      } | null = null
+      }> = []
       for (const task of targets.slice(0, MAX_RESUME_TASKS)) {
-        const channel = channels.find((c) => c.name === task.channelName)
+        // 优先按渠道 id 匹配（渠道改名后仍能找回）；旧台账无 channelId 时回退按名匹配
+        const channel = resolveResumeChannel(task, channels)
         if (!channel) {
           lines.push(
             `- ${task.taskId}：当前配置里找不到同名视频渠道「${task.channelName}」，无法续查；请在设置里恢复该渠道后重试。`
@@ -355,12 +359,12 @@ export function createVideoTools(params: {
             lines.push(
               `- ${task.taskId}（${channel.name}）：已完成，已保存至 ${outPath.replace(/\\/g, '/')}（${res.buf.byteLength} bytes）。`
             )
-            recovered = {
+            recovered.push({
               path: outPath,
               channelName: channel.name,
               model: res.model,
               prompt: task.prompt
-            }
+            })
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
@@ -371,18 +375,24 @@ export function createVideoTools(params: {
       if (targets.length > MAX_RESUME_TASKS) {
         lines.push(`- 另有 ${targets.length - MAX_RESUME_TASKS} 个未完成任务本次未处理，可再次调用续查。`)
       }
-      if (recovered) {
+      if (recovered.length > 0) {
         params.recordToolData(callId, {
           kind: 'generate_video',
-          prompt: recovered.prompt,
-          videoPath: recovered.path,
-          channelName: recovered.channelName,
-          model: recovered.model
+          prompt: recovered[0].prompt,
+          videoPath: recovered[0].path,
+          videos: recovered.map((r) => ({
+            videoPath: r.path,
+            channelName: r.channelName,
+            model: r.model
+          })),
+          channelName: recovered[0].channelName,
+          model: recovered[0].model
         })
       }
-      const tail = recovered
-        ? '\n如需展示给用户，请调用 deliver 交付上述视频路径。'
-        : '\n如果用户需要，稍后可再次调用 resume_video_tasks 续查。'
+      const tail =
+        recovered.length > 0
+          ? '\n如需展示给用户，请调用 deliver 交付上述视频路径。'
+          : '\n如果用户需要，稍后可再次调用 resume_video_tasks 续查。'
       return `续查结果：\n${lines.join('\n')}${tail}`
     }
   })

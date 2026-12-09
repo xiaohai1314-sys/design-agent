@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { ImageGenConfig } from '@shared/protocol'
+import type { ImageGenChannel, ImageGenConfig } from '@shared/protocol'
 import { resolveImageChannels } from '@shared/imageChannels'
 import { resolveVideoProtocol } from './videoChannelExec'
 
@@ -11,6 +11,8 @@ import { resolveVideoProtocol } from './videoChannelExec'
 export interface PersistedVideoTask {
   taskId: string
   channelName: string
+  /** 提交时的渠道 id：续查优先按 id 匹配，渠道改名后仍能找回（旧台账无此字段则回退按名匹配） */
+  channelId?: string
   preset?: string
   model: string
   pollUrl: string
@@ -83,6 +85,18 @@ export function pendingVideoTasks(
     const ts = Date.parse(t.updatedAt || t.createdAt || '')
     return !Number.isFinite(ts) || now - ts <= maxAgeMs
   })
+}
+
+/** 续查时定位渠道：优先按 id（渠道改名后仍能找回），旧台账无 id 时回退按名匹配 */
+export function resolveResumeChannel(
+  task: PersistedVideoTask,
+  channels: readonly ImageGenChannel[]
+): ImageGenChannel | undefined {
+  if (task.channelId) {
+    const byId = channels.find((c) => c.id === task.channelId)
+    if (byId) return byId
+  }
+  return channels.find((c) => c.name === task.channelName)
 }
 
 /** 当前配置里可用的视频渠道（与 createVideoTools 的注册判定同一口径） */

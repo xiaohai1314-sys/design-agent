@@ -8,6 +8,7 @@ import {
   buildVideoResumeHint,
   pendingVideoTasks,
   readVideoTaskLedger,
+  resolveResumeChannel,
   upsertVideoTaskLedger,
   videoTaskLedgerPath,
   type PersistedVideoTask
@@ -189,5 +190,30 @@ describe('buildVideoResumeHint · 轮次开始注入的续查提醒', () => {
     expect(hint).toContain('task-abc')
     expect(hint).toContain('resume_video_tasks')
     expect(hint).toContain('重复扣费')
+  })
+})
+
+describe('resolveResumeChannel · 续查按渠道 id 优先', () => {
+  it('渠道改名后按 channelId 仍能找回', () => {
+    const renamed = channel({ id: 'c1', name: '新名字' })
+    const task = taskEntry({ channelId: 'c1', channelName: '旧名字' })
+    expect(resolveResumeChannel(task, [renamed])?.id).toBe('c1')
+  })
+
+  it('旧台账无 channelId 时回退按名匹配', () => {
+    const c = channel({ id: 'c1', name: '渠道1' })
+    const task = taskEntry({ channelName: '渠道1' })
+    expect(resolveResumeChannel(task, [c])?.id).toBe('c1')
+  })
+
+  it('id 与名都对不上时返回 undefined', () => {
+    const task = taskEntry({ channelId: 'c9', channelName: '不存在' })
+    expect(resolveResumeChannel(task, [channel({ id: 'c1', name: '渠道1' })])).toBeUndefined()
+  })
+
+  it('channelId 随台账持久化', () => {
+    const root = tempRoot()
+    upsertVideoTaskLedger(root, taskEntry({ channelId: 'c1' }))
+    expect(readVideoTaskLedger(root)[0].channelId).toBe('c1')
   })
 })
