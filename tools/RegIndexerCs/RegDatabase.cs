@@ -57,7 +57,8 @@ internal sealed record DocumentListRow(
     [property: JsonPropertyName("pageCount")] int PageCount,
     [property: JsonPropertyName("indexStatus")] string IndexStatus,
     [property: JsonPropertyName("fileSize")] long FileSize,
-    [property: JsonPropertyName("fileMtime")] long FileMtime
+    [property: JsonPropertyName("fileMtime")] long FileMtime,
+    [property: JsonPropertyName("warningText"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WarningText
 );
 
 internal sealed record DocumentListResponse(
@@ -299,16 +300,20 @@ internal static partial class RegDatabase
             List<ParsedPageRow> pageRows = [];
             string indexStatus = "indexed";
 
+            int pageCount = 0;
+            int textPageCount = 0;
             try
             {
                 if (ext == "pdf")
                 {
-                    var (rawPages, usedOcr) = await PdfExtractor.ExtractPagesAsync(fi.FullName, pythonExe);
-                    var cleaned = rawPages.Select(p => (p.PageNo, Text: SanitizeLines(p.Text))).ToList();
+                    var cleaned = (await PdfExtractor.ExtractPagesAsync(fi.FullName, pythonExe))
+                        .Select(p => (p.PageNo, Text: SanitizeLines(p.Text)))
+                        .ToList();
                     DedupeRepeatedMargins(cleaned);
-                    bool anyText = cleaned.Any(p => p.Text.Trim().Length >= 10);
-                    if (!anyText) indexStatus = "scanned";
-                    else if (usedOcr) indexStatus = "ocr";
+                    pageCount = cleaned.Count;
+                    textPageCount = cleaned.Count(p => p.Text.Trim().Length >= 10);
+                    if (textPageCount == 0) indexStatus = "scanned";
+                    else if (textPageCount < pageCount) indexStatus = "partial";
 
                     foreach (var (pno, text) in cleaned)
                     {
@@ -320,9 +325,18 @@ internal static partial class RegDatabase
                 {
                     pageRows = ExtractMarkdownOrText(fi.FullName);
                 }
+                else if (ext == "docx")
+                {
+                    pageRows = ExtractDocxChunks(fi.FullName);
+                }
                 else if (ext == "json")
                 {
                     pageRows = ExtractJsonChunks(fi.FullName, docTitle);
+                }
+                if (pageCount == 0)
+                {
+                    pageCount = pageRows.Count;
+                    textPageCount = pageRows.Count;
                 }
             }
             catch (Exception ex)
@@ -333,6 +347,15 @@ internal static partial class RegDatabase
 
             var preview = string.Join("\n", pageRows.Take(3).Select(r => r.Text));
             var meta = MetadataEngine.Inspect(docTitle, preview);
+            // 扫描件不在应用内 OCR：没有文本层的页如实写进索引报告，提示先用外部工具转可搜索 PDF
+            var missingTextPages = pageCount > textPageCount ? pageCount - textPageCount : 0;
+            string? textLayerWarning = missingTextPages > 0
+                ? (textPageCount == 0
+                    ? "整本没有文本层（扫描件），未入库正文；请用 ABBYY 等工具转成可搜索 PDF 后重建索引"
+                    : $"有 {missingTextPages} 页没有文本层，未入库正文；建议用 ABBYY 等工具转成可搜索 PDF 后重建索引")
+                : null;
+            var docWarning = string.Join("；", new[] { meta.WarningText, textLayerWarning }
+                .Where(s => !string.IsNullOrWhiteSpace(s)));
             var sha = ComputeSha256(fi.FullName);
             long nowSecs = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             int mandFlag = meta.Status == StandardStatus.CurrentMandatoryGeneral || meta.IsFullTextMandatory ? 1 : 0;
@@ -353,7 +376,7 @@ internal static partial class RegDatabase
                         is_full_text_mandatory, superseded_by, warning_text,
                         file_size, file_mtime, file_hash, source_format,
                         page_count, text_page_count, index_status, schema_version, indexed_at
-                    ) VALUES ($fp, $dt, $sc, $st, $sl, $im, $sb, $wt, $sz, $mt, $fh, $sf, $pc, $pc, $is, $sv, $ia);
+                    ) VALUES ($fp, $dt, $sc, $st, $sl, $im, $sb, $wt, $sz, $mt, $fh, $sf, $pc, $tpc, $is, $sv, $ia);
                     SELECT last_insert_rowid();
                     """;
                 insDoc.Parameters.AddWithValue("$fp", pathKey);
@@ -363,12 +386,13 @@ internal static partial class RegDatabase
                 insDoc.Parameters.AddWithValue("$sl", meta.StatusLabel);
                 insDoc.Parameters.AddWithValue("$im", mandFlag);
                 insDoc.Parameters.AddWithValue("$sb", (object?)meta.SupersededBy ?? DBNull.Value);
-                insDoc.Parameters.AddWithValue("$wt", (object?)meta.WarningText ?? DBNull.Value);
+                insDoc.Parameters.AddWithValue("$wt", string.IsNullOrEmpty(docWarning) ? DBNull.Value : docWarning);
                 insDoc.Parameters.AddWithValue("$sz", size);
                 insDoc.Parameters.AddWithValue("$mt", mtime);
                 insDoc.Parameters.AddWithValue("$fh", sha);
                 insDoc.Parameters.AddWithValue("$sf", ext);
-                insDoc.Parameters.AddWithValue("$pc", pageRows.Count);
+                insDoc.Parameters.AddWithValue("$pc", pageCount);
+                insDoc.Parameters.AddWithValue("$tpc", textPageCount);
                 insDoc.Parameters.AddWithValue("$is", indexStatus);
                 insDoc.Parameters.AddWithValue("$sv", IndexSchemaVersion);
                 insDoc.Parameters.AddWithValue("$ia", nowSecs);
@@ -803,7 +827,7 @@ internal static partial class RegDatabase
     {
         int docs = CountScalar(conn, "SELECT COUNT(*) FROM reg_documents");
         int pages = CountScalar(conn, "SELECT COALESCE(SUM(page_count), 0) FROM reg_documents");
-        int scanned = CountScalar(conn, "SELECT COUNT(*) FROM reg_documents WHERE index_status = 'scanned'");
+        int scanned = CountScalar(conn, "SELECT COUNT(*) FROM reg_documents WHERE index_status IN ('scanned', 'partial')");
         var samples = new List<string>();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT doc_title FROM reg_documents ORDER BY id DESC LIMIT 12";
@@ -817,7 +841,7 @@ internal static partial class RegDatabase
         var list = new List<DocumentListRow>();
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
-            "SELECT file_path, doc_title, standard_code, status, status_label, page_count, index_status, file_size, file_mtime " +
+            "SELECT file_path, doc_title, standard_code, status, status_label, page_count, index_status, file_size, file_mtime, warning_text " +
             "FROM reg_documents ORDER BY doc_title COLLATE NOCASE, id";
         using var r = cmd.ExecuteReader();
         while (r.Read())
@@ -831,7 +855,8 @@ internal static partial class RegDatabase
                 r.GetInt32(5),
                 r.GetString(6),
                 r.GetInt64(7),
-                r.GetInt64(8)
+                r.GetInt64(8),
+                r.IsDBNull(9) ? null : r.GetString(9)
             ));
         }
         return new DocumentListResponse(list);
@@ -947,7 +972,7 @@ internal static partial class RegDatabase
                 else if (item is FileInfo fi)
                 {
                     var ext = fi.Extension.ToLowerInvariant();
-                    if (ext is ".pdf" or ".md" or ".txt" or ".json") yield return fi;
+                    if (ext is ".pdf" or ".md" or ".txt" or ".json" or ".docx") yield return fi;
                 }
             }
         }
@@ -989,6 +1014,15 @@ internal static partial class RegDatabase
     private static List<ParsedPageRow> ExtractMarkdownOrText(string filePath)
     {
         var raw = File.ReadAllText(filePath, Encoding.UTF8);
+        return ChunkPlainText(raw);
+    }
+
+    /// <summary>
+    /// 纯文本切块：按空行分段，累计到 ~950 字切一条；条号取段首条文号，缺省 P{n}。
+    /// Markdown / txt 与 docx 提取出的文本共用这一套，避免两条链路切法漂移。
+    /// </summary>
+    private static List<ParsedPageRow> ChunkPlainText(string raw)
+    {
         var outRows = new List<ParsedPageRow>();
         uint secNo = 1;
         var buf = new StringBuilder();
@@ -1015,10 +1049,99 @@ internal static partial class RegDatabase
             var s = buf.ToString();
             var m = ClauseLineRegex().Match(s);
             var cid = m.Success ? m.Groups[1].Value : $"P{secNo}";
-            outRows.Add(new ParsedPageRow(secNo, cid, "", "", "", "", "", "", "", MandatoryRegex().IsMatch(s), s));
+            outRows.Add(new ParsedPageRow(secNo, cid, "", "", "", "", "", "", "", IsMandatoryText(s), s));
         }
 
         return outRows;
+    }
+
+    /// <summary>
+    /// .docx 提取：段落保留原文；表格按「表头：值」展开成文本，让限值表也能被检索命中。
+    /// 只读 word/document.xml，不依赖 Word / LibreOffice。
+    /// </summary>
+    private static List<ParsedPageRow> ExtractDocxChunks(string filePath)
+    {
+        using var zip = System.IO.Compression.ZipFile.OpenRead(filePath);
+        var entry = zip.GetEntry("word/document.xml")
+            ?? throw new InvalidDataException("docx 缺少 word/document.xml");
+        using var stream = entry.Open();
+        var doc = System.Xml.Linq.XDocument.Load(stream);
+        System.Xml.Linq.XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        var body = doc.Root?.Element(w + "body");
+        if (body is null) return [];
+
+        var sb = new StringBuilder();
+        void Walk(System.Xml.Linq.XElement node)
+        {
+            foreach (var child in node.Elements())
+            {
+                if (child.Name == w + "p")
+                {
+                    var text = ParagraphText(child, w);
+                    if (text.Length > 0) sb.Append(text).Append("\n\n");
+                }
+                else if (child.Name == w + "tbl")
+                {
+                    AppendTableText(child, w, sb);
+                }
+                else if (child.Name == w + "sdt" || child.Name == w + "sdtContent")
+                {
+                    Walk(child);
+                }
+            }
+        }
+        Walk(body);
+        return ChunkPlainText(sb.ToString());
+    }
+
+    private static string ParagraphText(System.Xml.Linq.XElement para, System.Xml.Linq.XNamespace w)
+    {
+        var sb = new StringBuilder();
+        foreach (var node in para.Descendants())
+        {
+            if (node.Name == w + "t") sb.Append(node.Value);
+            else if (node.Name == w + "tab") sb.Append('\t');
+            else if (node.Name == w + "br") sb.Append('\n');
+        }
+        return sb.ToString().Trim();
+    }
+
+    private static void AppendTableText(System.Xml.Linq.XElement table, System.Xml.Linq.XNamespace w, StringBuilder sb)
+    {
+        var rows = new List<List<string>>();
+        foreach (var tr in table.Descendants(w + "tr"))
+        {
+            var cells = new List<string>();
+            foreach (var tc in tr.Elements(w + "tc"))
+            {
+                var parts = tc.Descendants(w + "p")
+                    .Select(p => ParagraphText(p, w))
+                    .Where(t => t.Length > 0);
+                cells.Add(string.Join(" ", parts).Trim());
+            }
+            if (cells.Any(c => c.Length > 0)) rows.Add(cells);
+        }
+        if (rows.Count == 0) return;
+        var headers = rows[0];
+        var start = 1;
+        // 单行表（只有表头或只有一行数据）直接整行输出
+        if (rows.Count == 1)
+        {
+            sb.Append(string.Join("；", rows[0].Where(c => c.Length > 0))).Append("\n\n");
+            return;
+        }
+        for (int r = start; r < rows.Count; r++)
+        {
+            var row = rows[r];
+            var parts = new List<string>();
+            for (int i = 0; i < row.Count; i++)
+            {
+                if (row[i].Length == 0) continue;
+                parts.Add(i < headers.Count && headers[i].Length > 0 ? $"{headers[i]}：{row[i]}" : row[i]);
+            }
+            if (parts.Count > 0) sb.Append(string.Join("；", parts)).Append('\n');
+        }
+        sb.Append('\n');
     }
 
     private static List<ParsedPageRow> ExtractJsonChunks(string filePath, string fallbackTitle)

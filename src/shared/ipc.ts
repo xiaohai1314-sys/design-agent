@@ -297,6 +297,8 @@ export interface RegulationDocumentRow {
   indexStatus: string
   fileSize: number
   fileMtime: number
+  /** 索引报告里的说明（如扫描件无文本层、需外部转可搜索 PDF） */
+  warningText?: string
 }
 
 export interface RegulationDocumentListResult {

@@ -4,16 +4,18 @@ import clsx from 'clsx'
 import type { DocumentIndexSummaryEntry, RegulationDocumentRow } from '@shared/ipc'
 import { formatCorpusDate } from './corpusFormat'
 
-const InventoryRow: React.FC<{ title: string; sub: string; badge?: string; tone?: 'ok' | 'warn' }> = ({
-  title,
-  sub,
-  badge,
-  tone = 'ok'
-}) => (
+const InventoryRow: React.FC<{
+  title: string
+  sub: string
+  hint?: string
+  badge?: string
+  tone?: 'ok' | 'warn'
+}> = ({ title, sub, hint, badge, tone = 'ok' }) => (
   <div className="py-1.5 flex items-center justify-between gap-2">
     <div className="min-w-0">
       <div className="truncate text-ink">{title}</div>
       <div className="text-[11px] text-subtle-ink truncate">{sub}</div>
+      {hint && <div className="text-[11px] text-amber-700 truncate" title={hint}>{hint}</div>}
     </div>
     {badge && (
       <span
@@ -98,17 +100,22 @@ export const RegulationInventoryCard: React.FC<{ folder: string }> = ({ folder }
         </div>
       ) : (
         <div className="max-h-64 overflow-y-auto divide-y divide-line/60">
-          {filtered.map((row) => (
-            <InventoryRow
-              key={row.filePath}
-              title={row.title}
-              sub={`${row.standardCode || '—'} · ${row.pageCount} 条 · ${
-                row.indexStatus === 'scanned' ? '扫描件未识别' : '已索引'
-              }`}
-              badge={row.statusLabel || row.status}
-              tone={row.indexStatus === 'scanned' ? 'warn' : 'ok'}
-            />
-          ))}
+          {filtered.map((row) => {
+            const noText = row.indexStatus === 'scanned'
+            const partial = row.indexStatus === 'partial'
+            return (
+              <InventoryRow
+                key={row.filePath}
+                title={row.title}
+                sub={`${row.standardCode || '—'} · ${row.pageCount} 条 · ${
+                  noText ? '无文本层（需转可搜索 PDF）' : partial ? '部分页无文本层' : '已索引'
+                }`}
+                hint={row.warningText}
+                badge={row.statusLabel || row.status}
+                tone={noText || partial ? 'warn' : 'ok'}
+              />
+            )
+          })}
           {filtered.length === 0 && <div className="py-2 text-subtle-ink">没有匹配的规范</div>}
         </div>
       )}
