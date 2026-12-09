@@ -1,0 +1,95 @@
+{
+  "schema": "design-agent/regulations@1",
+  "citations": [
+    {
+      "cite": "GBTEST-1.1.1",
+      "standardNo": "GB/T TEST-2026",
+      "standardName": "金标元数据样例",
+      "clauseId": "1.1.1",
+      "text": "宜采用自然通风。",
+      "validityStatus": "现行",
+      "isMandatory": true
+    },
+    {
+      "cite": "GBTEST-1.1.2",
+      "standardNo": "GB/T TEST-2026",
+      "standardName": "金标元数据样例",
+      "clauseId": "1.1.2",
+      "text": "必须设置自动喷水灭火系统。",
+      "validityStatus": "现行",
+      "isMandatory": false
+    },
+    {
+      "cite": "GBTEST-1.1.3",
+      "standardNo": "GB/T TEST-2026",
+      "standardName": "金标元数据样例",
+      "clauseId": "1.1.3",
+      "text": "本章规定了住宅套内空间的基本要求。",
+      "validityStatus": "现行",
+      "isMandatory": true
+    },
+    {
+      "cite": "GBTEST-1.1.4",
+      "standardNo": "GB/T TEST-2026",
+      "standardName": "金标元数据样例",
+      "clauseId": "1.1.4",
+      "text": "严禁占用消防车道。",
+      "validityStatus": "现行",
+      "isMandatory": false
+    },
+    {
+      "cite": "GBTEST-1.1.5",
+      "standardNo": "GB/T TEST-2026",
+      "standardName": "金标元数据样例",
+      "clauseId": "1.1.5",
+      "text": "疏散走道的最小净宽不应小于 1.10m。",
+      "validityStatus": "现行",
+      "isMandatory": true
+    },
+    {
+      "cite": "GBTEST-1.1.6",
+      "standardNo": "GB/T TEST-2026",
+      "standardName": "金标元数据样例",
+      "clauseId": "1.1.6",
+      "text": "可结合景观设置雨水花园。",
+      "validityStatus": "现行",
+      "isMandatory": false
+    },
+    {
+      "cite": "GBTEST-1.1.7",
+      "standardNo": "GB/T TEST-2026",
+      "standardName": "金标元数据样例",
+      "clauseId": "1.1.7",
+      "text": "防火门不得擅自拆除。",
+      "validityStatus": "现行",
+      "isMandatory": true
+    },
+    {
+      "cite": "GBTEST-1.1.8",
+      "standardNo": "GB/T TEST-2026",
+      "standardName": "金标元数据样例",
+      "clauseId": "1.1.8",
+      "text": "公共走道宜设置休息座椅。",
+      "validityStatus": "现行",
+      "isMandatory": false
+    },
+    {
+      "cite": "GBTEST-1.1.9",
+      "standardNo": "GB/T TEST-2026",
+      "standardName": "金标元数据样例",
+      "clauseId": "1.1.9",
+      "text": "安全出口不应被锁闭。",
+      "validityStatus": "现行",
+      "isMandatory": true
+    },
+    {
+      "cite": "GBTEST-1.1.10",
+      "standardNo": "GB/T TEST-2026",
+      "standardName": "金标元数据样例",
+      "clauseId": "1.1.10",
+      "text": "屋面宜设置绿化。",
+      "validityStatus": "现行",
+      "isMandatory": false
+    }
+  ]
+}

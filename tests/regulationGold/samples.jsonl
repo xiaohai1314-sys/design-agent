@@ -1,0 +1,55 @@
+{"id":"m-01","category":"mandatory","text":"住宅卧室、起居室的室内净高必须满足 2.40m。","expected":true}
+{"id":"m-02","category":"mandatory","text":"严禁在疏散楼梯间设置可燃材料储藏室。","expected":true}
+{"id":"m-03","category":"mandatory","text":"疏散走道的净宽度不得小于 1.10m。","expected":true}
+{"id":"m-04","category":"mandatory","text":"防火分区的最大允许建筑面积不应大于规范限值。","expected":true}
+{"id":"m-05","category":"mandatory","text":"建筑高度大于 100m 的住宅必须设置避难层。","expected":true}
+{"id":"m-06","category":"mandatory","text":"消防车道严禁被占用或堵塞。","expected":true}
+{"id":"m-07","category":"mandatory","text":"疏散楼梯间的门不得锁死。","expected":true}
+{"id":"m-08","category":"mandatory","text":"地下室不应设置儿童活动场所。","expected":true}
+{"id":"m-09","category":"mandatory","text":"消防配电线路必须穿金属导管保护。","expected":true}
+{"id":"m-10","category":"mandatory","text":"防火门不得擅自拆除或更换。","expected":true}
+{"id":"m-11","category":"mandatory","text":"外墙保温材料严禁使用易燃材料。","expected":true}
+{"id":"m-12","category":"mandatory","text":"安全出口的数量不应少于 2 个。","expected":true}
+{"id":"m-13","category":"mandatory","text":"电梯井内不得敷设可燃气体管道。","expected":true}
+{"id":"m-14","category":"mandatory","text":"避难层的净面积必须满足设计疏散人数要求。","expected":true}
+{"id":"m-15","category":"mandatory","text":"疏散指示标志不得被货架或广告遮挡。","expected":true}
+{"id":"n-01","category":"non-mandatory","text":"卧室宜朝南布置，并保证自然通风。","expected":false}
+{"id":"n-02","category":"non-mandatory","text":"可结合景观设置雨水花园。","expected":false}
+{"id":"n-03","category":"non-mandatory","text":"公共走道宜设置休息座椅。","expected":false}
+{"id":"n-04","category":"non-mandatory","text":"外墙饰面宜选用浅色材料。","expected":false}
+{"id":"n-05","category":"non-mandatory","text":"宜优先选用本地植物。","expected":false}
+{"id":"n-06","category":"non-mandatory","text":"厨房宜设置可开启外窗。","expected":false}
+{"id":"n-07","category":"non-mandatory","text":"可采用装配式楼梯。","expected":false}
+{"id":"n-08","category":"non-mandatory","text":"小区道路宜实现人车分流。","expected":false}
+{"id":"n-09","category":"non-mandatory","text":"宜设置无障碍坡道。","expected":false}
+{"id":"n-10","category":"non-mandatory","text":"宜利用太阳能热水系统。","expected":false}
+{"id":"n-11","category":"non-mandatory","text":"屋面宜设置绿化。","expected":false}
+{"id":"n-12","category":"non-mandatory","text":"宜设置垃圾分类收集点。","expected":false}
+{"id":"n-13","category":"non-mandatory","text":"可采用下沉式绿地调蓄雨水。","expected":false}
+{"id":"n-14","category":"non-mandatory","text":"立面宜结合遮阳构件设计。","expected":false}
+{"id":"n-15","category":"non-mandatory","text":"本章规定了住宅套内空间的基本要求。","expected":false}
+{"id":"n-16","category":"non-mandatory","text":"本条适用于新建、改建和扩建的民用建筑。","expected":false}
+{"id":"n-17","category":"non-mandatory","text":"术语解释：净高指楼面至吊顶的垂直距离。","expected":false}
+{"id":"n-18","category":"non-mandatory","text":"图示给出了典型平面布置示例。","expected":false}
+{"id":"n-19","category":"non-mandatory","text":"本规范由住房和城乡建设部负责管理。","expected":false}
+{"id":"n-20","category":"non-mandatory","text":"条文说明对上述规定作了补充解释。","expected":false}
+{"id":"c-01","category":"cross-page","text":"第 5.2.1 条 疏散走道的最小净宽\n（下页续）\n不应小于 1.10m。","expected":true}
+{"id":"c-02","category":"cross-page","text":"第 5.2.2 条 楼梯间应设置防烟设施，\n（下页续）\n必须保证正压送风量。","expected":true}
+{"id":"c-03","category":"cross-page","text":"第 5.2.3 条 防火墙上开设门窗时\n（下页续）\n不得降低耐火极限。","expected":true}
+{"id":"c-04","category":"cross-page","text":"第 5.2.4 条 消防电梯前室\n（下页续）\n严禁堆放杂物。","expected":true}
+{"id":"c-05","category":"cross-page","text":"第 5.2.5 条 安全出口\n（下页续）\n不应被锁闭。","expected":true}
+{"id":"c-06","category":"cross-page","text":"第 5.2.6 条 室内消火栓\n（下页续）\n必须设置明显标志。","expected":true}
+{"id":"c-07","category":"cross-page","text":"第 5.2.7 条 不\n得占用疏散通道。","expected":true}
+{"id":"c-08","category":"cross-page","text":"第 5.2.8 条 严\n禁烟火。","expected":true}
+{"id":"c-09","category":"cross-page","text":"第 5.2.9 条 应\n（下页续）\n急照明必须保持常亮。","expected":true}
+{"id":"c-10","category":"cross-page","text":"第 5.2.10 条 楼梯间\n（下页续）\n不得设置烧水间。","expected":true}
+{"id":"s-01","category":"scanned","text":"不　得　占　用　消　防　车　道。","expected":true}
+{"id":"s-02","category":"scanned","text":"严 禁 在 楼 梯 间 堆 放 杂 物。","expected":true}
+{"id":"s-03","category":"scanned","text":"不\u0000得堵塞安全出口。","expected":true}
+{"id":"s-04","category":"scanned","text":"不​应小于 1.20m。","expected":true}
+{"id":"s-05","category":"scanned","text":"必 须 设 置 避 难 层。","expected":true}
+{"id":"s-06","category":"scanned","text":"不 应 大 于 规 范 限 值。","expected":true}
+{"id":"s-07","category":"scanned","text":"严　禁　吸　烟。","expected":true}
+{"id":"s-08","category":"scanned","text":"不\u0009得\u0009拆\u0009除\u0009防\u0009火\u0009门。","expected":true}
+{"id":"s-09","category":"scanned","text":"必 须 设 置 喷 淋。","expected":true}
+{"id":"s-10","category":"scanned","text":"不 得 擅 自 改 动 消 防 设 施。","expected":true}

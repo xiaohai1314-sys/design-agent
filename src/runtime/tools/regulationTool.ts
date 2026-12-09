@@ -8,6 +8,7 @@ import { resolveToolCallId } from './callId'
 import { scoreText, tokenizeQuery } from './textSearch'
 import { fuseRrf, regSemanticKey } from '@shared/regSemantic'
 import { TEXT_EMBED_QUERY_PREFIX, textEmbedModelPaths } from '@shared/textEmbedModel'
+import { inferClauseMandatory } from '@shared/regulationMandatory'
 import type { RegulationChunk, RegulationToolData } from '@shared/protocol'
 import { TOOL_NAMES } from './toolNames'
 
@@ -241,7 +242,7 @@ async function loadChunksFromFile(filePath: string, pythonExe: string, signal?: 
       clauseId,
       text: p.slice(0, 1500),
       validityStatus: '本地规范库',
-      isMandatory: /必须|严禁|不得|不应/.test(p),
+      isMandatory: inferClauseMandatory(p),
       sourceFile: filePath
     }
   })

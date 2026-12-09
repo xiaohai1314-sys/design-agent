@@ -91,6 +91,16 @@ internal static partial class RegDatabase
     [GeneratedRegex(@"必须|严禁|不得|不应")]
     private static partial Regex MandatoryRegex();
 
+    [GeneratedRegex(@"[\s\p{C}]+")]
+    private static partial Regex MandatoryNoiseRegex();
+
+    /// <summary>
+    /// 先剥掉空白与控制字符再判强条：OCR 会把「不得」拆成「不　得」或插入零宽字符，
+    /// 直接对原文匹配会漏判。与前端 shared/regulationMandatory.ts 口径一致。
+    /// </summary>
+    private static bool IsMandatoryText(string text) =>
+        MandatoryRegex().IsMatch(MandatoryNoiseRegex().Replace(text, ""));
+
     private sealed record ParsedPageRow(
         uint PageNo,
         string ClauseId,
@@ -992,7 +1002,7 @@ internal static partial class RegDatabase
                 var s = buf.ToString();
                 var m = ClauseLineRegex().Match(s);
                 var cid = m.Success ? m.Groups[1].Value : $"P{secNo}";
-                outRows.Add(new ParsedPageRow(secNo, cid, "", "", "", "", "", "", "", MandatoryRegex().IsMatch(s), s));
+                outRows.Add(new ParsedPageRow(secNo, cid, "", "", "", "", "", "", "", IsMandatoryText(s), s));
                 secNo++;
                 buf.Clear();
             }
@@ -1060,7 +1070,7 @@ internal static partial class RegDatabase
                 ? true
                 : (item.TryGetProperty("isMandatory", out mProp) && mProp.ValueKind == JsonValueKind.False
                     ? false
-                    : MandatoryRegex().IsMatch(text));
+                    : IsMandatoryText(text));
 
             rows.Add(new ParsedPageRow(idx, cid, cite, rsn, rso, rv, rsb, rwt, exp, mand, text));
         }
@@ -1151,7 +1161,7 @@ internal static partial class RegDatabase
                 pageNo,
                 cid ?? $"第{pageNo}页",
                 "", "", "", "", "", "", "",
-                MandatoryRegex().IsMatch(seg),
+                IsMandatoryText(seg),
                 seg
             ));
             cid = null;
