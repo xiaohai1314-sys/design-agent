@@ -57,7 +57,7 @@ import { createDeliverTool } from './tools/deliver'
 import { createAskUserTool, formatAnswersForModel } from './tools/askUser'
 import { createWorkspaceTools } from './tools/workspaceTools'
 import { createImageTools, hasImageGenCapability, profileSeesImages, resolveVisionProfile, subagentModelProfile } from './tools/imageTools'
-import { createLocalRegulationTools } from './tools/regulationTool'
+import { createLocalRegulationTools, searchRegulationChunks } from './tools/regulationTool'
 import { createDocumentTools } from './tools/documentTool'
 import { createSkillAuthoringTool } from './tools/skillAuthoringTool'
 import { createPlanTools } from './tools/planTools'
@@ -1181,6 +1181,53 @@ async function executeTurn(
     }
   }
   try {
+    // 规范检索入口：只查本地索引并回传条文，不调用模型、不连接 MCP。
+    // 与工具共用 searchRegulationChunks，保证两条路径的命中与效力判定完全一致。
+    if (msg.type === 'chat' && msg.regulationScope === 'retrieve') {
+      const pythonExe = findPythonExe(detectExtraRuntimePaths())
+      const callId = `reg_${randomUUID().slice(0, 8)}`
+      const args = { query: msg.text }
+      currentActiveToolCallId = callId
+      post({
+        type: 'tool',
+        requestId,
+        threadId,
+        id: callId,
+        name: TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS,
+        args,
+        message: toolLabel(TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS),
+        delta: toolDelta(TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS, args)
+      })
+      const outcome = await searchRegulationChunks({
+        folder: regulationFolder,
+        pythonExe,
+        textEmbedModelDir,
+        regSemanticDir,
+        query: msg.text,
+        signal: abortController.signal
+      })
+      currentActiveToolCallId = ''
+      post({
+        type: 'tool-result',
+        requestId,
+        threadId,
+        id: callId,
+        name: TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS,
+        ok: true,
+        toolData: outcome.data
+      })
+      const count = outcome.chunks.length
+      const summary =
+        count > 0
+          ? `已在本地规范库中检索到 ${count} 条相关条文，按效力与相关度排列如下。`
+          : outcome.text
+      post({ type: 'token', requestId, threadId, delta: summary })
+      history.push(new HumanMessage(msg.text))
+      history.push(new AIMessage(summary))
+      post({ type: 'done', requestId, threadId, turnId, deliverables: [] })
+      return
+    }
+
     // MCP 连接 + host-readiness 引导 + 用户消息组装外移至 turnContext.ts（原内联块逐行等价）
     const prepared = await prepareTurnContext({
       msg,

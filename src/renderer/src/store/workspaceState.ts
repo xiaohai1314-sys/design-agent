@@ -28,6 +28,7 @@ import type {
   PermissionMode,
   PptProposal,
   PptWorkbenchSelection,
+  RegulationScope,
   SceneParam,
   RuntimeOutbound,
   TodoItem
@@ -106,7 +107,7 @@ export interface WorkspaceState {
   activeProjectId: string | null
   activeTaskId: string | null
   openTabIds: string[]
-  activeView: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas' | 'projects'
+  activeView: 'chat' | 'toolbox' | 'library' | 'regulation-library' | 'calibration' | 'canvas' | 'projects'
   composerMode: ComposerMode
   /** 单次生图渠道覆盖（模板/一键同款选中）：仅下一次发送生效，不改全局主渠道 */
   pendingImageChannelId: string | null
@@ -145,7 +146,7 @@ export interface WorkspaceState {
   deleteProject: (projectId: string) => Promise<void>
   setActiveProjectId: (projectId: string | null) => void
   closeTab: (taskId: string) => void
-  setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'calibration' | 'canvas' | 'projects') => void
+  setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'regulation-library' | 'calibration' | 'canvas' | 'projects') => void
   setComposerMode: (mode: ComposerMode) => void
   setPendingImageChannelId: (id: string | null) => void
   setPendingCanvasAsset: (
@@ -179,6 +180,8 @@ export interface WorkspaceState {
     annotations?: ModelAnnotationRef[]
     conversationRefs?: ConversationRef[]
     sceneParam?: SceneParam
+    /** 查规范入口：retrieve 时运行时直接检索并返回条文，不调用模型 */
+    regulationScope?: RegulationScope
     /** 单次生图渠道覆盖（画布节点用；缺省走输入区 pendingImageChannelId） */
     imageChannelId?: string
   }) => Promise<{ ok: boolean; error?: string }>

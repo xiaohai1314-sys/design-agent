@@ -10,7 +10,7 @@ import { emptySlice } from '../workspaceHelpers'
 // 每个方法体逐行原样外移，行为不变；set/get 仍是完整 WorkspaceState 的句柄。
 export const createAgentSlice: StateSliceCreator = (set, get) => ({
 
-  sendMessage: async ({ text, attachments, annotations, conversationRefs, sceneParam, imageChannelId }) => {
+  sendMessage: async ({ text, attachments, annotations, conversationRefs, sceneParam, regulationScope, imageChannelId }) => {
     let taskId: string = get().activeTaskId ?? ''
     if (!taskId) {
       const created = await get().createNewTask({ preserveComposerMode: true })
@@ -34,6 +34,7 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
       mcp: enabledMcp.length > 0 ? enabledMcp : undefined,
       sceneParam,
       composerMode: get().composerMode,
+      regulationScope,
       imageChannelId: imageChannelId ?? get().pendingImageChannelId ?? undefined,
       thinking: get().thinkingEnabled,
       profileId: get().modelSettings?.activeProfileId,

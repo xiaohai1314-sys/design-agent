@@ -227,6 +227,7 @@ export function createTurnTools(params: TurnToolsParams): {
   })
 
   const regulationTools = createLocalRegulationTools({
+    rootDir,
     regulationFolder: params.regulationFolder,
     pythonExe: params.pythonExe,
     textEmbedModelDir: params.textEmbedModelDir,

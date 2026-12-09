@@ -68,10 +68,30 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
   ipcMain.handle(IPC_CHANNELS.AgentSend, async (_e, payload: SendMessagePayload) => {
     const modelSettings = store.getModelSettings()
     const targetProfileId = payload.profileId || modelSettings.activeProfileId
-    const modelProfile =
+    const resolvedProfile =
       modelSettings.profiles.find((p) => p.id === targetProfileId) ?? modelSettings.profiles[0]
+    // 规范检索只查本地索引、不调用模型：没有任何模型配置时用占位 profile 也能跑
+    const modelProfile =
+      resolvedProfile ??
+      (payload.regulationScope === 'retrieve'
+        ? {
+            id: 'local-regulation-retrieve',
+            label: '本地规范检索',
+            protocol: 'openai' as const,
+            baseUrl: '',
+            apiKey: '',
+            model: 'local-regulation-retrieve'
+          }
+        : undefined)
 
-    if (!modelProfile || !modelProfile.apiKey.trim()) {
+    if (!modelProfile) {
+      return {
+        ok: false,
+        error: '尚未配置模型，请在右下角「请配置模型」中选择已识别的配置，或打开设置填入 API Key。'
+      }
+    }
+    // 规范检索只查本地索引、不调用模型，未配 Key 也应可用
+    if (!modelProfile.apiKey.trim() && payload.regulationScope !== 'retrieve') {
       return {
         ok: false,
         error: '尚未配置模型 API Key，请在右下角「请配置模型」中选择已识别的配置，或打开设置填入 API Key。'
@@ -186,6 +206,7 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       transcriptPath: store.getTranscriptPath(task.id),
       sceneParam: payload.sceneParam,
       composerMode: payload.composerMode,
+      regulationScope: payload.regulationScope,
       imageChannelId: payload.imageChannelId,
       mcp: selectedMcpList,
       mcpServers: enabledMcpSpecs,
@@ -195,7 +216,13 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       imageGenConfig: modelSettings.imageGen,
       visionConfig: modelSettings.vision,
       regulationFolder: store.resolveRegulationFolder(),
-      regulationStrict: modelSettings.regulation?.strictEvidence === true,
+      // 综合入口固定走证据门槛；AI问答入口不强制补证；其余入口沿用设置
+      regulationStrict:
+        payload.regulationScope === 'comprehensive'
+          ? true
+          : payload.regulationScope === 'qa'
+            ? false
+            : modelSettings.regulation?.strictEvidence === true,
       ...semanticDirs(),
       documentFolder: modelSettings.documents?.folderPath,
       inspirationFolder: modelSettings.inspiration?.folderPath,

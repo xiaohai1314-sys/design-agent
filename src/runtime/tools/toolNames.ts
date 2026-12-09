@@ -26,6 +26,7 @@ export const TOOL_NAMES = {
 
   // 规范 / 文档 / 灵感 / 联网检索
   RETRIEVE_REGULATION_CHUNKS: 'retrieve_regulation_chunks',
+  FETCH_STANDARD_CLAUSES: 'fetch_standard_clauses',
   SUBMIT_REGULATION_EVIDENCE: 'submit_regulation_evidence',
   SEARCH_DOCUMENTS: 'search_documents',
   SEARCH_INSPIRATION: 'search_inspiration',

@@ -514,6 +514,78 @@ async function main() {
         : JSON.stringify(popoverState)
     )
 
+    // 7. 规范库列表页：查规范模式 → 浏览规范库，断言筛选/搜索/返回入口都在
+    await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '新建任务' && b.offsetParent !== null)
+      if (b) b.click(); return true
+    })()`)
+    await new Promise((r) => setTimeout(r, 600))
+    await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '查规范' && b.offsetParent !== null)
+      if (b) b.click(); return true
+    })()`)
+    await new Promise((r) => setTimeout(r, 600))
+    const regLibraryOpened = await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '浏览规范库' && b.offsetParent !== null)
+      if (!b) return false
+      b.click(); return true
+    })()`)
+    await new Promise((r) => setTimeout(r, 900))
+    const regLibraryOk = await evalJs(`(() => {
+      const text = document.body.innerText
+      const hasFilters = text.includes('全部类型') && text.includes('全部状态') && text.includes('按更新时间')
+      const hasSearch = Boolean([...document.querySelectorAll('input')].find(i => (i.placeholder||'').includes('搜索规范名称或编号') && i.offsetParent !== null))
+      const hasBack = Boolean([...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '返回对话' && b.offsetParent !== null))
+      return hasFilters && hasSearch && hasBack
+    })()`)
+    record(
+      '规范库列表页',
+      Boolean(regLibraryOpened && regLibraryOk),
+      regLibraryOk ? '类型/状态筛选、搜索、返回对话齐全' : '规范库页未正确渲染'
+    )
+    await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '返回对话' && b.offsetParent !== null)
+      if (b) b.click(); return true
+    })()`)
+
+    // 8. 规范检索入口：不调模型、未配 Key 也能跑，结果以条文卡呈现
+    await new Promise((r) => setTimeout(r, 600))
+    const retrieveScope = await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '规范检索' && b.offsetParent !== null)
+      if (!b) return false
+      b.click(); return true
+    })()`)
+    const retrieveFocused = await evalJs(`(() => {
+      const ta = [...document.querySelectorAll('textarea')].find(t => t.offsetParent !== null && (t.placeholder||'').includes('规范'))
+      if (!ta) return false
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
+      setter.call(ta, '无障碍 轮椅 回转空间')
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+      ta.focus(); return true
+    })()`)
+    if (retrieveScope && retrieveFocused) {
+      await evalJs(`(() => {
+        const b = [...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label')||'') === '发送' && b.offsetParent !== null)
+        if (b) b.click(); return true
+      })()`)
+      const retrieveHit = await waitFor(
+        `(() => {
+          const t = document.body.innerText
+          return t.includes('检索命中的规范依据') || t.includes('已在本地规范库中检索到')
+        })()`,
+        30000,
+        '规范检索结果'
+      ).catch(() => false)
+      const diag = retrieveHit
+        ? ''
+        : String(
+            (await evalJs(`document.body.innerText.slice(-800)`)) || ''
+          ).replace(/\s+/g, ' ').slice(0, 360)
+      record('规范检索入口', Boolean(retrieveHit), retrieveHit ? '未配 Key 直接返回条文卡' : `未出现条文卡：${diag}`)
+    } else {
+      record('规范检索入口', false, '未找到规范检索入口或输入框')
+    }
+
   } finally {
     try {
       ws?.close()

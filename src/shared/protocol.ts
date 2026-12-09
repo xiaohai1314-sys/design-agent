@@ -151,6 +151,13 @@ export interface RegulationToolData {
   retrievedChunks: RegulationChunk[]
 }
 
+/** 二次条文核验：按 cite 回查正文 / 效力 / 替代关系，可选带该页版面图 */
+export interface RegulationClauseVerificationData {
+  kind: 'regulation_clause_verification'
+  verified: Array<RegulationChunk & { found: true; pageImage?: string }>
+  missing: string[]
+}
+
 /** 规范原文阅读：按 cite 定位条文，返回同标准的前后各 N 条 */
 export interface RegulationClauseContextResult {
   ok: boolean
@@ -528,6 +535,9 @@ export type PersistedPendingInteraction =
 
 export type ComposerMode = 'general' | 'image' | 'modeling' | 'report' | 'regulation'
 
+/** 查规范输入区的三个入口：综合=证据链作答，规范检索=纯索引检索，AI问答=普通聊天 */
+export type RegulationScope = 'comprehensive' | 'retrieve' | 'qa'
+
 export type RuntimeInbound =
   | {
       type: 'chat'
@@ -540,6 +550,8 @@ export type RuntimeInbound =
       sceneParam?: SceneParam
       /** 输入区当前模式：用于按模式裁剪工具集（缺省 general = 不裁剪） */
       composerMode?: ComposerMode
+      /** 查规范入口：retrieve 时运行时直接检索并返回条文，不调用模型 */
+      regulationScope?: RegulationScope
       /** 单次生图渠道覆盖：只影响本轮出图渠道排序，不改全局主渠道 */
       imageChannelId?: string
       mcp?: SelectedMcpConnector[]

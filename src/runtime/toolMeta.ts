@@ -22,6 +22,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   [TOOL_NAMES.CHECK_MODELING_GATE]: '建模交付闸门',
   [TOOL_NAMES.EDIT_IMAGE_WITH_REF]: '图生图/参考改图',
   [TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS]: '规范检索',
+  [TOOL_NAMES.FETCH_STANDARD_CLAUSES]: '核验规范条文',
   [TOOL_NAMES.SEARCH_DOCUMENTS]: '文档检索',
   [TOOL_NAMES.SAVE_SKILL]: '沉淀技能',
   [TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE]: '规范证据登记',
@@ -112,6 +113,10 @@ export function toolDelta(name: string, args?: Record<string, unknown>): string 
       return singleLine(a.job_dir) || undefined
     case TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS:
       return singleLine(a.query) || undefined
+    case TOOL_NAMES.FETCH_STANDARD_CLAUSES: {
+      const keys = Array.isArray(a.clause_keys) ? a.clause_keys : []
+      return keys.length > 0 ? `${keys.length} 条` : undefined
+    }
     case TOOL_NAMES.SEARCH_DOCUMENTS:
       return singleLine(a.query) || singleLine(a.action) || undefined
     case TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE:

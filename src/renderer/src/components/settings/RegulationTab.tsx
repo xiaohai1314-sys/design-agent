@@ -328,8 +328,9 @@ export function RegulationTab({
           }
         />
         <span className="leading-relaxed">
-          严格证据模式：正文出现 <code className="font-mono">&lt;source&gt;</code> 引用但未调用{' '}
+          严格证据模式（通用入口）：正文出现 <code className="font-mono">&lt;source&gt;</code> 引用但未调用{' '}
           <code className="font-mono">submit_regulation_evidence</code> 时，会强制补一轮核实（可能多一次模型调用）。
+          「查规范 → 综合」始终启用本门槛，「AI规范问答」不启用。
         </span>
       </label>
 

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import {
+  BookOpenCheck,
   Box,
   ChevronDown,
   Compass,
@@ -15,7 +16,12 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import type { McpConnectorInfo, RecentFileEntry, RegulationStatsResult } from '@shared/ipc'
-import type { AgentAttachment } from '@shared/protocol'
+import type { AgentAttachment, RegulationScope } from '@shared/protocol'
+import {
+  clearRegulationHistory,
+  readRegulationHistory,
+  type RegulationHistoryEntry
+} from '../regulationHistory'
 import {
   FEATURE_CATALOG,
   FEATURE_CATEGORIES,
@@ -184,10 +190,10 @@ export const RegulationScopeStrip: React.FC<{
   scope: 'comprehensive' | 'retrieve' | 'qa'
   onChange: (scope: 'comprehensive' | 'retrieve' | 'qa') => void
 }> = ({ scope, onChange }) => {
-  const items: Array<{ id: 'comprehensive' | 'retrieve' | 'qa'; label: string }> = [
-    { id: 'comprehensive', label: '综合' },
-    { id: 'retrieve', label: '规范检索' },
-    { id: 'qa', label: 'AI规范问答' }
+  const items: Array<{ id: 'comprehensive' | 'retrieve' | 'qa'; label: string; hint: string }> = [
+    { id: 'comprehensive', label: '综合', hint: '检索→核验→登记证据后作答，带条文引用' },
+    { id: 'retrieve', label: '规范检索', hint: '只查本地规范库并列出条文，不调用模型' },
+    { id: 'qa', label: 'AI规范问答', hint: '普通对话，可自由追问，不强制登记证据' }
   ]
   return (
     <div className="flex items-center gap-1">
@@ -195,6 +201,7 @@ export const RegulationScopeStrip: React.FC<{
         <button
           key={it.id}
           type="button"
+          title={it.hint}
           onClick={() => onChange(it.id)}
           className={clsx(
             'px-2.5 py-1 rounded-full text-xs border transition-colors cursor-pointer',
@@ -206,6 +213,55 @@ export const RegulationScopeStrip: React.FC<{
           {it.label}
         </button>
       ))}
+    </div>
+  )
+}
+
+const REG_SCOPE_LABEL: Record<RegulationScope, string> = {
+  comprehensive: '综合',
+  retrieve: '规范检索',
+  qa: 'AI问答'
+}
+
+/** 最近查询：只记录问题与入口，点击回填输入框，不缓存回答正文 */
+const RegulationHistoryPanel: React.FC<{
+  onPick: (question: string, scope: RegulationScope) => void
+}> = ({ onPick }) => {
+  const [items, setItems] = React.useState<RegulationHistoryEntry[]>(() => readRegulationHistory())
+  if (items.length === 0) return null
+  return (
+    <div className="rounded-card border border-line bg-surface p-4 space-y-2 shadow-2xs">
+      <div className="flex items-center justify-between">
+        <span className="text-[14px] font-semibold text-ink">最近查询</span>
+        <button
+          type="button"
+          onClick={() => {
+            clearRegulationHistory()
+            setItems([])
+          }}
+          className="text-xs text-muted-ink hover:text-rose-600 cursor-pointer transition-colors"
+        >
+          清空
+        </button>
+      </div>
+      <div className="space-y-1">
+        {items.slice(0, 8).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => onPick(item.question, item.scope)}
+            className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left hover:bg-surface-hover transition-colors cursor-pointer"
+          >
+            <span className="shrink-0 px-1.5 py-0.5 rounded bg-brand-soft text-brand text-[11px]">
+              {REG_SCOPE_LABEL[item.scope]}
+            </span>
+            <span className="truncate text-xs text-ink">{item.question}</span>
+            <span className="ml-auto shrink-0 text-[11px] text-subtle-ink">
+              {new Date(item.createdAt).toLocaleDateString('zh-CN')}
+            </span>
+          </button>
+        ))}
+      </div>
     </div>
   )
 }
@@ -334,6 +390,8 @@ export const ModeEcosystemPanel: React.FC<{
   onPickTemplate: () => void
   onSelectLocalTemplate: (file: RecentFileEntry) => void
   onOpenRegulationSettings: () => void
+  onOpenRegulationLibrary: () => void
+  onPickRegulationHistory: (question: string, scope: RegulationScope) => void
   onRefreshRegulationStats: () => void
 }> = ({
   mode,
@@ -346,6 +404,8 @@ export const ModeEcosystemPanel: React.FC<{
   onPickTemplate,
   onSelectLocalTemplate,
   onOpenRegulationSettings,
+  onOpenRegulationLibrary,
+  onPickRegulationHistory,
   onRefreshRegulationStats
 }) => {
   const [imgCat, setImgCat] = useState<string>('生图')
@@ -657,6 +717,8 @@ export const ModeEcosystemPanel: React.FC<{
         </div>
       </div>
 
+      <RegulationHistoryPanel onPick={onPickRegulationHistory} />
+
       {/* 真实本地规范知识库统计卡片（只展示本机实际存在的文件与索引条文数） */}
       <div className="rounded-card border border-line bg-surface p-4 space-y-3 shadow-2xs">
         <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -665,6 +727,15 @@ export const ModeEcosystemPanel: React.FC<{
             <span>本地规范知识库</span>
           </div>
           <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={onOpenRegulationLibrary}
+              className="border-brand-border bg-brand-soft text-brand hover:bg-brand-soft-hover"
+            >
+              <BookOpenCheck className="w-3 h-3" />
+              <span>浏览规范库</span>
+            </Button>
             {regulationStats?.folderPath && (
               <Button
                 variant="secondary"

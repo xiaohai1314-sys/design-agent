@@ -35,8 +35,10 @@ import {
 } from './components/SceneToolboxBar'
 import { MODE_HEADLINE } from './components/WorkspaceModeHome'
 import { LocalLibraryView } from './components/LocalLibraryView'
+import { RegulationLibraryView } from './components/RegulationLibraryView'
 import { ProjectListView } from './components/ProjectListView'
 import { useQueuedSend } from './hooks/useQueuedSend'
+import { pushRegulationHistory } from './regulationHistory'
 import { useAttachmentHandlers } from './hooks/useAttachmentHandlers'
 import { useFeatureActions } from './hooks/useFeatureActions'
 // 重型面板按需加载：首屏只保留聊天壳，画布/校准台/平面审核进入时再拉取对应 chunk
@@ -288,6 +290,7 @@ export const App: React.FC = () => {
       annotations: annotationsToSend.length > 0 ? annotationsToSend : undefined,
       conversationRefs: convRefsToSend.length > 0 ? convRefsToSend : undefined,
       sceneParam,
+      regulationScope: composerMode === 'regulation' ? regScope : undefined,
       restore: () => {
         if (overrideText) return
         setInputText(content)
@@ -320,6 +323,10 @@ export const App: React.FC = () => {
       clearDraftAnnotations()
       clearDraftConversationRefs()
       setActiveScenePreset(null); setSceneParamValues({})
+    }
+    // 查规范入口：记录问题与入口，供首页「最近查询」快速回填
+    if (payload && composerMode === 'regulation' && (overrideText ?? inputText).trim()) {
+      pushRegulationHistory((overrideText ?? inputText).trim(), regScope)
     }
     // 任务进行中不能并发发送：排到队尾，本轮结束后自动发出，不再静默丢弃。
     // 本任务还有没发完的排队消息时也排到后面，保证先按先发
@@ -535,6 +542,13 @@ export const App: React.FC = () => {
             }}
           />
         </div>
+        {/* 规范库 */}
+        <div hidden={activeView !== 'regulation-library'} className="flex-1 min-h-0 flex flex-col">
+          <RegulationLibraryView
+            active={activeView === 'regulation-library'}
+            onBackToChat={() => setActiveView('chat')}
+          />
+        </div>
         {/* 项目空间 */}
         <div hidden={activeView !== 'projects'} className="flex-1 min-h-0 flex flex-col">
           <ProjectListView
@@ -582,7 +596,7 @@ export const App: React.FC = () => {
             onStopAiPrompt={() => activeTaskId && void stopTask(activeTaskId)}            onSelectTask={(id) => void selectTask(id)}
           /></React.Suspense></ErrorBoundary>
         </div>
-        {activeView !== 'toolbox' && activeView !== 'library' && activeView !== 'projects' && activeView !== 'canvas' && (isHomeEmpty ? (
+        {activeView !== 'toolbox' && activeView !== 'library' && activeView !== 'regulation-library' && activeView !== 'projects' && activeView !== 'canvas' && (isHomeEmpty ? (
           <HomeView
             headline={headline}
             composerMode={composerMode}
@@ -639,6 +653,11 @@ export const App: React.FC = () => {
               ])
             }
             onOpenRegulationSettings={() => openSettingsAt('regulation')}
+            onOpenRegulationLibrary={() => openPage('regulation-library')}
+            onPickRegulationHistory={(question, scope) => {
+              setRegScope(scope)
+              setInputText(question)
+            }}
             onRefreshRegulationStats={() => void refreshRegulationStats()}
           />
         ) : (

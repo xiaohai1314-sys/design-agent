@@ -2,6 +2,7 @@ import React from 'react'
 import clsx from 'clsx'
 import { Compass, FolderPlus, ShieldCheck, X } from 'lucide-react'
 import type { ProjectSummary, RecentFileEntry, RegulationStatsResult } from '@shared/ipc'
+import type { RegulationScope } from '@shared/protocol'
 import { MODE_HEADLINE, MODE_TABS, ModeEcosystemPanel } from '../WorkspaceModeHome'
 import { QUICK_SCENES } from '../../quickScenes'
 import type { ComposerMode } from '../../store/useWorkspaceStore'
@@ -39,6 +40,8 @@ export const HomeView: React.FC<{
   onPickTemplate: () => void
   onSelectLocalTemplate: (rf: RecentFileEntry) => void
   onOpenRegulationSettings: () => void
+  onOpenRegulationLibrary: () => void
+  onPickRegulationHistory: (question: string, scope: RegulationScope) => void
   onRefreshRegulationStats: () => void
 }> = (props) => {
   const {
@@ -68,6 +71,8 @@ export const HomeView: React.FC<{
     onPickTemplate,
     onSelectLocalTemplate,
     onOpenRegulationSettings,
+    onOpenRegulationLibrary,
+    onPickRegulationHistory,
     onRefreshRegulationStats
   } = props
 
@@ -226,6 +231,8 @@ export const HomeView: React.FC<{
             onPickTemplate={onPickTemplate}
             onSelectLocalTemplate={onSelectLocalTemplate}
             onOpenRegulationSettings={onOpenRegulationSettings}
+            onOpenRegulationLibrary={onOpenRegulationLibrary}
+            onPickRegulationHistory={onPickRegulationHistory}
             onRefreshRegulationStats={onRefreshRegulationStats}
           />
         </div>

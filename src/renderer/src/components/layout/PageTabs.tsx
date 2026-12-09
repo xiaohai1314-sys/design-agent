@@ -1,14 +1,15 @@
 import { X } from 'lucide-react'
 import clsx from 'clsx'
-import { LayoutGrid, Library, FolderKanban, Wrench } from 'lucide-react'
+import { LayoutGrid, Library, FolderKanban, Wrench, BookOpenCheck } from 'lucide-react'
 
-export type PageTabView = 'toolbox' | 'library' | 'projects' | 'canvas'
+export type PageTabView = 'toolbox' | 'library' | 'projects' | 'canvas' | 'regulation-library'
 
 const PAGE_META: Record<PageTabView, { label: string; icon: React.FC<{ className?: string }> }> = {
   toolbox: { label: '工具箱', icon: Wrench },
   library: { label: '资料库', icon: Library },
   projects: { label: '项目空间', icon: FolderKanban },
-  canvas: { label: 'AI 画布', icon: LayoutGrid }
+  canvas: { label: 'AI 画布', icon: LayoutGrid },
+  'regulation-library': { label: '规范库', icon: BookOpenCheck }
 }
 
 /**

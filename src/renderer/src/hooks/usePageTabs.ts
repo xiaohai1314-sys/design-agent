@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { PageTabView } from '../components/layout/PageTabs'
 
-const PAGE_TAB_SET = new Set<string>(['toolbox', 'library', 'projects', 'canvas'])
+const PAGE_TAB_SET = new Set<string>(['toolbox', 'library', 'projects', 'canvas', 'regulation-library'])
 
 /**
  * 轻页面 Tab 化状态（对齐知末 Tab 系统）：

@@ -30,6 +30,7 @@ import type {
   PptWorkbenchSelection,
   RegulationConfig,
   RegulationClauseContextResult,
+  RegulationScope,
   VisionConfig,
   RuntimeOutbound,
   SceneParam,
@@ -974,6 +975,8 @@ export interface SendMessagePayload {
   sceneParam?: SceneParam
   /** 输入区当前模式：运行时据此裁剪工具集（缺省 general 不裁剪） */
   composerMode?: ComposerMode
+  /** 查规范入口：retrieve 时运行时直接检索并返回条文，不调用模型 */
+  regulationScope?: RegulationScope
   /** 单次生图渠道覆盖（模板/一键同款选中）：只影响本轮，不改全局主渠道 */
   imageChannelId?: string
   mcp?: SelectedMcpConnector[]

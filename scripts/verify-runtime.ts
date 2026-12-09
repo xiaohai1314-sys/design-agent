@@ -1447,10 +1447,11 @@ experimental_bearer_token = "sk-test-token"
   )
   const regCapture: { data: { retrievedChunks: Array<{ standardNo: string; pageNo?: number; supersededBy?: string; clauseId: string }> } | null } = { data: null }
   const regTools = createLocalRegulationTools({
+    rootDir: regSandbox,
     regulationFolder: regSandbox,
     pythonExe: resolve('resources/runtime/python/python.exe'),
     recordToolData: (_id, d) => {
-      regCapture.data = d
+      regCapture.data = d.kind === 'regulation_chunks' ? d : null
     }
   })
   const regTool = regTools.find((tool) => tool.name === 'retrieve_regulation_chunks')
@@ -3372,6 +3373,7 @@ async function verifyDocuments(tempRoot: string): Promise<void> {
   writeFileSync(oldFile, '### 5.5.17\n公共建筑安全出口距离不应大于40m。\n', 'utf8')
   writeFileSync(newFile, '### 5.5.17\n公共建筑安全出口距离不应大于40m，老年人照料设施有更严要求。\n', 'utf8')
   const regTool = createLocalRegulationTools({
+    rootDir: regDir,
     regulationFolder: regDir,
     pythonExe: 'python',
     recordToolData: () => {}
@@ -3596,6 +3598,7 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
     signal
   }).filter((t) => t.name !== TOOL_NAMES.REVIEW_PLAN)
   const regTools = createLocalRegulationTools({
+    rootDir: tempRoot,
     regulationFolder: join(process.cwd(), 'resources', 'regulations'),
     pythonExe: 'python',
     recordToolData: () => {}
