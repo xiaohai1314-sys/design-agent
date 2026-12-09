@@ -1,0 +1,222 @@
+import type { RegulationChunk } from './protocolRegulation'
+import { inferClauseMandatory } from './regulationMandatory'
+
+/**
+ * 语料包文本解析（main 语料加载 / runtime 检索 / 库统计三侧共用）：
+ * Markdown 按条文结构切分、HTML 底本提取 corpus-data 数据块，都在这里。
+ *
+ * Markdown 语料包解析：把整理好的 .md 规范文本按条文结构切成与 JSON 语料相同的
+ * citation 记录（main 语料加载 / runtime 检索 / 库统计三侧共用同一套切分）。
+ *
+ * 切分原则与全库一致：以条号为界，一条一记录——条内的款、项、表格行、表注都归
+ * 宿主条，绝不按字数切片；「条文说明」（分节或 <details> 块）并入对应条的
+ * explanation，不另成记录。识别不出任何条文结构的文本返回 null，调用方整份
+ * 跳过——不切碎硬塞。MD 内嵌图片语法保留为文本引用，不做图片处理。
+ */
+
+/**
+ * 从 HTML 底本里提取 corpus-data 数据块的内容（整份语料 JSON 的字符串形态）。
+ * 没有数据块的普通网页返回 null——不做正文抓取式入库。
+ */
+export function extractHtmlCorpusData(html: string): string | null {
+  const match = /<script\b[^>]*\bid=["']corpus-data["'][^>]*>([\s\S]*?)<\/script>/i.exec(html)
+  return match ? match[1] : null
+}
+
+/** 条号：至少两级点分（5.2.1）；条号后紧跟「条」的多是引用而非条首，另行排除 */
+const CLAUSE_START_RE = /^(?:第\s*)?(\d{1,3}(?:\.\d{1,3}){2,4}[A-Za-z]?)(?![\d条])/
+const STANDARD_NO_RE = /([A-Z]{1,4}\s*\/?[A-Z]?\s*\d{4,6}(?:[-—]\d{4})?)/
+
+interface ClauseDraft {
+  clauseId: string
+  parts: string[]
+  explanations: string[]
+}
+
+/** 去掉行首的 Markdown 结构符号（标题 #、引用 >、列表标记），露出正文再认条号 */
+function probeLine(line: string): string {
+  return line
+    .trim()
+    .replace(/^#{1,6}\s*/, '')
+    .replace(/^>\s*/, '')
+    .trim()
+}
+
+function isExplanationHeading(probe: string): boolean {
+  const compact = probe.replace(/\s+/g, '')
+  return compact === '条文说明' || (compact.startsWith('条文说明') && probe.length <= 12)
+}
+
+function stripDetailsText(block: string): string {
+  return block
+    .replace(/<summary[^>]*>[\s\S]*?<\/summary>/gi, '')
+    .replace(/<\/?details[^>]*>/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .trim()
+}
+
+export interface MarkdownCorpusMeta {
+  standardName: string
+  standardNo: string
+}
+
+/** 标准号优先从正文首部找、其次文件名；标准名取首个标题行（去掉编号与书名号） */
+export function markdownCorpusMeta(text: string, fileBaseName: string): MarkdownCorpusMeta {
+  const head = text.split(/\r?\n/).slice(0, 40).join('\n')
+  const noMatch = STANDARD_NO_RE.exec(head) ?? STANDARD_NO_RE.exec(fileBaseName)
+  const standardNo = noMatch ? noMatch[1].replace(/\s+/g, '') : ''
+  let standardName = ''
+  for (const line of text.split(/\r?\n/).slice(0, 40)) {
+    const probe = probeLine(line)
+    if (!probe) continue
+    if (line.trim().startsWith('#') || /[《]/.test(probe)) {
+      standardName = probe
+        .replace(STANDARD_NO_RE, '')
+        .replace(/[《》]/g, '')
+        .trim()
+      if (standardName) break
+    }
+  }
+  if (!standardName) standardName = fileBaseName.replace(/\.[^.]+$/, '')
+  return { standardName, standardNo }
+}
+
+/**
+ * 解析 MD 语料文本；识别不出条文结构返回 null。
+ * sourceFile 由调用方补（解析器不碰文件系统）。
+ */
+export function parseMarkdownCorpus(
+  text: string,
+  meta: MarkdownCorpusMeta
+): Array<Omit<RegulationChunk, 'sourceFile'>> | null {
+  const clauses: ClauseDraft[] = []
+  const byId = new Map<string, ClauseDraft>()
+  const sectionExplanations = new Map<string, string[]>()
+  let mode: 'body' | 'explanation' = 'body'
+  let skippingToc = false
+  let current: ClauseDraft | null = null
+  let currentExpl: { clauseId: string; parts: string[] } | null = null
+  let detailsBuf: string[] | null = null
+
+  const flushExpl = (): void => {
+    if (!currentExpl) return
+    const body = currentExpl.parts.join('\n').trim()
+    if (body) {
+      const list = sectionExplanations.get(currentExpl.clauseId) ?? []
+      list.push(body)
+      sectionExplanations.set(currentExpl.clauseId, list)
+    }
+    currentExpl = null
+  }
+
+  const startClause = (clauseId: string, firstLine: string): void => {
+    if (mode === 'explanation') {
+      flushExpl()
+      currentExpl = { clauseId, parts: [firstLine] }
+      return
+    }
+    const existing = byId.get(clauseId)
+    if (existing) {
+      current = existing
+      existing.parts.push(firstLine)
+      return
+    }
+    current = { clauseId, parts: [firstLine], explanations: [] }
+    byId.set(clauseId, current)
+    clauses.push(current)
+  }
+
+  const handleDetails = (block: string): void => {
+    const content = stripDetailsText(block)
+    if (!content) return
+    if (mode === 'explanation') {
+      const probe = probeLine(content.split(/\r?\n/)[0] ?? '')
+      const m = CLAUSE_START_RE.exec(probe)
+      if (m) {
+        flushExpl()
+        currentExpl = { clauseId: m[1], parts: [content] }
+      } else if (currentExpl) {
+        currentExpl.parts.push(content)
+      }
+      return
+    }
+    if (current) current.explanations.push(content)
+  }
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    // <details> 块（条文说明常用）：整块收走，归当前条的说明
+    if (detailsBuf) {
+      detailsBuf.push(rawLine)
+      if (/<\/details>/i.test(rawLine)) {
+        handleDetails(detailsBuf.join('\n'))
+        detailsBuf = null
+      }
+      continue
+    }
+    if (/<details\b/i.test(rawLine)) {
+      detailsBuf = [rawLine]
+      if (/<\/details>/i.test(rawLine)) {
+        handleDetails(detailsBuf.join('\n'))
+        detailsBuf = null
+      }
+      continue
+    }
+
+    // 目录节整段跳过：目录条目同样以条号开头，会冒充正文条；遇到下一个标题行才恢复
+    const rawTrim = rawLine.trim()
+    if (rawTrim.startsWith('#')) {
+      const headingProbe = probeLine(rawLine).replace(/\s+/g, '')
+      if (/^(目录|目次)/.test(headingProbe)) {
+        skippingToc = true
+        continue
+      }
+      if (skippingToc) skippingToc = false
+    }
+    if (skippingToc) continue
+
+    const probe = probeLine(rawLine)
+    if (isExplanationHeading(probe)) {
+      mode = 'explanation'
+      current = null
+      continue
+    }
+    const m = CLAUSE_START_RE.exec(probe)
+    if (m) {
+      startClause(m[1], probe)
+      continue
+    }
+    if (mode === 'explanation') {
+      if (currentExpl) currentExpl.parts.push(rawLine)
+    } else if (current) {
+      current.parts.push(rawLine)
+    }
+    // 第一条之前的前置内容（标题、前言、目录）不入记录
+  }
+  if (detailsBuf) handleDetails(detailsBuf.join('\n'))
+  flushExpl()
+
+  if (clauses.length === 0) return null
+
+  return clauses.map((clause) => {
+    const body = clause.parts
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+    const explanations = [
+      ...clause.explanations,
+      ...(sectionExplanations.get(clause.clauseId) ?? [])
+    ]
+      .map((s) => s.trim())
+      .filter(Boolean)
+    return {
+      cite: meta.standardNo ? `${meta.standardNo}-${clause.clauseId}` : clause.clauseId,
+      standardName: meta.standardName,
+      standardNo: meta.standardNo,
+      clauseId: clause.clauseId,
+      text: body,
+      ...(explanations.length > 0 ? { explanation: explanations.join('\n\n') } : {}),
+      validityStatus: '现行',
+      isMandatory: inferClauseMandatory(body)
+    }
+  })
+}
