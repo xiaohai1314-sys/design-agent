@@ -26,17 +26,6 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: NuGet 缓存
-        uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('tools/RegIndexerCs/RegIndexerCs.csproj') }}
-          restore-keys: nuget-${{ runner.os }}-
-
       # Electron 本体和 electron-builder 的 NSIS / winCodeSign 工具包，每次构建都要重新下载
       - name: Electron 工具链缓存
         uses: actions/cache@v4
@@ -46,18 +35,6 @@ jobs:
             ~/AppData/Local/electron-builder/Cache
           key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: electron-${{ runner.os }}-
-
-      # reg-indexer.exe 的 C++ 部分需要 g++；MSYS2 的 mingw64 自带，下面加进 PATH
-      - uses: msys2/setup-msys2@v2
-        id: msys2
-        with:
-          msystem: MINGW64
-          update: false
-          install: mingw-w64-x86_64-gcc
-
-      - name: 把 g++ 加进 PATH
-        shell: bash
-        run: echo "${{ steps.msys2.outputs.msys2-location }}/mingw64/bin" >> $GITHUB_PATH
 
       - name: 校验 tag 与 package.json 版本一致
         shell: bash
