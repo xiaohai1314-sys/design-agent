@@ -36,6 +36,7 @@ export class RegulationClauseService {
     stamp: string
     chunks: RegulationChunk[]
     structureByStandard: Map<string, RegulationBookStructureItem[]>
+    filesByStandard: Map<string, string[]>
   } | null = null
 
   constructor(private readonly getFolder: () => string) {}
@@ -175,25 +176,43 @@ export class RegulationClauseService {
     const folder = this.getFolder().trim()
     if (!folder || !existsSync(folder)) return []
     const chunks = await this.load(folder)
-    const byFile = new Map<string, RegulationChunk[]>()
+    // 按标准聚合（一行一本）：同标准多载体合并，载体清单与统计供卡片展示
+    const byStandard = new Map<string, RegulationChunk[]>()
     for (const chunk of chunks) {
-      if (!chunk.sourceFile) continue
-      const list = byFile.get(chunk.sourceFile) ?? []
+      const key = normalizeStandardNo(chunk.standardNo) || chunk.sourceFile || ''
+      if (!key) continue
+      const list = byStandard.get(key) ?? []
       list.push(chunk)
-      byFile.set(chunk.sourceFile, list)
+      byStandard.set(key, list)
     }
+    const carrierOf = (filePath: string): string => {
+      const ext = extname(filePath).toLowerCase()
+      if (ext === '.json') return 'JSON'
+      if (ext === '.md') return 'MD'
+      return 'HTML'
+    }
+    const carrierRank = (filePath: string): number =>
+      filePath.toLowerCase().endsWith('.json') ? 0 : filePath.toLowerCase().endsWith('.md') ? 2 : 1
     const rows: RegulationDocumentRow[] = []
-    for (const [filePath, list] of byFile) {
+    for (const [key, list] of byStandard) {
+      const files = [...(this.cache?.filesByStandard.get(key) ?? [])].sort(
+        (a, b) => carrierRank(a) - carrierRank(b)
+      )
+      const filePath = files[0] ?? list[0].sourceFile ?? ''
       let fileSize = 0
       let fileMtime = 0
-      try {
-        const s = statSync(filePath)
-        fileSize = s.size
-        fileMtime = s.mtimeMs
-      } catch {
-        // 文件刚被替换/删除时统计失败，清单仍给出条文聚合信息
+      for (const f of files.length > 0 ? files : [filePath]) {
+        try {
+          const s = statSync(f)
+          fileSize += s.size
+          fileMtime = Math.max(fileMtime, s.mtimeMs)
+        } catch {
+          // 文件刚被替换/删除时统计失败，清单仍给出条文聚合信息
+        }
       }
       const first = list[0]
+      const tableImages = new Set<string>()
+      for (const c of list) for (const img of c.tableImages ?? []) tableImages.add(img)
       rows.push({
         filePath,
         title: first.standardName || first.standardNo || filePath,
@@ -203,7 +222,11 @@ export class RegulationClauseService {
         pageCount: list.length,
         indexStatus: 'ok',
         fileSize,
-        fileMtime
+        fileMtime,
+        mandatoryCount: list.filter((c) => c.isMandatory).length,
+        explanationCount: list.filter((c) => c.explanation).length,
+        tableImageCount: tableImages.size,
+        carriers: [...new Set(files.map(carrierOf))]
       })
     }
     return rows.sort((a, b) => b.fileMtime - a.fileMtime)
@@ -225,7 +248,13 @@ export class RegulationClauseService {
       return this.cache.chunks
     }
     const data = await loadCorpusData(folder)
-    this.cache = { folder, stamp, chunks: data.chunks, structureByStandard: data.structureByStandard }
+    this.cache = {
+      folder,
+      stamp,
+      chunks: data.chunks,
+      structureByStandard: data.structureByStandard,
+      filesByStandard: data.filesByStandard
+    }
     return data.chunks
   }
 
@@ -266,15 +295,21 @@ export async function loadRegulationChunks(folder: string): Promise<RegulationCh
 export async function loadCorpusData(folder: string): Promise<{
   chunks: RegulationChunk[]
   structureByStandard: Map<string, RegulationBookStructureItem[]>
+  filesByStandard: Map<string, string[]>
 }> {
   const files = collectCorpusFiles(folder)
   // 逐文件异步读取：避免主线程同步读大 JSON 语料（最长阻塞可达秒级）
   const groups = await Promise.all(files.map((file) => parseCorpusFile(file, folder)))
   const structureByStandard = new Map<string, RegulationBookStructureItem[]>()
-  for (const group of groups) {
-    if (group.structure.length === 0 || group.chunks.length === 0) continue
+  const filesByStandard = new Map<string, string[]>()
+  groups.forEach((group, i) => {
+    if (group.chunks.length === 0) return
     const key = normalizeStandardNo(group.chunks[0].standardNo)
-    if (!key) continue
+    if (!key) return
+    const fileList = filesByStandard.get(key) ?? []
+    fileList.push(files[i])
+    filesByStandard.set(key, fileList)
+    if (group.structure.length === 0) return
     const existing = structureByStandard.get(key) ?? []
     const seen = new Set(existing.map((s) => s.id))
     for (const item of group.structure) {
@@ -284,9 +319,13 @@ export async function loadCorpusData(folder: string): Promise<{
       }
     }
     structureByStandard.set(key, existing)
-  }
+  })
   // 同一规范的 JSON/HTML/MD 多载体同目录时按 cite 去重，阅读器与语义索引只留一份
-  return { chunks: dedupeCorpusChunks(groups.flatMap((g) => g.chunks)), structureByStandard }
+  return {
+    chunks: dedupeCorpusChunks(groups.flatMap((g) => g.chunks)),
+    structureByStandard,
+    filesByStandard
+  }
 }
 
 function collectCorpusFiles(root: string, acc: string[] = []): string[] {

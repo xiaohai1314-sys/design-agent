@@ -288,7 +288,7 @@ export interface RegulationStatsResult {
   updatedAt?: string
 }
 
-/** 规范库语料包清单（按语料文件聚合条文：名称/编号/效力/条数） */
+/** 规范库语料包清单（按标准聚合条文：名称/编号/效力/条数，卡片展示用统计一并带上） */
 export interface RegulationDocumentRow {
   filePath: string
   title: string
@@ -301,6 +301,14 @@ export interface RegulationDocumentRow {
   fileMtime: number
   /** 索引报告里的说明（如扫描件无文本层、需外部转可搜索 PDF） */
   warningText?: string
+  /** 强制性条文数 */
+  mandatoryCount?: number
+  /** 带条文说明的条数 */
+  explanationCount?: number
+  /** 表格原图张数 */
+  tableImageCount?: number
+  /** 语料载体（JSON / HTML / MD），同标准多载体时并列 */
+  carriers?: string[]
 }
 
 export interface RegulationDocumentListResult {

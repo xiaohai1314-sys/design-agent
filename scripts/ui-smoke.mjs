@@ -605,11 +605,11 @@ async function main() {
       regLibraryOk ? '类型/状态筛选、搜索、返回对话齐全' : '规范库页未正确渲染'
     )
 
-    // 7b. 整本阅读：点规范行打开整本视图，断言目录树与条文渲染、目录点击定位
+    // 7b. 整本阅读：点规范卡片打开整本视图，断言目录树与条文渲染、目录点击定位
     const bookRowClicked = await evalJs(`(() => {
-      const row = [...document.querySelectorAll('tr')].find(r => r.offsetParent !== null && (r.textContent||'').includes('无障碍设计规范'))
-      if (!row) return false
-      row.click(); return true
+      const card = [...document.querySelectorAll('[data-reg-card]')].find(r => r.offsetParent !== null && (r.textContent||'').includes('无障碍设计规范'))
+      if (!card) return false
+      card.click(); return true
     })()`)
     const bookShown = bookRowClicked
       ? await waitFor(
