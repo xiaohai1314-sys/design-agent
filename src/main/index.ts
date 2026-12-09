@@ -21,7 +21,7 @@ import { disposeAllComputePools } from './computePool'
 import { CalibrationService } from './calibrationService'
 import { ModelPreviewService } from './modelService'
 import { McpConnectorManager } from './mcpManager'
-import { UpdateService } from './updateService'
+import { UpdateService, broadcastUpdateState } from './updateService'
 import { PptEditService } from './pptEditService'
 import { resolveCcSwitchKey, type CcSwitchKeyResolver } from './ccSwitchService'
 import { SkillSyncService } from './skillSyncService'
@@ -431,12 +431,8 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
     pythonExe: existsSync(bundledPy) ? bundledPy : 'python'
   })
 
-  updateService = new UpdateService()
-  updateService.onChange((state) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.UpdatesChanged, state)
-    }
-  })
+  updateService = new UpdateService({ countActiveJobs: () => jobManager.countActive() })
+  updateService.onChange(broadcastUpdateState)
 
   runtimeHost = new AgentRuntimeHost({
     skillsRoot,

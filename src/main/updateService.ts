@@ -1,11 +1,28 @@
 // 自动更新：查版本、按用户确认下载、退出后安装。
 // main 进程持有唯一状态，界面通过 updates:changed 拿快照。
-import { app } from 'electron'
+import { app, BrowserWindow } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import type { UpdateInfo, ProgressInfo } from 'electron-updater'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { UpdateState } from '@shared/protocol'
+import { IPC_CHANNELS } from '@shared/ipc'
+import {
+  decideUpdateInstall,
+  evaluatePendingUpdate,
+  parsePendingUpdateMarker,
+  type PendingUpdateMarker,
+  type UpdateInstallResult
+} from '@shared/updatePolicy'
 
 const AUTO_CHECK_DELAY_MS = 15_000
+
+/** 把更新状态广播给所有窗口（主进程持有唯一状态） */
+export function broadcastUpdateState(state: UpdateState): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.UpdatesChanged, state)
+  }
+}
 
 /** electron-updater 的 releaseNotes 可能是字符串，也可能是按版本拆的数组 */
 function notesToText(info: UpdateInfo): string | undefined {
@@ -26,14 +43,20 @@ export class UpdateService {
   /** 启动时那次自动检查：失败不弹错，用户没主动要 */
   private silentCheck = false
   private wired = false
+  /** 由主进程注入：安装前统计进行中的后台任务（索引重建 / 模型下载 / 校准等） */
+  private readonly countActiveJobs?: () => number
+  /** 上次安装未生效的提示：保留到发现新版本或用户主动处理 */
+  private markerError: string | null = null
 
-  constructor() {
+  constructor(options: { countActiveJobs?: () => number } = {}) {
+    this.countActiveJobs = options.countActiveJobs
     this.state = {
       status: app.isPackaged ? 'idle' : 'disabled',
       currentVersion: app.getVersion()
     }
     if (!app.isPackaged) return
     this.wire()
+    this.consumePendingMarker()
   }
 
   private wire(): void {
@@ -44,6 +67,7 @@ export class UpdateService {
     autoUpdater.on('checking-for-update', () => this.set({ status: 'checking', error: undefined }))
     autoUpdater.on('update-available', (info) => {
       this.silentCheck = false
+      this.markerError = null
       this.set({
         status: 'available',
         version: info.version,
@@ -53,6 +77,11 @@ export class UpdateService {
     })
     autoUpdater.on('update-not-available', () => {
       this.silentCheck = false
+      // 上次更新未生效的提示不能被一次「已是最新」检查悄悄抹掉
+      if (this.markerError) {
+        this.set({ status: 'error', error: this.markerError })
+        return
+      }
       this.set({ status: 'up-to-date', version: undefined, error: undefined })
     })
     autoUpdater.on('download-progress', (p: ProgressInfo) =>
@@ -131,10 +160,64 @@ export class UpdateService {
     return this.getState()
   }
 
-  install(): void {
-    if (!this.wired || this.state.status !== 'downloaded') return
+  install(options: { force?: boolean } = {}): UpdateInstallResult {
+    const decision = decideUpdateInstall({
+      wired: this.wired,
+      status: this.state.status,
+      activeJobs: this.countActiveJobs?.() ?? 0,
+      force: options.force === true
+    })
+    if (!decision.ok) return decision
+    this.writePendingMarker()
     // 第二个参数为 true：装完直接拉起新版本
     autoUpdater.quitAndInstall(false, true)
+    return { ok: true }
+  }
+
+  private pendingMarkerPath(): string | null {
+    try {
+      return join(app.getPath('userData'), 'update-pending.json')
+    } catch {
+      return null
+    }
+  }
+
+  /** 安装前记下「从哪个版本升到哪个版本」，下次启动据此判断是否真的生效 */
+  private writePendingMarker(): void {
+    const path = this.pendingMarkerPath()
+    const toVersion = this.state.version
+    if (!path || !toVersion) return
+    const marker: PendingUpdateMarker = {
+      fromVersion: app.getVersion(),
+      toVersion,
+      at: Date.now()
+    }
+    try {
+      writeFileSync(path, `${JSON.stringify(marker, null, 2)}\n`, 'utf8')
+    } catch {
+      // 标记写不进去不影响安装本身
+    }
+  }
+
+  private consumePendingMarker(): void {
+    const path = this.pendingMarkerPath()
+    if (!path) return
+    let marker: PendingUpdateMarker | null = null
+    try {
+      marker = parsePendingUpdateMarker(JSON.parse(readFileSync(path, 'utf8')))
+    } catch {
+      marker = null
+    }
+    const outcome = evaluatePendingUpdate(marker, app.getVersion())
+    try {
+      if (marker) rmSync(path, { force: true })
+    } catch {
+      // 清理失败下次启动会再判一次，结果相同
+    }
+    if (outcome.outcome === 'failed') {
+      this.markerError = outcome.error
+      this.set({ status: 'error', error: outcome.error })
+    }
   }
 
   /** 启动后延迟一会儿再查，别和窗口创建抢带宽和主线程 */

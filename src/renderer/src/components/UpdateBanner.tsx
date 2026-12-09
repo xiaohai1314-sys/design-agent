@@ -48,6 +48,23 @@ export function UpdateBanner(): React.JSX.Element | null {
   const taskRunning = useWorkspaceStore((s) =>
     s.activeTaskId ? Boolean(s.slices[s.activeTaskId]?.running) : false
   )
+  // 后台长任务（索引重建 / 模型下载 / 校准等）不挂在对话回合上，单独统计
+  const [activeJobs, setActiveJobs] = useState(0)
+
+  useEffect(() => {
+    let alive = true
+    const apply = (jobs: import('@shared/jobs').JobRecord[]): void => {
+      if (alive) {
+        setActiveJobs(jobs.filter((j) => j.status === 'running' || j.status === 'pending').length)
+      }
+    }
+    void window.designAgent.jobs.list().then(apply)
+    const off = window.designAgent.jobs.onChanged(apply)
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -132,16 +149,21 @@ export function UpdateBanner(): React.JSX.Element | null {
   }
 
   if (status === 'downloaded') {
+    const hints: string[] = []
+    if (taskRunning) hints.push('当前有任务正在运行')
+    if (activeJobs > 0) hints.push(`还有 ${activeJobs} 个后台任务进行中`)
+    const installHint = hints.length > 0 ? `（${hints.join('，')}，重启会中断）` : ''
     return (
       <>
         <div className="flex items-center gap-3 border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-900">
           <RefreshCw className="w-3.5 h-3.5 shrink-0" />
           <span className="flex-1">
             新版本 <span className="font-semibold">v{version}</span> 已下载，重启后生效。
-            {taskRunning && <span className="ml-1 text-emerald-700">（当前有任务正在运行，重启会中断本轮）</span>}
+            {installHint && <span className="ml-1 text-emerald-700">{installHint}</span>}
           </span>
           <button
             type="button"
+            disabled={busy}
             onClick={() => {
               if (
                 taskRunning &&
@@ -151,9 +173,22 @@ export function UpdateBanner(): React.JSX.Element | null {
               ) {
                 return
               }
-              void run(() => window.designAgent.updates.install())
+              void run(async () => {
+                let res = await window.designAgent.updates.install()
+                if (!res.ok && res.reason === 'active-jobs') {
+                  const n = res.activeJobs ?? 0
+                  if (
+                    !window.confirm(
+                      `还有 ${n} 个后台任务进行中（索引重建 / 模型下载 / 校准等），重启会中断它们。仍要重启安装吗？`
+                    )
+                  ) {
+                    return
+                  }
+                  res = await window.designAgent.updates.install({ force: true })
+                }
+              })
             }}
-            className="cursor-pointer rounded-lg bg-shade-strong px-3 py-1 text-white"
+            className="cursor-pointer rounded-lg bg-shade-strong px-3 py-1 text-white disabled:opacity-50"
           >
             立即重启
           </button>

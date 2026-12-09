@@ -31,8 +31,8 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
   ipcMain.handle(IPC_CHANNELS.UpdatesGetState, () => deps.updateService?.getState() ?? updateFallback())
   ipcMain.handle(IPC_CHANNELS.UpdatesCheck, () => deps.updateService?.check() ?? updateFallback())
   ipcMain.handle(IPC_CHANNELS.UpdatesDownload, () => deps.updateService?.download() ?? updateFallback())
-  ipcMain.handle(IPC_CHANNELS.UpdatesInstall, () => {
-    deps.updateService?.install()
+  ipcMain.handle(IPC_CHANNELS.UpdatesInstall, (_e, options?: { force?: boolean }) => {
+    return deps.updateService?.install(options) ?? { ok: false, reason: 'disabled' }
   })
 
   ipcMain.handle(IPC_CHANNELS.AgentGetPermissionMode, () => store.getPermissionMode())

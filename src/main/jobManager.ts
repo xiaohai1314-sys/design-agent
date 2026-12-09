@@ -69,6 +69,15 @@ export class JobManager {
     return [...this.jobs.values()].sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
+  /** 进行中的任务数（更新安装前保护用） */
+  countActive(): number {
+    let n = 0
+    for (const job of this.jobs.values()) {
+      if (job.status === 'running' || job.status === 'pending') n++
+    }
+    return n
+  }
+
   get(id: string): JobRecord | undefined {
     return this.jobs.get(id)
   }

@@ -140,7 +140,7 @@ const api: DesignAgentBridgeApi = {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.UpdatesGetState),
     check: () => ipcRenderer.invoke(IPC_CHANNELS.UpdatesCheck),
     download: () => ipcRenderer.invoke(IPC_CHANNELS.UpdatesDownload),
-    install: () => ipcRenderer.invoke(IPC_CHANNELS.UpdatesInstall),
+    install: (options) => ipcRenderer.invoke(IPC_CHANNELS.UpdatesInstall, options),
     onChanged: (listener) => {
       const wrapped = (_e: Electron.IpcRendererEvent, state: import('@shared/protocol').UpdateState): void =>
         listener(state)

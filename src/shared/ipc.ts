@@ -38,6 +38,7 @@ import type {
   WebSearchConfig,
   WebSearchResultItem
 } from './protocol'
+import type { UpdateInstallResult } from './updatePolicy'
 import type { SelectedMcpConnector } from './mcp'
 import type { ProjectProfile } from './projectProfile'
 import type { JobRecord } from './jobs'
@@ -1158,8 +1159,8 @@ export interface DesignAgentBridgeApi {
     check: () => Promise<UpdateState>
     /** 用户确认后才开始下载，安装包很大，不在后台偷偷拉 */
     download: () => Promise<UpdateState>
-    /** 退出并安装已下载的更新 */
-    install: () => Promise<void>
+    /** 退出并安装已下载的更新；有后台任务时先返回 active-jobs，确认后带 force 再调 */
+    install: (options?: { force?: boolean }) => Promise<UpdateInstallResult>
     onChanged: (cb: (state: UpdateState) => void) => () => void
   }
   /** 统一任务账本：长任务列表、取消与变更广播（JobDock 使用） */
