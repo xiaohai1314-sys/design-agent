@@ -75,10 +75,11 @@ internal sealed record NeighborsResponse(
 
 internal static partial class RegDatabase
 {
-    private const long IndexSchemaVersion = 4;
+    // 5：移除应用内 OCR、无文本层页不再写标记行；旧库需全量重建一次
+    private const long IndexSchemaVersion = 5;
 
     /// <summary>OpenAndInit 的建表/迁移版本：与索引版本同步，避免每次打开都跑 DDL 拿写锁。</summary>
-    private const long OpenInitVersion = 4;
+    private const long OpenInitVersion = 5;
 
     /// <summary>单页最多切出的条文行数：异常排版（整页表格/图签）下防止一页炸成上千行。</summary>
     private const int MaxClauseRowsPerPage = 200;
@@ -310,7 +311,14 @@ internal static partial class RegDatabase
             {
                 if (ext == "pdf")
                 {
-                    var cleaned = (await PdfExtractor.ExtractPagesAsync(fi.FullName, pythonExe))
+                    var extracted = await PdfExtractor.ExtractPagesAsync(fi.FullName, pythonExe);
+                    // 提取器不可用（Python / PyMuPDF 缺失、进程超时）与「扫描件没有文本层」是两回事：
+                    // 前者要报失败，不能误标成 scanned 让用户去转可搜索 PDF。
+                    if (extracted.Count == 0)
+                    {
+                        throw new InvalidDataException("PDF 文本层提取失败：检查内置 Python / PyMuPDF 是否可用");
+                    }
+                    var cleaned = extracted
                         .Select(p => (p.PageNo, Text: SanitizeLines(p.Text)))
                         .ToList();
                     DedupeRepeatedMargins(cleaned);
@@ -1035,12 +1043,56 @@ internal static partial class RegDatabase
         return ChunkPlainText(HtmlToText(raw));
     }
 
+    private static string StripInlineHtml(string html) =>
+        Regex.Replace(
+            System.Net.WebUtility.HtmlDecode(Regex.Replace(html, "<[^>]+>", " ")),
+            @"\s+", " ").Trim();
+
+    /// <summary>HTML 表格 → 「表头：值；…」文本：首行 th 作表头，后续行按列名展开。</summary>
+    private static string TableToText(string inner)
+    {
+        var rows = new List<(bool Header, List<string> Cells)>();
+        foreach (Match row in Regex.Matches(inner, @"<tr\b[^>]*>(.*?)</tr>",
+                     RegexOptions.Singleline | RegexOptions.IgnoreCase))
+        {
+            var cells = new List<(bool Th, string Text)>();
+            foreach (Match cell in Regex.Matches(row.Groups[1].Value, @"<(t[dh])\b[^>]*>(.*?)</\1>",
+                         RegexOptions.Singleline | RegexOptions.IgnoreCase))
+            {
+                cells.Add((
+                    cell.Groups[1].Value.Equals("th", StringComparison.OrdinalIgnoreCase),
+                    StripInlineHtml(cell.Groups[2].Value)));
+            }
+            if (cells.Count > 0) rows.Add((cells.All(c => c.Th), cells.Select(c => c.Text).ToList()));
+        }
+        if (rows.Count == 0) return inner;
+        var headers = rows[0].Header ? rows[0].Cells : new List<string>();
+        var lines = new List<string>();
+        for (int r = rows[0].Header ? 1 : 0; r < rows.Count; r++)
+        {
+            var parts = new List<string>();
+            for (int i = 0; i < rows[r].Cells.Count; i++)
+            {
+                var cell = rows[r].Cells[i];
+                if (string.IsNullOrEmpty(cell)) continue;
+                parts.Add(i < headers.Count && !string.IsNullOrEmpty(headers[i])
+                    ? $"{headers[i]}：{cell}"
+                    : cell);
+            }
+            if (parts.Count > 0) lines.Add(string.Join("；", parts));
+        }
+        return "\n\n" + string.Join("\n\n", lines) + "\n\n";
+    }
+
     private static string HtmlToText(string html)
     {
         if (string.IsNullOrWhiteSpace(html)) return string.Empty;
         var text = Regex.Replace(html, @"<!--.*?-->", " ", RegexOptions.Singleline);
         text = Regex.Replace(text, @"<(script|style|noscript|svg|head)[^>]*>.*?</\1>", " ",
             RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        // 表格按「表头：值」展开；畸形表格再走下面的通用单元格分隔
+        text = Regex.Replace(text, @"<table\b[^>]*>(.*?)</table>",
+            m => TableToText(m.Groups[1].Value), RegexOptions.Singleline | RegexOptions.IgnoreCase);
         // 表格单元格：同一行用「：」连接，行末分段
         text = Regex.Replace(text, @"</t[dh]\s*>", "：", RegexOptions.IgnoreCase);
         text = Regex.Replace(text, @"</tr\s*>", "\n\n", RegexOptions.IgnoreCase);
@@ -1098,6 +1150,13 @@ internal static partial class RegDatabase
             }
             if (buf.Length > 0) buf.Append("\n\n");
             buf.Append(t);
+        }
+
+        // 文档以单独成段的条号结尾时，暂存的标题不能丢
+        if (pendingHeading.Length > 0)
+        {
+            if (buf.Length > 0) buf.Append("\n\n");
+            buf.Append(pendingHeading);
         }
 
         if (buf.Length > 0)
@@ -1164,36 +1223,35 @@ internal static partial class RegDatabase
 
     private static void AppendTableText(System.Xml.Linq.XElement table, System.Xml.Linq.XNamespace w, StringBuilder sb)
     {
-        var rows = new List<List<string>>();
+        var rows = new List<List<(int Index, string Text)>>();
         foreach (var tr in table.Descendants(w + "tr"))
         {
-            var cells = new List<string>();
+            var cells = new List<(int Index, string Text)>();
+            int cellIndex = 0;
             foreach (var tc in tr.Elements(w + "tc"))
             {
+                int index = cellIndex++;
+                // 纵向合并的续格（vMerge 非 restart）跳过，列下标仍保留
+                var vMerge = tc.Element(w + "tcPr")?.Element(w + "vMerge");
+                if (vMerge is not null && (string?)vMerge.Attribute(w + "val") != "restart") continue;
                 var parts = tc.Descendants(w + "p")
                     .Select(p => ParagraphText(p, w))
                     .Where(t => t.Length > 0);
-                cells.Add(string.Join(" ", parts).Trim());
+                cells.Add((index, string.Join(" ", parts).Trim()));
             }
-            if (cells.Any(c => c.Length > 0)) rows.Add(cells);
+            if (cells.Any(c => c.Text.Length > 0)) rows.Add(cells);
         }
         if (rows.Count == 0) return;
         var headers = rows[0];
-        var start = 1;
-        // 单行表（只有表头或只有一行数据）直接整行输出
-        if (rows.Count == 1)
+        string HeaderOf(int index) => headers.FirstOrDefault(c => c.Index == index).Text ?? string.Empty;
+        for (int r = 1; r < rows.Count; r++)
         {
-            sb.Append(string.Join("；", rows[0].Where(c => c.Length > 0))).Append("\n\n");
-            return;
-        }
-        for (int r = start; r < rows.Count; r++)
-        {
-            var row = rows[r];
             var parts = new List<string>();
-            for (int i = 0; i < row.Count; i++)
+            foreach (var cell in rows[r])
             {
-                if (row[i].Length == 0) continue;
-                parts.Add(i < headers.Count && headers[i].Length > 0 ? $"{headers[i]}：{row[i]}" : row[i]);
+                if (cell.Text.Length == 0) continue;
+                var header = HeaderOf(cell.Index);
+                parts.Add(header.Length > 0 ? $"{header}：{cell.Text}" : cell.Text);
             }
             if (parts.Count > 0) sb.Append(string.Join("；", parts)).Append('\n');
         }

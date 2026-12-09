@@ -61,7 +61,7 @@ function formatDate(ms: number): string {
   return date.toLocaleDateString('zh-CN')
 }
 
-function formatSize(bytes: number): string {
+function formatFileSize(bytes: number): string {
   if (!bytes) return '—'
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
@@ -296,7 +296,7 @@ export function RegulationLibraryView({
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums text-secondary-ink">{row.pageCount}</td>
                       <td className="px-3 py-2 text-right text-secondary-ink">{formatDate(row.fileMtime)}</td>
-                      <td className="px-3 py-2 text-right text-subtle-ink">{formatSize(row.fileSize)}</td>
+                      <td className="px-3 py-2 text-right text-subtle-ink">{formatFileSize(row.fileSize)}</td>
                     </tr>
                   )
                 })}

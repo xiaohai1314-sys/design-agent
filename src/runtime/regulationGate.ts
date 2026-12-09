@@ -11,6 +11,10 @@ export function shouldNudgeRegulationEvidence(params: {
   text: string
 }): boolean {
   if (!params.strict || params.nudged) return false
-  if (!params.evidence?.searched || params.evidence.submitted) return false
-  return /<source>[\s\S]*?<\/source>/i.test(params.text)
+  if (!params.evidence) return false
+  if (params.evidence.submitted) return false
+  const hasSource = /<source>[\s\S]*?<\/source>/i.test(params.text)
+  // 引用条文必须登记证据；检索过却没登记、回答又漏写 <source> 时也要补一轮，
+  // 否则「查了但没登记」会静默通过严格模式。
+  return hasSource || params.evidence?.searched === true
 }

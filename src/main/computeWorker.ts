@@ -11,7 +11,7 @@ interface RequestBase {
 }
 
 type Request =
-  | (RequestBase & { kind: 'dxf'; path: string })
+  | (RequestBase & { kind: 'dxf'; path: string; allowedRoots?: string[] })
   | (RequestBase & { kind: 'model'; filePath: string; cacheDir: string })
   | (RequestBase & { kind: 'clip-text'; modelDir: string; text: string })
   | (RequestBase & { kind: 'clip-image'; modelDir: string; path: string })
@@ -49,7 +49,7 @@ async function handle(msg: Request): Promise<unknown> {
         }
       }
       return parseDxfPreview(decodeDxfBuffer(readFileSync(msg.path)), {
-        resolveXref: localXrefResolver(dirname(msg.path), readXref)
+        resolveXref: localXrefResolver(dirname(msg.path), readXref, msg.allowedRoots ?? [])
       })
     }
     case 'model':

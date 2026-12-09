@@ -136,7 +136,8 @@ export function pickSuccessorClauses(
   limit = 3
 ): { clauses: RegulationChunk[]; match: RegulationCompareMatch } {
   const targetClause = normalizeClauseId(current.clauseId)
-  if (targetClause) {
+  // PDF 语料的条号常是 P1/P2（按页切块），跨标准没有可比性，不能拿 P1 当同条号
+  if (targetClause && !/^p\d+$/.test(targetClause)) {
     const sameClause = candidates.filter(
       (candidate) => normalizeClauseId(candidate.clauseId) === targetClause
     )

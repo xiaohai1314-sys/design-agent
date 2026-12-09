@@ -1228,6 +1228,191 @@ EOF
     }
   })
 
+  it('外部参照单位与主图不同时按 INSUNITS 比例换算', () => {
+    const main = `0
+SECTION
+2
+HEADER
+9
+$INSUNITS
+70
+4
+0
+ENDSEC
+0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+XREF_M
+70
+4
+1
+meter.dxf
+10
+0
+20
+0
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+INSERT
+8
+0
+2
+XREF_M
+10
+100
+20
+100
+41
+1
+42
+1
+0
+ENDSEC
+0
+EOF
+`
+    // 参照文件按米建模：10m 的线在主图（毫米）里应变成 10000mm
+    const refMeters = `0
+SECTION
+2
+HEADER
+9
+$INSUNITS
+70
+6
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+LINE
+8
+0
+10
+0
+20
+0
+11
+10
+21
+0
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(main, {
+      resolveXref: localXrefResolver('.', (abs) => (abs.endsWith('meter.dxf') ? refMeters : null))
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    const pl = res.entities?.find((e) => e.kind === 'polyline')
+    expect(pl?.kind).toBe('polyline')
+    if (pl?.kind === 'polyline') {
+      expect(pl.pts[0]).toEqual([100, 100])
+      expect(pl.pts[1]).toEqual([10100, 100])
+    }
+  })
+
+  it('参照文件未声明 INSUNITS 时不按默认毫米缩放', () => {
+    const main = `0
+SECTION
+2
+HEADER
+9
+$INSUNITS
+70
+4
+0
+ENDSEC
+0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+XREF_N
+70
+4
+1
+nounit.dxf
+10
+0
+20
+0
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+INSERT
+8
+0
+2
+XREF_N
+10
+100
+20
+100
+41
+1
+42
+1
+0
+ENDSEC
+0
+EOF
+`
+    const refNoUnit = `0
+SECTION
+2
+ENTITIES
+0
+LINE
+8
+0
+10
+0
+20
+0
+11
+10
+21
+0
+0
+ENDSEC
+0
+EOF
+`
+    const res = parseDxfPreview(main, {
+      resolveXref: localXrefResolver('.', (abs) => (abs.endsWith('nounit.dxf') ? refNoUnit : null))
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    const pl = res.entities?.find((e) => e.kind === 'polyline')
+    if (pl?.kind === 'polyline') {
+      expect(pl.pts[1]).toEqual([110, 100])
+    }
+  })
+
   it('外部参照文件缺失时列入 xrefsMissing', () => {
     const main = `0
 SECTION
@@ -1287,12 +1472,16 @@ EOF
     expect(res.xrefsLoaded ?? []).toEqual([])
   })
 
-  it('localXrefResolver 拒绝 .. 与绝对路径，只放行同目录树内的 DXF', () => {
+  it('localXrefResolver 拒绝 .. 与绝对路径，只放行同目录树或已授权工作区内的 DXF', () => {
     const resolver = localXrefResolver('C:/work', (abs) => abs)
     expect(resolver('../secret.dxf')).toBeNull()
     expect(resolver('C:/secret.dxf')).toBeNull()
     expect(resolver('sub/x.dwg')).toBeNull()
     expect(resolver('sub/x.dxf')).not.toBeNull()
+    // 工作区内的 ../ 引用（项目根下的 xrefs 目录）应放行
+    const scoped = localXrefResolver('C:/work/proj/cad', (abs) => abs, ['C:/work/proj'])
+    expect(scoped('../xrefs/a.dxf')).not.toBeNull()
+    expect(scoped('../../outside/a.dxf')).toBeNull()
   })
 
   it('INSERT 引用未定义块时列入 unresolvedBlocks，而不是静默少画', () => {

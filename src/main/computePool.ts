@@ -161,8 +161,8 @@ class ComputePool {
     })
   }
 
-  parseDxf(path: string): Promise<CadPreviewResult> {
-    return this.request<CadPreviewResult>({ kind: 'dxf', path }, 90_000)
+  parseDxf(path: string, allowedRoots: string[] = []): Promise<CadPreviewResult> {
+    return this.request<CadPreviewResult>({ kind: 'dxf', path, allowedRoots }, 90_000)
   }
 
   convertModel(filePath: string, cacheDir: string): Promise<ModelPreviewResult> {

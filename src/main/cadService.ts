@@ -205,7 +205,7 @@ export class CadPreviewService {
     })
   }
 
-  async prepare(filePath: string): Promise<CadPreviewResult> {
+  async prepare(filePath: string, allowedRoots: string[] = []): Promise<CadPreviewResult> {
     try {
       if (!existsSync(filePath)) {
         return { ok: false, error: '图纸文件不存在' }
@@ -213,7 +213,7 @@ export class CadPreviewService {
       const dxfPath = await this.ensureDxfFile(filePath)
       try {
         // 解析下沉到 worker：主线程不再执行 DXF 词法与 65k 图元展开这类 CPU 密集任务
-        return await getComputePool().parseDxf(dxfPath)
+        return await getComputePool().parseDxf(dxfPath, allowedRoots)
       } catch (err) {
         // 只有 worker 根本拉不起来才回退主进程；坏图报错原样上抛，不在主线程重跑一遍
         if (!(err instanceof WorkerUnavailableError)) throw err
@@ -225,7 +225,7 @@ export class CadPreviewService {
           }
         }
         return parseDxfPreview(decodeDxfBuffer(readFileSync(dxfPath)), {
-          resolveXref: localXrefResolver(dirname(dxfPath), readXref)
+          resolveXref: localXrefResolver(dirname(dxfPath), readXref, allowedRoots)
         })
       }
     } catch (err) {

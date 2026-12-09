@@ -127,22 +127,8 @@ export interface GenerateImageToolData {
   strength?: number
 }
 
-export interface RegulationChunk {
-  cite: string
-  standardName: string
-  standardNo: string
-  clauseId: string
-  pageNo?: number
-  /** 条文所在 PDF 的本机路径（语料里给了 path 且文件存在时才有，用于跳页看原文版面） */
-  sourcePdf?: string
-  text: string
-  explanation?: string
-  validityStatus: string
-  supersededBy?: string
-  warningText?: string
-  isMandatory?: boolean
-  sourceFile?: string
-}
+import type { RegulationChunk } from './protocolRegulation'
+export type { RegulationChunk, RegulationCompareMatch, RegulationCompareSuccessor, RegulationCompareResult } from './protocolRegulation'
 
 export interface RegulationToolData {
   kind: 'regulation_chunks'
@@ -168,27 +154,6 @@ export interface RegulationClauseContextResult {
   current: RegulationChunk | null
   before: RegulationChunk[]
   after: RegulationChunk[]
-  error?: string
-}
-
-export type RegulationCompareMatch = 'same-clause' | 'keyword' | 'none'
-
-export interface RegulationCompareSuccessor {
-  standardNo: string
-  standardName: string
-  /** 继任标准里疑似对应的条文；match=none 时为空 */
-  clauses: RegulationChunk[]
-  match: RegulationCompareMatch
-}
-
-/** 新旧条文对照：旧条给继任候选，新条给被它替代的旧条 */
-export interface RegulationCompareResult {
-  ok: boolean
-  cite: string
-  current: RegulationChunk | null
-  successor?: RegulationCompareSuccessor
-  superseded?: RegulationChunk[]
-  note?: string
   error?: string
 }
 

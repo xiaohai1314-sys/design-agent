@@ -23,11 +23,43 @@ function decodeEntities(text: string): string {
   })
 }
 
+function stripInline(html: string): string {
+  return decodeEntities(html.replace(/<[^>]+>/g, ' '))
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** 表格按「表头：值」展开：首行 th 作表头，后续每行转成「表头：值；…」 */
+function htmlTableToText(inner: string): string {
+  const rows: Array<{ header: boolean; cells: string[] }> = []
+  for (const rowMatch of inner.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const cells: Array<{ th: boolean; text: string }> = []
+    for (const cellMatch of rowMatch[1].matchAll(/<(t[dh])\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+      cells.push({ th: cellMatch[1].toLowerCase() === 'th', text: stripInline(cellMatch[2]) })
+    }
+    if (cells.length > 0) {
+      rows.push({ header: cells.every((cell) => cell.th), cells: cells.map((cell) => cell.text) })
+    }
+  }
+  if (rows.length === 0) return inner
+  const headers = rows[0].header ? rows.shift()!.cells : []
+  const lines = rows.map((row) =>
+    row.cells
+      .map((cell, index) => (headers[index] ? `${headers[index]}：${cell}` : cell))
+      .filter(Boolean)
+      .join('；')
+  )
+  return `\n\n${lines.join('\n\n')}\n\n`
+}
+
 export function htmlToPlainText(raw: string): string {
   if (!raw) return ''
   let text = raw
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<(script|style|noscript|svg|head)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+
+  // 表格优先按表头展开；畸形表格仍走下面的通用单元格分隔
+  text = text.replace(/<table\b[^>]*>([\s\S]*?)<\/table>/gi, (_match, inner: string) => htmlTableToText(inner))
 
   // 表格：同一行的单元格用「：」连接，行末分段；与 docx 的「表头：值」口径一致
   text = text.replace(/<\/t[dh]\s*>/gi, '：')

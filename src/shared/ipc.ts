@@ -847,6 +847,8 @@ export interface CadPreviewResult {
   snapPoints?: CadSnapPoint[]
   bbox?: { minX: number; minY: number; maxX: number; maxY: number }
   unitLabel?: string
+  /** 文件头是否显式声明了 $INSUNITS（缺省时不能拿默认毫米去缩放外部参照） */
+  unitSpecified?: boolean
   entityTotal?: number
   /** 图元超过 65000 展开上限时为 true：前端据此提示「图元过多已截断」而不是静默丢图 */
   truncated?: boolean

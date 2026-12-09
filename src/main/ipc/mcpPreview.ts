@@ -27,7 +27,7 @@ export function registerMcpPreviewIpc(deps: MainIpcDeps): void {
   )
 
   ipcMain.handle(IPC_CHANNELS.CadPreviewPrepare, (_e, filePath: string) =>
-    deps.cadService.prepare(assertAuthorizedReadPath(filePath))
+    deps.cadService.prepare(assertAuthorizedReadPath(filePath), deps.workspaceRoots())
   )
   ipcMain.handle(IPC_CHANNELS.ModelPreviewPrepare, (_e, filePath: string) =>
     deps.modelService.prepare(assertAuthorizedReadPath(filePath))

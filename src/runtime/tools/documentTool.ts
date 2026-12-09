@@ -184,6 +184,14 @@ print("\\f".join(pages))
 }
 
 export async function extractDocx(docxPath: string): Promise<string> {
+  // 先走结构化提取（表格按「表头：值」展开）；解析失败再退回 mammoth 纯文本
+  try {
+    const { docxToPlainText } = await import('@shared/docxText')
+    const text = await docxToPlainText(readFileSync(docxPath))
+    if (text.trim()) return text
+  } catch {
+    // fall through
+  }
   // mammoth 无自带类型（package.json 无 types 字段），这里手动声明用到的唯一方法
   const mammoth = (await import('mammoth')) as { extractRawText: (opts: { path: string }) => Promise<{ value: string }> }
   const res = await mammoth.extractRawText({ path: docxPath })

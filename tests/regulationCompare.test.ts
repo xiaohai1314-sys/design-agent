@@ -70,4 +70,15 @@ describe('regulationCompare', () => {
     expect(pickSuccessorClauses(current, [unrelated]).match).toBe('none')
     expect(clauseSimilarity(current.text, unrelated.text)).toBeLessThan(0.18)
   })
+
+  it('PDF 语料的 P1 条号不当成同条号匹配', () => {
+    const current = chunk({ clauseId: 'P1', text: '公共建筑安全出口距离不应大于40m。' })
+    const unrelated = chunk({
+      cite: 'X-P1',
+      standardNo: 'GB 2',
+      clauseId: 'P1',
+      text: '厨房排烟管道应独立设置。'
+    })
+    expect(pickSuccessorClauses(current, [unrelated]).match).toBe('none')
+  })
 })

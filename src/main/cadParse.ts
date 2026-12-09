@@ -13,6 +13,24 @@ const ACI_PALETTE: Record<number, string> = {
   253: '#d4d4d8', 254: '#e4e4e7'
 }
 
+const UNIT_MM: Record<string, number> = { in: 25.4, ft: 304.8, mm: 1, cm: 10, m: 1000 }
+const UNIT_LABELS: Record<number, string> = { 1: 'in', 2: 'ft', 4: 'mm', 5: 'cm', 6: 'm' }
+const unitLabelOf = (insUnits: number): string => UNIT_LABELS[insUnits] ?? 'mm'
+
+/** 外部参照单位与主图不一致时按毫米比例缩放图元（AutoCAD INSUNITS 口径） */
+function scaleCadEntity(ent: CadEntity, s: number): CadEntity {
+  if (ent.kind === 'polyline') {
+    return { ...ent, pts: ent.pts.map(([x, y]) => [x * s, y * s] as [number, number]) }
+  }
+  if (ent.kind === 'circle' || ent.kind === 'arc') {
+    return { ...ent, cx: ent.cx * s, cy: ent.cy * s, r: ent.r * s }
+  }
+  if (ent.kind === 'text') {
+    return { ...ent, x: ent.x * s, y: ent.y * s, height: ent.height * s }
+  }
+  return ent
+}
+
 function aciToHex(aci: number): string {
   const idx = Math.abs(aci)
   if (ACI_PALETTE[idx]) return ACI_PALETTE[idx]
@@ -92,20 +110,26 @@ export interface DxfParseOptions {
 }
 
 /**
- * 只允许加载与主图同目录树内的相对路径 DXF：外部参照路径来自文件内容，
+ * 只允许加载与主图同目录树内、或应用已授权工作区内的 DXF：外部参照路径来自文件内容，
  * 不能让一张图纸借 `..` 或绝对路径读任意文件。
  */
 export function localXrefResolver(
   baseDir: string,
-  readText: (absPath: string) => string | null
+  readText: (absPath: string) => string | null,
+  allowedRoots: string[] = []
 ): (refPath: string) => string | null {
+  const roots = [baseDir, ...allowedRoots].map((root) => resolve(root))
+  const within = (root: string, target: string): boolean => {
+    const rel = relative(root, target)
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  }
   return (refPath: string): string | null => {
     const cleaned = refPath.trim().replace(/\\/g, '/')
-    if (!cleaned || isAbsolute(cleaned) || /^[a-zA-Z]:/.test(cleaned)) return null
-    const abs = resolve(baseDir, cleaned)
-    const rel = relative(baseDir, abs)
-    if (rel.startsWith('..') || isAbsolute(rel)) return null
+    if (!cleaned) return null
+    const absolute = isAbsolute(cleaned) || /^[a-zA-Z]:/.test(cleaned)
+    const abs = absolute ? resolve(cleaned) : resolve(baseDir, cleaned)
     if (!/\.dxf$/i.test(abs)) return null
+    if (!roots.some((root) => within(root, abs))) return null
     return readText(abs)
   }
 }
@@ -454,6 +478,7 @@ function parseDxfPreviewAt(text: string, options: DxfParseOptions, depth: number
     let topEntities: CadEntity[] = []
     let topInserts: Array<{ block: string; layer: string; x: number; y: number; sx: number; sy: number; rot: number }> = []
     let insUnits = 4 // 默认毫米
+    let insUnitsSpecified = false
     let i = 0
     while (i < pairs.length) {
       if (pairs[i].code === 0 && pairs[i].value === 'SECTION' && i + 1 < pairs.length && pairs[i + 1].code === 2) {
@@ -462,6 +487,7 @@ function parseDxfPreviewAt(text: string, options: DxfParseOptions, depth: number
         if (secName === 'HEADER') {
           while (i < pairs.length && !(pairs[i].code === 0 && pairs[i].value === 'ENDSEC')) {
             if (pairs[i].code === 9 && pairs[i].value === '$INSUNITS' && i + 1 < pairs.length) { insUnits = parseInt(pairs[i + 1].value, 10) || 4
+              insUnitsSpecified = true
             }
             i++
           }
@@ -542,11 +568,24 @@ function parseDxfPreviewAt(text: string, options: DxfParseOptions, depth: number
         }
         const sub = parseDxfPreviewAt(refText, options, depth + 1)
         if (sub.ok && sub.entities?.length) {
-          blk.entities = sub.entities
+          // 两边都声明了 $INSUNITS 才按单位比例换算：缺省值只是兜底，不能据此缩放参照
+          const ratio =
+            sub.unitSpecified && insUnitsSpecified
+              ? (UNIT_MM[sub.unitLabel ?? 'mm'] ?? 1) / (UNIT_MM[unitLabelOf(insUnits)] ?? 1)
+              : 1
+          blk.entities = ratio === 1 ? sub.entities : sub.entities.map((e) => scaleCadEntity(e, ratio))
           blk.inserts = []
           blk.baseX = 0
           blk.baseY = 0
           xrefsLoaded.push(blk.name)
+          // 参照文件内部还有外部参照时，把名称一并带出来
+          sub.xrefs?.forEach((n) => xrefNames.add(n))
+          sub.xrefsLoaded?.forEach((n) => {
+            if (!xrefsLoaded.includes(n)) xrefsLoaded.push(n)
+          })
+          sub.xrefsMissing?.forEach((n) => {
+            if (!xrefsMissing.includes(n)) xrefsMissing.push(n)
+          })
         } else {
           xrefsMissing.push(blk.name)
         }
@@ -727,14 +766,15 @@ function parseDxfPreviewAt(text: string, options: DxfParseOptions, depth: number
         entityCount
       }))
       .sort((a, b) => b.entityCount - a.entityCount)
-    const unitMap: Record<number, string> = { 1: 'in', 2: 'ft', 4: 'mm', 5: 'cm', 6: 'm' }
+    const unitMap: Record<number, string> = UNIT_LABELS
     return {
       ok: true,
       layers,
       entities: expanded,
       snapPoints,
       bbox: { minX, minY, maxX, maxY },
-      unitLabel: unitMap[insUnits] ?? 'mm',
+      unitLabel: unitLabelOf(insUnits),
+      ...(insUnitsSpecified ? { unitSpecified: true } : {}),
       entityTotal: expanded.length,
       ...(truncated ? { truncated: true } : {}),
       ...(frameList.length ? { frames: frameList } : {}),
