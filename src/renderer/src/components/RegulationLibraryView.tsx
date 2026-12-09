@@ -86,7 +86,7 @@ function StatusBadge({ row }: { row: RegulationDocumentRow }): React.JSX.Element
   )
 }
 
-/** 规范库列表：按类型 / 状态筛选、排序、分页，数据来自 reg-indexer 的已入库清单 */
+/** 规范库列表：按类型 / 状态筛选、排序、分页，数据来自本地语料包清单 */
 export function RegulationLibraryView({
   active,
   onBackToChat
@@ -241,7 +241,7 @@ export function RegulationLibraryView({
         {loading && rows.length === 0 ? (
           <div className="flex items-center gap-2 text-sm text-muted-ink py-8">
             <LoaderCircle className="w-4 h-4 animate-spin" />
-            <span>正在读取规范索引…</span>
+            <span>正在读取规范库…</span>
           </div>
         ) : error ? (
           <div className="rounded-lg px-3 py-2 border border-rose-200 bg-rose-50 text-rose-800 text-sm">
@@ -249,7 +249,7 @@ export function RegulationLibraryView({
           </div>
         ) : rows.length === 0 ? (
           <div className="rounded-xl border border-line bg-surface-muted/40 px-4 py-8 text-center text-sm text-muted-ink leading-relaxed">
-            尚未建立规范索引。首次检索规范时会自动构建，也可在「设置 → 本地规范知识库」里检查更新导入在线语料。
+            规范库目录里还没有语料包。把整理好的语料包（.json / 含 corpus-data 的 .html / .md）放进「设置 → 本地规范知识库」指定的目录即可。
           </div>
         ) : filtered.length === 0 ? (
           <div className="py-8 text-center text-sm text-subtle-ink">没有匹配的规范</div>
