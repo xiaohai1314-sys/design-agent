@@ -85,12 +85,15 @@ internal static partial class RegDatabase
     /// <summary>单页最多切出的条文行数：异常排版（整页表格/图签）下防止一页炸成上千行。</summary>
     private const int MaxClauseRowsPerPage = 200;
 
-    [GeneratedRegex(@"^第?\s*(\d{1,3}(?:\.\d{1,3}){1,4}[A-Za-z]?)\s*[条款]?")]
+    [GeneratedRegex(@"^第?\s*(\d{1,3}(?:\s*\.\s*\d{1,3}){1,4}[A-Za-z]?)\s*[条款]?")]
     private static partial Regex ClauseLineRegex();
 
     /// <summary>短标题行（5.2.1 / 第5.2.1条）：HTML 的 h 标签常把条号单独成段，需要拼回下一条正文</summary>
-    [GeneratedRegex(@"^(?:第\s*)?\d{1,3}(?:\.\d{1,3}){1,4}[A-Za-z]?\s*[条款]?$")]
+    [GeneratedRegex(@"^(?:第\s*)?\d{1,3}(?:\s*\.\s*\d{1,3}){1,4}[A-Za-z]?\s*[条款]?$")]
     private static partial Regex ClauseHeadingRegex();
+
+    /// <summary>条号归一：OCR / ABBYY 导出常在数字里塞空格（4. 1. 1），入库条号一律去空格</summary>
+    private static string NormClauseId(string id) => Regex.Replace(id, @"\s+", "");
 
     /// <summary>章标题行（第5章 … / 附录A …）：结构边界，自成一块，不粘连相邻条文</summary>
     [GeneratedRegex(@"^(第\s*\d{1,3}\s*章|附录\s*[A-Z])")]
@@ -1130,6 +1133,11 @@ internal static partial class RegDatabase
     /// </summary>
     private static List<ParsedPageRow> ChunkPlainText(string raw)
     {
+        // 流式来源预分割：条号不在段首、只以行首出现或紧跟上一条句末（。；）时，先人为断段，
+        // 否则整页一段的文本会被并成一整块。条号后紧跟「条」的多是引用（如「3.2.7条的规定」），不断。
+        raw = Regex.Replace(raw, @"(?m)^[ \t]*(?=(?:第\s*)?\d{1,3}(?:\s*\.\s*\d{1,3}){2,}[A-Za-z]?(?![\d条]))", "\n\n");
+        raw = Regex.Replace(raw, @"(?<=[。；])\s*(?=(?:第\s*)?\d{1,3}(?:\s*\.\s*\d{1,3}){2,}[A-Za-z]?(?![\d条]))", "\n\n");
+
         var rows = new List<ParsedPageRow>();
         var bodyRowByClause = new Dictionary<string, int>();
         uint secNo = 1;
@@ -1195,14 +1203,14 @@ internal static partial class RegDatabase
             if (pendingHeading.Length > 0)
             {
                 var hm = ClauseLineRegex().Match(pendingHeading);
-                if (hm.Success) startId = hm.Groups[1].Value;
+                if (hm.Success) startId = NormClauseId(hm.Groups[1].Value);
                 t = $"{pendingHeading} {t}";
                 pendingHeading = "";
             }
             else
             {
                 var m = ClauseLineRegex().Match(t);
-                if (m.Success) startId = m.Groups[1].Value;
+                if (m.Success) startId = NormClauseId(m.Groups[1].Value);
                 else
                 {
                     var am = AppendixClauseRegex().Match(t);
@@ -1223,7 +1231,7 @@ internal static partial class RegDatabase
         {
             Flush();
             var hm = ClauseLineRegex().Match(pendingHeading);
-            curId = hm.Success ? hm.Groups[1].Value : null;
+            curId = hm.Success ? NormClauseId(hm.Groups[1].Value) : null;
             buf.Append(pendingHeading);
         }
         Flush();
@@ -1246,6 +1254,9 @@ internal static partial class RegDatabase
         var body = doc.Root?.Element(w + "body");
         if (body is null) return [];
 
+        var numbering = DocxNumbering.Load(zip, w);
+        var fieldDepth = 0;
+        var tocDepth = 0;
         var sb = new StringBuilder();
         void Walk(System.Xml.Linq.XElement node)
         {
@@ -1253,8 +1264,32 @@ internal static partial class RegDatabase
             {
                 if (child.Name == w + "p")
                 {
+                    // 字段状态跟踪：目录（TOC 字段）内的段落不还原编号——目录条目带上条号会冒充正文条文；
+                    // 按字段嵌套深度判断，目录条目内的 PAGEREF 子字段结束不会提前解除
+                    foreach (var d in child.Descendants())
+                    {
+                        if (d.Name == w + "fldChar")
+                        {
+                            var ft = (string?)d.Attribute(w + "fldCharType");
+                            if (ft == "begin") fieldDepth++;
+                            else if (ft == "end")
+                            {
+                                fieldDepth--;
+                                if (tocDepth > fieldDepth) tocDepth = 0;
+                            }
+                        }
+                        else if (d.Name == w + "instrText" && tocDepth == 0 && d.Value.Contains("TOC"))
+                        {
+                            tocDepth = Math.Max(fieldDepth, 1);
+                        }
+                    }
                     var text = ParagraphText(child, w);
-                    if (text.Length > 0) sb.Append(text).Append("\n\n");
+                    if (text.Length > 0)
+                    {
+                        if (tocDepth == 0 && numbering is not null)
+                            text = numbering.ApplyLabel(child, w, text);
+                        sb.Append(text).Append("\n\n");
+                    }
                 }
                 else if (child.Name == w + "tbl")
                 {
@@ -1268,6 +1303,79 @@ internal static partial class RegDatabase
         }
         Walk(body);
         return ChunkPlainText(sb.ToString());
+    }
+
+    /// <summary>
+    /// docx 自动编号还原：ABBYY 等导出常把条号放在 Word 列表编号（numbering.xml）里，段落文本
+    /// 本身没有条号、甚至只剩「.0.1」这样的残段——条号被拆成「编号给首位 + 文本带其余」。
+    /// 不还原就认不出条界、切不了块。只处理十进制编号；目录字段内的段落由调用方跳过。
+    /// </summary>
+    private sealed class DocxNumbering
+    {
+        private readonly Dictionary<int, int> _numToAbs = new();
+        private readonly Dictionary<int, Dictionary<int, (string Text, int Start, string Fmt)>> _levels = new();
+        private readonly Dictionary<int, Dictionary<int, int>> _counters = new();
+
+        public static DocxNumbering? Load(System.IO.Compression.ZipArchive zip, System.Xml.Linq.XNamespace w)
+        {
+            var entry = zip.GetEntry("word/numbering.xml");
+            if (entry is null) return null;
+            using var stream = entry.Open();
+            var doc = System.Xml.Linq.XDocument.Load(stream);
+            var root = doc.Root;
+            if (root is null) return null;
+            var result = new DocxNumbering();
+            foreach (var num in root.Elements(w + "num"))
+            {
+                if (!int.TryParse((string?)num.Attribute(w + "numId"), out var numId)) continue;
+                var absRaw = num.Element(w + "abstractNumId")?.Attribute(w + "val")?.Value;
+                if (int.TryParse(absRaw, out var absId)) result._numToAbs[numId] = absId;
+            }
+            foreach (var abs in root.Elements(w + "abstractNum"))
+            {
+                if (!int.TryParse((string?)abs.Attribute(w + "abstractNumId"), out var absId)) continue;
+                var lv = new Dictionary<int, (string Text, int Start, string Fmt)>();
+                foreach (var lvl in abs.Elements(w + "lvl"))
+                {
+                    if (!int.TryParse((string?)lvl.Attribute(w + "ilvl"), out var ilvl)) continue;
+                    var text = lvl.Element(w + "lvlText")?.Attribute(w + "val")?.Value ?? "";
+                    var startRaw = lvl.Element(w + "start")?.Attribute(w + "val")?.Value;
+                    var fmt = lvl.Element(w + "numFmt")?.Attribute(w + "val")?.Value ?? "decimal";
+                    lv[ilvl] = (text, int.TryParse(startRaw, out var s) ? s : 1, fmt);
+                }
+                result._levels[absId] = lv;
+            }
+            return result._numToAbs.Count > 0 ? result : null;
+        }
+
+        /// <summary>给带自动编号的段落拼上编号文本；无编号 / 非十进制 / 认不出时返回原文。</summary>
+        public string ApplyLabel(System.Xml.Linq.XElement para, System.Xml.Linq.XNamespace w, string text)
+        {
+            var numPr = para.Element(w + "pPr")?.Element(w + "numPr");
+            if (numPr is null) return text;
+            if (!int.TryParse((string?)numPr.Element(w + "numId")?.Attribute(w + "val"), out var numId) || numId == 0)
+                return text;
+            var ilvlRaw = (string?)numPr.Element(w + "ilvl")?.Attribute(w + "val");
+            var ilvl = int.TryParse(ilvlRaw, out var il) ? il : 0;
+            if (!_numToAbs.TryGetValue(numId, out var absId) || !_levels.TryGetValue(absId, out var lv)) return text;
+            if (!lv.TryGetValue(ilvl, out var level) || level.Fmt != "decimal" || level.Text.Length == 0) return text;
+            if (!_counters.TryGetValue(numId, out var counters))
+            {
+                counters = new Dictionary<int, int>();
+                _counters[numId] = counters;
+            }
+            counters[ilvl] = (counters.TryGetValue(ilvl, out var cur) ? cur : level.Start - 1) + 1;
+            foreach (var k in counters.Keys.Where(k => k > ilvl).ToList()) counters.Remove(k);
+            var label = Regex.Replace(level.Text, @"%(\d+)", m =>
+            {
+                var k = int.Parse(m.Groups[1].Value) - 1;
+                if (counters.TryGetValue(k, out var v)) return v.ToString();
+                return lv.TryGetValue(k, out var lk) ? lk.Start.ToString() : "1";
+            });
+            // 条号被拆开时（编号「1」+ 文本「.0.1…」）直接拼合，拼出完整条号
+            if (text.StartsWith('.')) return label + text;
+            return text.StartsWith(label) ? text : label + " " + text;
+        }
     }
 
     private static string ParagraphText(System.Xml.Linq.XElement para, System.Xml.Linq.XNamespace w)
@@ -1473,7 +1581,7 @@ internal static partial class RegDatabase
             if (m.Success && rows.Count < MaxClauseRowsPerPage)
             {
                 Flush();
-                cid = m.Groups[1].Value;
+                cid = NormClauseId(m.Groups[1].Value);
             }
             if (buf.Length > 0) buf.Append('\n');
             buf.Append(line);
