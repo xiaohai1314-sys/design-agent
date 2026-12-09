@@ -11,6 +11,7 @@ import { TEXT_EMBED_QUERY_PREFIX, textEmbedModelPaths } from '@shared/textEmbedM
 import type {
   RegulationChunk,
   RegulationClauseVerificationData,
+  RegulationEvidenceData,
   RegulationToolData
 } from '@shared/protocol'
 import { TOOL_NAMES } from './toolNames'
@@ -323,7 +324,7 @@ export function createLocalRegulationTools(params: {
   regSemanticDir?: string
   recordToolData: (
     toolCallId: string,
-    data: RegulationToolData | RegulationClauseVerificationData
+    data: RegulationToolData | RegulationClauseVerificationData | RegulationEvidenceData
   ) => void
   tracker?: RegulationEvidenceTracker
 }): DynamicStructuredTool[] {
@@ -484,9 +485,10 @@ export function createLocalRegulationTools(params: {
         .min(1)
         .describe('逐个子问的覆盖情况')
     }),
-    func: async ({ question_type, selected_clause_keys, coverage }) => {
+    func: async ({ question_type, selected_clause_keys, coverage }, runManager, config) => {
       submissions += 1
       if (params.tracker) params.tracker.submitted = true
+      const callId = resolveToolCallId(runManager, config)
       const available = [...retrieved.keys()]
       const used = [...new Set([...selected_clause_keys, ...coverage.flatMap((entry) => entry.clause_keys)])]
       const unknown = used.filter((key) => !retrieved.has(key))
@@ -511,8 +513,28 @@ export function createLocalRegulationTools(params: {
         }
       })
 
+      const evidenceData = (
+        status: 'accepted' | 'review_evidence',
+        warns: string[]
+      ): RegulationEvidenceData => ({
+        kind: 'regulation_evidence',
+        status,
+        questionType: question_type,
+        coverage: coverage.map((entry) => ({
+          question: entry.question,
+          ...(entry.gap_reason ? { gapReason: entry.gap_reason } : {}),
+          clauses: entry.clause_keys
+            .map((key) => retrieved.get(key))
+            .filter((clause): clause is RetrievedClause => Boolean(clause))
+            .map((clause) => ({ ...clause, verified: verifiedCites.has(clause.cite) }))
+        })),
+        warnings: warns,
+        issues
+      })
+
       // 只给一轮补证：第二次提交起放行，问题降级成 warnings，避免模型卡在登记这一步出不来
       if (issues.length > 0 && submissions === 1) {
+        params.recordToolData(callId, evidenceData('review_evidence', []))
         return JSON.stringify(
           {
             status: 'review_evidence',
@@ -533,6 +555,7 @@ export function createLocalRegulationTools(params: {
             ]
           : [])
       ]
+      params.recordToolData(callId, evidenceData('accepted', warnings))
       return JSON.stringify(
         {
           status: 'accepted',

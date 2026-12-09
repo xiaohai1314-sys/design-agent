@@ -739,6 +739,56 @@ async function main() {
       } else {
         record('新旧条文对照', false, '未找到「查看原文」入口')
       }
+
+      // 9c. 引用抽屉：打开规范依据面板，断言命中条文列表与整本定位入口
+      const drawerBtn = await evalJs(`(() => {
+        const b = [...document.querySelectorAll('button')].find(b => b.offsetParent !== null && (b.textContent||'').includes('规范依据'))
+        if (!b) return false
+        b.click(); return true
+      })()`)
+      const drawerShown = drawerBtn
+        ? await waitFor(
+            `(() => {
+              const t = document.body.innerText
+              return t.includes('全部检索命中') && t.includes('无障碍设计规范') && t.includes('整本定位')
+            })()`,
+            10000,
+            '规范引用抽屉'
+          ).catch(() => false)
+        : false
+      record(
+        '规范引用抽屉',
+        Boolean(drawerShown),
+        drawerShown ? '命中条文与整本定位入口已渲染' : '引用抽屉未正确渲染'
+      )
+      if (drawerShown) {
+        const bookFromDrawer = await evalJs(`(() => {
+          const b = [...document.querySelectorAll('button')].find(b => b.offsetParent !== null && (b.textContent||'').trim() === '整本定位')
+          if (!b) return false
+          b.click(); return true
+        })()`)
+        const bookShown2 = bookFromDrawer
+          ? await waitFor(
+              `document.body.innerText.includes('整本阅读')`,
+              10000,
+              '抽屉整本定位'
+            ).catch(() => false)
+          : false
+        record(
+          '抽屉整本定位',
+          Boolean(bookShown2),
+          bookShown2 ? '抽屉可跳转整本阅读' : '抽屉整本定位未打开整本视图'
+        )
+        await evalJs(`(() => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+          return true
+        })()`)
+        await new Promise((r) => setTimeout(r, 300))
+        await evalJs(`(() => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+          return true
+        })()`)
+      }
     } else {
       record('规范检索入口', false, '未找到规范检索入口或输入框')
     }
