@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { AlertTriangle, BookOpen, LoaderCircle, X } from 'lucide-react'
+import { AlertTriangle, BookOpen, FileText, LoaderCircle, X } from 'lucide-react'
 import clsx from 'clsx'
 import type { RegulationChunk, RegulationClauseContextResult } from '@shared/protocol'
 
@@ -8,6 +8,8 @@ interface RegulationReaderModalProps {
   /** 工具结果里的条文；本地语料没有条文级结构时用它兜底 */
   fallback?: RegulationChunk | null
   onClose: () => void
+  /** 打开条文所在 PDF 并跳到指定页（语料给了 path 且文件存在时才可用） */
+  onOpenPdf?: (path: string, page: number) => void
 }
 
 function ValidityBadge({ status }: { status: string }): React.JSX.Element {
@@ -89,7 +91,8 @@ function ClauseBlock({
 export function RegulationReaderModal({
   cite,
   fallback,
-  onClose
+  onClose,
+  onOpenPdf
 }: RegulationReaderModalProps): React.JSX.Element {
   const [data, setData] = useState<RegulationClauseContextResult | null>(null)
   const [loading, setLoading] = useState(true)
@@ -152,13 +155,26 @@ export function RegulationReaderModal({
                 : ''}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer transition-colors shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenPdf && current?.sourcePdf && typeof current.pageNo === 'number' && current.pageNo > 0 && (
+              <button
+                type="button"
+                onClick={() => onOpenPdf(current.sourcePdf as string, current.pageNo as number)}
+                title={`打开原文 PDF 并跳到第 ${current.pageNo} 页`}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>PDF 第 {current.pageNo} 页</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-muted-ink hover:text-ink hover:bg-surface-hover cursor-pointer transition-colors shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-2.5 text-[13px]">

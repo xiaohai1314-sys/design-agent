@@ -171,6 +171,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   // 参考图 4 线透视定标（挂载点：图片预览栏）
   const [calibratorOpen, setCalibratorOpen] = useState(false)
   const [panoramaOpen, setPanoramaOpen] = useState(false)
+  /** 规范引用跳页：{path,page} 与当前预览文件匹配时才传给 PDF 面板 */
+  const [pdfJump, setPdfJump] = useState<{ path: string; page: number } | null>(null)
   const [panoramaDataUrl, setPanoramaDataUrl] = useState<string | null>(null)
   const [panoramaError, setPanoramaError] = useState<string | null>(null)
   useEffect(() => {
@@ -288,6 +290,16 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
       setPanoramaError(err instanceof Error ? err.message : String(err))
     }
   }
+
+  useEffect(() => {
+    const onGotoPdfPage = (event: Event): void => {
+      const detail = (event as CustomEvent<{ path?: string; page?: number }>).detail
+      if (!detail?.path || typeof detail.page !== 'number' || detail.page < 1) return
+      setPdfJump({ path: detail.path, page: detail.page })
+    }
+    window.addEventListener('design-agent:pdf-goto-page', onGotoPdfPage)
+    return () => window.removeEventListener('design-agent:pdf-goto-page', onGotoPdfPage)
+  }, [])
 
   useEffect(() => {
     const onOpenPanorama = (event: Event): void => {
@@ -794,7 +806,10 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                   </ErrorBoundary>
                 ) : isPdfTarget ? (
                   <ErrorBoundary name="PDF 预览" key={previewTarget.path}>
-                    <React.Suspense fallback={<SkeletonLines rows={5} />}><PdfPreviewPanel filePath={previewTarget.path} /></React.Suspense>
+                    <React.Suspense fallback={<SkeletonLines rows={5} />}><PdfPreviewPanel
+                      filePath={previewTarget.path}
+                      {...(pdfJump?.path === previewTarget.path ? { initialPage: pdfJump.page } : {})}
+                    /></React.Suspense>
                   </ErrorBoundary>
                 ) : isSheetTarget ? (
                   <ErrorBoundary name="表格预览" key={previewTarget.path}>

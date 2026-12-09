@@ -922,6 +922,18 @@ const ToolCallItem: React.FC<{
           cite={readerChunk.cite}
           fallback={readerChunk}
           onClose={() => setReaderChunk(null)}
+          {...(onPreviewDeliverable
+            ? {
+                onOpenPdf: (path: string, page: number): void => {
+                  const title = path.split(/[\\/]/).pop() ?? 'PDF'
+                  onPreviewDeliverable(path, title)
+                  window.dispatchEvent(
+                    new CustomEvent('design-agent:pdf-goto-page', { detail: { path, page } })
+                  )
+                  setReaderChunk(null)
+                }
+              }
+            : {})}
         />
       )}
     </div>
@@ -1199,6 +1211,17 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
    * 后置门禁：本轮真正检索到过的条号。正文里 <source> 引了集合外的条号时，
    * 芯片会标成「未核实」——模型凭记忆补条号是规范问答最危险的幻觉。
    */
+  const openPdfAtPage = React.useCallback(
+    (path: string, page: number): void => {
+      const title = path.split(/[\\/]/).pop() ?? 'PDF'
+      onPreviewDeliverable(path, title)
+      // 预览面板打开后按 path 匹配跳页，避免把别的文件的页码套上去
+      window.dispatchEvent(new CustomEvent('design-agent:pdf-goto-page', { detail: { path, page } }))
+      setBodyCite(null)
+    },
+    [onPreviewDeliverable]
+  )
+
   const verifiedCites = React.useMemo(() => {
     const set = new Set<string>()
     for (const tc of turn.toolCalls) {
@@ -1575,6 +1598,7 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
           cite={bodyCite}
           fallback={findRegulationChunk(turn.toolCalls, bodyCite)}
           onClose={() => setBodyCite(null)}
+          onOpenPdf={openPdfAtPage}
         />
       )}
     </div>

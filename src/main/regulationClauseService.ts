@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { extname, isAbsolute, join } from 'node:path'
 import type { RegulationChunk, RegulationClauseContextResult } from '@shared/protocol'
 
 /**
@@ -83,7 +83,7 @@ export class RegulationClauseService {
       return this.cache.chunks
     }
     // 逐文件异步读取：避免主线程同步读大 JSON 语料（最长阻塞可达秒级）
-    const groups = await Promise.all(files.map((file) => parseJsonFile(file)))
+    const groups = await Promise.all(files.map((file) => parseJsonFile(file, folder)))
     const chunks: RegulationChunk[] = groups.flat()
     this.cache = { folder, stamp, chunks }
     return chunks
@@ -109,7 +109,7 @@ function collectJsonFiles(root: string, acc: string[] = []): string[] {
   return acc
 }
 
-async function parseJsonFile(filePath: string): Promise<RegulationChunk[]> {
+async function parseJsonFile(filePath: string, folder: string): Promise<RegulationChunk[]> {
   try {
     const parsed = JSON.parse(await readFile(filePath, 'utf8')) as
       | Array<Record<string, unknown>>
@@ -125,6 +125,13 @@ async function parseJsonFile(filePath: string): Promise<RegulationChunk[]> {
         standardNo: String(item.standardNo ?? ''),
         clauseId: String(item.clauseId ?? ''),
         ...(typeof item.pageNo === 'number' ? { pageNo: item.pageNo } : {}),
+        ...((): { sourcePdf?: string } => {
+          // 语料里的 path 指向原始 PDF 时，只有文件真的存在才带上——否则界面上会出现点不开的按钮
+          const raw = typeof item.path === 'string' ? item.path.trim() : ''
+          if (!raw || !raw.toLowerCase().endsWith('.pdf')) return {}
+          const resolved = isAbsolute(raw) ? raw : join(folder, raw)
+          return existsSync(resolved) ? { sourcePdf: resolved } : {}
+        })(),
         text: String(item.text ?? ''),
         ...(typeof item.explanation === 'string' ? { explanation: item.explanation } : {}),
         validityStatus: String(item.validityStatus ?? '现行'),

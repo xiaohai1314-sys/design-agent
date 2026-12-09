@@ -124,6 +124,8 @@ export interface RegulationChunk {
   standardNo: string
   clauseId: string
   pageNo?: number
+  /** 条文所在 PDF 的本机路径（语料里给了 path 且文件存在时才有，用于跳页看原文版面） */
+  sourcePdf?: string
   text: string
   explanation?: string
   validityStatus: string

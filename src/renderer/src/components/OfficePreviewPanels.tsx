@@ -106,7 +106,10 @@ function useBinaryBytes(filePath: string): {
 }
 
 /* ==================== 1. PDF 面板内渲染预览 ==================== */
-export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) => {
+export const PdfPreviewPanel: React.FC<{ filePath: string; initialPage?: number }> = ({
+  filePath,
+  initialPage
+}) => {
   const { bytes, loading, error } = useBinaryBytes(filePath)
   const [numPages, setNumPages] = useState(0)
   const [scale, setScale] = useState(1.15)
@@ -241,6 +244,17 @@ export const PdfPreviewPanel: React.FC<{ filePath: string }> = ({ filePath }) =>
       void task.destroy()
     }
   }, [bytes, scale])
+
+  // 跳到指定页：等页面容器就绪后再滚动（numPages 变化即页面已挂载）
+  useEffect(() => {
+    if (!initialPage || initialPage < 1) return
+    const host = containerRef.current
+    if (!host) return
+    const target = host.querySelector(`[data-page="${initialPage}"]`)
+    if (!target) return
+    const frame = requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }))
+    return () => cancelAnimationFrame(frame)
+  }, [initialPage, numPages])
 
   if (loading) {
     return (
