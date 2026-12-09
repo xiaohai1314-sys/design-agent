@@ -190,6 +190,11 @@ class ComputePool {
     )
   }
 
+  /** 批量文本嵌入：返回与 texts 等长的 base64 Float32 向量数组 */
+  textEmbedBatch(modelDir: string, texts: string[]): Promise<string[]> {
+    return this.request<string[]>({ kind: 'text-embed', modelDir, texts }, 300_000)
+  }
+
   /** 应用退出 / 空闲回收时终止 worker；下次调用会重新拉起 */
   dispose(): void {
     this.clearIdleTimer()
@@ -201,7 +206,7 @@ class ComputePool {
   }
 }
 
-type PoolKind = 'general' | 'clip'
+type PoolKind = 'general' | 'clip' | 'text-embed'
 const pools = new Map<PoolKind, ComputePool>()
 
 export function getComputePool(kind: PoolKind = 'general'): ComputePool {

@@ -181,6 +181,9 @@ export const IPC_CHANNELS = {
   RegulationCorpusStatus: 'regulations:corpus-status',
   RegulationCorpusCheck: 'regulations:corpus-check',
   RegulationCorpusUpdate: 'regulations:corpus-update',
+  RegulationSemanticStatus: 'regulations:semantic-status',
+  RegulationSemanticDownload: 'regulations:semantic-download',
+  RegulationSemanticBuild: 'regulations:semantic-build',
   DocumentsIndexSummary: 'documents:index-summary',
   MemoryGetGlobalPreferences: 'memory:get-global-preferences',
   MemorySaveGlobalPreferences: 'memory:save-global-preferences',
@@ -346,6 +349,24 @@ export interface RegulationCorpusUpdateResult {
   version?: string
   updatedFiles: number
   removedFiles: number
+  error?: string
+}
+
+/** 规范语义索引（混合检索）状态：模型下载、侧车索引与构建进度 */
+export interface RegulationSemanticStatus {
+  modelReady: boolean
+  modelDir: string
+  downloading: { file: string; downloadedBytes: number; totalBytes: number } | null
+  building: { phase: string; done: number; total: number } | null
+  index: { ready: boolean; count: number; builtAt?: string; model?: string }
+  error?: string
+}
+
+export interface RegulationSemanticBuildResult {
+  ok: boolean
+  count: number
+  embedded: number
+  reused: number
   error?: string
 }
 
@@ -1295,6 +1316,12 @@ export interface DesignAgentBridgeApi {
     corpusCheck: (manifestUrl?: string) => Promise<RegulationCorpusCheckResult>
     /** 下载并安装语料更新 */
     corpusUpdate: (manifestUrl?: string) => Promise<RegulationCorpusUpdateResult>
+    /** 语义模型下载状态与侧车索引状态 */
+    semanticStatus: () => Promise<RegulationSemanticStatus>
+    /** 下载/补齐语义模型（约 24MB，国内可走 hf-mirror） */
+    semanticDownload: (mirror?: boolean) => Promise<{ ok: boolean; error?: string }>
+    /** 构建/增量更新语义索引（只嵌入新增或变更的页面） */
+    semanticBuild: () => Promise<RegulationSemanticBuildResult>
   }
   documents: {
     /** 文档知识库索引摘要（每文件 chunk 数、失败/截断原因） */

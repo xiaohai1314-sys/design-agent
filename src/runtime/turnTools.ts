@@ -53,6 +53,9 @@ export interface TurnToolsParams {
   imageGenConfig?: ImageGenConfig
   webSearchConfig?: WebSearchConfig
   regulationFolder?: string
+  /** 语义模型目录与侧车索引目录：两者齐备时规范检索走 BM25 + 向量混合 */
+  textEmbedModelDir?: string
+  regSemanticDir?: string
   documentFolder?: string
   inspirationFolder?: string
   clipModelDir?: string
@@ -226,6 +229,8 @@ export function createTurnTools(params: TurnToolsParams): {
   const regulationTools = createLocalRegulationTools({
     regulationFolder: params.regulationFolder,
     pythonExe: params.pythonExe,
+    textEmbedModelDir: params.textEmbedModelDir,
+    regSemanticDir: params.regSemanticDir,
     recordToolData: params.recordToolData,
     tracker: regulationEvidence
   })

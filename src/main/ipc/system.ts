@@ -9,10 +9,22 @@ import { IPC_CHANNELS, type DirectImagePayload, type SendMessagePayload, type Si
 import type { MainIpcDeps } from './types'
 import { sanitizePlanReviewAnswer } from '../planReviewAnswer'
 import { isPathWithinRoot, samePath } from '@shared/workspacePaths'
+import { resolveTextEmbedModelDir } from '../textEmbedModelService'
+import { regSemanticPaths } from '../regSemanticIndex'
 
 /** 智能体通信域：发送/恢复/中断 + 权限模式 + 更新服务 */
 export function registerSystemIpc(deps: MainIpcDeps): void {
   const { store, runtimeHost, mcpManager, guards, requireKnownTask, assertAuthorizedReadPath } = deps
+
+  /** 语义模型与侧车索引目录：随请求下发，运行时查询时无需再猜用户数据路径 */
+  const semanticDirs = (): { textEmbedModelDir: string; regSemanticDir?: string } => {
+    const userData = app.getPath('userData')
+    const folder = store.resolveRegulationFolder()
+    return {
+      textEmbedModelDir: resolveTextEmbedModelDir(userData),
+      ...(folder ? { regSemanticDir: regSemanticPaths(userData, folder).dir } : {})
+    }
+  }
 
   // updateService 在 whenReady 里先于本函数创建，这里只是防御
   const updateFallback = (): UpdateState => ({ status: 'disabled', currentVersion: app.getVersion() })
@@ -161,6 +173,7 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       visionConfig: modelSettings.vision,
       regulationFolder: store.resolveRegulationFolder(),
       regulationStrict: modelSettings.regulation?.strictEvidence === true,
+      ...semanticDirs(),
       documentFolder: modelSettings.documents?.folderPath,
       inspirationFolder: modelSettings.inspiration?.folderPath,
       clipModelDir: modelSettings.inspiration?.clipModelDir,
@@ -317,6 +330,7 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       visionConfig: modelSettings.vision,
       regulationFolder: store.resolveRegulationFolder(),
       regulationStrict: modelSettings.regulation?.strictEvidence === true,
+      ...semanticDirs(),
       documentFolder: modelSettings.documents?.folderPath,
       inspirationFolder: modelSettings.inspiration?.folderPath,
       clipModelDir: modelSettings.inspiration?.clipModelDir,

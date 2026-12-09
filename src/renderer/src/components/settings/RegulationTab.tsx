@@ -9,6 +9,7 @@ import type {
   RegulationCorpusUpdateResult
 } from '@shared/ipc'
 import { DocumentIndexCard, RegulationInventoryCard } from './KnowledgeInventoryCards'
+import { SemanticIndexCard } from './SemanticIndexCard'
 import { formatCorpusDate } from './corpusFormat'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 
@@ -306,6 +307,8 @@ export function RegulationTab({
       </div>
 
       <RegulationInventoryCard folder={draft.regulation?.folderPath ?? ''} />
+
+      <SemanticIndexCard />
 
       <RegulationCorpusCard draft={draft} setDraft={setDraft} />
 

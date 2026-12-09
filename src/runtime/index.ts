@@ -949,8 +949,8 @@ async function executeTurn(
     visionConfig,
     regulationFolder,
     regulationStrict,
-    documentFolder,
-    inspirationFolder,
+    textEmbedModelDir, regSemanticDir,
+    documentFolder, inspirationFolder,
     clipModelDir,
     webSearchConfig,
     profile
@@ -1264,6 +1264,7 @@ async function executeTurn(
       webSearchConfig,
       regulationFolder,
       regulationStrict,
+      textEmbedModelDir, regSemanticDir,
       documentFolder,
       inspirationFolder,
       clipModelDir,

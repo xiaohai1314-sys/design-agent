@@ -236,7 +236,10 @@ const api: DesignAgentBridgeApi = {
     clauseContext: (cite) => ipcRenderer.invoke(IPC_CHANNELS.RegulationClauseContext, cite),
     corpusStatus: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationCorpusStatus),
     corpusCheck: (manifestUrl) => ipcRenderer.invoke(IPC_CHANNELS.RegulationCorpusCheck, manifestUrl),
-    corpusUpdate: (manifestUrl) => ipcRenderer.invoke(IPC_CHANNELS.RegulationCorpusUpdate, manifestUrl)
+    corpusUpdate: (manifestUrl) => ipcRenderer.invoke(IPC_CHANNELS.RegulationCorpusUpdate, manifestUrl),
+    semanticStatus: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationSemanticStatus),
+    semanticDownload: (mirror) => ipcRenderer.invoke(IPC_CHANNELS.RegulationSemanticDownload, mirror),
+    semanticBuild: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationSemanticBuild)
   },
   documents: {
     indexSummary: () => ipcRenderer.invoke(IPC_CHANNELS.DocumentsIndexSummary)

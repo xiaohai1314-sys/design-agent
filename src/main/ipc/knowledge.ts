@@ -3,7 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, sta
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { basename, dirname, join, relative, sep } from 'node:path'
-import { IPC_CHANNELS, type DiagnosticEntry, type PriceLibraryImportResult, type PriceLibraryMetaInput } from '@shared/ipc'
+import { IPC_CHANNELS, type DiagnosticEntry, type PriceLibraryImportResult, type PriceLibraryMetaInput, type RegulationSemanticStatus } from '@shared/ipc'
 import { discoverSkills } from '../../runtime/prompts'
 import {
   buildPriceLibraryTemplate,
@@ -17,6 +17,14 @@ import type { MainIpcDeps } from './types'
 import { dialog, shell, app } from 'electron'
 import { exportLogsBundle } from '../appLogger'
 import { RegulationClauseService } from '../regulationClauseService'
+import { buildRegSemanticIndex, getRegSemanticBuildState, regSemanticPaths } from '../regSemanticIndex'
+import {
+  downloadTextEmbedModel,
+  getTextEmbedDownloadState,
+  getTextEmbedModelReady,
+  resolveTextEmbedModelDir
+} from '../textEmbedModelService'
+import { readRegSemanticStatus } from '../../runtime/tools/regSemanticStore'
 import type { SkillSyncStateInfo } from '@shared/ipc'
 
 const execFileAsync = promisify(execFile)
@@ -196,8 +204,7 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
       ? deps.regulationCorpusService.check(manifestUrl)
       : Promise.resolve({ ok: false, manifestUrl: '', hasUpdate: false, error: '语料服务未初始化' })
   )
-  ipcMain.handle(IPC_CHANNELS.RegulationCorpusUpdate, async (_e, manifestUrl?: string) => {
-    const service = deps.regulationCorpusService
+  ipcMain.handle(IPC_CHANNELS.RegulationCorpusUpdate, async (_e, manifestUrl?: string) => {    const service = deps.regulationCorpusService
     if (!service) {
       return { ok: false, updatedFiles: 0, removedFiles: 0, error: '语料服务未初始化' }
     }
@@ -239,6 +246,46 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
         error: err instanceof Error ? err.message : String(err)
       }
     }
+  })
+
+  const semanticStatus = (): RegulationSemanticStatus => {
+    const userData = app.getPath('userData')
+    const folder = store.resolveRegulationFolder()
+    const modelDir = resolveTextEmbedModelDir(userData)
+    const build = getRegSemanticBuildState()
+    return {
+      modelReady: getTextEmbedModelReady(modelDir),
+      modelDir,
+      downloading: getTextEmbedDownloadState(),
+      building: build.running
+        ? { phase: build.phase, done: build.done, total: build.total }
+        : null,
+      index: folder
+        ? readRegSemanticStatus(regSemanticPaths(userData, folder).dir)
+        : { ready: false, count: 0 },
+      ...(build.error ? { error: build.error } : {})
+    }
+  }
+
+  ipcMain.handle(IPC_CHANNELS.RegulationSemanticStatus, semanticStatus)
+
+  ipcMain.handle(IPC_CHANNELS.RegulationSemanticDownload, (_e, mirror?: boolean) =>
+    downloadTextEmbedModel(resolveTextEmbedModelDir(app.getPath('userData')), {
+      mirror: Boolean(mirror)
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.RegulationSemanticBuild, () => {
+    const userData = app.getPath('userData')
+    const folder = store.resolveRegulationFolder()
+    if (!folder) {
+      return { ok: false, count: 0, embedded: 0, reused: 0, error: '规范库目录未配置' }
+    }
+    const modelDir = resolveTextEmbedModelDir(userData)
+    if (!getTextEmbedModelReady(modelDir)) {
+      return { ok: false, count: 0, embedded: 0, reused: 0, error: '语义模型尚未下载' }
+    }
+    return buildRegSemanticIndex({ userData, folder, pythonExe: deps.pythonExe, modelDir })
   })
 
   ipcMain.handle(IPC_CHANNELS.MemoryGetGlobalPreferences, () => {

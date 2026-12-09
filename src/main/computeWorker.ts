@@ -15,6 +15,7 @@ type Request =
   | (RequestBase & { kind: 'clip-text'; modelDir: string; text: string })
   | (RequestBase & { kind: 'clip-image'; modelDir: string; path: string })
   | (RequestBase & { kind: 'clip-both'; modelDir: string; text: string; path?: string })
+  | (RequestBase & { kind: 'text-embed'; modelDir: string; texts: string[] })
 
 /**
  * 按需加载 CLIP 引擎：DXF / 模型转换任务不该顺带把 onnxruntime 的原生库拉进 worker。
@@ -25,6 +26,14 @@ async function loadClipEngine(modelDir: string): Promise<ClipEngine> {
   const { getClipEngine } = await import('../runtime/tools/clipEngine')
   const engine = await getClipEngine(modelDir)
   if (!engine) throw new Error('向量模型加载失败')
+  return engine
+}
+
+/** 文本嵌入模型按需加载：不做规范检索时不必把 BGE 拉进 worker */
+async function loadTextEmbedEngine(modelDir: string) {
+  const { getTextEmbedEngine } = await import('../runtime/tools/textEmbedEngine')
+  const engine = await getTextEmbedEngine(modelDir)
+  if (!engine) throw new Error('语义模型未就绪')
   return engine
 }
 
@@ -63,6 +72,11 @@ async function handle(msg: Request): Promise<unknown> {
         ...(imageError ? { imageError } : {})
       }
     }
+    case 'text-embed': {
+      const engine = await loadTextEmbedEngine(msg.modelDir)
+      const vectors = await engine.embedBatch(msg.texts)
+      return vectors.map((vec) => encodeVector(vec))
+    }
     default:
       throw new Error(`未知的计算任务：${(msg as { kind?: string }).kind ?? '（空）'}`)
   }
@@ -86,7 +100,7 @@ parentPort?.on('message', (msg: Request) => {
           error: err instanceof Error ? err.message : String(err)
         })
       })
-  if (msg.kind.startsWith('clip')) {
+  if (msg.kind.startsWith('clip') || msg.kind === 'text-embed') {
     clipQueue = clipQueue.then(run, run)
   } else {
     void run()

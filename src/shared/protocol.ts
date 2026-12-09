@@ -556,6 +556,10 @@ export type RuntimeInbound =
       regulationFolder?: string
       /** 严格证据模式：正文有 <source> 引用却未登记证据时，强制补一轮 */
       regulationStrict?: boolean
+      /** 语义模型目录（主进程按用户数据目录解析） */
+      textEmbedModelDir?: string
+      /** 规范语义侧车索引目录（主进程按规范库目录解析） */
+      regSemanticDir?: string
       documentFolder?: string
       inspirationFolder?: string
       clipModelDir?: string
@@ -578,6 +582,10 @@ export type RuntimeInbound =
       regulationFolder?: string
       /** 严格证据模式：正文有 <source> 引用却未登记证据时，强制补一轮 */
       regulationStrict?: boolean
+      /** 语义模型目录（主进程按用户数据目录解析） */
+      textEmbedModelDir?: string
+      /** 规范语义侧车索引目录（主进程按规范库目录解析） */
+      regSemanticDir?: string
       documentFolder?: string
       inspirationFolder?: string
       clipModelDir?: string

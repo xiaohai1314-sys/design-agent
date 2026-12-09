@@ -1,11 +1,13 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, extname, join } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { resolveToolCallId } from './callId'
 import { scoreText, tokenizeQuery } from './textSearch'
+import { fuseRrf, regSemanticKey } from '@shared/regSemantic'
+import { TEXT_EMBED_QUERY_PREFIX, textEmbedModelPaths } from '@shared/textEmbedModel'
 import type { RegulationChunk, RegulationToolData } from '@shared/protocol'
 import { TOOL_NAMES } from './toolNames'
 
@@ -80,6 +82,46 @@ async function queryWithNativeIndexer(params: {
       return parsed
     }
     return null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 语义向量召回：模型与侧车索引都存在时才启用；任何失败都静默退回 BM25。
+ * 动态导入 onnxruntime，未下载模型时不把 ONNX 拉进运行时。
+ */
+async function querySemanticChunks(params: {
+  modelDir?: string
+  indexDir?: string
+  query: string
+  signal?: AbortSignal
+}): Promise<RegulationChunk[] | null> {
+  const { modelDir, indexDir } = params
+  if (!modelDir || !indexDir) return null
+  const { model, vocab } = textEmbedModelPaths(modelDir)
+  if (!existsSync(model) || !existsSync(vocab)) return null
+  if (params.signal?.aborted) return null
+  try {
+    const [{ getTextEmbedEngine }, { searchRegSemantic }] = await Promise.all([
+      import('./textEmbedEngine'),
+      import('./regSemanticStore')
+    ])
+    const engine = await getTextEmbedEngine(modelDir)
+    if (!engine) return null
+    const vector = await engine.embed(`${TEXT_EMBED_QUERY_PREFIX}${params.query}`)
+    const hits = searchRegSemantic(indexDir, vector, 30)
+    return hits.map(({ entry }) => ({
+      cite: entry.cite || `${entry.standardNo} 第${entry.pageNo}页 (${entry.clauseId})`,
+      standardName: entry.standardName,
+      standardNo: entry.standardNo,
+      clauseId: entry.clauseId,
+      pageNo: entry.pageNo,
+      text: entry.text,
+      validityStatus: entry.validityStatus || '现行',
+      isMandatory: entry.isMandatory,
+      sourceFile: entry.sourceFile
+    }))
   } catch {
     return null
   }
@@ -236,6 +278,10 @@ export interface RegulationEvidenceTracker {
 export function createLocalRegulationTools(params: {
   regulationFolder?: string
   pythonExe: string
+  /** 语义模型目录；与 regSemanticDir 同时存在时才启用混合检索 */
+  textEmbedModelDir?: string
+  /** 语义侧车索引目录（主进程按规范库目录计算） */
+  regSemanticDir?: string
   recordToolData: (toolCallId: string, data: RegulationToolData) => void
   tracker?: RegulationEvidenceTracker
 }): DynamicStructuredTool[] {
@@ -297,25 +343,50 @@ export function createLocalRegulationTools(params: {
           mandatoryOnly: mandatory_only
         })
         if (nativeRes && nativeRes.indexedDocs > 0) {
+          let chunks = nativeRes.chunks
+          let engineLabel = 'sqlite-fts5'
+          let queryMs = nativeRes.queryMs
+          // 混合检索：BM25 与语义向量各出一路，按名次做 RRF 融合；向量不可用时保持纯 BM25
+          const semantic = await querySemanticChunks({
+            modelDir: params.textEmbedModelDir,
+            indexDir: params.regSemanticDir,
+            query,
+            signal
+          })
+          if (semantic && semantic.length > 0) {
+            const started = Date.now()
+            chunks = fuseRrf(
+              [nativeRes.chunks, semantic],
+              (chunk) =>
+                regSemanticKey({
+                  sourceFile: chunk.sourceFile ?? '',
+                  pageNo: chunk.pageNo ?? 0,
+                  clauseId: chunk.clauseId,
+                  cite: chunk.cite
+                })
+            ).slice(0, 8)
+            engineLabel = 'hybrid-bm25-vector'
+            queryMs += Date.now() - started
+          }
           params.recordToolData(callId, {
             kind: 'regulation_chunks',
             queriesUsed: [query],
-            total: nativeRes.chunks.length,
-            retrievedChunks: nativeRes.chunks
+            total: chunks.length,
+            retrievedChunks: chunks
           })
-          if (nativeRes.chunks.length === 0) {
+          if (chunks.length === 0) {
             return `在本地规范持久化索引库（共 ${nativeRes.indexedDocs} 份规范 / ${nativeRes.indexedPages} 页，耗时 ${nativeRes.queryMs.toFixed(1)}ms）中未检索到与“${query}”直接匹配的条文。请补充本地规范或调整检索词。`
           }
-          remember(nativeRes.chunks)
+          remember(chunks)
           return JSON.stringify(
             {
-              engine: 'sqlite-fts5',
+              engine: engineLabel,
               sourceFolder: folder,
               indexedDocs: nativeRes.indexedDocs,
               indexedPages: nativeRes.indexedPages,
-              queryMs: Number(nativeRes.queryMs.toFixed(2)),
-              total: nativeRes.chunks.length,
-              chunks: nativeRes.chunks.map((c) => ({
+              queryMs: Number(queryMs.toFixed(2)),
+              total: chunks.length,
+              chunks: chunks.map((c) => ({
                 cite: c.cite,
                 standardName: c.standardName,
                 standardNo: c.standardNo,
