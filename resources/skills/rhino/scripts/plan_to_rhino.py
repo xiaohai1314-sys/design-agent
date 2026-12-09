@@ -155,7 +155,7 @@ def build() -> dict:
     units = data.get('units') or 'mm'
     scale = _doc_scale()
     stats = {'levels': 0, 'walls': 0, 'openings': 0, 'columns': 0, 'floors': 0, 'rooms': 0,
-             'failedOpenings': 0}
+             'failedOpenings': 0, 'failedFloorHoles': 0}
 
     for level_index, (name, elevation, plan, level) in enumerate(_iter_levels(data)):
         level_units = plan.get('units') or units
@@ -214,38 +214,47 @@ def build() -> dict:
             if cutter and wall_obj:
                 try:
                     result = rs.BooleanDifference([wall_obj], [cutter], delete_input=True)
-                    stats['openings'] += 1
-                    openings_out.append({'id': opening.get('id'), 'wall': opening.get('wall'),
-                                         'width': width, 'sill': sill, 'height': open_h})
-                    # BooleanDifference 删除输入并返回新 GUID；后续洞口必须挂在新墙上
                     if result:
+                        stats['openings'] += 1
+                        openings_out.append({'id': opening.get('id'), 'wall': opening.get('wall'),
+                                             'width': width, 'sill': sill, 'height': open_h})
+                        # BooleanDifference 删除输入并返回新 GUID；后续洞口必须挂在新墙上
                         new_wall = result[0]
                         for key, value in wall_meta:
                             rs.SetUserText(new_wall, key, str(value))
                         wall_objs[opening.get('wall')] = (new_wall, (sx, sy), rot, thickness, wall_meta)
-                    else:
-                        wall_objs[opening.get('wall')] = (None, (sx, sy), rot, thickness, wall_meta)
-                    # 布尔会删掉 cutter，保留一个不可见的空盒承载洞口实测元数据
-                    proxy = _add_box(
-                        f'OPEN_{opening.get("id") or stats["openings"]}', layer,
-                        _box(cx, cy, elevation + sill + open_h / 2.0,
-                             width, thickness * 2.5, open_h, rot, scale)
-                    )
-                    if proxy:
-                        for key, value in (('da_level', level), ('da_kind', 'opening'),
-                                           ('da_id', opening.get('id')), ('da_wall', opening.get('wall')),
-                                           ('da_open_width', width), ('da_open_sill', sill), ('da_open_height', open_h)):
+                        # 布尔会删掉 cutter，保留一个不可见的空盒承载洞口实测元数据
+                        proxy = _add_box(
+                            f'OPEN_{opening.get("id") or stats["openings"]}', layer,
+                            _box(cx, cy, elevation + sill + open_h / 2.0,
+                                 width, thickness * 2.5, open_h, rot, scale)
+                        )
+                        if proxy:
+                            for key, value in (('da_level', level), ('da_kind', 'opening'),
+                                               ('da_id', opening.get('id')), ('da_wall', opening.get('wall')),
+                                               ('da_open_width', width), ('da_open_sill', sill), ('da_open_height', open_h)):
+                                try:
+                                    rs.SetUserText(proxy, key, str(value))
+                                except Exception:
+                                    pass
                             try:
-                                rs.SetUserText(proxy, key, str(value))
+                                rs.HideObject(proxy)
                             except Exception:
                                 pass
+                    else:
+                        # 布尔失败时墙上并没有洞口：不能记 openings / 建代理，
+                        # 否则 measure 回读会把没切开的墙报成洞口齐全，plan_verify 假通过。
+                        stats['failedOpenings'] += 1
                         try:
-                            rs.HideObject(proxy)
+                            rs.DeleteObject(cutter)
                         except Exception:
                             pass
                 except Exception:
                     stats['failedOpenings'] += 1
-                    rs.DeleteObject(cutter)
+                    try:
+                        rs.DeleteObject(cutter)
+                    except Exception:
+                        pass
 
         for column in plan.get('columns') or []:
             if not column.get('center'):
@@ -297,8 +306,19 @@ def build() -> dict:
                                 obj = result[0]  # 必须更新 GUID，否则第 2 个洞口操作已删对象
                                 for key, value in floor_meta:
                                     rs.SetUserText(obj, key, str(value))
+                            else:
+                                # 楼板洞没挖出来：measure 不回读洞口，必须显式计数交给调用方
+                                stats['failedFloorHoles'] += 1
+                                try:
+                                    rs.DeleteObject(cutter)
+                                except Exception:
+                                    pass
                         except Exception:
-                            rs.DeleteObject(cutter)
+                            stats['failedFloorHoles'] += 1
+                            try:
+                                rs.DeleteObject(cutter)
+                            except Exception:
+                                pass
                 stats['floors'] += 1
 
         for room in plan.get('rooms') or []:

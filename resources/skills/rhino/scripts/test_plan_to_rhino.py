@@ -198,5 +198,133 @@ class TestRhinoMeasure(unittest.TestCase):
         self.assertEqual(ptr.measure_levels({'level': -1}), [-1])
 
 
+class BuildRhinoStub:
+    """build() 全链路最小桩件：建盒 / 布尔 / 属性 / 洞口代理。"""
+
+    def __init__(self, boolean_mode='success'):
+        self.boolean_mode = boolean_mode  # 'success' | 'none' | 'raise'
+        self.objects = {}
+        self.hidden = set()
+        self._n = 0
+
+    def _new(self):
+        self._n += 1
+        guid = f'guid-{self._n}'
+        self.objects[guid] = {}
+        return guid
+
+    def UnitSystem(self):
+        return 4  # 毫米文档
+
+    def IsLayer(self, name):
+        return True
+
+    def AddLayer(self, name):
+        return name
+
+    def AddBox(self, corners):
+        return self._new()
+
+    def AddPolyline(self, pts):
+        return self._new()
+
+    def ExtrudeCurveStraight(self, curve, direction, length):
+        return self._new()
+
+    def CapPlanarHoles(self, obj):
+        return True
+
+    def DeleteObject(self, obj):
+        self.objects.pop(obj, None)
+
+    def ObjectName(self, obj, name):
+        self.objects.setdefault(obj, {})['__name__'] = name
+
+    def ObjectLayer(self, obj, layer):
+        pass
+
+    def SetUserText(self, obj, key, value):
+        self.objects.setdefault(obj, {})[key] = str(value)
+
+    def GetUserText(self, obj, key, default=''):
+        return self.objects.get(obj, {}).get(key, default)
+
+    def HideObject(self, obj):
+        self.hidden.add(obj)
+
+    def AddTextDot(self, text, point):
+        return self._new()
+
+    def BooleanDifference(self, objs, cutters, delete_input=False):
+        if self.boolean_mode == 'raise':
+            raise RuntimeError('boolean failed')
+        if self.boolean_mode == 'none':
+            return None
+        for obj in list(objs) + list(cutters):
+            self.objects.pop(obj, None)
+        return [self._new()]
+
+
+def _wall_plan():
+    return {
+        'schema': 'design-agent/plan@1', 'level': 1, 'units': 'mm',
+        'walls': [{'id': 'W1', 'start': [0, 0], 'end': [4000, 0],
+                   'thickness': 200, 'height': 2800}],
+        'openings': [{'id': 'O1', 'wall': 'W1', 'type': 'door',
+                      'offset': 1000, 'width': 900, 'height': 2100}],
+        'rooms': [], 'columns': [], 'stairs': [],
+        'bounds': {'min_x': 0, 'min_y': 0, 'width': 4000, 'depth': 3000},
+    }
+
+
+class TestRhinoBuildFailures(unittest.TestCase):
+    def _run_build(self, plan, mode):
+        stub = BuildRhinoStub(mode)
+        old = ptr.rs
+        ptr.rs = stub
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / 'plan.json'
+                path.write_text(json.dumps(plan), encoding='utf-8')
+                ptr.PLAN_JSON = str(path)
+                stats = ptr.build()
+        finally:
+            ptr.rs = old
+        return stats, stub
+
+    def test_wall_opening_success_records_proxy(self):
+        stats, stub = self._run_build(_wall_plan(), 'success')
+        self.assertEqual(stats['openings'], 1)
+        self.assertEqual(stats['failedOpenings'], 0)
+        self.assertTrue(any(o.get('da_kind') == 'opening' for o in stub.objects.values()))
+
+    def test_wall_opening_boolean_none_not_recorded(self):
+        """布尔返回空时墙上没切开：不能记 openings / 建代理，否则 measure 假通过。"""
+        stats, stub = self._run_build(_wall_plan(), 'none')
+        self.assertEqual(stats['openings'], 0)
+        self.assertEqual(stats['failedOpenings'], 1)
+        self.assertFalse(any(o.get('da_kind') == 'opening' for o in stub.objects.values()))
+
+    def test_wall_opening_boolean_raise_not_recorded(self):
+        stats, stub = self._run_build(_wall_plan(), 'raise')
+        self.assertEqual(stats['openings'], 0)
+        self.assertEqual(stats['failedOpenings'], 1)
+        self.assertFalse(any(o.get('da_kind') == 'opening' for o in stub.objects.values()))
+
+    def test_floor_hole_boolean_failure_counted(self):
+        plan = _wall_plan()
+        plan['openings'] = []
+        plan['rooms'] = [{
+            'id': 'R1', 'name': '房',
+            'polygon': [[0, 0], [4000, 0], [4000, 3000], [0, 3000]],
+            'area_m2': 12.0,
+            'column_cuts': [
+                {'polygon': [[1000, 1000], [1400, 1000], [1400, 1400], [1000, 1400]]}
+            ],
+        }]
+        stats, _ = self._run_build(plan, 'none')
+        self.assertEqual(stats['failedFloorHoles'], 1)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -160,7 +160,7 @@ def _apply_boolean(target, cutter) -> bool:
 
 
 def _add_floor(col, level_index: int, floor_plan: dict, elevation: float, units: str, mat,
-               holes: list | None = None, level=None) -> bool:
+               holes: list | None = None, level=None, failures: list | None = None) -> bool:
     """按真实外轮廓建楼板：矩形直接建盒，L/U 形按轮廓拆成若干个轴对齐矩形条带挖洞。"""
     outlines = [p for p in (floor_plan.get('floor_polygons') or []) if len(p) >= 3]
     if not outlines:
@@ -213,7 +213,9 @@ def _add_floor(col, level_index: int, floor_plan: dict, elevation: float, units:
                               (_mm(hy0, units) + _mm(hy1, units)) / 2.0,
                               elevation - 50.0 * MM_TO_M,
                               _mm(hx1 - hx0, units), _mm(hy1 - hy0, units), 120.0 * MM_TO_M, 0.0, None)
-            _apply_boolean(strip, cutter)
+            if not _apply_boolean(strip, cutter) and failures is not None:
+                # 楼板洞没挖出来时 measure 不回读洞口，必须显式计数交给调用方
+                failures.append({'level': level_index + 1, 'hole': hi})
     return True
 
 
@@ -254,6 +256,7 @@ def build() -> dict:
 
     stats = {'levels': 0, 'walls': 0, 'openings': 0, 'columns': 0, 'floors': 0, 'rooms': 0}
     failed_openings = 0
+    failed_floor_holes = 0
 
     for level_index, (name, elevation, plan, level) in enumerate(_iter_levels(data)):
         level_units = plan.get('units') or units
@@ -349,9 +352,11 @@ def build() -> dict:
         below_plan = None
         if level_index > 0 and isinstance(data.get('floors'), list):
             below_plan = data['floors'][level_index - 1].get('plan')
+        floor_failures = []
         if _add_floor(col, level_index, plan, elevation, level_units,
-                      floor_mat, floor_holes(plan, below_plan), level):
+                      floor_mat, floor_holes(plan, below_plan), level, floor_failures):
             stats['floors'] += 1
+        failed_floor_holes += len(floor_failures)
 
         for room in plan.get('rooms') or []:
             polygon = room.get('polygon') or []
@@ -373,6 +378,7 @@ def build() -> dict:
             stats['rooms'] += 1
 
     stats['failedOpenings'] = failed_openings
+    stats['failedFloorHoles'] = failed_floor_holes
     return stats
 
 

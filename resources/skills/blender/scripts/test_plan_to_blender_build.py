@@ -99,6 +99,14 @@ class FakeNamedCollection:
         return obj
 
 
+class FakeModifier:
+    def __init__(self, name):
+        self.name = name
+        self.operation = None
+        self.object = None
+        self.solver = None
+
+
 class FakeObject:
     def __init__(self, name, mesh=None):
         self.name = name
@@ -111,7 +119,7 @@ class FakeObject:
         self.display_type = 'TEXTURED'
         self.select = False
         self.modifiers = type('Mods', (), {
-            'new': lambda self_, name, type: type('Mod', (), {'name': name})(),
+            'new': lambda self_, name, type: FakeModifier(name),
         })()
 
     @property
@@ -204,6 +212,7 @@ class BpyStub:
 
     def __init__(self):
         self.scene = FakeScene()
+        self.boolean_fail = False
         self.materials = FakeNamedCollection(lambda n: FakeMaterial(n))
         self.meshes = FakeNamedCollection(lambda n: FakeMesh(n))
         self.collections = FakeCollections(self.scene)
@@ -224,14 +233,19 @@ class BpyStub:
 
         self._root_col = RootCol()
 
-        class Ops:
+        class OpsObject:
             @staticmethod
-            def object_select_all(action):
+            def select_all(action):
                 return None
 
             @staticmethod
-            def object_modifier_apply(modifier):
+            def modifier_apply(modifier):
+                if self.boolean_fail:
+                    raise RuntimeError('boolean failed')
                 return None
+
+        class Ops:
+            object = OpsObject()
 
         self.ops = Ops()
 
@@ -383,6 +397,51 @@ class TestBlenderBuild(unittest.TestCase):
         # 墙沿 x 轴 4m 长：厚度在 y 向，来自缺省 200mm 常量
         self.assertAlmostEqual(wall.data.da_dims[1], 0.2, places=6)
         self.assertAlmostEqual(wall.data.da_dims[0], 4.0, places=6)
+
+
+    def test_wall_opening_success_creates_proxy(self):
+        """布尔成功时洞口计入 stats 并建 da_kind=opening 代理，供 measure 回读。"""
+        plan = _plan_with_rooms(1)
+        plan['openings'] = [{'id': 'O1', 'wall': 'W1', 'type': 'door',
+                             'offset': 1000, 'width': 900, 'height': 2100}]
+        self._write_plan(plan)
+        stats = ptb.build()
+        self.assertEqual(stats['openings'], 1)
+        self.assertEqual(stats['failedOpenings'], 0)
+        kinds = [o.da.get('da_kind') for o in self.stub.scene.objects]
+        self.assertIn('opening', kinds)
+
+    def test_wall_opening_boolean_failure_counted(self):
+        plan = _plan_with_rooms(1)
+        plan['openings'] = [{'id': 'O1', 'wall': 'W1', 'type': 'door',
+                             'offset': 1000, 'width': 900, 'height': 2100}]
+        self._write_plan(plan)
+        self.stub.boolean_fail = True
+        stats = ptb.build()
+        self.assertEqual(stats['openings'], 0)
+        self.assertEqual(stats['failedOpenings'], 1)
+        kinds = [o.da.get('da_kind') for o in self.stub.scene.objects]
+        self.assertNotIn('opening', kinds)
+
+    def test_floor_hole_boolean_failure_is_counted(self):
+        """楼板洞布尔失败不能静默：failedFloorHoles 必须计数，否则楼梯洞没挖出来也一路绿灯。"""
+        plan = _plan_with_rooms(1)
+        plan['rooms'][0]['column_cuts'] = [
+            {'polygon': [[1000, 1000], [1400, 1000], [1400, 1400], [1000, 1400]]}
+        ]
+        self._write_plan(plan)
+        self.stub.boolean_fail = True
+        stats = ptb.build()
+        self.assertEqual(stats['failedFloorHoles'], 1)
+
+    def test_floor_hole_boolean_success_not_counted(self):
+        plan = _plan_with_rooms(1)
+        plan['rooms'][0]['column_cuts'] = [
+            {'polygon': [[1000, 1000], [1400, 1000], [1400, 1400], [1000, 1400]]}
+        ]
+        self._write_plan(plan)
+        stats = ptb.build()
+        self.assertEqual(stats['failedFloorHoles'], 0)
 
 
 if __name__ == '__main__':
