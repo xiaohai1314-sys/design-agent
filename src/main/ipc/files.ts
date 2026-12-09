@@ -1,4 +1,4 @@
-import { app, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, shell } from 'electron'
+import { app, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, shell, type NativeImage } from 'electron'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -25,6 +25,37 @@ const CANVAS_PACKAGE_FORMAT = 'design-agent/canvas-package@1'
 /** 缩略图磁盘缓存目录（userData/thumb-cache）：键含源路径+mtime+大小，源图变更自动失效 */
 function thumbCacheDir(): string {
   return join(app.getPath('userData'), 'thumb-cache')
+}
+
+/**
+ * 缓存未命中时的解码：JPEG/BMP 等无透明格式优先用系统缩略图接口（异步、不占主线程）；
+ * PNG/WebP/GIF 可能带透明通道，系统缩略图会合成到背景色，必须走同步解码保透明。
+ */
+async function loadThumbSource(filePath: string, ext: string): Promise<NativeImage> {
+  const mayHaveAlpha = ext === '.png' || ext === '.webp' || ext === '.gif'
+  if (!mayHaveAlpha) {
+    try {
+      const thumb = await nativeImage.createThumbnailFromPath(filePath, { width: 720, height: 720 })
+      if (!thumb.isEmpty()) return thumb
+    } catch {
+      // 某些格式/平台不提供系统缩略图
+    }
+  }
+  return nativeImage.createFromPath(filePath)
+}
+
+/** 有透明通道才存 PNG；否则存 JPEG（WebP/GIF/无透明 PNG 不再一律占无损 PNG 的体积） */
+function imageHasAlpha(img: NativeImage): boolean {
+  try {
+    const bmp = img.toBitmap() // BGRA
+    for (let i = 3; i < bmp.length; i += 4) {
+      if (bmp[i] < 255) return true
+    }
+    return false
+  } catch {
+    // 读不出像素时保守存 PNG，避免把透明图压成黑底
+    return true
+  }
 }
 
 function readThumbCache(
@@ -164,11 +195,12 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
           dataUrl: `data:${cached.meta.mime};base64,${cached.buf.toString('base64')}`
         }
       }
-      const img = nativeImage.createFromPath(filePath)
+      const img = await loadThumbSource(filePath, ext)
       if (!img.isEmpty()) {
         const { width, height } = img.getSize()
         const resized = width > 720 ? img.resize({ width: 720, quality: 'good' }) : img
-        const asPng = ext === '.png' || ext === '.webp' || ext === '.gif'
+        const mayHaveAlpha = ext === '.png' || ext === '.webp' || ext === '.gif'
+        const asPng = mayHaveAlpha && imageHasAlpha(resized)
         const mime = asPng ? 'image/png' : 'image/jpeg'
         const buf = asPng ? resized.toPNG() : resized.toJPEG(85)
         writeThumbCache(cacheKey, buf, { width, height, mime })

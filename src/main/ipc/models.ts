@@ -367,15 +367,20 @@ export function registerModelsIpc(deps: MainIpcDeps): void {
   })
   ipcMain.handle(
     IPC_CHANNELS.ModelsSearchInspiration,
-    (_e, payload: { query?: string; kind?: 'recipe' | 'asset'; limit?: number } | null) => {
+    (_e, payload: { query?: string; imagePath?: string; kind?: 'recipe' | 'asset'; limit?: number } | null) => {
       const insp = store.getModelSettings().inspiration
       const raw = payload && typeof payload === 'object' ? payload : {}
       const query = typeof raw.query === 'string' ? raw.query.slice(0, 500) : ''
+      const imagePath =
+        typeof raw.imagePath === 'string' && raw.imagePath.trim()
+          ? deps.assertAuthorizedReadPath(raw.imagePath.trim())
+          : undefined
       const limit = Number.isFinite(raw.limit) ? Math.max(1, Math.min(60, Math.floor(raw.limit!))) : 24
       return searchLocalInspiration({
         folder: insp?.folderPath,
         clipModelDir: insp?.clipModelDir,
         query,
+        imagePath,
         kind: raw.kind === 'recipe' || raw.kind === 'asset' ? raw.kind : undefined,
         limit
       })

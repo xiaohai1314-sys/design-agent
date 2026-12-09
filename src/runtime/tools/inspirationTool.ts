@@ -11,9 +11,11 @@ import type {
 } from '@shared/protocol'
 import { runWebSearch } from '@shared/webSearch'
 import { getClipEngine } from './clipEngine'
-import { cosine, decodeVector, isClipModelReady } from './clipVectors'
+import { ensureDecodableImage } from './clipImagePrep'
+import { cosine, isClipModelReady } from './clipVectors'
 import {
   INSPIRATION_INDEX_FILES,
+  inspirationVectors,
   loadInspirationIndex,
   resolveSafeInspirationPath,
   scoreInspirationRecord,
@@ -37,6 +39,8 @@ export function createSearchInspirationTool(params: {
   inspirationFolder?: string
   clipModelDir?: string
   webSearchConfig?: WebSearchConfig
+  /** 随包 Python：WebP/GIF 等非 JPEG/PNG 参考图转码用 */
+  pythonExe?: string
   signal: AbortSignal
   recordToolData: (toolCallId: string, data: InspirationToolData) => void
 }): DynamicStructuredTool {
@@ -85,7 +89,10 @@ export function createSearchInspirationTool(params: {
       let imageVec: Float32Array | null = null
       let vectorUsed = false
       const hasVectors = Boolean(
-        records?.some((rec) => Boolean(decodeVector(rec.textVector) || decodeVector(rec.imageVector)))
+        records?.some((rec) => {
+          const vec = inspirationVectors(rec)
+          return Boolean(vec.text || vec.image)
+        })
       )
       if (hasVectors && records && records.length > 0 && clipDir) {
         const engine = await getClipEngine(clipDir)
@@ -107,7 +114,9 @@ export function createSearchInspirationTool(params: {
             )
             if (imgFile) {
               try {
-                imageVec = await engine.embedImage(readFileSync(imgFile))
+                imageVec = await engine.embedImage(
+                  await ensureDecodableImage(readFileSync(imgFile), params.pythonExe)
+                )
               } catch {
                 imageVec = null
               }
@@ -141,15 +150,13 @@ export function createSearchInspirationTool(params: {
           const kw = scoreRecord(rec, tokens, query)
           let semCos = -1
           let imgCos = -1
+          const vec = inspirationVectors(rec)
           if (queryVec) {
-            const tv = decodeVector(rec.textVector)
-            if (tv) semCos = Math.max(semCos, cosine(queryVec, tv))
-            const iv = decodeVector(rec.imageVector)
-            if (iv) semCos = Math.max(semCos, cosine(queryVec, iv))
+            if (vec.text) semCos = Math.max(semCos, cosine(queryVec, vec.text))
+            if (vec.image) semCos = Math.max(semCos, cosine(queryVec, vec.image))
           }
-          if (imageVec) {
-            const iv = decodeVector(rec.imageVector)
-            if (iv) imgCos = cosine(imageVec, iv)
+          if (imageVec && vec.image) {
+            imgCos = cosine(imageVec, vec.image)
           }
           let score = kw
           if (semCos > 0) score += TEXT_VECTOR_WEIGHT * semCos

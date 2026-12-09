@@ -294,21 +294,52 @@ export class ClipEngine {
     if (!image) throw new Error(`模型未输出图像向量（outputs: ${this.outputNames.join(', ')}）`)
     return image
   }
+
+  /** 空闲释放：释放 ONNX 会话占用的内存；下次 getClipEngine 会重新加载 */
+  async dispose(): Promise<void> {
+    try {
+      await this.session.release()
+    } catch {
+      // 已释放或底层异常都不影响后续重建
+    }
+  }
 }
 
 // ---------------------------------------------------------------- 引擎单例（按模型目录缓存）
 let engineCache: { dir: string; promise: Promise<ClipEngine> } | null = null
+// runtime 进程常驻：会话约 377MB，空闲 2 分钟后释放，避免一次检索后整轮进程都占着模型
+const CLIP_ENGINE_IDLE_RELEASE_MS = 2 * 60 * 1000
+let engineIdleTimer: ReturnType<typeof setTimeout> | null = null
+
+function armEngineIdleRelease(): void {
+  if (engineIdleTimer) clearTimeout(engineIdleTimer)
+  engineIdleTimer = setTimeout(() => {
+    engineIdleTimer = null
+    const cached = engineCache
+    engineCache = null
+    if (cached) {
+      void cached.promise
+        .then((engine) => engine.dispose())
+        .catch(() => {
+          // 加载失败时没有会话可释放
+        })
+    }
+  }, CLIP_ENGINE_IDLE_RELEASE_MS)
+  engineIdleTimer.unref?.()
+}
 
 /**
  * 取引擎单例：模型文件缺失返回 null（调用方退化）；加载失败不缓存，下次调用重试。
- * 首次加载约需 10~20 秒（377MB FP16 图），后续调用复用同一会话。
+ * 首次加载约需 10~20 秒（377MB FP16 图），后续调用复用同一会话；空闲 2 分钟后释放。
  */
 export async function getClipEngine(modelDir: string | undefined): Promise<ClipEngine | null> {
   const dir = modelDir?.trim() ?? ''
   if (!dir || !isClipModelReady(dir)) return null
   if (engineCache && engineCache.dir === dir) {
     try {
-      return await engineCache.promise
+      const engine = await engineCache.promise
+      armEngineIdleRelease()
+      return engine
     } catch {
       engineCache = null
       return null
@@ -317,7 +348,9 @@ export async function getClipEngine(modelDir: string | undefined): Promise<ClipE
   const promise = ClipEngine.create(dir)
   engineCache = { dir, promise }
   try {
-    return await promise
+    const engine = await promise
+    armEngineIdleRelease()
+    return engine
   } catch {
     if (engineCache?.promise === promise) engineCache = null
     return null

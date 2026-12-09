@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Eye, Image as ImageIcon, LayoutGrid, LoaderCircle, Search, Sparkles } from 'lucide-react'
+import { Eye, Image as ImageIcon, ImagePlus, LayoutGrid, LoaderCircle, Search, Sparkles } from 'lucide-react'
 import clsx from 'clsx'
 import type { AgentAttachment, InspirationHit } from '@shared/protocol'
 import { useWorkspaceStore } from '../store/useWorkspaceStore'
@@ -87,6 +87,9 @@ export const InspirationGallery: React.FC<{
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [vectorUsed, setVectorUsed] = useState(false)
+  const [imageUsed, setImageUsed] = useState(false)
+  const [imagePath, setImagePath] = useState<string | null>(null)
+  const [imageName, setImageName] = useState('')
   const [total, setTotal] = useState(0)
   const [hits, setHits] = useState<InspirationHit[]>([])
   const requestIdRef = useRef(0)
@@ -98,38 +101,63 @@ export const InspirationGallery: React.FC<{
     }
   }, [])
 
-  const runSearch = useCallback(async (q: string, k: 'all' | 'recipe' | 'asset') => {
-    const requestId = ++requestIdRef.current
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await window.designAgent.models.searchInspiration({
-        query: q,
-        kind: k === 'all' ? undefined : k,
-        limit: 24
-      })
-      if (!mountedRef.current || requestId !== requestIdRef.current) return
-      if (!res.ok) {
-        setError(res.error ?? '检索失败')
-        setHits([])
-        setTotal(0)
-        setVectorUsed(false)
-      } else {
-        setHits(res.hits)
-        setTotal(res.total)
-        setVectorUsed(res.vectorUsed)
+  const runSearch = useCallback(
+    async (q: string, k: 'all' | 'recipe' | 'asset', refImage?: string | null) => {
+      const requestId = ++requestIdRef.current
+      setLoading(true)
+      setError(null)
+      try {
+        const res = await window.designAgent.models.searchInspiration({
+          query: q,
+          ...(refImage ? { imagePath: refImage } : {}),
+          kind: k === 'all' ? undefined : k,
+          limit: 24
+        })
+        if (!mountedRef.current || requestId !== requestIdRef.current) return
+        if (!res.ok) {
+          setError(res.error ?? '检索失败')
+          setHits([])
+          setTotal(0)
+          setVectorUsed(false)
+          setImageUsed(false)
+        } else {
+          setHits(res.hits)
+          setTotal(res.total)
+          setVectorUsed(res.vectorUsed)
+          setImageUsed(res.imageUsed)
+        }
+      } catch (err) {
+        if (!mountedRef.current || requestId !== requestIdRef.current) return
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        if (mountedRef.current && requestId === requestIdRef.current) setLoading(false)
       }
+    },
+    []
+  )
+
+  const pickReferenceImage = async (): Promise<void> => {
+    try {
+      const picked = await window.designAgent.agent.pickFiles()
+      const img = picked.find((file) => /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.path))
+      if (!img) return
+      setImagePath(img.path)
+      setImageName(img.name)
+      await runSearch(query, kind, img.path)
     } catch (err) {
-      if (!mountedRef.current || requestId !== requestIdRef.current) return
       setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      if (mountedRef.current && requestId === requestIdRef.current) setLoading(false)
     }
-  }, [])
+  }
+
+  const clearReferenceImage = (): void => {
+    setImagePath(null)
+    setImageName('')
+    void runSearch(query, kind, null)
+  }
 
   useEffect(() => {
-    void runSearch(query, kind)
-    // 切换分类时保留当前 query，不做清空
+    void runSearch(query, kind, imagePath)
+    // 切换分类时保留当前 query 与参考图，不做清空
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind, runSearch])
 
@@ -169,7 +197,7 @@ export const InspirationGallery: React.FC<{
           className="flex items-center gap-1.5"
           onSubmit={(e) => {
             e.preventDefault()
-            void runSearch(query, kind)
+            void runSearch(query, kind, imagePath)
           }}
         >
           <div className="relative w-64">
@@ -185,12 +213,43 @@ export const InspirationGallery: React.FC<{
           <Button type="submit" variant="secondary" size="sm" disabled={loading}>
             {loading ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : '检索'}
           </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={loading}
+            onClick={() => void pickReferenceImage()}
+            title="选一张参考图，按视觉相似度检索灵感库"
+          >
+            <ImagePlus className="w-3.5 h-3.5" />
+            <span>以图搜图</span>
+          </Button>
         </form>
       </div>
 
+      {imagePath && (
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-violet-50 border border-violet-200 text-xs text-violet-800">
+          <ImagePlus className="w-3 h-3 shrink-0" />
+          <span className="truncate max-w-72">参考图：{imageName || imagePath}</span>
+          <button
+            type="button"
+            onClick={clearReferenceImage}
+            title="清除参考图，回到文本检索"
+            className="text-violet-500 hover:text-violet-900 cursor-pointer"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {!error && (
         <div className="text-xs text-muted-ink">
-          共命中 {total} 条{vectorUsed ? ' · 已启用 CLIP 语义排序' : ' · 关键词排序（支持输入中文描述做语义召回）'}
+          共命中 {total} 条
+          {imageUsed
+            ? ' · 已按参考图相似度排序'
+            : vectorUsed
+              ? ' · 已启用 CLIP 语义排序'
+              : ' · 关键词排序（支持输入中文描述做语义召回）'}
         </div>
       )}
 

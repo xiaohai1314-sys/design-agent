@@ -42,8 +42,9 @@ describe('search_inspiration 以图搜图失败提示', () => {
         ]
       })
     )
-    // 占位参考图：真实解码由被 mock 的 embedImage 决定，这里只需文件存在
-    writeFileSync(join(folder, 'ref.png'), Buffer.from('not-a-real-image'))
+    // 占位参考图：真实解码由被 mock 的 embedImage 决定，这里只需文件存在且是 PNG 魔数
+    // （查询侧会先做「是否可解码格式」判断，非 JPEG/PNG 会走 Python 转码）
+    writeFileSync(join(folder, 'ref.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
   })
 
   afterEach(() => {

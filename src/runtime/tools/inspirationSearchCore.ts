@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { InspirationHit, InspirationIndexRecord } from '@shared/protocol'
 import { isPathWithinRoot } from '@shared/workspacePaths'
+import { decodeVector } from './clipVectors'
 
 export const INSPIRATION_INDEX_FILES = ['inspiration-index.json', 'inspiration-index-v2.json']
 
@@ -18,6 +19,27 @@ interface LoadedIndex {
 }
 
 const indexCache = new Map<string, LoadedIndex>()
+
+/**
+ * 解码后的向量按记录对象缓存：索引记录本身已按 mtime 缓存，同一份索引内的记录对象稳定，
+ * 重复查询（以及同一条记录同时参与文本/图像相似度）只解码一次 Base64。
+ * 记录随索引缓存淘汰后由 GC 一并回收，不需要额外失效逻辑。
+ */
+const vectorCache = new WeakMap<
+  InspirationIndexRecord,
+  { text: Float32Array | null; image: Float32Array | null }
+>()
+
+export function inspirationVectors(rec: InspirationIndexRecord): {
+  text: Float32Array | null
+  image: Float32Array | null
+} {
+  const cached = vectorCache.get(rec)
+  if (cached) return cached
+  const decoded = { text: decodeVector(rec.textVector), image: decodeVector(rec.imageVector) }
+  vectorCache.set(rec, decoded)
+  return decoded
+}
 
 function parseIndexFile(indexPath: string): InspirationIndexRecord[] {
   const parsed = JSON.parse(readFileSync(indexPath, 'utf8')) as {

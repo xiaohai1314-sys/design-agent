@@ -1100,9 +1100,11 @@ export interface DesignAgentBridgeApi {
       clipModelDir?: string
     }) => Promise<InspirationRebuildResult>
     onInspirationRebuildProgress: (cb: (p: InspirationRebuildProgress) => void) => () => void
-    /** 本地灵感/素材库检索（关键词 + 可选 CLIP 语义向量） */
+    /** 本地灵感/素材库检索（关键词 + 可选 CLIP 语义向量 / 以图搜图） */
     searchInspiration: (payload: {
       query: string
+      /** 以图搜图：参考图路径（需已授权读取） */
+      imagePath?: string
       kind?: 'recipe' | 'asset'
       limit?: number
     }) => Promise<{
@@ -1111,6 +1113,7 @@ export interface DesignAgentBridgeApi {
       indexTotal: number
       total: number
       vectorUsed: boolean
+      imageUsed: boolean
       hits: InspirationHit[]
       error?: string
     }>

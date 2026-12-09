@@ -1,5 +1,12 @@
 import jpeg from 'jpeg-js'
 import { PNG } from 'pngjs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const execFileAsync = promisify(execFile)
 
 /**
  * CLIP 图像预处理（自 clipEngine.ts 外移：本模块不依赖 onnxruntime，
@@ -27,6 +34,55 @@ export function decodeImage(buf: Buffer | Uint8Array): DecodedImage {
     return { width: png.width, height: png.height, data: png.data }
   }
   throw new Error('不支持的图片格式（仅 JPEG / PNG）')
+}
+
+/** 是否为 decodeImage 原生支持的格式（JPEG / PNG） */
+export function isDecodableImage(buf: Buffer | Uint8Array): boolean {
+  return (
+    (buf[0] === 0xff && buf[1] === 0xd8) ||
+    (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47)
+  )
+}
+
+/**
+ * 查询侧以图搜图：WebP / GIF / BMP 等没有内置解码器，用随包 Python 的 Pillow 转成 PNG。
+ * JPEG / PNG 原样返回；转换失败抛错，由调用方按「以图搜图未生效」如实提示。
+ */
+export async function ensureDecodableImage(
+  buf: Buffer | Uint8Array,
+  pythonExe?: string
+): Promise<Buffer> {
+  const input = Buffer.from(buf)
+  if (isDecodableImage(input)) return input
+  const exe = pythonExe?.trim()
+  if (!exe) throw new Error('该图片格式需要本地 Python 解码，但未配置 Python 运行时')
+  const dir = mkdtempSync(join(tmpdir(), 'clip-img-'))
+  const src = join(dir, 'input.bin')
+  const dst = join(dir, 'output.png')
+  try {
+    writeFileSync(src, input)
+    const pyCode = `
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1])
+if im.mode not in ("RGB", "RGBA"):
+    im = im.convert("RGBA")
+im.save(sys.argv[2], "PNG")
+`
+    await execFileAsync(exe, ['-c', pyCode, src, dst], {
+      timeout: 30000,
+      windowsHide: true,
+      maxBuffer: 8 * 1024 * 1024,
+      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
+    })
+    return readFileSync(dst)
+  } finally {
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // 临时目录清理失败不影响结果
+    }
+  }
 }
 
 /**

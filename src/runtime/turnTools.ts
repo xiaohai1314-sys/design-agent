@@ -240,6 +240,7 @@ export function createTurnTools(params: TurnToolsParams): {
     inspirationFolder: params.inspirationFolder,
     clipModelDir: params.clipModelDir,
     webSearchConfig: params.webSearchConfig,
+    pythonExe: params.pythonExe,
     signal,
     recordToolData: params.recordToolData
   })
