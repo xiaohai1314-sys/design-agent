@@ -34,9 +34,11 @@ export class RegulationClauseService {
     if (chunks.length === 0) {
       return {
         ...empty,
-        // PDF 语料其实已由 reg-indexer 建到条文级，只是本服务只读 JSON 语料，
-        // 这里要说清楚「去哪看」，别让用户以为库里没有这条
-        error: '本地 JSON 语料里没有该条文（当前规范库是 PDF 索引）：请用阅读器里的「PDF 第 N 页」查看原文版面'
+        // PDF 语料其实已由 reg-indexer 建到条文级，只是本服务只读 JSON 语料。
+        // 不能直接说「用 PDF 第 N 页按钮」——未核实引用没有本轮检索结果兜底时，
+        // 阅读器里根本没有这个按钮，那句话会把用户指向不存在的控件。
+        error:
+          '本地语料里没有该条文的 JSON 记录（当前规范库是 PDF 索引）；如条文来自本轮检索结果，可用「PDF 第 N 页」查看原文版面，否则请重新检索核实后再作答'
       }
     }
 
