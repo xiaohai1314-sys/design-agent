@@ -4,11 +4,14 @@ import {
   AlignJustify,
   AlignLeft,
   AlignRight,
+  ArrowDown,
+  ArrowUp,
   Bold,
   Check,
   CheckSquare,
   ImagePlus,
   LoaderCircle,
+  Plus,
   Redo2,
   Sparkles,
   Trash2,
@@ -528,6 +531,16 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
     }
   }
 
+  /** 增页：复制当前页插到其后（保留版式与元素，改起来比空白页快） */
+  const addSlide = async (): Promise<void> => {
+    if (!activeSlide) return
+    await applyOps([{ op: 'add_slide', slideId: activeSlide.slideId }])
+  }
+
+  const moveSlideTo = async (slideId: string, toIndex: number): Promise<void> => {
+    await applyOps([{ op: 'move_slide', slideId, toIndex }])
+  }
+
   const deleteSlide = async (slideId: string): Promise<void> => {
     if (!deck || deck.slides.length <= 1) return
     if (!window.confirm('删除这一页？删除后可以用工具栏的「撤销」恢复。')) return
@@ -744,12 +757,49 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                     <Trash2 className="w-3 h-3" />
                   </button>
                 )}
+                <div className="absolute top-1 right-1 flex flex-col gap-0.5 opacity-0 group-hover:opacity-100">
+                  {sl.index > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void moveSlideTo(sl.slideId, sl.index - 2)
+                      }}
+                      className="p-0.5 rounded text-subtle-ink hover:text-ink hover:bg-surface-hover cursor-pointer"
+                      title="上移一页"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                  )}
+                  {sl.index < deck.slides.length && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void moveSlideTo(sl.slideId, sl.index)
+                      }}
+                      className="p-0.5 rounded text-subtle-ink hover:text-ink hover:bg-surface-hover cursor-pointer"
+                      title="下移一页"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
             )
           })}
+          <button
+            type="button"
+            onClick={() => void addSlide()}
+            title="复制当前页并插到其后"
+            className="w-full flex items-center justify-center gap-1 rounded-lg border border-dashed border-line-strong py-1.5 text-xs text-muted-ink hover:border-brand hover:text-brand cursor-pointer"
+          >
+            <Plus className="w-3 h-3" />
+            新增页
+          </button>
         </div>
 
-        <div className="flex-1 min-w-0 overflow-auto rounded-xl border border-line bg-line/70 p-3 flex flex-col items-center justify-start gap-3">
+        <div className="flex-1 min-w-0 overflow-auto rounded-xl border border-line bg-line/70 p-3 flex flex-col items-center justify-start gap-2">
           {activeSlide && (
             <>
               <div

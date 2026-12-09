@@ -3,6 +3,7 @@ import { posix } from 'node:path'
 import JSZip from 'jszip'
 import type { PptOperation } from '@shared/protocol'
 import { maxNumericSuffix, parseDataUrl, replaceImage } from './pptMediaOps'
+import { deleteSlide, duplicateSlide, moveSlide } from './pptSlideOps'
 import { findGroupXformForShape, patchXfrm } from './pptGroupXform'
 import { patchRPrChildren } from './pptRpr'
 
@@ -538,80 +539,6 @@ async function addNoteToSlide(
 }
 
 /** 按真实 XML 路径删页：从 rels 反查 rId，再从 presentation.xml 移除 sldId */
-async function deleteSlide(zip: JSZip, slideXmlPath: string): Promise<boolean> {
-  const presFile = zip.file('ppt/presentation.xml')
-  const relsFile = zip.file('ppt/_rels/presentation.xml.rels')
-  if (!presFile || !relsFile) return false
-  let rels = await relsFile.async('string')
-  let pres = await presFile.async('string')
-
-  const baseName = slideXmlPath.split('/').pop() ?? ''
-  if (!baseName) return false
-  const relElements = rels.match(/<Relationship\b[^>]*(?:\/>|>[\s\S]*?<\/Relationship>)/g) ?? []
-  const relElement = relElements.find((el) => {
-    const type = /Type="([^"]+)"/.exec(el)?.[1] ?? ''
-    const target = /Target="([^"]+)"/.exec(el)?.[1] ?? ''
-    return type.endsWith('/slide') && target.split('/').pop() === baseName
-  })
-  if (!relElement) return false
-  const idMatch = /Id="([^"]+)"/.exec(relElement)
-  if (!idMatch) return false
-  rels = rels.replace(relElement, '')
-  pres = pres.replace(
-    new RegExp(`<p:sldId\\b[^>]*r:id="${idMatch[1]}"[^>]*(?:/>|>[\\s\\S]*?</p:sldId>)`),
-    ''
-  )
-
-  const slideRelsPath = `ppt/slides/_rels/${baseName}.rels`
-  const slideRelsFile = zip.file(slideRelsPath)
-  if (slideRelsFile) {
-    const slideRels = await slideRelsFile.async('string')
-    const notesTarget = (slideRels.match(/<Relationship\b[^>]*(?:\/>|>[\s\S]*?<\/Relationship>)/g) ?? [])
-      .map((el) => ({
-        type: /Type="([^"]+)"/.exec(el)?.[1] ?? '',
-        target: /Target="([^"]+)"/.exec(el)?.[1] ?? ''
-      }))
-      .find((r) => r.type.endsWith('/notesSlide'))?.target
-    if (notesTarget) {
-      const notesPath = notesTarget.replace(/^(\.\.\/)+/, 'ppt/').replace(/^\/+/, '')
-      zip.remove(notesPath)
-      const notesBase = notesPath.split('/').pop() ?? ''
-      if (notesBase) zip.remove(`ppt/notesSlides/_rels/${notesBase}.rels`)
-      const ctFile = zip.file('[Content_Types].xml')
-      if (ctFile) {
-        const ct = await ctFile.async('string')
-        const nextCt = ct.replace(
-          new RegExp(
-            `<Override\\b[^>]*PartName="/${notesPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*(?:/>|>[\\s\\S]*?</Override>)`,
-            'i'
-          ),
-          ''
-        )
-        if (nextCt !== ct) zip.file('[Content_Types].xml', nextCt)
-      }
-    }
-  }
-
-  zip.file('ppt/presentation.xml', pres)
-  zip.file('ppt/_rels/presentation.xml.rels', rels)
-  zip.remove(slideXmlPath)
-  zip.remove(slideRelsPath)
-  // 同步移除 [Content_Types].xml 里该幻灯片的 Override，否则 PowerPoint 会报文件损坏
-  const ctFile = zip.file('[Content_Types].xml')
-  if (ctFile) {
-    const ct = await ctFile.async('string')
-    const nextCt = ct.replace(
-      new RegExp(
-        `<Override\\b[^>]*PartName="/${slideXmlPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*(?:/>|>[\\s\\S]*?</Override>)`,
-        'i'
-      ),
-      ''
-    )
-    if (nextCt !== ct) zip.file('[Content_Types].xml', nextCt)
-  }
-  return true
-}
-
 async function readSlideSize(zip: JSZip): Promise<{ w: number; h: number }> {
   const pres = zip.file('ppt/presentation.xml')
   if (!pres) return { w: DEFAULT_W, h: DEFAULT_H }
@@ -670,6 +597,7 @@ async function resolveSlideXmlPaths(zip: JSZip): Promise<string[]> {
  * 不新增元素、不动 XML 结构——只换 media 字节与（必要时）rels 的 Target，
  * 这样既保住原有裁剪/尺寸/层级，也不会在页面上多出一张图。
  */
+/** 在 presentation.xml.rels 里按目标文件名找某页的 rId（删/增/排序都要用） */
 export async function applyPptOperationsToFile(
   pptPath: string,
   operations: PptOperation[]
@@ -695,6 +623,15 @@ export async function applyPptOperationsToFile(
         continue
       }
       const slideXmlPath = slideXmlPaths[slideIdx]
+      if (op.op === 'add_slide') {
+        // 复制当前页（含 rels）插到其后；新增页要让调用方重新解析 deck 才能拿到 slideId
+        if (slideXmlPath && (await duplicateSlide(zip, slideXmlPath))) appliedCount++
+        continue
+      }
+      if (op.op === 'move_slide') {
+        if (slideXmlPath && (await moveSlide(zip, slideXmlPath, op.toIndex ?? 0))) appliedCount++
+        continue
+      }
       const file = slideXmlPath ? zip.file(slideXmlPath) : null
       if (!file || !slideXmlPath) continue
       const xml = await file.async('string')

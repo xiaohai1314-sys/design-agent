@@ -24,6 +24,8 @@ export type PptOperationKind =
   | 'reorder'
   | 'delete_element'
   | 'delete_slide'
+  | 'add_slide'
+  | 'move_slide'
   | 'set_background'
   | 'insert_text'
   | 'insert_image'
@@ -49,4 +51,6 @@ export interface PptOperation {
   direction?: 'front' | 'back'
   /** 插入图片：data:image/...;base64,... */
   dataUrl?: string
+  /** move_slide：目标位置（0 起，按播放顺序） */
+  toIndex?: number
 }
