@@ -123,7 +123,7 @@ function armIdleRelease(dir: string, slot: EngineSlot): void {
   slot.timer.unref?.()
 }
 
-/** 取（或新建）文本嵌入引擎；模型未就绪返回 null，调用方退回纯 BM25 */
+/** 取（或新建）文本嵌入引擎；模型未就绪返回 null，调用方退回纯关键词打分 */
 export async function getTextEmbedEngine(modelDir: string): Promise<TextEmbedEngine | null> {
   if (!isTextEmbedModelReady(modelDir)) return null
   const key = modelDir.replace(/\\/g, '/').toLowerCase()

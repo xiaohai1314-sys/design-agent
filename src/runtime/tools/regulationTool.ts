@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
@@ -20,7 +20,7 @@ import { collectRegulationFiles, loadChunksFromFile } from './regulationFallback
 const execFileAsync = promisify(execFile)
 
 /**
- * 语义向量召回：模型与侧车索引都存在时才启用；任何失败都静默退回 BM25。
+ * 语义向量召回：模型与侧车索引都存在时才启用；任何失败都静默退回关键词打分。
  * 动态导入 onnxruntime，未下载模型时不把 ONNX 拉进运行时。
  */
 async function querySemanticChunks(params: {
@@ -107,12 +107,30 @@ export interface RegulationSearchOutcome {
   chunks: RegulationChunk[]
 }
 
+/** 语料缓存：文件大小与修改时间都没变就复用，避免每次检索重读重解析整个语料库 */
+let corpusCache: { folder: string; stamp: string; chunks: RegulationChunk[] } | null = null
+
 /** 加载规范库目录里的全部整理语料条文 */
 async function loadCorpusChunks(folder: string): Promise<RegulationChunk[]> {
+  const files = collectRegulationFiles(folder)
+  const stamp = files
+    .map((file) => {
+      try {
+        const s = statSync(file)
+        return `${file}:${s.size}:${s.mtimeMs}`
+      } catch {
+        return `${file}:?`
+      }
+    })
+    .join('|')
+  if (corpusCache && corpusCache.folder === folder && corpusCache.stamp === stamp) {
+    return corpusCache.chunks
+  }
   const allChunks: RegulationChunk[] = []
-  for (const f of collectRegulationFiles(folder)) {
+  for (const f of files) {
     allChunks.push(...(await loadChunksFromFile(f, folder)))
   }
+  corpusCache = { folder, stamp, chunks: allChunks }
   return allChunks
 }
 
@@ -167,10 +185,10 @@ export async function searchRegulationChunks(
     .sort((a, b) => b.score - a.score)
     .map((x) => x.chunk)
 
-  // BM25 前 30 条作融合池：语义召回存在时用 RRF 融合（语义命中的条文即使
-  // 关键词分低也能靠向量排名上来），否则直接取 BM25 前 8 条。
+  // 关键词打分前 30 条作融合池：语义召回存在时用 RRF 融合（语义命中的条文即使
+  // 关键词分低也能靠向量排名上来），否则直接取关键词前 8 条。
   let chunks = ranked.slice(0, 8)
-  let engineLabel = 'bm25'
+  let engineLabel = 'keyword'
   const semantic = await querySemanticChunks({
     modelDir: options.textEmbedModelDir,
     indexDir: options.regSemanticDir,
@@ -189,7 +207,7 @@ export async function searchRegulationChunks(
             cite: chunk.cite
           })
       ).slice(0, 8)
-      engineLabel = 'hybrid-bm25-vector'
+      engineLabel = 'hybrid-keyword-vector'
     } else {
       // 关键词零命中时向量召回兜底（换说法提问靠它），与旧索引路径的行为一致
       chunks = semantic.slice(0, 8)

@@ -6,11 +6,11 @@
 export const REG_SEMANTIC_VERSION = 1
 export const REG_SEMANTIC_MANIFEST_FILE = 'manifest.json'
 export const REG_SEMANTIC_VECTORS_FILE = 'vectors.f32'
-/** 侧车条目里保留的正文长度（向量命中不在 BM25 结果里时也要有可读片段） */
+/** 侧车条目里保留的正文长度（向量命中不在关键词结果里时也要有可读片段） */
 export const REG_SEMANTIC_SNIPPET_CHARS = 800
 
 export interface RegSemanticEntry {
-  /** sourceFile#pageNo#clauseId#cite 的小写归一值，与 BM25 结果对齐 */
+  /** sourceFile#pageNo#clauseId#cite 的小写归一值，与关键词结果对齐 */
   key: string
   sourceFile: string
   pageNo: number
@@ -80,7 +80,7 @@ export function regSemanticKey(input: {
 
 /**
  * Reciprocal Rank Fusion：多路召回按名次融合，不依赖各引擎分数量纲。
- * 同一 key 在前面的列表里出现过时保留前面的对象（BM25 的片段与元数据更完整）。
+ * 同一 key 在前面的列表里出现过时保留前面的对象（关键词结果的片段与元数据更完整）。
  */
 export function fuseRrf<T>(lists: T[][], keyOf: (item: T) => string, k = 60): T[] {
   const scores = new Map<string, number>()

@@ -33,18 +33,18 @@ describe('语义索引共享逻辑', () => {
   })
 
   it('RRF：双路都命中的排最前，同 key 保留前一路的对象', () => {
-    const bm25 = [
-      { id: 'a', from: 'bm25' },
-      { id: 'b', from: 'bm25' }
+    const keyword = [
+      { id: 'a', from: 'keyword' },
+      { id: 'b', from: 'keyword' }
     ]
     const vector = [
       { id: 'b', from: 'vector' },
       { id: 'c', from: 'vector' }
     ]
-    const fused = fuseRrf([bm25, vector], (item) => item.id)
-    // b 两路都命中（1/62 + 1/61）> a 仅 BM25 第一名（1/61）> c 仅向量第二名（1/62）
+    const fused = fuseRrf([keyword, vector], (item) => item.id)
+    // b 两路都命中（1/62 + 1/61）> a 仅关键词第一名（1/61）> c 仅向量第二名（1/62）
     expect(fused.map((item) => item.id)).toEqual(['b', 'a', 'c'])
-    expect(fused.find((item) => item.id === 'b')?.from).toBe('bm25')
+    expect(fused.find((item) => item.id === 'b')?.from).toBe('keyword')
   })
 
   it('RRF：空列表不报错', () => {

@@ -53,7 +53,7 @@ export interface TurnToolsParams {
   imageGenConfig?: ImageGenConfig
   webSearchConfig?: WebSearchConfig
   regulationFolder?: string
-  /** 语义模型目录与侧车索引目录：两者齐备时规范检索走 BM25 + 向量混合 */
+  /** 语义模型目录与侧车索引目录：两者齐备时规范检索走关键词 + 向量混合 */
   textEmbedModelDir?: string
   regSemanticDir?: string
   documentFolder?: string

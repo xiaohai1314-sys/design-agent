@@ -7,8 +7,8 @@ import { formatCorpusDate } from './corpusFormat'
 const mb = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)}MB`
 
 /**
- * 规范语义索引：下载本地中文嵌入模型，并给 SQLite 索引补一份向量侧车。
- * 两者就绪后，规范检索从纯 BM25 升级为 BM25 + 向量 RRF 融合。
+ * 规范语义索引：下载本地中文嵌入模型，并给规范语料补一份向量侧车。
+ * 两者就绪后，规范检索从纯关键词打分升级为关键词 + 向量 RRF 融合。
  */
 export const SemanticIndexCard: React.FC = () => {
   const [status, setStatus] = useState<RegulationSemanticStatus | null>(null)
@@ -74,7 +74,7 @@ export const SemanticIndexCard: React.FC = () => {
             语义检索（混合检索）
           </div>
           <div className="text-xs text-subtle-ink mt-0.5">
-            本地中文向量模型 + SQLite BM25 双路召回，按名次融合。模型约 24MB，下载后完全离线；未启用时保持纯 BM25。
+            本地中文向量模型 + 关键词打分双路召回，按名次融合。模型约 24MB，下载后完全离线；未启用时保持纯关键词打分。
           </div>
         </div>
         <span
