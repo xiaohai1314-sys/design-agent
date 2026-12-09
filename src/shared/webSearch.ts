@@ -66,6 +66,12 @@ async function fetchWithRetry(
   const doFetch = (): Promise<Response> => fetch(input, { ...init, signal: withSearchTimeout(signal) })
   let resp = await doFetch()
   if (resp.status === 429 || resp.status >= 500) {
+    // 先释放首个失败响应的连接再重试，避免未消费的 body 占着 socket 直到 GC
+    try {
+      await resp.body?.cancel()
+    } catch {
+      // 取消失败无碍，照常重试
+    }
     await delay(800, signal)
     resp = await doFetch()
   }

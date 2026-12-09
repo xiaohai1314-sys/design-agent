@@ -153,4 +153,27 @@ describe('runWebSearch（联网检索通道）', () => {
     expect(body.count).toBe(3)
     expect(body.freshness).toBe('oneMonth')
   })
+
+  test('瞬时 5xx 退避后重试一次并采用第二次结果', async () => {
+    let calls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        calls += 1
+        if (calls === 1) return new Response('busy', { status: 503 })
+        return new Response(
+          JSON.stringify({ results: [{ title: 'ok', url: 'https://example.com/x', content: 'body' }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      })
+    )
+    const { provider, results } = await runWebSearch({
+      config: { enabled: true, provider: 'tavily', apiKey: 'tvly-test' },
+      query: '测试',
+      signal: signal()
+    })
+    expect(calls).toBe(2)
+    expect(provider).toBe('tavily')
+    expect(results[0]).toMatchObject({ title: 'ok', url: 'https://example.com/x' })
+  })
 })
