@@ -146,10 +146,13 @@ def render_markdown(plan_path, plan, rules, findings, image_name, building_type=
     fails = [f for f in findings if f["status"] == "fail"]
     warns = [f for f in findings if f["status"] == "warn"]
     passes = [f for f in findings if f["status"] == "pass"]
+    rules_label = rules.get("name", "")
+    if rules.get("version"):
+        rules_label = f"{rules_label}（规则版本 {rules['version']}）"
     lines = [
         f"# 规范初查：{Path(plan_path).name}",
         "",
-        f"> 规则：{rules.get('name', '')}。{rules.get('note', '')}",
+        f"> 规则：{rules_label}。{rules.get('note', '')}",
         "",
     ]
     if building_type:
@@ -298,7 +301,7 @@ def main():
         md_path.parent.mkdir(parents=True, exist_ok=True)
         md_path.write_text(render_uncovered(plan_path, plan, rules, building_type, covered_types, type_source), encoding="utf-8")
         md_path.with_suffix(".json").write_text(
-            json.dumps({"rules": rules.get("name"), "building_type": building_type, "building_type_source": type_source, "covered": False, "findings": []}, ensure_ascii=False, indent=1),
+            json.dumps({"rules": rules.get("name"), "rulesVersion": rules.get("version"), "building_type": building_type, "building_type_source": type_source, "covered": False, "findings": []}, ensure_ascii=False, indent=1),
             encoding="utf-8",
         )
         print(f"# 规范初查：{plan_path.name}")
@@ -313,7 +316,7 @@ def main():
         md_path.parent.mkdir(parents=True, exist_ok=True)
         md_path.write_text(render_unreliable(plan_path, plan, coverage), encoding="utf-8")
         md_path.with_suffix(".json").write_text(
-            json.dumps({"rules": rules.get("name"), "building_type": building_type, "covered": True, "room_coverage": round(coverage, 3), "findings": []}, ensure_ascii=False, indent=1),
+            json.dumps({"rules": rules.get("name"), "rulesVersion": rules.get("version"), "building_type": building_type, "covered": True, "room_coverage": round(coverage, 3), "findings": []}, ensure_ascii=False, indent=1),
             encoding="utf-8",
         )
         print(f"# 规范初查：{plan_path.name}")
@@ -338,7 +341,7 @@ def main():
     md_path.parent.mkdir(parents=True, exist_ok=True)
     md_path.write_text(render_markdown(plan_path, plan, rules, findings, image_name, building_type, type_source), encoding="utf-8")
     md_path.with_suffix(".json").write_text(
-        json.dumps({"rules": rules.get("name"), "building_type": building_type, "covered": True, "findings": findings}, ensure_ascii=False, indent=1),
+        json.dumps({"rules": rules.get("name"), "rulesVersion": rules.get("version"), "building_type": building_type, "covered": True, "findings": findings}, ensure_ascii=False, indent=1),
         encoding="utf-8",
     )
 

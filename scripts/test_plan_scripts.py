@@ -214,7 +214,17 @@ def test_xlsx():
         check("房间明细合计行是公式", str(detail["E3"].value).startswith("=SUM("), True)
 
         quote_ws = wb["报价单"]
-        check("报价单金额列是公式", str(quote_ws["I2"].value).startswith("=ROUND("), True)
+        # 报价单顶部有「估算底稿」免责头与表头，首行数据不在 I2；按内容找第一条金额公式
+        quote_formula = next(
+            (
+                str(c.value)
+                for row in quote_ws.iter_rows()
+                for c in row
+                if isinstance(c.value, str) and c.value.startswith("=ROUND(")
+            ),
+            "",
+        )
+        check("报价单金额列是公式", quote_formula.startswith("=ROUND("), True)
         check("报价单含合计行", any("合计" in str(c.value) for row in quote_ws.iter_rows() for c in row), True)
 
         summary = wb["工程量汇总"]

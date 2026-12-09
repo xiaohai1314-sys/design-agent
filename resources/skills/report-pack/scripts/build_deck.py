@@ -220,7 +220,10 @@ def build(manifest_path):
         bad = [f for f in findings if f["status"] != "pass"]
         n += 1
         slide = page(prs, "规范初查", n)
-        summary = f"共 {len(findings)} 项，不满足 {sum(1 for f in bad if f['status'] == 'fail')} 项，需注意 {sum(1 for f in bad if f['status'] == 'warn')} 项（{data.get('rules', '')}；正式结论以现行规范条文为准）"
+        rules_label = data.get("rules", "")
+        if data.get("rulesVersion"):
+            rules_label = f"{rules_label}（规则版本 {data['rulesVersion']}）"
+        summary = f"共 {len(findings)} 项，不满足 {sum(1 for f in bad if f['status'] == 'fail')} 项，需注意 {sum(1 for f in bad if f['status'] == 'warn')} 项（{rules_label}；正式结论以现行规范条文为准）"
         textbox(slide, Inches(0.7), Inches(1.2), Inches(11.9), Inches(0.6), summary, size=13, color=MUTED)
         rows = [["状态", "项目", "位置", "实际 / 要求", "依据"]] + [["不满足" if f["status"] == "fail" else "需注意", f["item"], f["location"], f["detail"], f["clause"]] for f in bad[:10]]
         if len(rows) == 1:
