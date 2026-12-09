@@ -58,12 +58,9 @@ import {
 import {
   registerMcpPreviewIpc
 } from './ipc/mcpPreview'
-import {
-  registerModelsIpc
-} from './ipc/models'
-import {
-  registerPickersIpc
-} from './ipc/pickers'
+import { registerModelsIpc } from './ipc/models'
+import { registerPickersIpc } from './ipc/pickers'
+import { recordOutbound } from './outboundLog'
 import {
   registerProjectsIpc
 } from './ipc/projects'
@@ -445,6 +442,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
 
   runtimeHost.on('outbound', (event: RuntimeOutbound) => {
     store.applyRuntimeEventToTranscript(event)
+    if (event.type === 'outbound_request') recordOutbound('runtime', event.url, event.method)
     if (event.type === 'job-event') jobManager.applyRuntimeJobEvent(event)
     else if (event.type === 'subagent') mirrorAsyncSubagentEvent(jobManager, runtimeHost, event)
     if (event.type === 'done' || event.type === 'aborted' || event.type === 'error') {

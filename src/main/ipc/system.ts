@@ -17,6 +17,7 @@ import {
   reviewFeedbackPath
 } from '../reviewFeedback'
 import { sanitizeReviewFeedbackPayload } from '@shared/reviewFeedback'
+import { clearOutboundRecords, listOutboundRecords } from '../outboundLog'
 
 /** 智能体通信域：发送/恢复/中断 + 权限模式 + 更新服务 */
 export function registerSystemIpc(deps: MainIpcDeps): void {
@@ -50,6 +51,12 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
   ipcMain.handle(IPC_CHANNELS.ReviewsFeedbackStats, () =>
     getReviewFeedbackStats(reviewFeedbackPath(app.getPath('userData')))
   )
+
+  ipcMain.handle(IPC_CHANNELS.NetListOutbound, () => listOutboundRecords())
+  ipcMain.handle(IPC_CHANNELS.NetClearOutbound, () => {
+    clearOutboundRecords()
+    return { ok: true }
+  })
 
   ipcMain.handle(IPC_CHANNELS.AgentGetPermissionMode, () => store.getPermissionMode())
   ipcMain.handle(IPC_CHANNELS.AgentSetPermissionMode, (_e, mode: PermissionMode) => {

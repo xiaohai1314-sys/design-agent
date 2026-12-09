@@ -7,6 +7,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { UpdateState } from '@shared/protocol'
 import { IPC_CHANNELS } from '@shared/ipc'
+import { recordOutbound } from './outboundLog'
 import {
   decideUpdateInstall,
   evaluatePendingUpdate,
@@ -133,6 +134,7 @@ export class UpdateService {
   async check(options: { silent?: boolean } = {}): Promise<UpdateState> {
     if (!this.wired) return this.getState()
     if (this.state.status === 'downloading') return this.getState()
+    this.recordUpdateRequest()
     // 用局部变量判断：error 事件可能先把 silentCheck 清掉，catch 里再读就变成 false 了
     const silent = options.silent === true
     this.silentCheck = silent
@@ -151,6 +153,7 @@ export class UpdateService {
 
   async download(): Promise<UpdateState> {
     if (!this.wired || this.state.status !== 'available') return this.getState()
+    this.recordUpdateRequest()
     this.set({ status: 'downloading', percent: 0, transferred: 0, error: undefined })
     try {
       await autoUpdater.downloadUpdate()
@@ -174,8 +177,17 @@ export class UpdateService {
     return { ok: true }
   }
 
-  private pendingMarkerPath(): string | null {
+  /** electron-updater 走自己的 transport，显式登记一次外发请求（只记主机与路径） */
+  private recordUpdateRequest(): void {
     try {
+      const url = autoUpdater.getFeedURL?.()
+      if (url) recordOutbound('updater', url, 'GET')
+    } catch {
+      // feed URL 未配置时不记录
+    }
+  }
+
+  private pendingMarkerPath(): string | null {    try {
       return join(app.getPath('userData'), 'update-pending.json')
     } catch {
       return null

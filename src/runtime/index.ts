@@ -27,6 +27,7 @@ import type {
 } from '@shared/protocol'
 import type { SelectedMcpConnector } from '@shared/mcp'
 import { editedPlanPath } from '@shared/planPaths'
+import { installOutboundMonitor } from '@shared/outboundLog'
 import { createChatModel } from './modelFactory'
 import {
   asAiMessage,
@@ -152,6 +153,9 @@ function post(msg: RuntimeOutbound): void {
     process.send(msg)
   }
 }
+
+// 运行时所有 fetch（模型 / 生图 / 搜索 / 网页抓取）统一上报主进程，供设置页展示
+installOutboundMonitor((url, method) => post({ type: 'outbound_request', url, method }))
 
 // MCP 熔断状态变化实时推给主进程 → 渲染进程（连接器面板展示「已暂停」与恢复入口）
 onMcpQuarantineChange((entries) => post({ type: 'mcp_quarantine', entries }))

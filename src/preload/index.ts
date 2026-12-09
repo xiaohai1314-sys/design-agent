@@ -166,6 +166,10 @@ const api: DesignAgentBridgeApi = {
     exportAll: () => ipcRenderer.invoke(IPC_CHANNELS.BackupExport),
     restore: () => ipcRenderer.invoke(IPC_CHANNELS.BackupImport)
   },
+  net: {
+    listOutbound: () => ipcRenderer.invoke(IPC_CHANNELS.NetListOutbound),
+    clearOutbound: () => ipcRenderer.invoke(IPC_CHANNELS.NetClearOutbound)
+  },
   mcp: {
     listConnectors: (force?: boolean) => ipcRenderer.invoke(IPC_CHANNELS.McpListConnectors, force),
     setEnabled: (payload) => ipcRenderer.invoke(IPC_CHANNELS.McpSetEnabled, payload),

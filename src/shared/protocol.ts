@@ -680,7 +680,7 @@ export type RuntimeOutbound =
       requestedRefCount?: number
       error?: string
     }
-  | { type: 'distill_done'; requestId: string; projectId: string; ok: boolean; updated: boolean } | { type: 'force_compact_done'; requestId: string; threadId: string; ok: boolean; compacted: boolean; archivePath?: string; reason?: string } | { type: 'side_answer'; requestId: string; threadId: string; ok: boolean; text?: string; error?: string }
+  | { type: 'distill_done'; requestId: string; projectId: string; ok: boolean; updated: boolean } | { type: 'force_compact_done'; requestId: string; threadId: string; ok: boolean; compacted: boolean; archivePath?: string; reason?: string } | { type: 'side_answer'; requestId: string; threadId: string; ok: boolean; text?: string; error?: string } | { type: 'outbound_request'; url: string; method: string }
   | { type: 'newchat'; requestId: string; threadId: string; title: string }
   | { type: 'token'; requestId: string; threadId: string; delta: string }
   | { type: 'reasoning'; requestId: string; threadId: string; delta: string }

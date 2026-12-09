@@ -294,6 +294,7 @@ npm run inspiration:index -- --folder <灵感库目录> [--pretty]
 | 写项目记忆（`remember`） | 自用版本不审批 | `src/runtime/index.ts` 的 `gatedToolNames` |
 | 打开文件 | 可执行文件与脚本（`.exe`、`.bat`、`.ps1` 等）不直接运行，改为在资源管理器中定位 | `src/main/index.ts` 的 `BLOCKED_OPEN_EXTS` |
 | 外链 | 只允许 `http`、`https`、`mailto`，主窗口不会被导航到其他页面 | `src/main/index.ts` |
+| 外发请求 | 设置 → 桌面可查看本次运行的外发请求（主机 + 路径 + 方法 + 来源）；不记录查询串、请求头、请求体，重启后清空 | `src/shared/outboundLog.ts` |
 | 渲染进程 | 开启 `sandbox`；打包版注入 CSP，允许从 `https:` 加载脚本、样式、字体和图片，`fetch` / XHR 只能访问本地 | `electron.vite.config.ts` |
 
 ## 打包

@@ -40,6 +40,7 @@ import type {
 } from './protocol'
 import type { UpdateInstallResult } from './updatePolicy'
 import type { ReviewFeedbackPayload, ReviewFeedbackStats } from './reviewFeedback'
+import type { OutboundRecord } from './outboundLog'
 import type { SelectedMcpConnector } from './mcp'
 import type { ProjectProfile } from './projectProfile'
 import type { JobRecord } from './jobs'
@@ -132,6 +133,9 @@ export const IPC_CHANNELS = {
 
   BackupExport: 'backup:export',
   BackupImport: 'backup:import',
+
+  NetListOutbound: 'net:list-outbound',
+  NetClearOutbound: 'net:clear-outbound',
 
   McpListConnectors: 'mcp:list-connectors',
   McpSetEnabled: 'mcp:set-enabled',
@@ -1169,6 +1173,11 @@ export interface DesignAgentBridgeApi {
     /** 退出并安装已下载的更新；有后台任务时先返回 active-jobs，确认后带 force 再调 */
     install: (options?: { force?: boolean }) => Promise<UpdateInstallResult>
     onChanged: (cb: (state: UpdateState) => void) => () => void
+  }
+  /** 外发请求清单：仅主机 + 路径 + 方法，不含查询串与请求体 */
+  net: {
+    listOutbound: () => Promise<OutboundRecord[]>
+    clearOutbound: () => Promise<{ ok: boolean }>
   }
   /** 项目数据备份：打包 / 恢复工作区与本地会话数据 */
   backup: {

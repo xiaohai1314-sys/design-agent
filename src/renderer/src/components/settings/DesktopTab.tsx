@@ -4,6 +4,7 @@ import clsx from 'clsx'
 import type { AppGeneralSettings, AppThemeMode, EyedropperShortcutState } from '@shared/ipc'
 import type { UpdateState } from '@shared/protocol'
 import type { ReviewFeedbackStats } from '@shared/reviewFeedback'
+import type { OutboundRecord } from '@shared/outboundLog'
 import { applyThemeMode } from '../../lib/theme'
 import { Button } from '../ui/Button'
 
@@ -31,6 +32,21 @@ export function DesktopTab({ genDraft, setGenDraft }: DesktopTabProps): React.JS
   const [reviewStats, setReviewStats] = useState<ReviewFeedbackStats | null>(null)
   const [backupBusy, setBackupBusy] = useState<'export' | 'restore' | null>(null)
   const [backupMsg, setBackupMsg] = useState<string | null>(null)
+  const [outbound, setOutbound] = useState<OutboundRecord[]>([])
+
+  const refreshOutbound = (): void => {
+    void window.designAgent.net
+      .listOutbound()
+      .then(setOutbound)
+      .catch(() => {
+        // 读取失败不影响设置页
+      })
+  }
+
+  const clearOutbound = async (): Promise<void> => {
+    await window.designAgent.net.clearOutbound()
+    refreshOutbound()
+  }
 
   const refreshReviewStats = (): void => {
     void window.designAgent.reviews
@@ -43,6 +59,7 @@ export function DesktopTab({ genDraft, setGenDraft }: DesktopTabProps): React.JS
 
   useEffect(() => {
     refreshReviewStats()
+    refreshOutbound()
   }, [])
 
   const exportBackup = async (): Promise<void> => {
@@ -272,6 +289,47 @@ export function DesktopTab({ genDraft, setGenDraft }: DesktopTabProps): React.JS
         <Button variant="secondary" size="sm" onClick={refreshReviewStats} className="shrink-0">
           刷新
         </Button>
+      </div>
+
+      <div className="p-3.5 rounded-card border border-line">
+        <div className="flex items-start gap-3">
+          <div className="flex-1">
+            <div className="font-semibold text-ink">外发请求</div>
+            <div className="text-xs text-muted-ink mt-0.5">
+              仅记录主机与路径，不含查询串、请求头与请求体；本次运行有效，重启后清空。
+            </div>
+          </div>
+          <Button variant="secondary" size="sm" onClick={refreshOutbound} className="shrink-0">
+            刷新
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => void clearOutbound()} className="shrink-0">
+            清空
+          </Button>
+        </div>
+        {outbound.length === 0 ? (
+          <div className="text-xs text-muted-ink mt-2">本次运行还没有外发请求。</div>
+        ) : (
+          <ul className="mt-2 space-y-1 text-xs">
+            {outbound.slice(0, 10).map((r, i) => (
+              <li key={`${r.at}-${i}`} className="flex items-center gap-2 min-w-0">
+                <span className="text-subtle-ink tabular-nums shrink-0">
+                  {new Date(r.at).toLocaleTimeString()}
+                </span>
+                <span className="text-subtle-ink uppercase shrink-0">{r.method}</span>
+                <span className="text-secondary-ink truncate flex-1">
+                  {r.host}
+                  {r.path}
+                </span>
+                <span className="text-subtle-ink shrink-0">
+                  {r.source === 'runtime' ? '智能体' : r.source === 'updater' ? '更新' : '主进程'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {outbound.length > 10 && (
+          <div className="text-xs text-muted-ink mt-1">仅显示最近 10 条，共 {outbound.length} 条。</div>
+        )}
       </div>
 
       <div className="flex items-start gap-3 p-3.5 rounded-card border border-line">
