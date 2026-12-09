@@ -662,10 +662,30 @@ export function parseDxfPreview(text: string): CadPreviewResult {
             }
           }
         }
-      } else if (ent.kind === 'circle' || ent.kind === 'arc') {
+      } else if (ent.kind === 'circle') {
         extendBox(ent.cx - ent.r, ent.cy - ent.r)
         extendBox(ent.cx + ent.r, ent.cy + ent.r)
-        if (snapPoints.length < maxSnaps) { snapPoints.push({ x: ent.cx, y: ent.cy, kind: 'center', layer: ent.layer })
+        if (snapPoints.length < maxSnaps) {
+          snapPoints.push({ x: ent.cx, y: ent.cy, kind: 'center', layer: ent.layer })
+        }
+      } else if (ent.kind === 'arc') {
+        // 圆弧只占整圆的一段：按整圆算包围盒会让视口白缩一圈（实测 minY 多出 -900）
+        let lo = ent.startAngle
+        let hi = ent.endAngle
+        if (hi < lo) hi += Math.PI * 2
+        const ends: Array<[number, number]> = [
+          [ent.cx + ent.r * Math.cos(lo), ent.cy + ent.r * Math.sin(lo)],
+          [ent.cx + ent.r * Math.cos(hi), ent.cy + ent.r * Math.sin(hi)]
+        ]
+        for (const q of [0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2, Math.PI * 2]) {
+          if (q >= lo && q <= hi) ends.push([ent.cx + ent.r * Math.cos(q), ent.cy + ent.r * Math.sin(q)])
+        }
+        for (const [x, y] of ends) extendBox(x, y)
+        if (snapPoints.length < maxSnaps) {
+          snapPoints.push({ x: ent.cx, y: ent.cy, kind: 'center', layer: ent.layer })
+          for (const [x, y] of ends.slice(0, 2)) {
+            if (snapPoints.length < maxSnaps) snapPoints.push({ x, y, kind: 'endpoint', layer: ent.layer })
+          }
         }
       } else if (ent.kind === 'text') { extendBox(ent.x, ent.y)
       }
