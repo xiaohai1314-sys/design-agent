@@ -27,7 +27,21 @@ export const DepthProtocolFields: React.FC<{
   useEffect(() => {
     invalidate()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channel.id, channel.baseUrl, channel.apiKey, channel.model, depth.enabled, depth.submitPath, depth.model])
+  }, [
+    channel.id,
+    channel.baseUrl,
+    channel.apiKey,
+    channel.model,
+    depth.enabled,
+    depth.submitPath,
+    depth.model,
+    depth.imageField,
+    depth.resultField,
+    depth.pollPath,
+    depth.taskIdField,
+    depth.statusField,
+    depth.pollIntervalMs
+  ])
   const patch = (p: Partial<DepthEstimationProtocol>): void => {
     invalidate()
     onUpdateChannel(channel.id, { depth: { ...depth, ...p } })
@@ -82,9 +96,9 @@ export const DepthProtocolFields: React.FC<{
         <span className="font-medium text-secondary-ink">启用本渠道的深度估计（单图反推管线）</span>
       </label>
       <div className="text-xs text-subtle-ink">
-        深度是同步接口：POST {'{'} 模型, 原图字段: data URL {'}'}，按结果字段路径取深度图
-        （URL 或 base64；响应本身是图片时直接用）。没有深度服务就不要开——不开时反推管线
-        会在依据包里明示跳过深度步，不会假装有深度。
+        深度默认走同步接口：POST {'{'} 模型, 原图字段: data URL {'}'}，按结果字段路径取深度图
+        （URL 或 base64；响应本身是图片时直接用）；同时填了轮询端点与任务 id 字段则改走异步轮询。
+        没有深度服务就不要开——不开时反推管线会在依据包里明示跳过深度步，不会假装有深度。
       </div>
       {depth.enabled && (
         <div className="grid grid-cols-2 gap-3">
@@ -157,7 +171,22 @@ export const MeshGenProtocolFields: React.FC<{
   useEffect(() => {
     invalidate()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channel.id, channel.baseUrl, channel.apiKey, channel.model, channel.ccUid, meshGen.enabled, meshGen.preset])
+  }, [
+    channel.id,
+    channel.baseUrl,
+    channel.apiKey,
+    channel.model,
+    channel.ccUid,
+    meshGen.enabled,
+    meshGen.preset,
+    meshGen.pollMethod,
+    meshGen.submitPath,
+    meshGen.pollPath,
+    meshGen.taskIdField,
+    meshGen.statusField,
+    meshGen.resultField,
+    meshGen.imageField
+  ])
   const patch = (p: Partial<MeshGenProtocol>): void => {
     invalidate()
     onUpdateChannel(channel.id, { meshGen: { ...meshGen, ...p } })

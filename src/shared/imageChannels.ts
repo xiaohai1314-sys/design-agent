@@ -71,7 +71,17 @@ export function sanitizeDepthProtocol(raw: unknown): DepthEstimationProtocol | u
     model: str('model'),
     submitPath: str('submitPath'),
     imageField: str('imageField'),
-    resultField: str('resultField')
+    resultField: str('resultField'),
+    // 异步轮询字段必须一起保留：否则规范化（保存/加载/运行时）会把它们剥掉，
+    // 用户填了轮询端点也会被静默退回同步模式
+    pollPath: str('pollPath'),
+    taskIdField: str('taskIdField'),
+    statusField: str('statusField'),
+    ...(typeof v.pollIntervalMs === 'number' &&
+    Number.isFinite(v.pollIntervalMs) &&
+    v.pollIntervalMs > 0
+      ? { pollIntervalMs: Math.floor(v.pollIntervalMs) }
+      : {})
   }
 }
 

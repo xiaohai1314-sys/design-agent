@@ -30,6 +30,21 @@ describe('depth 协议清洗（imageChannels）', () => {
     expect(sanitizeDepthProtocol(null)).toBeUndefined()
   })
 
+  test('异步轮询字段不被规范化剥掉', () => {
+    const out = sanitizeDepthProtocol({
+      enabled: true,
+      pollPath: ' /depth/tasks/{taskId} ',
+      taskIdField: 'data.task_id',
+      statusField: 'data.status',
+      pollIntervalMs: 2500.7
+    })
+    expect(out?.pollPath).toBe('/depth/tasks/{taskId}')
+    expect(out?.taskIdField).toBe('data.task_id')
+    expect(out?.statusField).toBe('data.status')
+    expect(out?.pollIntervalMs).toBe(2500)
+    expect(sanitizeDepthProtocol({ enabled: true, pollIntervalMs: -5 })?.pollIntervalMs).toBeUndefined()
+  })
+
   test('normalizeImageGenConfig 保留 depth 子协议（不被剥掉）', () => {
     const config = normalizeImageGenConfig({
       channels: [
@@ -40,12 +55,19 @@ describe('depth 协议清洗（imageChannels）', () => {
           baseUrl: 'https://api.example.com/v1',
           apiKey: 'k',
           model: 'm',
-          depth: { enabled: true, submitPath: '/depth' }
+          depth: {
+            enabled: true,
+            submitPath: '/depth',
+            pollPath: '/depth/tasks/{taskId}',
+            taskIdField: 'data.task_id'
+          }
         }
       ]
     } as never)
     expect(config.channels?.[0].depth?.enabled).toBe(true)
     expect(config.channels?.[0].depth?.submitPath).toBe('/depth')
+    expect(config.channels?.[0].depth?.pollPath).toBe('/depth/tasks/{taskId}')
+    expect(config.channels?.[0].depth?.taskIdField).toBe('data.task_id')
   })
 })
 
