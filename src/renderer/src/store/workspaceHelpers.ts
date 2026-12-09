@@ -29,10 +29,23 @@ export function extractLatestTodos(turns: PersistedTurnItem[]): TodoItem[] {
 
 export function extractPendingFromTurns(
   turns: PersistedTurnItem[]
-): Pick<ThreadSlice, 'pendingInterrupt' | 'pendingAskUser' | 'pendingImageEdit' | 'pendingPlanReview'> {
+): Pick<
+  ThreadSlice,
+  | 'pendingInterrupt'
+  | 'pendingAskUser'
+  | 'pendingImageEdit'
+  | 'pendingPerspectiveCalibration'
+  | 'pendingPlanReview'
+> {
   const lastAssistant = [...turns].reverse().find((t) => t.role === 'assistant')
   if (!lastAssistant || lastAssistant.role !== 'assistant' || !lastAssistant.pendingInteraction) {
-    return { pendingInterrupt: null, pendingAskUser: null, pendingImageEdit: null, pendingPlanReview: null }
+    return {
+      pendingInterrupt: null,
+      pendingAskUser: null,
+      pendingImageEdit: null,
+      pendingPerspectiveCalibration: null,
+      pendingPlanReview: null
+    }
   }
   const pending = lastAssistant.pendingInteraction
   if (pending.kind === 'interrupt') {
@@ -46,6 +59,7 @@ export function extractPendingFromTurns(
       },
       pendingAskUser: null,
       pendingImageEdit: null,
+      pendingPerspectiveCalibration: null,
       pendingPlanReview: null
     }
   }
@@ -59,6 +73,7 @@ export function extractPendingFromTurns(
         interaction: pending.interaction
       },
       pendingImageEdit: null,
+      pendingPerspectiveCalibration: null,
       pendingPlanReview: null
     }
   }
@@ -67,6 +82,7 @@ export function extractPendingFromTurns(
       pendingInterrupt: null,
       pendingAskUser: null,
       pendingImageEdit: null,
+      pendingPerspectiveCalibration: null,
       pendingPlanReview: {
         requestId: pending.requestId,
         id: pending.id,
@@ -74,6 +90,20 @@ export function extractPendingFromTurns(
         planPath: pending.planPath,
         prepPath: pending.prepPath
       }
+    }
+  }
+  if (pending.kind === 'ask_perspective_calibration') {
+    return {
+      pendingInterrupt: null,
+      pendingAskUser: null,
+      pendingImageEdit: null,
+      pendingPerspectiveCalibration: {
+        requestId: pending.requestId,
+        id: pending.id,
+        hint: pending.hint,
+        imagePath: pending.imagePath
+      },
+      pendingPlanReview: null
     }
   }
   return {
@@ -85,6 +115,7 @@ export function extractPendingFromTurns(
       hint: pending.hint,
       imagePath: pending.imagePath
     },
+    pendingPerspectiveCalibration: null,
     pendingPlanReview: null
   }
 }

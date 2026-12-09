@@ -22,6 +22,7 @@ export const createWorkspaceSlice: StateSliceCreator = (set, get) => ({
           (restoredPending.pendingInterrupt ||
             restoredPending.pendingAskUser ||
             restoredPending.pendingImageEdit ||
+            restoredPending.pendingPerspectiveCalibration ||
             restoredPending.pendingPlanReview)
       )
       const openTabIds = state.openTabIds.includes(taskId)

@@ -367,6 +367,15 @@ export class TasksDomain {
           imagePath: event.imagePath
         }
         break
+      case 'ask_perspective_calibration':
+        asst.pendingInteraction = {
+          kind: 'ask_perspective_calibration',
+          requestId: event.requestId,
+          id: event.id,
+          hint: event.hint,
+          imagePath: event.imagePath
+        }
+        break
       case 'ask_plan_review':
         asst.pendingInteraction = {
           kind: 'ask_plan_review',

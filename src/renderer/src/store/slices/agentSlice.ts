@@ -361,7 +361,6 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
           }
           // 全屏弹窗互斥：切换时必须清掉其他挂起，防死锁
           nextImageEdit = null
-          nextPerspectiveCalibration = null
           nextPlanReview = null
           break
         case 'ask_plan_review':
