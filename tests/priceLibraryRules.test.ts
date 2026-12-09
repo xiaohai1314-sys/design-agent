@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   BASIS_LABELS,
+  normalizeBasis,
   normalizeUnit,
   validatePriceItem,
   validatePriceItems
@@ -20,6 +21,20 @@ const item = (patch: Partial<Parameters<typeof validatePriceItem>[0]> = {}) => (
 })
 
 const codes = (warnings: ReturnType<typeof validatePriceItem>): string[] => warnings.map((w) => w.code)
+
+describe('normalizeBasis 口径归一', () => {
+  it('键与中文名都接受（模板说明页展示的是中文名）', () => {
+    expect(normalizeBasis('floor_area_dry')).toBe('floor_area_dry')
+    expect(normalizeBasis('干区地面面积')).toBe('floor_area_dry')
+    expect(normalizeBasis('按项包干')).toBe('lump_sum')
+  })
+
+  it('空白与未知值返回 undefined（由调用方回退推断）', () => {
+    expect(normalizeBasis('')).toBeUndefined()
+    expect(normalizeBasis(undefined)).toBeUndefined()
+    expect(normalizeBasis('地面面积瞎写')).toBeUndefined()
+  })
+})
 
 describe('normalizeUnit', () => {
   it('常见写法收敛到同一类', () => {

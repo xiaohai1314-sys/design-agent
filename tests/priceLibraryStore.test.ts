@@ -106,4 +106,45 @@ describe('保存明细：手动口径不被覆盖', () => {
     expect(savePriceLibraryItems(target, [{ name: ' ', price: 1 }]).ok).toBe(false)
     expect(savePriceLibraryItems(target, [{ name: 'a', price: Number.NaN }]).ok).toBe(false)
   })
+
+  it('manual 但口径是笔误 → 回退按名称推断，不把未知键写进库', () => {
+    const target = join(dir, 'g.json')
+    const save = savePriceLibraryItems(target, [
+      { name: '木地板', price: 180, unit: '㎡', basis: '地面面积瞎写', basisSource: 'manual' }
+    ])
+    expect(save.ok).toBe(true)
+    const item = readPriceLibraryItems(target).items[0]
+    expect(item.basis).toBe('floor_area_dry')
+    expect(item.basisSource).toBe('inferred')
+  })
+})
+
+describe('导入：口径写中文名或笔误', () => {
+  const buildBasisXlsx = async (file: string, basis: string): Promise<void> => {
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet('单价表')
+    ws.addRow(['分类', '名称', '单位', '单价', '工程量依据'])
+    ws.addRow(['地面', '木地板', '㎡', 180, basis])
+    await wb.xlsx.writeFile(file)
+  }
+
+  it('填中文口径名 → 归一成键并保留 manual', async () => {
+    const src = join(dir, 'h.xlsx')
+    const target = join(dir, 'h.json')
+    await buildBasisXlsx(src, '干区地面面积')
+    await importPriceLibraryFile(src, target)
+    const item = readPriceLibraryItems(target).items[0]
+    expect(item.basis).toBe('floor_area_dry')
+    expect(item.basisSource).toBe('manual')
+  })
+
+  it('未知口径不再原样落库（否则报价整行被丢弃），回退按名称推断', async () => {
+    const src = join(dir, 'i.xlsx')
+    const target = join(dir, 'i.json')
+    await buildBasisXlsx(src, '地面面积瞎写')
+    await importPriceLibraryFile(src, target)
+    const item = readPriceLibraryItems(target).items[0]
+    expect(item.basis).toBe('floor_area_dry')
+    expect(item.basisSource).toBe('inferred')
+  })
 })

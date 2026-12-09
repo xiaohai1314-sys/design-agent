@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, extname } from 'node:path'
 import ExcelJS from 'exceljs'
 import type { PriceLibraryMetaInput, PriceLibraryStats } from '@shared/ipc'
+import { normalizeBasis } from '@shared/priceLibraryRules'
 
 export interface PriceLibraryItem {
   category?: string
@@ -185,6 +186,9 @@ export async function parsePriceLibraryXlsx(filePath: string): Promise<{ ok: tru
     const code = colMap.code ? cellText(row.getCell(colMap.code).value) : ''
     const spec = colMap.spec ? cellText(row.getCell(colMap.spec).value) : ''
     const rawBasis = colMap.basis ? cellText(row.getCell(colMap.basis).value) : ''
+    // 表里可能填的是中文名（设置页下拉与模板说明页展示的就是中文名），先归一成已知键；
+    // 未知值回退到按名称推断，否则该行会因「未知的工程量依据」被报价整行丢弃
+    const basisKey = normalizeBasis(rawBasis)
     const waste = colMap.waste ? parseNumberCell(row.getCell(colMap.waste).value) : undefined
     const unit = colMap.unit ? cellText(row.getCell(colMap.unit).value) : ''
 
@@ -193,8 +197,8 @@ export async function parsePriceLibraryXlsx(filePath: string): Promise<{ ok: tru
       ...(code ? { code } : {}),
       name,
       ...(spec ? { spec } : {}),
-      basis: rawBasis || inferBasis(name, category),
-      basisSource: rawBasis ? 'manual' : 'inferred',
+      basis: basisKey ?? inferBasis(name, category),
+      basisSource: basisKey ? 'manual' : 'inferred',
       ...(waste !== undefined ? { waste } : {}),
       price,
       ...(unit ? { unit } : {})
@@ -358,15 +362,15 @@ export function savePriceLibraryItems(
     const price = typeof raw?.price === 'number' ? raw.price : Number.NaN
     if (!name) return { ok: false, error: '存在名称为空的条目' }
     if (!Number.isFinite(price) || price < 0) return { ok: false, error: `「${name}」的单价不是有效数字` }
-    const manual = raw.basisSource === 'manual'
-    const basis = manual && raw.basis?.trim() ? raw.basis.trim() : inferBasis(name, raw.category ?? '')
+    // 手动口径只认已知键或中文名：笔误不能带进报价（plan_quantity 遇到未知依据会整行丢弃）
+    const manualBasis = raw.basisSource === 'manual' ? normalizeBasis(raw.basis) : undefined
     normalized.push({
       ...(raw.category?.trim() ? { category: raw.category.trim() } : {}),
       ...(raw.code?.trim() ? { code: raw.code.trim() } : {}),
       name,
       ...(raw.spec?.trim() ? { spec: raw.spec.trim() } : {}),
-      basis,
-      basisSource: manual ? 'manual' : 'inferred',
+      basis: manualBasis ?? inferBasis(name, raw.category ?? ''),
+      basisSource: manualBasis ? 'manual' : 'inferred',
       ...(typeof raw.waste === 'number' && Number.isFinite(raw.waste) ? { waste: raw.waste } : {}),
       price,
       ...(raw.unit?.trim() ? { unit: raw.unit.trim() } : {})

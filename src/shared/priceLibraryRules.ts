@@ -77,6 +77,21 @@ const UNIT_ALIASES: Record<string, string[]> = {
   item: ['项', '宗', '次']
 }
 
+/**
+ * 把用户填写/导入的口径归一成已知键：既接受键（floor_area_dry），也接受
+ * 中文名（干区地面面积——设置页下拉与模板说明页展示的就是它）。
+ * 未知值返回 undefined，由调用方回退到按名称推断，避免整行因口径笔误被报价丢弃。
+ */
+export function normalizeBasis(raw?: string): string | undefined {
+  const text = (raw ?? '').trim()
+  if (!text) return undefined
+  if (text in BASIS_UNITS) return text
+  for (const [key, meta] of Object.entries(BASIS_LABELS)) {
+    if (meta.label === text) return key
+  }
+  return undefined
+}
+
 /** 单位归一：把「平方米/㎡/m²」等写法收敛成同一类，避免大小写与全角造成误报 */
 export function normalizeUnit(unit?: string): string {
   const raw = (unit ?? '').trim().toLowerCase().replace(/\s+/g, '')
