@@ -74,6 +74,8 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   const [iblEnabled, setIblEnabled] = useState(true)
   const [orthoMode, setOrthoMode] = useState(false)
   const [measureUnit, setMeasureUnit] = useState<MeasureUnit>('auto')
+  // 源单位：GLB 无单位元数据，auto 按包围盒猜；猜错时（米制大模型 >100）可手动指定
+  const [measureSourceUnit, setMeasureSourceUnit] = useState<MeasureUnit>('auto')
   const [annotateMode, setAnnotateMode] = useState(false)
   const [measureMode, setMeasureMode] = useState(false)
   const [clipEnabled, setClipEnabled] = useState(false)
@@ -145,6 +147,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     setIblEnabled(true)
     setOrthoMode(false)
     setMeasureUnit('auto')
+    setMeasureSourceUnit('auto')
     setAnnotateMode(false)
     setMeasureMode(false)
     setSelectedUuid(null)
@@ -814,7 +817,7 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
             ) : (
               <>
                 <span className="font-semibold text-orange-400">
-                  直线距离：{formatMeasureDistance(Math.hypot(measurePts[1][0] - measurePts[0][0], measurePts[1][1] - measurePts[0][1], measurePts[1][2] - measurePts[0][2]), measureUnit, stats ? Math.max(...stats.size) : undefined)}
+                  直线距离：{formatMeasureDistance(Math.hypot(measurePts[1][0] - measurePts[0][0], measurePts[1][1] - measurePts[0][1], measurePts[1][2] - measurePts[0][2]), measureUnit, stats ? Math.max(...stats.size) : undefined, measureSourceUnit)}
                 </span>
                 <button
                   type="button"
@@ -833,6 +836,16 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
               <option value="auto">自动</option>
               <option value="m">m</option>
               <option value="mm">mm</option>
+            </select>
+            <select
+              value={measureSourceUnit}
+              onChange={(e) => setMeasureSourceUnit(e.target.value as MeasureUnit)}
+              title="模型源单位：GLB 无单位元数据，自动=按包围盒猜；米制大模型被误判时手动指定"
+              className="bg-zinc-800 border border-zinc-700 rounded px-1 py-0.5 text-[10px] text-zinc-200 outline-none"
+            >
+              <option value="auto">源单位 自动</option>
+              <option value="m">源 米</option>
+              <option value="mm">源 毫米</option>
             </select>
           </div>
         )}

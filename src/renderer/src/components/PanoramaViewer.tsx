@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import * as THREE from 'three'
 import { X } from 'lucide-react'
@@ -15,6 +15,8 @@ export const PanoramaViewer: React.FC<{
   onClose: () => void
 }> = ({ dataUrl, title, onClose }) => {
   const mountRef = useRef<HTMLDivElement>(null)
+  // 图片解码失败时球面会一直全黑：显式给出提示，不让用户对着黑屏猜
+  const [loadError, setLoadError] = useState<string | null>(null)
   // 效果只随 dataUrl 重建；Escape 关闭走 ref，避免 onClose 换引用导致整场景重建
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
@@ -23,6 +25,7 @@ export const PanoramaViewer: React.FC<{
     const mount = mountRef.current
     if (!mount) return
     let disposed = false
+    setLoadError(null)
     const renderer = new THREE.WebGLRenderer({ antialias: true })
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     renderer.setSize(mount.clientWidth, mount.clientHeight)
@@ -37,9 +40,16 @@ export const PanoramaViewer: React.FC<{
     )
     const state = { yaw: 0, pitch: 0, fov: 70 }
 
-    const texture = new THREE.TextureLoader().load(dataUrl, () => {
-      if (!disposed) render()
-    })
+    const texture = new THREE.TextureLoader().load(
+      dataUrl,
+      () => {
+        if (!disposed) render()
+      },
+      undefined,
+      () => {
+        if (!disposed) setLoadError('全景图加载失败：图片可能已损坏或格式不受支持')
+      }
+    )
     texture.colorSpace = THREE.SRGBColorSpace
     const geometry = new THREE.SphereGeometry(50, 48, 32)
     // 相机在球内看 BackSide 时贴图是水平镜像的：必须把几何 X 轴翻转，
@@ -165,7 +175,14 @@ export const PanoramaViewer: React.FC<{
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div ref={mountRef} className="h-[62vh] w-full bg-black" />
+        <div className="relative">
+          <div ref={mountRef} className="h-[62vh] w-full bg-black" />
+          {loadError && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/70 px-6 text-center text-sm text-rose-200">
+              {loadError}
+            </div>
+          )}
+        </div>
       </div>
     </div>,
     document.body

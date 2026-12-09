@@ -83,9 +83,25 @@ export function makeAnnotationBadgeSprite(
   return sprite
 }
 
-/** raw 为 GLB 坐标（通常单位为米）；maxDim >= 100 视为毫米建模，先折算成米再显示。 */
-export function formatMeasureDistance(raw: number, unit: MeasureUnit, maxDim?: number): string {
-  const isMmSource = maxDim !== undefined ? maxDim >= 100 : raw >= 100
+/**
+ * raw 为 GLB 坐标（通常单位为米）。GLB 没有单位元数据，`auto` 只能按包围盒猜：
+ * maxDim >= 100 视为毫米建模，先折算成米再显示。猜错时（如 120m 建筑恰好 >100）
+ * 用户可用 sourceUnit 显式指定源单位，显示单位与源单位相互独立。
+ */
+export function formatMeasureDistance(
+  raw: number,
+  unit: MeasureUnit,
+  maxDim?: number,
+  sourceUnit: MeasureUnit = 'auto'
+): string {
+  const isMmSource =
+    sourceUnit === 'mm'
+      ? true
+      : sourceUnit === 'm'
+        ? false
+        : maxDim !== undefined
+          ? maxDim >= 100
+          : raw >= 100
   const meters = isMmSource ? raw / 1000 : raw
   const asMm = (): string => `${(meters * 1000).toFixed(0)} mm（≈${meters.toFixed(3)} m）`
   if (unit === 'mm') return asMm()

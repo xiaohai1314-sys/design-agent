@@ -44,6 +44,16 @@ describe('modelViewerScene 资源释放', () => {
     expect(formatMeasureDistance(120000, 'auto', 200000)).toBe('120.000 m')
   })
 
+  it('源单位可显式指定，纠正米制大模型被误判为毫米', () => {
+    // 200 单位的模型按 auto 会被当毫米源；显式声明米源后 120 就是 120m
+    expect(formatMeasureDistance(120, 'auto', 200)).toBe('120 mm（≈0.120 m）')
+    expect(formatMeasureDistance(120, 'auto', 200, 'm')).toBe('120.000 m')
+    expect(formatMeasureDistance(120, 'm', 200, 'm')).toBe('120.000 m')
+    // 显式毫米源不受包围盒影响
+    expect(formatMeasureDistance(3500, 'mm', 6000, 'mm')).toContain('3500 mm')
+    expect(formatMeasureDistance(0.35, 'mm', 6000, 'm')).toContain('350 mm')
+  })
+
   it('clearSceneGroup 先释放再清空子节点', () => {
     const group = new THREE.Group()
     const geo = new THREE.BufferGeometry()

@@ -40,6 +40,8 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [view, setView] = useState<ViewState>({ panX: 0, panY: 0, scale: 1 })
   const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null)
+  // 图片解码失败时画布会一直空白：给出提示并禁止确认，避免对着空白拖线
+  const [imageError, setImageError] = useState<string | null>(null)
   const [lines, setLines] = useState<Partial<CalibLines>>({})
   const [activeRole, setActiveRole] = useState<CalibRole>('x1')
   const [knownMm, setKnownMm] = useState('')
@@ -95,12 +97,14 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
   // 图像加载：记录原生尺寸并适配视图
   useEffect(() => {
     const img = new Image()
+    setImageError(null)
     img.onload = () => {
       const size = { w: img.naturalWidth, h: img.naturalHeight }
       setImageSize(size)
       const el = containerRef.current
       if (el) setView(fitView(size.w, size.h, el.clientWidth, el.clientHeight))
     }
+    img.onerror = () => setImageError('参考图加载失败：图片可能已损坏或格式不受支持，请取消后换一张参考图')
     img.src = imageUrl
   }, [imageUrl])
 
@@ -361,7 +365,7 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
           />
           <button
             className="rounded bg-emerald-600 px-3 py-1 text-white disabled:opacity-40"
-            disabled={!complete || !(Number(knownMm) > 0)}
+            disabled={!complete || !(Number(knownMm) > 0) || Boolean(imageError)}
             onClick={confirm}
           >
             确认定标
@@ -468,6 +472,14 @@ export const ReferenceImageCalibrator: React.FC<ReferenceImageCalibratorProps> =
             />
           )}
         </svg>
+
+        {imageError && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6">
+            <div className="rounded bg-rose-900/85 px-3 py-2 text-center text-xs text-rose-100">
+              {imageError}
+            </div>
+          </div>
+        )}
 
         <div className="absolute left-3 top-3 space-y-1 rounded bg-black/60 p-2 text-xs text-zinc-200">
           {CALIB_LINE_ORDER.map((role) => (
