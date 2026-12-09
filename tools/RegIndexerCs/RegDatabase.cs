@@ -76,7 +76,8 @@ internal sealed record NeighborsResponse(
 internal static partial class RegDatabase
 {
     // 5：移除应用内 OCR、无文本层页不再写标记行；旧库需全量重建一次
-    private const long IndexSchemaVersion = 5;
+    // 6：纯文本切块改为按条文号边界切分（废除 ~950 字切片）；旧库需全量重建一次
+    private const long IndexSchemaVersion = 6;
 
     /// <summary>OpenAndInit 的建表/迁移版本：与索引版本同步，避免每次打开都跑 DDL 拿写锁。</summary>
     private const long OpenInitVersion = 5;
@@ -84,12 +85,20 @@ internal static partial class RegDatabase
     /// <summary>单页最多切出的条文行数：异常排版（整页表格/图签）下防止一页炸成上千行。</summary>
     private const int MaxClauseRowsPerPage = 200;
 
-    [GeneratedRegex(@"^第?\s*(\d{1,3}(?:\.\d{1,3}){1,4})\s*[条款]?")]
+    [GeneratedRegex(@"^第?\s*(\d{1,3}(?:\.\d{1,3}){1,4}[A-Za-z]?)\s*[条款]?")]
     private static partial Regex ClauseLineRegex();
 
     /// <summary>短标题行（5.2.1 / 第5.2.1条）：HTML 的 h 标签常把条号单独成段，需要拼回下一条正文</summary>
-    [GeneratedRegex(@"^(?:第\s*)?\d{1,3}(?:\.\d{1,3}){1,4}\s*[条款]?$")]
+    [GeneratedRegex(@"^(?:第\s*)?\d{1,3}(?:\.\d{1,3}){1,4}[A-Za-z]?\s*[条款]?$")]
     private static partial Regex ClauseHeadingRegex();
+
+    /// <summary>章标题行（第5章 … / 附录A …）：结构边界，自成一块，不粘连相邻条文</summary>
+    [GeneratedRegex(@"^(第\s*\d{1,3}\s*章|附录\s*[A-Z])")]
+    private static partial Regex ChapterHeadingRegex();
+
+    /// <summary>附录条号（A.0.1 / B.1.2 …）：字母打头，ClauseLineRegex 覆盖不到</summary>
+    [GeneratedRegex(@"^([A-Z](?:\.\d{1,3}){2,3})[条款]?\s")]
+    private static partial Regex AppendixClauseRegex();
 
     [GeneratedRegex(@"^(\d{1,3}(?:\.\d{1,3}){2,})([A-Za-z])?$")]
     private static partial Regex ClauseAnchorRegex();
@@ -1113,61 +1122,113 @@ internal static partial class RegDatabase
     }
 
     /// <summary>
-    /// 纯文本切块：按空行分段，累计到 ~950 字切一条；条号取段首条文号，缺省 P{n}。
-    /// Markdown / txt 与 docx 提取出的文本共用这一套，避免两条链路切法漂移。
+    /// 纯文本切块：按条文号边界切分，一条一块——绝不按字数切片、绝不跨条合并。
+    /// 规范的原子单位是条：条件与结论、例外与表注一旦被字数切口拆开，检索命中的就是半条假规则。
+    /// 条内的款、项、表格展开文本、表注都归入宿主条，多长都不切；条号认不出的前置内容
+    /// （前言、章标题等）单独成 P 块，不与条文混合。「条文说明」分界之后出现的同号条文，
+    /// 并入对应正文条的 Explanation，不再另成一块。Markdown / txt 与 docx、html 共用这一套。
     /// </summary>
     private static List<ParsedPageRow> ChunkPlainText(string raw)
     {
-        var outRows = new List<ParsedPageRow>();
+        var rows = new List<ParsedPageRow>();
+        var bodyRowByClause = new Dictionary<string, int>();
         uint secNo = 1;
         var buf = new StringBuilder();
+        string? curId = null;
+        var inExplanation = false;
         var pendingHeading = "";
+
+        void Flush()
+        {
+            var s = buf.ToString().Trim();
+            buf.Clear();
+            if (s.Length == 0) { curId = null; return; }
+            if (inExplanation && curId is not null && bodyRowByClause.TryGetValue(curId, out var idx))
+            {
+                // 条文说明并入正文条的 Explanation，不另成块、不参与强条判定
+                var old = rows[idx];
+                var exp = old.Explanation.Length > 0 ? old.Explanation + "\n\n" + s : s;
+                rows[idx] = old with { Explanation = exp };
+            }
+            else
+            {
+                rows.Add(new ParsedPageRow(secNo, curId ?? $"P{secNo}", "", "", "", "", "", "", "", IsMandatoryText(s), s));
+                if (curId is not null && !inExplanation)
+                    bodyRowByClause[curId] = rows.Count - 1;
+            }
+            secNo++;
+            curId = null;
+        }
 
         foreach (var para in raw.Split(["\r\n\r\n", "\n\n"], StringSplitOptions.None))
         {
             var t = para.Trim();
             if (t.Length == 0) continue;
-            // HTML 的 h 标签常把「5.2.1」单独成段：短标题先暂存，拼到下一条正文，避免条号丢失
+
+            // 「条文说明」分界：其后同号条文并入正文条的 Explanation
+            var compact = Regex.Replace(t, @"\s+", "");
+            if (!inExplanation && t.Length <= 12 && compact.StartsWith("条文说明"))
+            {
+                Flush();
+                inExplanation = true;
+                continue;
+            }
+
+            // 章标题 / 附录标题：自成一块，不粘上一条、也不并入下一条
+            if (t.Length <= 30 && ChapterHeadingRegex().IsMatch(t))
+            {
+                Flush();
+                buf.Append(t);
+                Flush();
+                continue;
+            }
+
+            // HTML 的 h 标签常把「5.2.1」单独成段：短条号先暂存，拼到下一段正文，避免条号丢失
             if (t.Length < 12 && ClauseHeadingRegex().IsMatch(t))
             {
                 pendingHeading = t;
                 continue;
             }
             if (t.Length < 12) continue;
+
+            string? startId = null;
             if (pendingHeading.Length > 0)
             {
+                var hm = ClauseLineRegex().Match(pendingHeading);
+                if (hm.Success) startId = hm.Groups[1].Value;
                 t = $"{pendingHeading} {t}";
                 pendingHeading = "";
             }
-            if (buf.Length > 0 && buf.Length + t.Length > 950)
+            else
             {
-                var s = buf.ToString();
-                var m = ClauseLineRegex().Match(s);
-                var cid = m.Success ? m.Groups[1].Value : $"P{secNo}";
-                outRows.Add(new ParsedPageRow(secNo, cid, "", "", "", "", "", "", "", IsMandatoryText(s), s));
-                secNo++;
-                buf.Clear();
+                var m = ClauseLineRegex().Match(t);
+                if (m.Success) startId = m.Groups[1].Value;
+                else
+                {
+                    var am = AppendixClauseRegex().Match(t);
+                    if (am.Success) startId = am.Groups[1].Value;
+                }
+            }
+            if (startId is not null)
+            {
+                Flush();
+                curId = startId;
             }
             if (buf.Length > 0) buf.Append("\n\n");
             buf.Append(t);
         }
 
-        // 文档以单独成段的条号结尾时，暂存的标题不能丢
+        // 文档以单独成段的条号结尾时，暂存的条号不能丢
         if (pendingHeading.Length > 0)
         {
-            if (buf.Length > 0) buf.Append("\n\n");
+            Flush();
+            var hm = ClauseLineRegex().Match(pendingHeading);
+            curId = hm.Success ? hm.Groups[1].Value : null;
             buf.Append(pendingHeading);
         }
+        Flush();
 
-        if (buf.Length > 0)
-        {
-            var s = buf.ToString();
-            var m = ClauseLineRegex().Match(s);
-            var cid = m.Success ? m.Groups[1].Value : $"P{secNo}";
-            outRows.Add(new ParsedPageRow(secNo, cid, "", "", "", "", "", "", "", IsMandatoryText(s), s));
-        }
-
-        return outRows;
+        return rows;
     }
 
     /// <summary>
