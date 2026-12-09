@@ -1,0 +1,11 @@
+{
+  "passed": false,
+  "issueCount": 5,
+  "highCount": 2,
+  "issueKinds": ["clash", "floating", "window_sill", "outline_shift", "column_offset"],
+  "clashOverlapM3": 0.12,
+  "floatingDeltaMm": 500,
+  "windowSillDeltaMm": 50,
+  "outlineShiftMm": 25,
+  "columnOffsetMm": 30
+}

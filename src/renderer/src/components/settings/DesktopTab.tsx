@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Monitor, Moon, Pipette, Sun } from 'lucide
 import clsx from 'clsx'
 import type { AppGeneralSettings, AppThemeMode, EyedropperShortcutState } from '@shared/ipc'
 import type { UpdateState } from '@shared/protocol'
+import type { ReviewFeedbackStats } from '@shared/reviewFeedback'
 import { applyThemeMode } from '../../lib/theme'
 import { Button } from '../ui/Button'
 
@@ -27,6 +28,63 @@ export function DesktopTab({ genDraft, setGenDraft }: DesktopTabProps): React.JS
   const [update, setUpdate] = useState<UpdateState | null>(null)
   const [checking, setChecking] = useState(false)
   const [shortcutState, setShortcutState] = useState<EyedropperShortcutState | null>(null)
+  const [reviewStats, setReviewStats] = useState<ReviewFeedbackStats | null>(null)
+  const [backupBusy, setBackupBusy] = useState<'export' | 'restore' | null>(null)
+  const [backupMsg, setBackupMsg] = useState<string | null>(null)
+
+  const refreshReviewStats = (): void => {
+    void window.designAgent.reviews
+      .feedbackStats()
+      .then(setReviewStats)
+      .catch(() => {
+        // 读不到统计不影响设置页其他项
+      })
+  }
+
+  useEffect(() => {
+    refreshReviewStats()
+  }, [])
+
+  const exportBackup = async (): Promise<void> => {
+    setBackupBusy('export')
+    setBackupMsg(null)
+    try {
+      const res = await window.designAgent.backup.exportAll()
+      if (res.canceled) return
+      if (res.ok) {
+        const mb = ((res.bytes ?? 0) / 1024 / 1024).toFixed(1)
+        setBackupMsg(
+          `已导出 ${res.files ?? 0} 个文件（${mb} MB）${
+            res.skipped ? `，跳过 ${res.skipped} 个超过单文件上限的文件` : ''
+          }`
+        )
+      } else {
+        setBackupMsg(`导出失败：${res.error ?? '未知错误'}`)
+      }
+    } finally {
+      setBackupBusy(null)
+    }
+  }
+
+  const restoreBackup = async (): Promise<void> => {
+    setBackupBusy('restore')
+    setBackupMsg(null)
+    try {
+      const res = await window.designAgent.backup.restore()
+      if (res.canceled) return
+      if (res.ok) {
+        setBackupMsg(
+          `已恢复 ${res.workspaces ?? 0} 个工作区${res.appData ? '与会话数据' : ''}，建议重启应用${
+            res.warnings?.length ? `。${res.warnings.join('；')}` : ''
+          }`
+        )
+      } else {
+        setBackupMsg(`恢复失败：${res.error ?? '未知错误'}`)
+      }
+    } finally {
+      setBackupBusy(null)
+    }
+  }
 
   useEffect(() => {
     let alive = true
@@ -197,6 +255,53 @@ export function DesktopTab({ genDraft, setGenDraft }: DesktopTabProps): React.JS
           </div>
         </div>
       </label>
+
+      <div className="flex items-start gap-3 p-3.5 rounded-card border border-line">
+        <div className="flex-1">
+          <div className="font-semibold text-ink">审图闸门反馈</div>
+          <div className="text-xs text-muted-ink mt-0.5">
+            {reviewStats && reviewStats.total > 0
+              ? `已反馈 ${reviewStats.total} 条：确认问题 ${reviewStats.confirmed}、误杀 ${reviewStats.falsePositive}，误杀率 ${
+                  reviewStats.falsePositiveRate === null
+                    ? '—'
+                    : `${(reviewStats.falsePositiveRate * 100).toFixed(1)}%`
+                }`
+              : '在对话里对「审图未通过」的判定标记误杀或确认问题，这里会统计闸门误杀率。'}
+          </div>
+        </div>
+        <Button variant="secondary" size="sm" onClick={refreshReviewStats} className="shrink-0">
+          刷新
+        </Button>
+      </div>
+
+      <div className="flex items-start gap-3 p-3.5 rounded-card border border-line">
+        <div className="flex-1">
+          <div className="font-semibold text-ink">项目数据备份</div>
+          <div className="text-xs text-muted-ink mt-0.5">
+            打包各工作区 .design-agent（方案、渲染图、记忆、画布）与会话数据；恢复前会把现有数据改名为
+            .pre-restore-* 保留。
+          </div>
+          {backupMsg && <div className="text-xs text-secondary-ink mt-1 break-all">{backupMsg}</div>}
+        </div>
+        <div className="flex flex-col gap-1.5 shrink-0">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={backupBusy !== null}
+            onClick={() => void exportBackup()}
+          >
+            {backupBusy === 'export' ? '导出中…' : '导出备份'}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={backupBusy !== null}
+            onClick={() => void restoreBackup()}
+          >
+            {backupBusy === 'restore' ? '恢复中…' : '恢复备份'}
+          </Button>
+        </div>
+      </div>
 
       <div className="flex items-start gap-3 p-3.5 rounded-card border border-line">
         <div className="flex-1">

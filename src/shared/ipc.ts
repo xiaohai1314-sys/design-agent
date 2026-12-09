@@ -39,6 +39,7 @@ import type {
   WebSearchResultItem
 } from './protocol'
 import type { UpdateInstallResult } from './updatePolicy'
+import type { ReviewFeedbackPayload, ReviewFeedbackStats } from './reviewFeedback'
 import type { SelectedMcpConnector } from './mcp'
 import type { ProjectProfile } from './projectProfile'
 import type { JobRecord } from './jobs'
@@ -125,6 +126,12 @@ export const IPC_CHANNELS = {
   JobsList: 'jobs:list',
   JobsCancel: 'jobs:cancel',
   JobsChanged: 'jobs:changed',
+
+  ReviewsSubmitFeedback: 'reviews:submit-feedback',
+  ReviewsFeedbackStats: 'reviews:feedback-stats',
+
+  BackupExport: 'backup:export',
+  BackupImport: 'backup:import',
 
   McpListConnectors: 'mcp:list-connectors',
   McpSetEnabled: 'mcp:set-enabled',
@@ -1162,6 +1169,32 @@ export interface DesignAgentBridgeApi {
     /** 退出并安装已下载的更新；有后台任务时先返回 active-jobs，确认后带 force 再调 */
     install: (options?: { force?: boolean }) => Promise<UpdateInstallResult>
     onChanged: (cb: (state: UpdateState) => void) => () => void
+  }
+  /** 项目数据备份：打包 / 恢复工作区与本地会话数据 */
+  backup: {
+    exportAll: () => Promise<{
+      ok: boolean
+      canceled?: boolean
+      files?: number
+      bytes?: number
+      skipped?: number
+      path?: string
+      error?: string
+    }>
+    restore: () => Promise<{
+      ok: boolean
+      canceled?: boolean
+      workspaces?: number
+      appData?: boolean
+      warnings?: string[]
+      path?: string
+      error?: string
+    }>
+  }
+  /** 审图闸门反馈：用户对「未通过」判定的确认 / 误杀标记，用于统计误杀率 */
+  reviews: {
+    submitFeedback: (payload: ReviewFeedbackPayload) => Promise<{ ok: boolean }>
+    feedbackStats: () => Promise<ReviewFeedbackStats>
   }
   /** 统一任务账本：长任务列表、取消与变更广播（JobDock 使用） */
   jobs: {

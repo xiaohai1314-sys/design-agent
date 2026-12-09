@@ -158,6 +158,14 @@ const api: DesignAgentBridgeApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.JobsChanged, wrapped)
     }
   },
+  reviews: {
+    submitFeedback: (payload) => ipcRenderer.invoke(IPC_CHANNELS.ReviewsSubmitFeedback, payload),
+    feedbackStats: () => ipcRenderer.invoke(IPC_CHANNELS.ReviewsFeedbackStats)
+  },
+  backup: {
+    exportAll: () => ipcRenderer.invoke(IPC_CHANNELS.BackupExport),
+    restore: () => ipcRenderer.invoke(IPC_CHANNELS.BackupImport)
+  },
   mcp: {
     listConnectors: (force?: boolean) => ipcRenderer.invoke(IPC_CHANNELS.McpListConnectors, force),
     setEnabled: (payload) => ipcRenderer.invoke(IPC_CHANNELS.McpSetEnabled, payload),

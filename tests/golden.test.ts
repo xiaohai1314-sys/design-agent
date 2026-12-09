@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -145,6 +146,50 @@ describe('黄金样例：.3dm Z-up → GLB Y-up', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('黄金样例：geometry_lint 建模精度（±5mm / 悬空 / 穿插 1mm³ / 层间偏移）', () => {
+  it('穿插、悬空、窗台与上下层偏移按判据输出', () => {
+    const expected = readExpected<{
+      passed: boolean
+      issueCount: number
+      highCount: number
+      issueKinds: string[]
+      clashOverlapM3: number
+      floatingDeltaMm: number
+      windowSillDeltaMm: number
+      outlineShiftMm: number
+      columnOffsetMm: number
+    }>('modeling-lint')
+    const bundled = join(process.cwd(), 'resources', 'runtime', 'python', 'python.exe')
+    const python = existsSync(bundled)
+      ? bundled
+      : process.platform === 'win32'
+        ? 'python'
+        : 'python3'
+    const runner = join(process.cwd(), 'scripts', 'golden', 'run_geometry_lint.py')
+    const res = spawnSync(python, ['-I', runner, join(CASES, 'modeling-lint', 'input.json')], {
+      encoding: 'utf8'
+    })
+    expect(res.status, res.stderr || res.error?.message).toBe(0)
+    const out = JSON.parse(res.stdout) as {
+      passed: boolean
+      issue_count: number
+      high_count: number
+      issues: Array<Record<string, number | string>>
+    }
+    expect(out.passed).toBe(expected.passed)
+    expect(out.issue_count).toBe(expected.issueCount)
+    expect(out.high_count).toBe(expected.highCount)
+    expect(out.issues.map((i) => i.kind)).toEqual(expected.issueKinds)
+    const byKind = (kind: string): Record<string, number | string> =>
+      out.issues.find((i) => i.kind === kind) ?? {}
+    expect(byKind('clash').overlap_m3).toBe(expected.clashOverlapM3)
+    expect(byKind('floating').delta_mm).toBe(expected.floatingDeltaMm)
+    expect(byKind('window_sill').delta_mm).toBe(expected.windowSillDeltaMm)
+    expect(byKind('outline_shift').shift_mm).toBe(expected.outlineShiftMm)
+    expect(byKind('column_offset').offset_mm).toBe(expected.columnOffsetMm)
   })
 })
 

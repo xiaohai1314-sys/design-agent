@@ -55,6 +55,7 @@ import type {
 } from '@shared/protocol'
 import type { GenerateVideoToolData } from '@shared/videoTypes'
 import type { ImageReviewToolData } from '@shared/imageReviewTypes'
+import { ReviewFeedback } from './ReviewFeedback'
 import { previewUrlFor } from '@shared/previewOrigin'
 import { useWorkspaceStore } from '../store/useWorkspaceStore'
 import { InspirationThumb } from './InspirationGallery'
@@ -566,6 +567,14 @@ const ToolCallItem: React.FC<{
                 <div className="text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-1 whitespace-pre-wrap">
                   改图建议：{reviewData.promptFix}
                 </div>
+              )}
+              {reviewData.reviewed && !reviewData.pass && (
+                <ReviewFeedback
+                  imagePath={reviewData.imagePath}
+                  issues={reviewData.issues}
+                  taskId={activeTaskId ?? undefined}
+                  callId={tc.id}
+                />
               )}
             </div>
           )}

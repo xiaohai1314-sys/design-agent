@@ -26,5 +26,6 @@ npm run test:unit          # 全量单测（包含黄金样例）
 | `pptx-ooxml-order` | 模块 9 Wave 2D | 自闭合 `<a:t/>`、空段落、`rPr` 先于 `t` 的合法顺序 |
 | `regulation-clauses` | 模块 8 基线 | JSON 语料的强条 / 非强条 / 无页码与相邻条文排序 |
 | `model3dm-yup` | 模块 5 Wave 2C | Rhino Z-up → GLB Y-up 的轴转换 |
+| `modeling-lint` | 模块 5 P3-2 | 穿插 1mm³、悬空 ±5mm、窗台偏差、上下层偏移 20mm |
 | `image-html-error` | 模块 1/9 安全修复 | HTML 错误页不得当图片落盘 |
 | `xss-url-attrs` | 模块 1/9 安全修复 | `javascript:` / `vbscript:` / `data:text/html` 拒绝，http(s)/相对路径/data:image 放行 |

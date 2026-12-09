@@ -11,6 +11,12 @@ import { sanitizePlanReviewAnswer } from '../planReviewAnswer'
 import { isPathWithinRoot, samePath } from '@shared/workspacePaths'
 import { resolveTextEmbedModelDir } from '../textEmbedModelService'
 import { regSemanticPaths } from '../regSemanticIndex'
+import {
+  appendReviewFeedback,
+  getReviewFeedbackStats,
+  reviewFeedbackPath
+} from '../reviewFeedback'
+import { sanitizeReviewFeedbackPayload } from '@shared/reviewFeedback'
 
 /** 智能体通信域：发送/恢复/中断 + 权限模式 + 更新服务 */
 export function registerSystemIpc(deps: MainIpcDeps): void {
@@ -34,6 +40,16 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
   ipcMain.handle(IPC_CHANNELS.UpdatesInstall, (_e, options?: { force?: boolean }) => {
     return deps.updateService?.install(options) ?? { ok: false, reason: 'disabled' }
   })
+
+  ipcMain.handle(IPC_CHANNELS.ReviewsSubmitFeedback, (_e, raw: unknown) => {
+    const payload = sanitizeReviewFeedbackPayload(raw)
+    if (!payload) return { ok: false }
+    appendReviewFeedback(reviewFeedbackPath(app.getPath('userData')), payload)
+    return { ok: true }
+  })
+  ipcMain.handle(IPC_CHANNELS.ReviewsFeedbackStats, () =>
+    getReviewFeedbackStats(reviewFeedbackPath(app.getPath('userData')))
+  )
 
   ipcMain.handle(IPC_CHANNELS.AgentGetPermissionMode, () => store.getPermissionMode())
   ipcMain.handle(IPC_CHANNELS.AgentSetPermissionMode, (_e, mode: PermissionMode) => {

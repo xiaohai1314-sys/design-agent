@@ -45,9 +45,8 @@ import {
   applyEyedropperShortcutSetting,
   registerEyedropperIpc
 } from './ipc/eyedropper'
-import {
-  registerCalibrationIpc
-} from './ipc/calibration'
+import { registerCalibrationIpc } from './ipc/calibration'
+import { registerBackupIpc } from './ipc/backup'
 import {
   registerFilesIpc
 } from './ipc/files'
@@ -357,6 +356,7 @@ function registerIpcHandlers(): void {
   registerPickersIpc(mainIpcDeps)
   registerCalibrationIpc(mainIpcDeps)
   registerJobsIpc(mainIpcDeps)
+  registerBackupIpc(mainIpcDeps)
   registerFilesIpc(mainIpcDeps)
   registerEyedropperIpc(mainIpcDeps)
 }

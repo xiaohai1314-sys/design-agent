@@ -1,0 +1,36 @@
+{
+  "solid_objects": [
+    {
+      "id": "W1",
+      "kind": "wall",
+      "box": { "min_x": 0, "min_y": -100, "min_z": 0, "max_x": 3000, "max_y": 100, "max_z": 2800 }
+    },
+    {
+      "id": "S1",
+      "kind": "stair",
+      "box": { "min_x": 500, "min_y": -50, "min_z": 0, "max_x": 1500, "max_y": 50, "max_z": 1200 }
+    },
+    {
+      "id": "F1",
+      "kind": "furniture",
+      "level": 1,
+      "min_z": 500,
+      "box": { "min_x": 2000, "min_y": 2000, "min_z": 500, "max_x": 2400, "max_y": 2500, "max_z": 1200 }
+    }
+  ],
+  "floors": [{ "level": 1, "top_z": 0 }],
+  "windows": [{ "id": "WIN1", "declared_sill_mm": 900, "measured_sill_mm": 950 }],
+  "meshes": [],
+  "levels": [
+    {
+      "level": 1,
+      "outline_centroid": [0, 0],
+      "columns": { "C1": [1000, 1000] }
+    },
+    {
+      "level": 2,
+      "outline_centroid": [25, 0],
+      "columns": { "C1": [1030, 1000] }
+    }
+  ]
+}
