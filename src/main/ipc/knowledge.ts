@@ -1,7 +1,5 @@
 import { ipcMain } from 'electron'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { IPC_CHANNELS, type DiagnosticEntry, type PriceLibraryImportResult, type PriceLibraryMetaInput, type RegulationSemanticStatus } from '@shared/ipc'
 import { discoverSkills } from '../../runtime/prompts'
@@ -26,8 +24,6 @@ import {
 } from '../textEmbedModelService'
 import { readRegSemanticStatus } from '../../runtime/tools/regSemanticStore'
 import type { SkillSyncStateInfo } from '@shared/ipc'
-
-const execFileAsync = promisify(execFile)
 
 /** 知识与记忆域：任务、技能、诊断、规范库、全局偏好、造价库、文件快照 */
 export function registerKnowledgeIpc(deps: MainIpcDeps): void {
@@ -117,18 +113,12 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
   })
   ipcMain.handle(IPC_CHANNELS.RegulationStats, () => store.getRegulationStatsAsync())
   ipcMain.handle(IPC_CHANNELS.RegulationListDocs, async () => {
-    const folder = store.resolveRegulationFolder()
-    const dbPath = join(folder, '.design-agent-reg-index.db')
-    const exe = join(deps.resourcesDir(), 'runtime', 'reg-indexer.exe')
-    if (!folder || !existsSync(dbPath) || !existsSync(exe)) return { documents: [] }
+    // 规范库只列整理语料包：按语料文件聚合条文，不再有索引库清单
+    deps.regulationClauseService ??= new RegulationClauseService(() =>
+      store.resolveRegulationFolder()
+    )
     try {
-      const { stdout } = await execFileAsync(exe, ['list', '--db', dbPath], {
-        timeout: 8000,
-        encoding: 'utf8',
-        windowsHide: true,
-        maxBuffer: 8 * 1024 * 1024
-      })
-      return JSON.parse(stdout) as { documents: unknown[] }
+      return { documents: await deps.regulationClauseService.documents() }
     } catch (err) {
       return { documents: [], error: err instanceof Error ? err.message : String(err) }
     }
@@ -182,9 +172,8 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
         error: '缺少条文标识'
       }
     }
-    deps.regulationClauseService ??= new RegulationClauseService(
-      () => store.resolveRegulationFolder(),
-      { exePath: join(deps.resourcesDir(), 'runtime', 'reg-indexer.exe') }
+    deps.regulationClauseService ??= new RegulationClauseService(() =>
+      store.resolveRegulationFolder()
     )
     return deps.regulationClauseService.context(value)
   })
@@ -193,9 +182,8 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
     if (!value) {
       return { ok: false, cite: '', current: null, error: '缺少条文标识' }
     }
-    deps.regulationClauseService ??= new RegulationClauseService(
-      () => store.resolveRegulationFolder(),
-      { exePath: join(deps.resourcesDir(), 'runtime', 'reg-indexer.exe') }
+    deps.regulationClauseService ??= new RegulationClauseService(() =>
+      store.resolveRegulationFolder()
     )
     return deps.regulationClauseService.compare(value)
   })
@@ -296,7 +284,7 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
     if (!getTextEmbedModelReady(modelDir)) {
       return { ok: false, count: 0, embedded: 0, reused: 0, error: '语义模型尚未下载' }
     }
-    return buildRegSemanticIndex({ userData, folder, pythonExe: deps.pythonExe, modelDir })
+    return buildRegSemanticIndex({ userData, folder, modelDir })
   })
 
   ipcMain.handle(IPC_CHANNELS.MemoryGetGlobalPreferences, () => {
