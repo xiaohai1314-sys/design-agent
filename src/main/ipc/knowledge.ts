@@ -177,6 +177,16 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
     )
     return deps.regulationClauseService.context(value)
   })
+  ipcMain.handle(IPC_CHANNELS.RegulationBook, (_e, standardNo?: string) => {
+    const value = typeof standardNo === 'string' ? standardNo.trim() : ''
+    if (!value) {
+      return { ok: false, standardNo: '', standardName: '', structure: [], clauses: [], error: '缺少标准号' }
+    }
+    deps.regulationClauseService ??= new RegulationClauseService(() =>
+      store.resolveRegulationFolder()
+    )
+    return deps.regulationClauseService.book(value)
+  })
   ipcMain.handle(IPC_CHANNELS.RegulationCompare, (_e, cite?: string) => {
     const value = typeof cite === 'string' ? cite.trim() : ''
     if (!value) {

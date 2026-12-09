@@ -2,6 +2,8 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, isAbsolute, join } from 'node:path'
 import type {
+  RegulationBookResult,
+  RegulationBookStructureItem,
   RegulationChunk,
   RegulationClauseContextResult,
   RegulationCompareResult
@@ -17,7 +19,8 @@ import {
   dedupeCorpusChunks,
   extractHtmlCorpusData,
   markdownCorpusMeta,
-  parseMarkdownCorpus
+  parseMarkdownCorpus,
+  parseMarkdownStructure
 } from '@shared/markdownCorpus'
 
 /**
@@ -28,7 +31,12 @@ import {
  * 未整理来源（扫描 PDF、随手存的网页、docx 等）不再自动入库——不是整理过的，不如不要。
  */
 export class RegulationClauseService {
-  private cache: { folder: string; stamp: string; chunks: RegulationChunk[] } | null = null
+  private cache: {
+    folder: string
+    stamp: string
+    chunks: RegulationChunk[]
+    structureByStandard: Map<string, RegulationBookStructureItem[]>
+  } | null = null
 
   constructor(private readonly getFolder: () => string) {}
 
@@ -216,19 +224,69 @@ export class RegulationClauseService {
     if (this.cache && this.cache.folder === folder && this.cache.stamp === stamp) {
       return this.cache.chunks
     }
-    const chunks = await loadRegulationChunks(folder)
-    this.cache = { folder, stamp, chunks }
-    return chunks
+    const data = await loadCorpusData(folder)
+    this.cache = { folder, stamp, chunks: data.chunks, structureByStandard: data.structureByStandard }
+    return data.chunks
+  }
+
+  /** 整本阅读：某部规范的全部条文（条号序）与章/节目录结构 */
+  async book(standardNo: string): Promise<RegulationBookResult> {
+    const empty: RegulationBookResult = {
+      ok: false,
+      standardNo,
+      standardName: '',
+      structure: [],
+      clauses: []
+    }
+    const folder = this.getFolder().trim()
+    if (!folder || !existsSync(folder)) return { ...empty, error: '规范库目录尚未配置' }
+    const normalized = normalizeStandardNo(standardNo)
+    if (!normalized) return { ...empty, error: '缺少标准号' }
+    const all = await this.load(folder)
+    const clauses = all
+      .filter((c) => normalizeStandardNo(c.standardNo) === normalized)
+      .sort((a, b) => compareClause(a.clauseId, b.clauseId))
+    if (clauses.length === 0) return { ...empty, error: '本地语料未找到该标准' }
+    return {
+      ok: true,
+      standardNo: clauses[0].standardNo,
+      standardName: clauses[0].standardName,
+      structure: this.cache?.structureByStandard.get(normalized) ?? [],
+      clauses
+    }
   }
 }
 
 /** 加载一个规范库目录里的全部整理语料（语义索引构建等主进程消费者共用） */
 export async function loadRegulationChunks(folder: string): Promise<RegulationChunk[]> {
+  return (await loadCorpusData(folder)).chunks
+}
+
+/** 加载语料条文与各标准的章/节目录结构（整本阅读用） */
+export async function loadCorpusData(folder: string): Promise<{
+  chunks: RegulationChunk[]
+  structureByStandard: Map<string, RegulationBookStructureItem[]>
+}> {
   const files = collectCorpusFiles(folder)
   // 逐文件异步读取：避免主线程同步读大 JSON 语料（最长阻塞可达秒级）
   const groups = await Promise.all(files.map((file) => parseCorpusFile(file, folder)))
+  const structureByStandard = new Map<string, RegulationBookStructureItem[]>()
+  for (const group of groups) {
+    if (group.structure.length === 0 || group.chunks.length === 0) continue
+    const key = normalizeStandardNo(group.chunks[0].standardNo)
+    if (!key) continue
+    const existing = structureByStandard.get(key) ?? []
+    const seen = new Set(existing.map((s) => s.id))
+    for (const item of group.structure) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id)
+        existing.push(item)
+      }
+    }
+    structureByStandard.set(key, existing)
+  }
   // 同一规范的 JSON/HTML/MD 多载体同目录时按 cite 去重，阅读器与语义索引只留一份
-  return dedupeCorpusChunks(groups.flat())
+  return { chunks: dedupeCorpusChunks(groups.flatMap((g) => g.chunks)), structureByStandard }
 }
 
 function collectCorpusFiles(root: string, acc: string[] = []): string[] {
@@ -265,7 +323,10 @@ function resolveTableImages(raw: unknown, folder: string): string[] {
   return out
 }
 
-async function parseCorpusFile(filePath: string, folder: string): Promise<RegulationChunk[]> {
+async function parseCorpusFile(
+  filePath: string,
+  folder: string
+): Promise<{ chunks: RegulationChunk[]; structure: RegulationBookStructureItem[] }> {
   try {
     const raw = await readFile(filePath, 'utf8')
     const ext = extname(filePath).toLowerCase()
@@ -275,24 +336,44 @@ async function parseCorpusFile(filePath: string, folder: string): Promise<Regula
       const parsed = parseMarkdownCorpus(raw, markdownCorpusMeta(raw, base))
       if (!parsed) {
         console.warn(`[regulation] 跳过无条文结构的 Markdown 语料：${filePath}`)
-        return []
+        return { chunks: [], structure: [] }
       }
-      return parsed.map((chunk) => {
-        const tableImages = resolveTableImages(chunk.tableImages, folder)
-        return {
-          ...chunk,
-          ...(tableImages.length > 0 ? { tableImages } : { tableImages: undefined }),
-          sourceFile: filePath
-        }
-      })
+      return {
+        chunks: parsed.map((chunk) => {
+          const tableImages = resolveTableImages(chunk.tableImages, folder)
+          return {
+            ...chunk,
+            ...(tableImages.length > 0 ? { tableImages } : { tableImages: undefined }),
+            sourceFile: filePath
+          }
+        }),
+        structure: parseMarkdownStructure(raw)
+      }
     }
     const jsonText = ext === '.json' ? raw : extractHtmlCorpusData(raw)
-    if (jsonText === null) return []
+    if (jsonText === null) return { chunks: [], structure: [] }
     const parsed = JSON.parse(jsonText) as
       | Array<Record<string, unknown>>
-      | { citations?: Array<Record<string, unknown>>; chunks?: Array<Record<string, unknown>> }
+      | {
+          citations?: Array<Record<string, unknown>>
+          chunks?: Array<Record<string, unknown>>
+          structure?: unknown
+        }
     const list = Array.isArray(parsed) ? parsed : (parsed.citations ?? parsed.chunks ?? [])
-    return list
+    const structure: RegulationBookStructureItem[] = Array.isArray(parsed)
+      ? []
+      : Array.isArray(parsed.structure)
+        ? parsed.structure
+            .filter(
+              (s): s is { id: string; title: string } =>
+                !!s &&
+                typeof s === 'object' &&
+                typeof (s as { id?: unknown }).id === 'string' &&
+                typeof (s as { title?: unknown }).title === 'string'
+            )
+            .map((s) => ({ id: s.id, title: s.title }))
+        : []
+    const chunks = list
       .filter((item) => item && typeof item.text === 'string' && item.text.trim())
       .map((item) => ({
         cite: String(item.cite ?? `${String(item.standardNo ?? '')}-${String(item.clauseId ?? '')}`),
@@ -319,8 +400,9 @@ async function parseCorpusFile(filePath: string, folder: string): Promise<Regula
         isMandatory: Boolean(item.isMandatory),
         sourceFile: filePath
       }))
+    return { chunks, structure }
   } catch {
-    return []
+    return { chunks: [], structure: [] }
   }
 }
 

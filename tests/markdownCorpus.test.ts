@@ -3,7 +3,8 @@ import {
   dedupeCorpusChunks,
   extractHtmlCorpusData,
   markdownCorpusMeta,
-  parseMarkdownCorpus
+  parseMarkdownCorpus,
+  parseMarkdownStructure
 } from '../src/shared/markdownCorpus'
 
 const meta = { standardName: '住宅项目规范', standardNo: 'GB55038-2025' }
@@ -143,6 +144,46 @@ describe('markdownCorpusMeta', () => {
     expect(all.allMandatory).toBe(true)
     const partial = markdownCorpusMeta('# 某规范\n\n其中第3.2.1条为强制性条文。\n\n1.0.1 …', 'x.md')
     expect(partial.allMandatory).toBe(false)
+  })
+})
+
+describe('parseMarkdownStructure', () => {
+  const md = [
+    '# 住宅项目规范 GB 55038-2025',
+    '',
+    '## 目录',
+    '',
+    '## 1 总则',
+    '',
+    '1.0.1 为保障住宅项目建设质量，制定本规范。',
+    '',
+    '## 4 建筑空间',
+    '',
+    '### 4.1 套内空间',
+    '',
+    '4.1.2 新建住宅建筑的层高不应低于3.00m。',
+    '',
+    '## 条文说明',
+    '',
+    '## 4 建筑空间',
+    '',
+    '4.1.2 本条为强制性条文。'
+  ].join('\n')
+
+  it('提取章/节标题，目录与条文说明部分不重复计入', () => {
+    expect(parseMarkdownStructure(md)).toEqual([
+      { id: '1', title: '总则' },
+      { id: '4', title: '建筑空间' },
+      { id: '4.1', title: '套内空间' }
+    ])
+  })
+
+  it('章/节标题不污染条文正文', () => {
+    const chunks = parseMarkdownCorpus(md, meta)!
+    expect(chunks.map((c) => c.clauseId)).toEqual(['1.0.1', '4.1.2'])
+    expect(chunks[0].text).not.toContain('建筑空间')
+    expect(chunks[1].text).not.toContain('套内空间')
+    expect(chunks[1].explanation).toContain('强制性条文')
   })
 })
 

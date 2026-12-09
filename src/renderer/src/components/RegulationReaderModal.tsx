@@ -8,6 +8,7 @@ import type {
 } from '@shared/protocol'
 import { extractNumericFacts } from '@shared/regulationCompare'
 import { previewUrlFor } from '@shared/previewOrigin'
+import { RegulationBookView } from './RegulationBookView'
 
 interface RegulationReaderModalProps {
   cite: string
@@ -28,7 +29,7 @@ export function pdfPathOf(chunk: RegulationChunk | null | undefined): string | u
   return chunk.sourceFile && /\.pdf$/i.test(chunk.sourceFile) ? chunk.sourceFile : undefined
 }
 
-function ValidityBadge({ status }: { status: string }): React.JSX.Element {
+export function ValidityBadge({ status }: { status: string }): React.JSX.Element {
   return (
     <span
       className={clsx(
@@ -64,7 +65,7 @@ function NumericChips({ text, label }: { text: string; label: string }): React.J
 }
 
 /** 条文表格原图：官方 PDF 表格截图，点按切换放大（原图宽横向滚动） */
-function TableImages({ paths }: { paths: string[] }): React.JSX.Element {
+export function TableImages({ paths }: { paths: string[] }): React.JSX.Element {
   const [expanded, setExpanded] = useState<number | null>(null)
   return (
     <div className="space-y-1.5">
@@ -165,6 +166,7 @@ export function RegulationReaderModal({
   const [compare, setCompare] = useState<RegulationCompareResult | null>(null)
   const [compareLoading, setCompareLoading] = useState(false)
   const [compareError, setCompareError] = useState<string | null>(null)
+  const [showBook, setShowBook] = useState(false)
 
   const runCompare = (): void => {
     setCompareLoading(true)
@@ -239,6 +241,17 @@ export function RegulationReaderModal({
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {current && standardNo && (
+              <button
+                type="button"
+                onClick={() => setShowBook(true)}
+                title="整本阅读这部规范"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-line bg-surface text-xs text-secondary-ink hover:bg-surface-hover cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>整本阅读</span>
+              </button>
+            )}
             {current && (
               <button
                 type="button"
@@ -389,6 +402,14 @@ export function RegulationReaderModal({
           原文来自本地语料；正式结论以现行规范为准。
         </div>
       </div>
+      {showBook && standardNo && (
+        <RegulationBookView
+          standardNo={standardNo}
+          initialClauseId={current?.clauseId}
+          onClose={() => setShowBook(false)}
+          onOpenPdf={onOpenPdf}
+        />
+      )}
     </div>
   )
 }

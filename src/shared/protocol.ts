@@ -128,7 +128,7 @@ export interface GenerateImageToolData {
 }
 
 import type { RegulationChunk } from './protocolRegulation'
-export type { RegulationChunk, RegulationCompareMatch, RegulationCompareSuccessor, RegulationCompareResult } from './protocolRegulation'
+export type { RegulationBookResult, RegulationBookStructureItem, RegulationChunk, RegulationCompareMatch, RegulationCompareSuccessor, RegulationCompareResult } from './protocolRegulation'
 
 export interface RegulationToolData {
   kind: 'regulation_chunks'

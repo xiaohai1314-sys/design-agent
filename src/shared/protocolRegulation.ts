@@ -29,6 +29,22 @@ export interface RegulationCompareSuccessor {
   match: RegulationCompareMatch
 }
 
+/** 规范目录结构项：章（id 如 "4"）/节（id 如 "4.1"）标题，供整本阅读的目录树 */
+export interface RegulationBookStructureItem {
+  id: string
+  title: string
+}
+
+/** 整本阅读：某部规范的全部条文（按条号排序）与目录结构 */
+export interface RegulationBookResult {
+  ok: boolean
+  standardNo: string
+  standardName: string
+  structure: RegulationBookStructureItem[]
+  clauses: RegulationChunk[]
+  error?: string
+}
+
 /** 新旧条文对照：旧条给继任候选，新条给被它替代的旧条 */
 export interface RegulationCompareResult {
   ok: boolean

@@ -120,7 +120,20 @@ function seedRegulationCorpus(userDataDir) {
       text: '洗手盆下部应留出宽750mm、高650mm、深450mm的容膝容脚空间；安全抓杆直径30mm～40mm，内侧距墙不小于40mm。'
     }
   ]
-  writeFileSync(join(dir, 'ui-smoke-corpus.json'), JSON.stringify({ citations }, null, 2))
+  writeFileSync(
+    join(dir, 'ui-smoke-corpus.json'),
+    JSON.stringify(
+      {
+        structure: [
+          { id: '3', title: '测试章' },
+          { id: '3.9', title: '测试节' }
+        ],
+        citations
+      },
+      null,
+      2
+    )
+  )
   // 表格原图冒烟素材：1×1 PNG，断言阅读器能经 agent-preview 协议加载
   mkdirSync(join(dir, 'tables'), { recursive: true })
   writeFileSync(
@@ -591,6 +604,40 @@ async function main() {
       Boolean(regLibraryOpened && regLibraryOk),
       regLibraryOk ? '类型/状态筛选、搜索、返回对话齐全' : '规范库页未正确渲染'
     )
+
+    // 7b. 整本阅读：点规范行打开整本视图，断言目录树与条文渲染、目录点击定位
+    const bookRowClicked = await evalJs(`(() => {
+      const row = [...document.querySelectorAll('tr')].find(r => r.offsetParent !== null && (r.textContent||'').includes('无障碍设计规范'))
+      if (!row) return false
+      row.click(); return true
+    })()`)
+    const bookShown = bookRowClicked
+      ? await waitFor(
+          `(() => {
+            const t = document.body.innerText
+            return t.includes('整本阅读') && t.includes('第 3.9.3 条') && t.includes('回转直径不小于1.50m') && t.includes('测试节')
+          })()`,
+          15000,
+          '整本阅读视图'
+        ).catch(() => false)
+      : false
+    const bookLocated = bookShown
+      ? await evalJs(`(() => {
+          const b = [...document.querySelectorAll('button')].find(b => b.offsetParent !== null && (b.textContent||'').includes('3.9.4'))
+          if (!b) return false
+          b.click(); return true
+        })()`)
+      : false
+    record(
+      '整本阅读',
+      Boolean(bookShown && bookLocated),
+      bookShown ? '目录树与条文已渲染，目录点击可定位' : '整本阅读视图未正确渲染'
+    )
+    await evalJs(`(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      return true
+    })()`)
+    await new Promise((r) => setTimeout(r, 400))
     await evalJs(`(() => {
       const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '返回对话' && b.offsetParent !== null)
       if (b) b.click(); return true

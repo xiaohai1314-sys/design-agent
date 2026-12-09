@@ -547,6 +547,12 @@ export const App: React.FC = () => {
           <RegulationLibraryView
             active={activeView === 'regulation-library'}
             onBackToChat={() => setActiveView('chat')}
+            onOpenPdf={(path, page) => {
+              openFilePreview(path, path.split(/[\\/]/).pop() ?? 'PDF')
+              window.dispatchEvent(
+                new CustomEvent('design-agent:pdf-goto-page', { detail: { path, page } })
+              )
+            }}
           />
         </div>
         {/* 项目空间 */}

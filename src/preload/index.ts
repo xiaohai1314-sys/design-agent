@@ -246,6 +246,7 @@ const api: DesignAgentBridgeApi = {
     stats: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationStats),
     listDocs: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationListDocs),
     clauseContext: (cite) => ipcRenderer.invoke(IPC_CHANNELS.RegulationClauseContext, cite),
+    book: (standardNo) => ipcRenderer.invoke(IPC_CHANNELS.RegulationBook, standardNo),
     compare: (cite) => ipcRenderer.invoke(IPC_CHANNELS.RegulationCompare, cite),
     semanticStatus: () => ipcRenderer.invoke(IPC_CHANNELS.RegulationSemanticStatus),
     semanticDownload: (mirror) => ipcRenderer.invoke(IPC_CHANNELS.RegulationSemanticDownload, mirror),

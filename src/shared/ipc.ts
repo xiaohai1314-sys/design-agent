@@ -29,6 +29,7 @@ import type {
   PptOperation,
   PptWorkbenchSelection,
   RegulationConfig,
+  RegulationBookResult,
   RegulationClauseContextResult,
   RegulationCompareResult,
   RegulationScope,
@@ -192,6 +193,7 @@ export const IPC_CHANNELS = {
   RegulationStats: 'regulations:stats',
   RegulationListDocs: 'regulations:list-docs',
   RegulationClauseContext: 'regulations:clause-context',
+  RegulationBook: 'regulations:book',
   RegulationCompare: 'regulations:compare',
   RegulationSemanticStatus: 'regulations:semantic-status',
   RegulationSemanticDownload: 'regulations:semantic-download',
@@ -1321,6 +1323,8 @@ export interface DesignAgentBridgeApi {
     listDocs: () => Promise<RegulationDocumentListResult>
     /** 按 cite 读取条文原文与同标准的前后条文（本地 JSON 语料） */
     clauseContext: (cite: string) => Promise<RegulationClauseContextResult>
+    /** 整本阅读：按标准号读取全部条文与章/节目录结构 */
+    book: (standardNo: string) => Promise<RegulationBookResult>
     /** 新旧条文对照：旧条给继任候选，新条给被它替代的旧条 */
     compare: (cite: string) => Promise<RegulationCompareResult>
     /** 语义模型下载状态与侧车索引状态 */
