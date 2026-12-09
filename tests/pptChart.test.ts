@@ -50,8 +50,53 @@ describe('parseChartModel（原生图表缓存数值）', () => {
     expect(parseChartModel(parseXml(xml))?.series[0].values).toEqual([0, 5])
   })
 
+  it('3D 图映射到对应的 2D 类型', () => {
+    expect(
+      parseChartModel(
+        parseXml(chartXml(`<c:bar3DChart>${seriesXml('A', ['x'], [1])}</c:bar3DChart>`))
+      )?.type
+    ).toBe('bar')
+    expect(
+      parseChartModel(
+        parseXml(chartXml(`<c:pie3DChart>${seriesXml('A', ['x'], [1])}</c:pie3DChart>`))
+      )?.type
+    ).toBe('pie')
+  })
+
+  it('组合图：每个 plot 的系列保留自己的类型', () => {
+    const model = parseChartModel(
+      parseXml(
+        chartXml(
+          `<c:barChart>${seriesXml('柱', ['一月', '二月'], [3, 7])}</c:barChart>` +
+            `<c:lineChart>${seriesXml('线', ['一月', '二月'], [5, 6])}</c:lineChart>`
+        )
+      )
+    )
+    expect(model?.type).toBe('bar')
+    expect(model?.series.map((s) => [s.name, s.type])).toEqual([
+      ['柱', undefined],
+      ['线', 'line']
+    ])
+    expect(model?.categories).toEqual(['一月', '二月'])
+  })
+
+  it('图表标题与坐标轴标题', () => {
+    const xml = chartXml(
+      `<c:barChart>${seriesXml('销量', ['一月'], [3])}</c:barChart>` +
+        `<c:catAx><c:title><c:tx><c:rich><a:p><a:r><a:t>月份</a:t></a:r></a:p></c:rich></c:tx></c:title></c:catAx>` +
+        `<c:valAx><c:title><c:tx><c:rich><a:p><a:r><a:t>数量</a:t></a:r></a:p></c:rich></c:tx></c:title></c:valAx>`
+    ).replace(
+      '<c:chart>',
+      '<c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>销售趋势</a:t></a:r></a:p></c:rich></c:tx></c:title>'
+    )
+    const model = parseChartModel(parseXml(xml))
+    expect(model?.title).toBe('销售趋势')
+    expect(model?.categoryAxisTitle).toBe('月份')
+    expect(model?.valueAxisTitle).toBe('数量')
+  })
+
   it('没有可识别图表类型时返回 undefined', () => {
-    expect(parseChartModel(parseXml(chartXml('<c:bar3DChart/>')))).toBeUndefined()
+    expect(parseChartModel(parseXml(chartXml('<c:bubbleChart/>')))).toBeUndefined()
   })
 })
 

@@ -1,11 +1,11 @@
 import React from 'react'
-import type { PptChartModel } from '@shared/pptParser'
+import type { PptChartModel, PptChartType } from '@shared/pptParser'
 
 const COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea', '#0891b2', '#ca8a04', '#dc2626', '#64748b']
 
 /**
  * 原生图表预览：只用 chartN.xml 里的缓存数值画 SVG。
- * 支持柱 / 折线 / 面积 / 饼 / 散点；不支持的类型退化成柱状，至少不让图表整块消失。
+ * 支持柱 / 折线 / 面积 / 饼 / 散点与组合图；3D 图在解析层映射为对应的 2D 类型。
  */
 export function PptChartView({
   chart,
@@ -16,10 +16,11 @@ export function PptChartView({
 }): React.ReactElement {
   const W = 400
   const H = 240
-  const padL = compact ? 4 : 40
+  const hasTitle = !compact && Boolean(chart.title)
+  const padL = compact ? 4 : chart.valueAxisTitle ? 54 : 40
   const padR = compact ? 4 : 12
-  const padT = compact ? 4 : 14
-  const padB = compact ? 4 : 34
+  const padT = compact ? 4 : hasTitle ? 30 : 14
+  const padB = compact ? 4 : chart.categoryAxisTitle ? 48 : 34
   const plotW = W - padL - padR
   const plotH = H - padT - padB
   const values = chart.series.flatMap((s) => s.values)
@@ -31,10 +32,13 @@ export function PptChartView({
   const span = maxV - minV || 1
   const yOf = (v: number): number => padT + plotH - ((v - minV) / span) * plotH
   const n = Math.max(1, chart.categories.length)
-  const type = chart.type
+  const typeOf = (s: { type?: PptChartType }): PptChartType => s.type ?? chart.type
+  const barSeries = chart.series.filter((s) => typeOf(s) === 'bar')
+  const groupW = plotW / n
+  const barW = (groupW * 0.8) / Math.max(1, barSeries.length)
 
   const body: React.ReactNode[] = []
-  if (type === 'pie') {
+  if (chart.type === 'pie') {
     const series = chart.series[0]
     const total = series.values.reduce((a, b) => a + Math.max(0, b), 0) || 1
     const cx = padL + plotW / 2
@@ -76,13 +80,13 @@ export function PptChartView({
         )
       }
     }
-    const groupW = plotW / n
-    const barW = (groupW * 0.8) / Math.max(1, chart.series.length)
     chart.series.forEach((s, si) => {
       const color = COLORS[si % COLORS.length]
+      const type = typeOf(s)
       if (type === 'bar') {
+        const barIndex = barSeries.indexOf(s)
         s.values.forEach((v, i) => {
-          const x = padL + i * groupW + groupW * 0.1 + si * barW
+          const x = padL + i * groupW + groupW * 0.1 + barIndex * barW
           const top = yOf(Math.max(v, 0))
           const zero = yOf(0)
           body.push(
@@ -126,12 +130,13 @@ export function PptChartView({
     })
   }
 
+  const legendY = chart.categoryAxisTitle ? H - 30 : H - 12
   const legend =
     !compact && chart.series.length > 1
       ? chart.series.map((s, i) => (
           <g key={`legend-${i}`}>
-            <rect x={padL + i * 70} y={H - 12} width={8} height={8} fill={COLORS[i % COLORS.length]} />
-            <text x={padL + i * 70 + 11} y={H - 5} fontSize={9} fill="#64748b">
+            <rect x={padL + i * 70} y={legendY} width={8} height={8} fill={COLORS[i % COLORS.length]} />
+            <text x={padL + i * 70 + 11} y={legendY + 7} fontSize={9} fill="#64748b">
               {s.name.slice(0, 6)}
             </text>
           </g>
@@ -140,7 +145,29 @@ export function PptChartView({
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-full" preserveAspectRatio="xMidYMid meet">
+      {hasTitle && chart.title ? (
+        <text x={W / 2} y={16} textAnchor="middle" fontSize={12} fill="#334155">
+          {chart.title}
+        </text>
+      ) : null}
       {body}
+      {!compact && chart.valueAxisTitle ? (
+        <text
+          transform={`rotate(-90 12 ${padT + plotH / 2})`}
+          x={12}
+          y={padT + plotH / 2}
+          textAnchor="middle"
+          fontSize={9}
+          fill="#64748b"
+        >
+          {chart.valueAxisTitle}
+        </text>
+      ) : null}
+      {!compact && chart.categoryAxisTitle ? (
+        <text x={padL + plotW / 2} y={H - 6} textAnchor="middle" fontSize={9} fill="#64748b">
+          {chart.categoryAxisTitle}
+        </text>
+      ) : null}
       {legend}
     </svg>
   )

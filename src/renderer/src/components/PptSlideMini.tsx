@@ -2,6 +2,7 @@ import React from 'react'
 import type { PptSlideModel } from '@shared/pptParser'
 import { pptFillStyle } from './pptFillStyle'
 import { PptChartView } from './PptChartView'
+import { PptDiagramView } from './PptDiagramView'
 
 /**
  * 缩略栏用的只读缩略图：按百分比定位重画元素盒子。
@@ -54,6 +55,8 @@ export const PptSlideMini = React.memo(function PptSlideMini({
             />
           ) : el.kind === 'chart' && el.chart ? (
             <PptChartView chart={el.chart} compact />
+          ) : el.kind === 'diagram' ? (
+            <PptDiagramView shapes={el.diagramShapes} items={el.diagramItems} compact />
           ) : el.text ? (
             <div className="w-full h-full text-[5px] leading-[1.1] text-black/80 break-words">
               {el.text}

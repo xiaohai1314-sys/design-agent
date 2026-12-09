@@ -24,6 +24,7 @@ import { parsePptxDeck, type PptDeckModel, type PptElementModel } from '@shared/
 import { pptFillStyle } from './pptFillStyle'
 import { PptSlideMini } from './PptSlideMini'
 import { PptChartView } from './PptChartView'
+import { PptDiagramView } from './PptDiagramView'
 import type {
   PptAlign,
   PptOperation,
@@ -947,13 +948,7 @@ export const PptWorkbenchPanel: React.FC<PptWorkbenchPanelProps> = ({
                       ) : el.kind === 'chart' && el.chart ? (
                         <PptChartView chart={el.chart} />
                       ) : el.kind === 'diagram' ? (
-                        <div className="w-full h-full overflow-hidden text-[9px] leading-tight text-black/80 pointer-events-none">
-                          {(el.diagramItems ?? []).map((item, i) => (
-                            <div key={i} className="truncate">
-                              • {item}
-                            </div>
-                          ))}
-                        </div>
+                        <PptDiagramView shapes={el.diagramShapes} items={el.diagramItems} />
                       ) : el.kind === 'table' && el.tableRows ? (
                         <table className="w-full h-full border-collapse text-[9px] bg-surface/90 pointer-events-none">
                           <tbody>

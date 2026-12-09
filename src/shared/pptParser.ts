@@ -3,10 +3,13 @@ import { findAllDesc, findChildren, findFirst, localTag, parseXml, type XmlNode 
 import {
   parseChartModel,
   parseColorFromNode,
+  parseDiagramDrawing,
   parseDiagramItems,
   parseGradientFill,
+  resolveDiagramDrawing,
   resolveFillImage,
   type PptChartModel,
+  type PptDiagramShape,
   type PptGradientFill
 } from './pptRichContent'
 
@@ -14,6 +17,8 @@ export { parseChartModel, parseDiagramItems, parseGradientFill } from './pptRich
 export type {
   PptChartModel,
   PptChartSeries,
+  PptChartType,
+  PptDiagramShape,
   PptGradientFill,
   PptGradientStop
 } from './pptRichContent'
@@ -50,6 +55,8 @@ export interface PptElementModel {
   imageDataUrl?: string
   tableRows?: string[][]
   chart?: PptChartModel
+  /** SmartArt 的 drawing 缓存形状；缺失时退回 diagramItems 文字列表 */
+  diagramShapes?: PptDiagramShape[]
   /** SmartArt 只做文字兜底：版式引擎过于复杂，先保证节点文字不丢 */
   diagramItems?: string[]
   /** 元素在幻灯片上的有效旋转角（组合旋转 + 自身 rot），渲染层按此旋转 */
@@ -739,13 +746,19 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
               ...(chart ? { chart } : {})
             })
           } else if (uri.endsWith('/diagram')) {
-            // SmartArt：版式引擎过于复杂，先保证节点文字不丢
+            // SmartArt：优先读 drawing1.xml 的渲染缓存，缺失时退回节点文字
             const rId = findAllDesc(node, 'relIds')[0]?.attrs['r:dm']
             const target = rId ? relMap.get(rId)?.target : undefined
             const dataFile = target ? zip.file(target) : undefined
-            const items = dataFile
-              ? parseDiagramItems(parseXml(await dataFile.async('string')))
-              : []
+            const dataTree = dataFile
+              ? parseXml(await dataFile.async('string'))
+              : undefined
+            const items = dataTree ? parseDiagramItems(dataTree) : []
+            const drawingTree =
+              dataTree && target
+                ? await resolveDiagramDrawing(dataTree, target, relMap, zip)
+                : undefined
+            const shapes = drawingTree ? parseDiagramDrawing(drawingTree, themeColors) : []
             elements.push({
               elementId: `${slideId}-el-${shapeXmlId}`,
               shapeXmlId,
@@ -754,7 +767,8 @@ export async function parsePptxDeck(bytes: Uint8Array, includeImages = true): Pr
               ...frameBox,
               text: items.join('\n'),
               paragraphs: [],
-              ...(items.length ? { diagramItems: items } : {})
+              ...(items.length ? { diagramItems: items } : {}),
+              ...(shapes.length ? { diagramShapes: shapes } : {})
             })
           }
         }
