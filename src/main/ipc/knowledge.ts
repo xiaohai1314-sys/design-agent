@@ -1,6 +1,8 @@
 import { ipcMain } from 'electron'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { IPC_CHANNELS, type DiagnosticEntry, type PriceLibraryImportResult, type PriceLibraryMetaInput } from '@shared/ipc'
 import { discoverSkills } from '../../runtime/prompts'
 import {
@@ -16,6 +18,8 @@ import { dialog, shell, app } from 'electron'
 import { exportLogsBundle } from '../appLogger'
 import { RegulationClauseService } from '../regulationClauseService'
 import type { SkillSyncStateInfo } from '@shared/ipc'
+
+const execFileAsync = promisify(execFile)
 
 /** 知识与记忆域：任务、技能、诊断、规范库、全局偏好、造价库、文件快照 */
 export function registerKnowledgeIpc(deps: MainIpcDeps): void {
@@ -104,6 +108,57 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
     return res
   })
   ipcMain.handle(IPC_CHANNELS.RegulationStats, () => store.getRegulationStatsAsync())
+  ipcMain.handle(IPC_CHANNELS.RegulationListDocs, async () => {
+    const folder = store.resolveRegulationFolder()
+    const dbPath = join(folder, '.design-agent-reg-index.db')
+    const exe = join(deps.resourcesDir(), 'runtime', 'reg-indexer.exe')
+    if (!folder || !existsSync(dbPath) || !existsSync(exe)) return { documents: [] }
+    try {
+      const { stdout } = await execFileAsync(exe, ['list', '--db', dbPath], {
+        timeout: 8000,
+        encoding: 'utf8',
+        windowsHide: true,
+        maxBuffer: 8 * 1024 * 1024
+      })
+      return JSON.parse(stdout) as { documents: unknown[] }
+    } catch (err) {
+      return { documents: [], error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  ipcMain.handle(IPC_CHANNELS.DocumentsIndexSummary, () => {
+    const configured = store.getModelSettings().documents?.folderPath?.trim()
+    const folder = configured || join(app.getPath('userData'), 'documents')
+    const metaPath = join(folder, '.design-agent-doc-index.meta.json')
+    try {
+      const parsed = JSON.parse(readFileSync(metaPath, 'utf8')) as {
+        builtAt?: string
+        truncated?: string
+        files?: Record<
+          string,
+          { chunks?: number; size?: number; mtimeMs?: number; error?: string; truncated?: string }
+        >
+      }
+      const files = Object.entries(parsed.files ?? {})
+        .map(([filePath, entry]) => ({
+          file: relative(folder, filePath).split(sep).join('/') || basename(filePath),
+          path: filePath,
+          chunks: entry.chunks ?? 0,
+          size: entry.size ?? 0,
+          mtimeMs: entry.mtimeMs ?? 0,
+          ...(entry.error ? { error: entry.error } : {}),
+          ...(entry.truncated ? { truncated: entry.truncated } : {})
+        }))
+        .sort((a, b) => a.file.localeCompare(b.file))
+      return {
+        folder,
+        builtAt: parsed.builtAt ?? '',
+        files,
+        ...(parsed.truncated ? { truncated: parsed.truncated } : {})
+      }
+    } catch {
+      return { folder, builtAt: '', files: [] }
+    }
+  })
   ipcMain.handle(IPC_CHANNELS.RegulationClauseContext, (_e, cite?: string) => {
     const value = typeof cite === 'string' ? cite.trim() : ''
     if (!value) {
@@ -119,8 +174,9 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
         error: '缺少条文标识'
       }
     }
-    deps.regulationClauseService ??= new RegulationClauseService(() =>
-      store.resolveRegulationFolder()
+    deps.regulationClauseService ??= new RegulationClauseService(
+      () => store.resolveRegulationFolder(),
+      { exePath: join(deps.resourcesDir(), 'runtime', 'reg-indexer.exe') }
     )
     return deps.regulationClauseService.context(value)
   })

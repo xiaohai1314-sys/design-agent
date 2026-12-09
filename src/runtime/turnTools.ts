@@ -25,7 +25,7 @@ import { createModelingTools } from './tools/modelingTools'
 import { createModelingGateTool } from './tools/modelingGateTool'
 import { createModelingPrecisionTools } from './tools/modelingPrecisionTools'
 import { createImageDescriber } from './tools/imageDescribe'
-import { createLocalRegulationTools } from './tools/regulationTool'
+import { createLocalRegulationTools, type RegulationEvidenceTracker } from './tools/regulationTool'
 import { createDocumentTools } from './tools/documentTool'
 import { createSkillAuthoringTool } from './tools/skillAuthoringTool'
 import { createWebSearchTool } from './tools/webSearchTool'
@@ -81,6 +81,8 @@ export interface TurnToolsParams {
   extraEnvPaths: string[]
   pythonExe: string
   mcpTools: DynamicStructuredTool[]
+  /** 规范严格证据模式（设置项）：正文引用但未登记证据时由主循环补一轮 */
+  regulationStrict?: boolean
   addUsage: (delta: never, opts?: { subagent?: boolean }) => void
   post: (msg: RuntimeOutbound) => void
   requestId: string
@@ -93,8 +95,11 @@ export interface TurnToolsParams {
 export function createTurnTools(params: TurnToolsParams): {
   allTools: DynamicStructuredTool[]
   cancelAsyncTask: (taskId: string) => void
+  /** 严格证据模式的状态探针（本轮是否检索过 / 登记过证据） */
+  regulationEvidence: RegulationEvidenceTracker
 } {
   const { rootDir, skillsRoot, modelProfile, signal, post, requestId, threadId } = params
+  const regulationEvidence: RegulationEvidenceTracker = { searched: false, submitted: false }
 
   const protectedPptPaths: string[] = (
     params.pptSelection as { documentPath?: string } | undefined
@@ -206,7 +211,8 @@ export function createTurnTools(params: TurnToolsParams): {
   const regulationTools = createLocalRegulationTools({
     regulationFolder: params.regulationFolder,
     pythonExe: params.pythonExe,
-    recordToolData: params.recordToolData
+    recordToolData: params.recordToolData,
+    tracker: regulationEvidence
   })
 
   const documentTools = createDocumentTools({
@@ -460,7 +466,11 @@ export function createTurnTools(params: TurnToolsParams): {
   const dropNames = droppedToolNames(params.composerMode, groups)
   const finalTools = dropNames.size > 0 ? allTools.filter((t) => !dropNames.has(t.name)) : allTools
 
-  return { allTools: finalTools, cancelAsyncTask: asyncSub.cancelTask }
+  return {
+    allTools: finalTools,
+    cancelAsyncTask: asyncSub.cancelTask,
+    regulationEvidence
+  }
 }
 
 function lastAiTextOf(history: BaseMessage[]): string {

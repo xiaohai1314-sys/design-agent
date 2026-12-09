@@ -255,6 +255,8 @@ export interface RegulationConfig {
   folderPath: string
   /** 规范库语料更新清单地址（https）；留空则不启用在线检查 */
   corpusManifestUrl?: string
+  /** 严格证据模式：正文出现 <source> 引用但未登记证据时，强制补一轮（默认关闭） */
+  strictEvidence?: boolean
 }
 
 /** 灵感/素材库配置：folderPath 指向含 inspiration-index.json 的本地目录（与 RegulationConfig 同构） */
@@ -552,6 +554,8 @@ export type RuntimeInbound =
       imageGenConfig?: ImageGenConfig
       visionConfig?: VisionConfig
       regulationFolder?: string
+      /** 严格证据模式：正文有 <source> 引用却未登记证据时，强制补一轮 */
+      regulationStrict?: boolean
       documentFolder?: string
       inspirationFolder?: string
       clipModelDir?: string
@@ -572,6 +576,8 @@ export type RuntimeInbound =
       imageGenConfig?: ImageGenConfig
       visionConfig?: VisionConfig
       regulationFolder?: string
+      /** 严格证据模式：正文有 <source> 引用却未登记证据时，强制补一轮 */
+      regulationStrict?: boolean
       documentFolder?: string
       inspirationFolder?: string
       clipModelDir?: string

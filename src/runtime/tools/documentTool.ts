@@ -7,14 +7,17 @@ import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import type { RuntimeJobEvent } from '@shared/jobs'
 import { scoreText, tokenizeQuery } from './textSearch'
+import { extractPptx, extractXls, unsupportedDocError } from './documentOffice'
 import { TOOL_NAMES } from './toolNames'
 
 const execFileAsync = promisify(execFile)
 
 const TEXT_EXT = new Set(['.md', '.txt', '.csv', '.json', '.html', '.htm'])
-const SUPPORTED_EXT = new Set([...TEXT_EXT, '.pdf', '.docx', '.xlsx'])
+const SUPPORTED_EXT = new Set([...TEXT_EXT, '.pdf', '.docx', '.xlsx', '.pptx', '.xls', '.doc'])
 
 const INDEX_FILE = '.design-agent-doc-index.json'
+/** 索引摘要（每文件 chunk 数/错误/截断）：设置页清单只读这份小文件，避免解析几十 MB 的全量索引 */
+const INDEX_META_FILE = '.design-agent-doc-index.meta.json'
 const INDEX_VERSION = 1
 const MAX_FILES = 2000
 const MAX_CHUNKS_PER_FILE = 400
@@ -293,6 +296,9 @@ async function extractFile(
   }
   if (ext === '.docx') return { sections: [{ text: await extractDocx(filePath) }] }
   if (ext === '.xlsx') return { sections: [{ text: await extractXlsx(filePath) }] }
+  if (ext === '.pptx') return { sections: [{ text: await extractPptx(filePath) }] }
+  if (ext === '.xls') return { sections: [{ text: await extractXls(filePath, pythonExe, signal) }] }
+  if (ext === '.doc') throw unsupportedDocError()
   throw new Error(`不支持的文档类型：${ext}`)
 }
 
@@ -319,6 +325,44 @@ function collectDocuments(root: string, acc: string[] = []): string[] {
 
 function indexPath(folder: string): string {
   return join(folder, INDEX_FILE)
+}
+
+function indexMetaPath(folder: string): string {
+  return join(folder, INDEX_META_FILE)
+}
+
+/** 写索引摘要（原子替换）：只含每文件元数据，不含正文，供设置页清单读取 */
+function writeIndexMeta(folder: string, index: DocIndex): void {
+  const files: Record<
+    string,
+    { mtimeMs: number; size: number; chunks: number; error?: string; truncated?: string }
+  > = {}
+  for (const [file, entry] of Object.entries(index.files)) {
+    files[file] = {
+      mtimeMs: entry.mtimeMs,
+      size: entry.size,
+      chunks: entry.chunks.length,
+      ...(entry.error ? { error: entry.error } : {}),
+      ...(entry.truncated ? { truncated: entry.truncated } : {})
+    }
+  }
+  const payload = {
+    version: index.version,
+    builtAt: index.builtAt,
+    files,
+    ...(index.truncated ? { truncated: index.truncated } : {})
+  }
+  const tmpPath = `${indexMetaPath(folder)}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(tmpPath, `${JSON.stringify(payload)}\n`, 'utf8')
+    renameSync(tmpPath, indexMetaPath(folder))
+  } catch {
+    try {
+      rmSync(tmpPath, { force: true })
+    } catch {
+      // ignore
+    }
+  }
 }
 
 function readIndex(folder: string): DocIndex {
@@ -505,7 +549,13 @@ export async function buildIndex(
       }
     }
 
-    if (!dirty) return { ...next, builtAt: previous.builtAt }
+    if (!dirty) {
+      // 老版本索引没有摘要侧车：首次命中时补写一份，设置页清单才有数据
+      if (!existsSync(indexMetaPath(folder))) {
+        writeIndexMeta(folder, { ...next, builtAt: previous.builtAt })
+      }
+      return { ...next, builtAt: previous.builtAt }
+    }
 
     if (controller.signal.aborted) throw abortError()
 
@@ -516,6 +566,7 @@ export async function buildIndex(
       try {
         writeFileSync(tmpPath, `${JSON.stringify(next)}\n`, 'utf8')
         renameSync(tmpPath, indexPath(folder))
+        writeIndexMeta(folder, next)
       } catch (writeErr) {
         // 写盘 / rename 失败：清掉孤儿 tmp，不留垃圾文件
         try {
@@ -565,7 +616,7 @@ export function createDocumentTools(params: {
   const tool = new DynamicStructuredTool({
     name: TOOL_NAMES.SEARCH_DOCUMENTS,
     description:
-      '本地文档知识库检索：检索用户放在「文档知识库目录」里的 PDF / Word / Excel / Markdown / TXT 全文，返回命中的原文片段、所在文件与相关度。' +
+      '本地文档知识库检索：检索用户放在「文档知识库目录」里的 PDF / Word（docx）/ Excel（xlsx/xls）/ PPT（pptx）/ Markdown / TXT 全文，返回命中的原文片段、所在文件与相关度。' +
       '用户问「我之前那份资料里怎么写的」「这几百页 PDF 里有没有提到 X」，或需要引用用户自有文档而不是公开规范时用它。' +
       '检索是关键词（中文按 2/3-gram 切分）匹配，不是语义匹配——换个说法可能查不到，要换关键词再试。',
     schema: z.object({
@@ -652,7 +703,7 @@ export function createDocumentTools(params: {
 
       if (indexedChunks === 0) {
         return `文档知识库目录（${folder}）里没有可检索的正文：${
-          entries.length === 0 ? '目录中未找到 .pdf / .docx / .xlsx / .md / .txt 文件。' : `找到 ${entries.length} 个文件但都抽取不出文字（可能是扫描件、加密文档或纯图片 PDF）。`
+          entries.length === 0 ? '目录中未找到 .pdf / .docx / .xlsx / .pptx / .xls / .md / .txt 文件。' : `找到 ${entries.length} 个文件但都抽取不出文字（可能是扫描件、加密文档或纯图片 PDF）。`
         }`
       }
 

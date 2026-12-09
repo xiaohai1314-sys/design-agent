@@ -8,6 +8,8 @@ import type {
   RegulationCorpusStatus,
   RegulationCorpusUpdateResult
 } from '@shared/ipc'
+import { DocumentIndexCard, RegulationInventoryCard } from './KnowledgeInventoryCards'
+import { formatCorpusDate } from './corpusFormat'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 
 export interface RegulationTabProps {
@@ -33,12 +35,6 @@ const CORPUS_SOURCE_LABEL: Record<RegulationCorpusStatus['source'], string> = {
   managed: '在线语料',
   bundled: '内置语料',
   custom: '自定义目录'
-}
-
-function formatCorpusDate(iso?: string): string {
-  if (!iso) return '—'
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('zh-CN')
 }
 
 /** 规范库语料版本与在线更新（只做手动检查，不自动下载） */
@@ -309,13 +305,39 @@ export function RegulationTab({
         </div>
       </div>
 
+      <RegulationInventoryCard folder={draft.regulation?.folderPath ?? ''} />
+
       <RegulationCorpusCard draft={draft} setDraft={setDraft} />
+
+      <label className="flex items-start gap-2 p-3 rounded-xl border border-line bg-surface text-secondary-ink cursor-pointer">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={draft.regulation?.strictEvidence === true}
+          onChange={(e) =>
+            setDraft({
+              ...draft,
+              regulation: {
+                ...(draft.regulation ?? { folderPath: '' }),
+                strictEvidence: e.target.checked
+              }
+            })
+          }
+        />
+        <span className="leading-relaxed">
+          严格证据模式：正文出现 <code className="font-mono">&lt;source&gt;</code> 引用但未调用{' '}
+          <code className="font-mono">submit_regulation_evidence</code> 时，会强制补一轮核实（可能多一次模型调用）。
+        </span>
+      </label>
 
       <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-100 text-sky-900 leading-relaxed">
         内置 <code className="font-mono">search_documents</code> 工具会检索该目录中的{' '}
         <code className="font-mono">.pdf</code>、<code className="font-mono">.docx</code>、
-        <code className="font-mono">.xlsx</code>、<code className="font-mono">.md</code>、
-        <code className="font-mono">.txt</code> 全文，用来回答「我之前那份资料里怎么写的」。首次检索会抽取全文并缓存索引
+        <code className="font-mono">.xlsx</code>、<code className="font-mono">.pptx</code>、
+        <code className="font-mono">.xls</code>、<code className="font-mono">.md</code>、
+        <code className="font-mono">.txt</code> 全文，用来回答「我之前那份资料里怎么写的」。旧版二进制{' '}
+        <code className="font-mono">.doc</code> 无法离线解析，请先另存为{' '}
+        <code className="font-mono">.docx</code>。首次检索会抽取全文并缓存索引
         （<code className="font-mono">.design-agent-doc-index.json</code>），之后只重抽改动过的文件。
       </div>
 
@@ -349,6 +371,8 @@ export function RegulationTab({
           </button>
         </div>
       </div>
+
+      <DocumentIndexCard folder={draft.documents?.folderPath ?? ''} />
 
       <div className="p-3.5 rounded-xl bg-violet-50/70 border border-violet-100 text-violet-900 leading-relaxed">
         内置 <code className="font-mono">search_inspiration</code> 工具（任务「搜索」）会检索该目录中的{' '}

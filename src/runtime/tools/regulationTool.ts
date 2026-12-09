@@ -227,10 +227,17 @@ const GAP_REASONS = [
   'tool_error'
 ] as const
 
+/** 严格证据模式的状态探针：运行时据此判断本轮是否检索过、是否登记过证据 */
+export interface RegulationEvidenceTracker {
+  searched: boolean
+  submitted: boolean
+}
+
 export function createLocalRegulationTools(params: {
   regulationFolder?: string
   pythonExe: string
   recordToolData: (toolCallId: string, data: RegulationToolData) => void
+  tracker?: RegulationEvidenceTracker
 }): DynamicStructuredTool[] {
   /** 本轮检索到过的条文（按 cite）：证据登记只认这里面的条，挡住「引用没查过的条文」 */
   const retrieved = new Map<string, RetrievedClause>()
@@ -266,6 +273,7 @@ export function createLocalRegulationTools(params: {
     }),
     func: async ({ query, standard, current_only, mandatory_only }, runManager, config) => {
       searches += 1
+      if (params.tracker) params.tracker.searched = true
       const callId =
         resolveToolCallId(runManager, config)
       const signal = (config as { signal?: AbortSignal } | undefined)?.signal
@@ -420,6 +428,7 @@ export function createLocalRegulationTools(params: {
     }),
     func: async ({ question_type, selected_clause_keys, coverage }) => {
       submissions += 1
+      if (params.tracker) params.tracker.submitted = true
       const available = [...retrieved.keys()]
       const used = [...new Set([...selected_clause_keys, ...coverage.flatMap((entry) => entry.clause_keys)])]
       const unknown = used.filter((key) => !retrieved.has(key))

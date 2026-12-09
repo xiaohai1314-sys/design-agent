@@ -1,18 +1,25 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { extname, isAbsolute, join } from 'node:path'
 import type { RegulationChunk, RegulationClauseContextResult } from '@shared/protocol'
 
+const execFileAsync = promisify(execFile)
+
 /**
- * 规范原文上下文：按 cite 在本地 JSON 语料里定位条文，返回同标准的相邻条文。
+ * 规范原文上下文：按 cite 在本地语料里定位条文，返回相邻条文。
  *
- * 只读，不改语料。语料是 PDF / Markdown 时没有条文级结构，直接返回未命中，
- * 由界面退回工具结果里的正文。
+ * 优先读 JSON 语料；PDF / Markdown 语料由 reg-indexer 建到条文级，JSON 未命中时
+ * 回退查 SQLite 索引（neighbors），让「PDF 第 N 页」和相邻条文对索引语料同样可用。
  */
 export class RegulationClauseService {
   private cache: { folder: string; stamp: string; chunks: RegulationChunk[] } | null = null
 
-  constructor(private readonly getFolder: () => string) {}
+  constructor(
+    private readonly getFolder: () => string,
+    private readonly options: { exePath?: string } = {}
+  ) {}
 
   async context(cite: string, radius = 2): Promise<RegulationClauseContextResult> {
     const empty: RegulationClauseContextResult = {
@@ -32,6 +39,8 @@ export class RegulationClauseService {
 
     const chunks = await this.load(folder)
     if (chunks.length === 0) {
+      const indexed = await this.contextFromIndex(folder, cite, radius)
+      if (indexed) return indexed
       return {
         ...empty,
         // PDF 语料其实已由 reg-indexer 建到条文级，只是本服务只读 JSON 语料。
@@ -42,17 +51,18 @@ export class RegulationClauseService {
       }
     }
 
-    const compact = (value: string): string => value.replace(/[\s第条]/g, '').toLowerCase()
-    const target = compact(cite)
+    const target = compactCite(cite)
     const current =
-      chunks.find((c) => compact(c.cite) === target) ??
+      chunks.find((c) => compactCite(c.cite) === target) ??
       chunks.find(
         (c) =>
           c.standardNo &&
-          (compact(`${c.standardNo}-${c.clauseId}`) === target ||
-            compact(`${c.standardNo}${c.clauseId}`) === target)
+          (compactCite(`${c.standardNo}-${c.clauseId}`) === target ||
+            compactCite(`${c.standardNo}${c.clauseId}`) === target)
       )
     if (!current) {
+      const indexed = await this.contextFromIndex(folder, cite, radius)
+      if (indexed) return indexed
       return { ...empty, error: `未在本地语料中找到条文：${cite}` }
     }
 
@@ -71,6 +81,72 @@ export class RegulationClauseService {
       current,
       before: siblings.slice(Math.max(0, from - radius), from),
       after: siblings.slice(from + 1, from + 1 + radius)
+    }
+  }
+
+  /** PDF 索引语料：查 reg-indexer 的条文级邻居；失败或未命中返回 null，由调用方给原错误 */
+  private async contextFromIndex(
+    folder: string,
+    cite: string,
+    radius: number
+  ): Promise<RegulationClauseContextResult | null> {
+    const exe = this.options.exePath
+    if (!exe || !existsSync(exe)) return null
+    const dbPath = join(folder, '.design-agent-reg-index.db')
+    if (!existsSync(dbPath)) return null
+    try {
+      const { stdout } = await execFileAsync(
+        exe,
+        ['neighbors', '--db', dbPath, '--cite', cite, '--radius', String(radius)],
+        { timeout: 5000, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024 }
+      )
+      const parsed = JSON.parse(stdout) as {
+        found?: boolean
+        chunks?: Array<Record<string, unknown>>
+      }
+      if (!parsed.found || !Array.isArray(parsed.chunks)) return null
+      const mapped = parsed.chunks.map((item) => {
+        const sourceFile = typeof item.sourceFile === 'string' ? item.sourceFile : ''
+        return {
+          cite: String(item.cite ?? ''),
+          standardName: String(item.standardName ?? ''),
+          standardNo: String(item.standardNo ?? ''),
+          clauseId: String(item.clauseId ?? ''),
+          ...(typeof item.pageNo === 'number' ? { pageNo: item.pageNo } : {}),
+          ...(sourceFile.toLowerCase().endsWith('.pdf') && existsSync(sourceFile)
+            ? { sourcePdf: sourceFile }
+            : {}),
+          text: String(item.text ?? ''),
+          ...(typeof item.explanation === 'string' && item.explanation
+            ? { explanation: item.explanation }
+            : {}),
+          validityStatus: String(item.validityStatus ?? ''),
+          ...(typeof item.supersededBy === 'string' && item.supersededBy
+            ? { supersededBy: item.supersededBy }
+            : {}),
+          ...(typeof item.warningText === 'string' && item.warningText
+            ? { warningText: item.warningText }
+            : {}),
+          isMandatory: Boolean(item.isMandatory),
+          ...(sourceFile ? { sourceFile } : {})
+        } satisfies RegulationChunk
+      })
+      const target = compactCite(cite)
+      const index = mapped.findIndex((c) => compactCite(c.cite) === target)
+      if (index < 0) return null
+      const current = mapped[index]
+      return {
+        ok: true,
+        cite: current.cite,
+        standardNo: current.standardNo,
+        standardName: current.standardName,
+        clauseId: current.clauseId,
+        current,
+        before: mapped.slice(0, index),
+        after: mapped.slice(index + 1)
+      }
+    } catch {
+      return null
     }
   }
 
@@ -150,6 +226,10 @@ async function parseJsonFile(filePath: string, folder: string): Promise<Regulati
   } catch {
     return []
   }
+}
+
+function compactCite(value: string): string {
+  return value.replace(/[\s第条]/g, '').toLowerCase()
 }
 
 function clauseOrder(id: string): (number | string)[] {

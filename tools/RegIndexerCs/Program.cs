@@ -37,7 +37,7 @@ internal static class Program
         Console.OutputEncoding = Encoding.UTF8;
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: reg-indexer <index|query|stats> [--folder DIR] [--db PATH] [--q TEXT]");
+            Console.Error.WriteLine("Usage: reg-indexer <index|query|stats|list|neighbors> [--folder DIR] [--db PATH] [--q TEXT] [--cite TEXT] [--radius N]");
             return 1;
         }
 
@@ -93,6 +93,30 @@ internal static class Program
                         await RegDatabase.SyncFolderAsync(conn, folder, pythonExe);
                     }
                     var res = RegDatabase.GetStats(conn);
+                    Console.WriteLine(JsonSerializer.Serialize(res, JsonOpts));
+                    return 0;
+                }
+                case "list":
+                {
+                    var folder = ArgVal(args, "--folder");
+                    if (!string.IsNullOrWhiteSpace(folder))
+                    {
+                        await RegDatabase.SyncFolderAsync(conn, folder, pythonExe);
+                    }
+                    var res = RegDatabase.ListDocuments(conn);
+                    Console.WriteLine(JsonSerializer.Serialize(res, JsonOpts));
+                    return 0;
+                }
+                case "neighbors":
+                {
+                    var cite = ArgVal(args, "--cite") ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(cite))
+                    {
+                        Console.Error.WriteLine("Missing required --cite <text>");
+                        return 1;
+                    }
+                    int radius = int.TryParse(ArgVal(args, "--radius"), out var rad) ? rad : 2;
+                    var res = RegDatabase.Neighbors(conn, cite, radius);
                     Console.WriteLine(JsonSerializer.Serialize(res, JsonOpts));
                     return 0;
                 }

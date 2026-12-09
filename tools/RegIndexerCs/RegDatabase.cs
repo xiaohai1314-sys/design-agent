@@ -48,6 +48,30 @@ internal sealed record StatsResponse(
     [property: JsonPropertyName("sampleFiles")] List<string> SampleFiles
 );
 
+internal sealed record DocumentListRow(
+    [property: JsonPropertyName("filePath")] string FilePath,
+    [property: JsonPropertyName("title")] string Title,
+    [property: JsonPropertyName("standardCode")] string StandardCode,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("statusLabel")] string StatusLabel,
+    [property: JsonPropertyName("pageCount")] int PageCount,
+    [property: JsonPropertyName("indexStatus")] string IndexStatus,
+    [property: JsonPropertyName("fileSize")] long FileSize,
+    [property: JsonPropertyName("fileMtime")] long FileMtime
+);
+
+internal sealed record DocumentListResponse(
+    [property: JsonPropertyName("documents")] List<DocumentListRow> Documents
+);
+
+internal sealed record NeighborsResponse(
+    [property: JsonPropertyName("found")] bool Found,
+    [property: JsonPropertyName("cite")] string Cite,
+    [property: JsonPropertyName("standardNo")] string StandardNo,
+    [property: JsonPropertyName("standardName")] string StandardName,
+    [property: JsonPropertyName("chunks")] List<SearchHitChunk> Chunks
+);
+
 internal static partial class RegDatabase
 {
     private const long IndexSchemaVersion = 4;
@@ -776,6 +800,106 @@ internal static partial class RegDatabase
         using var r = cmd.ExecuteReader();
         while (r.Read()) samples.Add(r.GetString(0));
         return new StatsResponse(docs, pages, scanned, samples);
+    }
+
+    internal static DocumentListResponse ListDocuments(SqliteConnection conn)
+    {
+        var list = new List<DocumentListRow>();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            "SELECT file_path, doc_title, standard_code, status, status_label, page_count, index_status, file_size, file_mtime " +
+            "FROM reg_documents ORDER BY doc_title COLLATE NOCASE, id";
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            list.Add(new DocumentListRow(
+                r.GetString(0),
+                r.GetString(1),
+                r.GetString(2),
+                r.GetString(3),
+                r.GetString(4),
+                r.GetInt32(5),
+                r.GetString(6),
+                r.GetInt64(7),
+                r.GetInt64(8)
+            ));
+        }
+        return new DocumentListResponse(list);
+    }
+
+    /// <summary>按 cite 取同文档相邻条文：先精确定位，再按 page_no/id 取前后各 radius 条。</summary>
+    internal static NeighborsResponse Neighbors(SqliteConnection conn, string cite, int radius)
+    {
+        radius = Math.Clamp(radius, 0, 10);
+        var raw = (cite ?? string.Empty).Trim();
+        var normalized = raw.Replace(" ", string.Empty).Replace("第", string.Empty).Replace("条", string.Empty);
+        long docId = 0;
+        long rowId = 0;
+        using (var find = conn.CreateCommand())
+        {
+            find.CommandText =
+                "SELECT id, doc_id FROM reg_pages WHERE cite = $cite " +
+                "OR REPLACE(REPLACE(REPLACE(cite, ' ', ''), '第', ''), '条', '') = $norm LIMIT 1";
+            find.Parameters.AddWithValue("$cite", raw);
+            find.Parameters.AddWithValue("$norm", normalized);
+            using var fr = find.ExecuteReader();
+            if (!fr.Read()) return new NeighborsResponse(false, raw, "", "", []);
+            rowId = fr.GetInt64(0);
+            docId = fr.GetInt64(1);
+        }
+
+        string standardNo = "";
+        string standardName = "";
+        using (var doc = conn.CreateCommand())
+        {
+            doc.CommandText = "SELECT standard_code, doc_title FROM reg_documents WHERE id = $id";
+            doc.Parameters.AddWithValue("$id", docId);
+            using var dr = doc.ExecuteReader();
+            if (dr.Read())
+            {
+                standardNo = dr.IsDBNull(0) ? "" : dr.GetString(0);
+                standardName = dr.IsDBNull(1) ? "" : dr.GetString(1);
+            }
+        }
+
+        var rows = new List<(long Id, SearchHitChunk Chunk)>();
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText =
+                "SELECT p.id, p.cite, d.doc_title, p.row_std_name, p.row_std_no, p.clause_id, p.page_no, p.page_text, " +
+                "p.explanation, p.row_validity, d.superseded_by, d.warning_text, p.is_mandatory, d.file_path " +
+                "FROM reg_pages p JOIN reg_documents d ON d.id = p.doc_id " +
+                "WHERE p.doc_id = $doc ORDER BY p.page_no, p.id";
+            cmd.Parameters.AddWithValue("$doc", docId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var rowStdName = r.IsDBNull(3) ? "" : r.GetString(3);
+                var rowStdNo = r.IsDBNull(4) ? "" : r.GetString(4);
+                rows.Add((r.GetInt64(0), new SearchHitChunk(
+                    Cite: r.IsDBNull(1) ? "" : r.GetString(1),
+                    StandardName: string.IsNullOrEmpty(rowStdName) ? (r.IsDBNull(2) ? "" : r.GetString(2)) : rowStdName,
+                    StandardNo: string.IsNullOrEmpty(rowStdNo) ? standardNo : rowStdNo,
+                    ClauseId: r.IsDBNull(5) ? "" : r.GetString(5),
+                    PageNo: (uint)r.GetInt32(6),
+                    Text: r.IsDBNull(7) ? "" : r.GetString(7),
+                    Explanation: r.IsDBNull(8) ? null : r.GetString(8),
+                    ValidityStatus: r.IsDBNull(9) ? "" : r.GetString(9),
+                    SupersededBy: r.IsDBNull(10) ? null : r.GetString(10),
+                    WarningText: r.IsDBNull(11) ? null : r.GetString(11),
+                    IsMandatory: r.GetInt64(12) != 0,
+                    SourceFile: r.IsDBNull(13) ? "" : r.GetString(13),
+                    Score: 0
+                )));
+            }
+        }
+
+        var index = rows.FindIndex((row) => row.Id == rowId);
+        if (index < 0) return new NeighborsResponse(false, raw, standardNo, standardName, []);
+        var from = Math.Max(0, index - radius);
+        var to = Math.Min(rows.Count - 1, index + radius);
+        var chunks = rows.GetRange(from, to - from + 1).Select((row) => row.Chunk).ToList();
+        return new NeighborsResponse(true, raw, standardNo, standardName, chunks);
     }
 
     private static void DeleteDocById(SqliteConnection conn, SqliteTransaction tx, long docId)

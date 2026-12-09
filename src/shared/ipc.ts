@@ -176,10 +176,12 @@ export const IPC_CHANNELS = {
   DiagnosticsRecent: 'diagnostics:recent',
   LogsExport: 'logs:export',
   RegulationStats: 'regulations:stats',
+  RegulationListDocs: 'regulations:list-docs',
   RegulationClauseContext: 'regulations:clause-context',
   RegulationCorpusStatus: 'regulations:corpus-status',
   RegulationCorpusCheck: 'regulations:corpus-check',
   RegulationCorpusUpdate: 'regulations:corpus-update',
+  DocumentsIndexSummary: 'documents:index-summary',
   MemoryGetGlobalPreferences: 'memory:get-global-preferences',
   MemorySaveGlobalPreferences: 'memory:save-global-preferences',
   PricingGetLibrary: 'pricing:get-library',
@@ -267,6 +269,42 @@ export interface RegulationStatsResult {
   sampleFiles: string[]
   /** 规范库里最新的文件修改时间（ISO），用于提示用户资料是否可能过期 */
   updatedAt?: string
+}
+
+/** 规范库已入库清单（来自 reg-indexer 的 reg_documents） */
+export interface RegulationDocumentRow {
+  filePath: string
+  title: string
+  standardCode: string
+  status: string
+  statusLabel: string
+  pageCount: number
+  indexStatus: string
+  fileSize: number
+  fileMtime: number
+}
+
+export interface RegulationDocumentListResult {
+  documents: RegulationDocumentRow[]
+  error?: string
+}
+
+/** 文档知识库索引摘要（每文件 chunk 数与失败原因，不含正文） */
+export interface DocumentIndexSummaryEntry {
+  file: string
+  path: string
+  chunks: number
+  size: number
+  mtimeMs: number
+  error?: string
+  truncated?: string
+}
+
+export interface DocumentIndexSummary {
+  folder: string
+  builtAt: string
+  files: DocumentIndexSummaryEntry[]
+  truncated?: string
 }
 
 /** 规范库当前生效的语料来源：自定义目录 / 托管语料 / 内置示例 */
@@ -1244,6 +1282,8 @@ export interface DesignAgentBridgeApi {
   }
   regulations: {
     stats: () => Promise<RegulationStatsResult>
+    /** 已入库规范清单（标题/编号/页数/索引状态） */
+    listDocs: () => Promise<RegulationDocumentListResult>
     /** 按 cite 读取条文原文与同标准的前后条文（本地 JSON 语料） */
     clauseContext: (cite: string) => Promise<RegulationClauseContextResult>
     /** 当前生效的语料版本、来源与覆盖范围 */
@@ -1252,6 +1292,10 @@ export interface DesignAgentBridgeApi {
     corpusCheck: (manifestUrl?: string) => Promise<RegulationCorpusCheckResult>
     /** 下载并安装语料更新 */
     corpusUpdate: (manifestUrl?: string) => Promise<RegulationCorpusUpdateResult>
+  }
+  documents: {
+    /** 文档知识库索引摘要（每文件 chunk 数、失败/截断原因） */
+    indexSummary: () => Promise<DocumentIndexSummary>
   }
   memory: {
     /** 全局偏好（跨项目）文件内容；文件不存在时返回空字符串 */

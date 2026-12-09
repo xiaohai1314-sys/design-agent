@@ -91,6 +91,7 @@ import {
   splitToolImageBlocks,
   type PendingSuspension
 } from './checkpoint'
+import { shouldNudgeRegulationEvidence } from './regulationGate'
 import { distillProjectMemory } from './distiller'
 import { directImageJobs, runDirectImage } from './directImage'
 import { DiagnosticRecorder, formatDiagnosticHint } from './diagnostics'
@@ -267,6 +268,10 @@ export async function runAgentLoop(params: {
   onToolStart: (id: string, name: string, args: Record<string, unknown>) => void
   onToolEnd: (id: string, name: string, ok: boolean, toolData: unknown) => void
   takeRecordedToolData: (id: string) => unknown
+  /** 严格证据模式：正文引用规范但未登记证据时补一轮 */
+  regulationStrict?: boolean
+  /** 本轮规范检索/证据登记状态（由工具层写入） */
+  regulationEvidence?: { searched: boolean; submitted: boolean }
 }): Promise<{ completedNaturally: boolean }> {
   const { model, systemPrompt, history, tools, signal, maxIterations = 80, compactContext } = params
   const toolImagesSupported = params.profile
@@ -280,6 +285,8 @@ export async function runAgentLoop(params: {
   let lastBoundCount = -1
   let boundModel: ToolBoundModel | null = null
   let completedNaturally = false
+  /** 严格证据模式只补一次，避免模型卡在登记步骤反复循环 */
+  let regulationEvidenceNudged = false
 
   for (let step = 0; step < maxIterations; step++) {
     signal.throwIfAborted()
@@ -382,6 +389,25 @@ export async function runAgentLoop(params: {
     const invalidCalls = facts.invalidToolCalls
 
     if (toolCalls.length === 0 && invalidCalls.length === 0) {
+      // 严格证据模式（设置项，默认关闭）：正文出现 <source> 引用但本轮从未登记证据时，
+      // 补一轮让模型先核实并登记。只补一次；未开启时保持原有软门槛（正文芯片标「未核实」）。
+      const finalText = serializeContent(aggregated.content)
+      if (
+        shouldNudgeRegulationEvidence({
+          strict: params.regulationStrict,
+          nudged: regulationEvidenceNudged,
+          evidence: params.regulationEvidence,
+          text: finalText
+        })
+      ) {
+        regulationEvidenceNudged = true
+        history.push(
+          new HumanMessage(
+            '（系统校验）本轮正文包含 <source> 规范引用，但还没有调用 submit_regulation_evidence 登记证据。请先用 retrieve_regulation_chunks 核实，再调用 submit_regulation_evidence 登记；无法核实的条号不要引用。'
+          )
+        )
+        continue
+      }
       completedNaturally = true
       break
     }
@@ -922,6 +948,7 @@ async function executeTurn(
     imageGenConfig,
     visionConfig,
     regulationFolder,
+    regulationStrict,
     documentFolder,
     inspirationFolder,
     clipModelDir,
@@ -1229,13 +1256,14 @@ async function executeTurn(
 
     // 工具装配段外移至 turnTools.ts（原内联块逐行等价）：主工具集 + 子智能体 + 延迟 MCP
     const composerMode = 'composerMode' in msg ? msg.composerMode : undefined
-    const { allTools, cancelAsyncTask } = createTurnTools({
+    const { allTools, cancelAsyncTask, regulationEvidence } = createTurnTools({
       rootDir,
       skillsRoot,
       modelProfile,
       imageGenConfig,
       webSearchConfig,
       regulationFolder,
+      regulationStrict,
       documentFolder,
       inspirationFolder,
       clipModelDir,
@@ -1337,6 +1365,8 @@ ${deferredMcp.summaryHint}`
       enableAnthropicCache:
         modelProfile.protocol === 'anthropic' && modelProfile.enablePromptCache !== false,
       profile: modelProfile,
+      regulationStrict,
+      regulationEvidence,
       onUsage: addUsage,
       compactContext: {
         rootDir,
