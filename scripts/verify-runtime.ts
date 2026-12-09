@@ -19,7 +19,6 @@ import { ModelPreviewService } from '../src/main/modelService'
 import { parseCcSwitchRow, parseCodexTomlConfig, testModelProfileConnection, visionProbeAnswerOk } from '../src/main/ccSwitchService'
 import { LocalAppStore } from '../src/main/store'
 import { resolveSafeRelativePath } from '../src/main/skillSyncService'
-import { compareCorpusVersions } from '../src/main/regulationCorpusService'
 import { importPriceLibraryFile } from '../src/main/priceLibrary'
 import {
   FEATURE_CATALOG,
@@ -433,13 +432,7 @@ async function verifyLocalLibraryBoundary(tempRoot: string): Promise<void> {
 }
 
 async function verifyHardeningChecks(tempRoot: string): Promise<void> {
-  // 0. 规范库语料：版本比较与路径穿越防护
-  if (compareCorpusVersions('2026.11.30.1', '2026.11.3.9') !== 1) {
-    throw new Error('规范语料版本比较错误：2026.11.30.1 应大于 2026.11.3.9')
-  }
-  if (compareCorpusVersions('2026.11.30.1', '2026.11.30.1') !== 0) {
-    throw new Error('规范语料版本相等判断错误')
-  }
+  // 0. 路径穿越防护（resolveSafeRelativePath：技能同步与本地库共用）
   const corpusRoot = join(tempRoot, 'corpus-root')
   mkdirSync(corpusRoot, { recursive: true })
   for (const bad of ['../evil.json', 'C:/windows/evil.json', '/etc/evil.json']) {
@@ -1428,7 +1421,7 @@ experimental_bearer_token = "sk-test-token"
     throw new Error('Frameless window drag spacer regression detected!')
   }
 
-  // 11. P2 本地规范库 SQLite FTS5 持久化索引 + 单位等价 + 效力替代 + 页码定位校验
+  // 11. P2 本地规范库语料包检索（MD 按条切分 / HTML corpus-data 包）+ 单位等价校验
   const regSandbox = join(tempRoot, 'reg-fts-test')
   mkdirSync(regSandbox, { recursive: true })
   writeFileSync(
@@ -1447,7 +1440,23 @@ experimental_bearer_token = "sk-test-token"
   )
   writeFileSync(
     join(regSandbox, 'GB55038-2025《住宅项目规范》.html'),
-    '<html><head><style>.x{color:red}</style></head><body><h2>5.2.1</h2><p>住宅层高不应小于 3.00m。</p><table><tr><th>部位</th><th>限值</th></tr><tr><td>层高</td><td>3.00m</td></tr></table><script>alert(1)</script></body></html>',
+    '<html><head><title>住宅项目规范</title></head><body><h1>住宅项目规范 GB 55038-2025</h1>' +
+      '<script type="application/json" id="corpus-data">' +
+      JSON.stringify({
+        schema: 'design-agent/regulations@1',
+        citations: [
+          {
+            cite: 'GB55038-2025-5.2.1',
+            standardNo: 'GB55038-2025',
+            standardName: '住宅项目规范',
+            clauseId: '5.2.1',
+            text: '住宅层高不应小于 3.00m。层高限值表：部位 层高；限值 3.00m。',
+            validityStatus: '现行',
+            isMandatory: true
+          }
+        ]
+      }) +
+      '</script></body></html>',
     'utf8'
   )
   const regCapture: { data: { retrievedChunks: Array<{ standardNo: string; pageNo?: number; supersededBy?: string; clauseId: string }> } | null } = { data: null }
@@ -1461,52 +1470,27 @@ experimental_bearer_token = "sk-test-token"
   })
   const regTool = regTools.find((tool) => tool.name === 'retrieve_regulation_chunks')
   if (!regTool) throw new Error('retrieve_regulation_chunks 工具未注册')
-  // 测试工程单位等价：查 200平方米 应命中文本中的 200m² 与 200㎡，且 GB 55037 通用规范排位高于已替代强条 GB 50016，且带 pageNo & supersededBy
+  // 测试工程单位等价：查 200平方米 应命中 MD 语料包文本中的 200m² 与 200㎡（GB 55037 至少一条）
   const unitOut = String(await regTool.invoke({ query: '200平方米 疏散门' }))
   const unitJson = JSON.parse(unitOut) as {
     engine?: string
     chunks: Array<{ standardNo: string; pageNo?: number; supersededBy?: string; clauseId: string }>
   }
-  const nativeFts5Available = unitJson.engine === 'sqlite-fts5'
-  if (nativeFts5Available) {
-    if (
-      !existsSync(join(regSandbox, '.design-agent-reg-index.db')) ||
-      unitJson.chunks.length < 2 ||
-      !unitJson.chunks.some((c) => c.standardNo.includes('55037')) ||
-      !unitJson.chunks.some((c) => c.supersededBy?.includes('GB 55037-2022')) ||
-      !regCapture.data?.retrievedChunks?.every((c) => typeof c.pageNo === 'number' && c.pageNo >= 1)
-    ) {
-      throw new Error(`Native FTS5 regulation search failed: ${unitOut}`)
-    }
-  } else if (
+  if (
     unitJson.chunks.length === 0 ||
     !unitJson.chunks.some((c) => c.standardNo.includes('55037')) ||
     !regCapture.data?.retrievedChunks?.length
   ) {
-    throw new Error(`Portable regulation search fallback failed: ${unitOut}`)
-  } else {
-    console.warn('⚠️ [Hardening] Native SQLite FTS5 indexer unavailable; portable regulation search fallback smoke-check passed')
+    throw new Error(`Curated corpus regulation search failed: ${unitOut}`)
   }
-  // HTML 规范：保留段落与表格，条号从 h 标签拼回正文
-  if (nativeFts5Available) {
-    const htmlOut = String(await regTool.invoke({ query: '住宅层高 3.00' }))
-    const htmlJson = JSON.parse(htmlOut) as {
-      chunks: Array<{ standardNo: string; clauseId: string; text: string }>
-    }
-    const htmlHit = htmlJson.chunks.find((c) => c.standardNo.includes('55038'))
-    if (!htmlHit || htmlHit.clauseId !== '5.2.1' || !htmlHit.text.includes('3.00m')) {
-      throw new Error(`HTML regulation indexing failed: ${htmlOut}`)
-    }
+  // HTML 语料包：corpus-data 数据块按 JSON 语料解析，条号 5.2.1 与正文 3.00m 可检索
+  const htmlOut = String(await regTool.invoke({ query: '住宅层高 3.00' }))
+  const htmlJson = JSON.parse(htmlOut) as {
+    chunks: Array<{ standardNo: string; clauseId: string; text: string }>
   }
-  // 测试排除词 -55037 过滤
-  const excludeOut = JSON.parse(String(await regTool.invoke({ query: '疏散门 -55037' }))) as {
-    chunks: Array<{ standardNo: string }>
-  }
-  if (nativeFts5Available && excludeOut.chunks.some((c) => c.standardNo.includes('55037'))) {
-    throw new Error('Negative term exclusion (-55037) failed!')
-  }
-  if (!nativeFts5Available) {
-    console.warn('⚠️ [Hardening] Native-only negative-term and page/supersession assertions skipped without the native indexer')
+  const htmlHit = htmlJson.chunks.find((c) => c.standardNo.includes('55038'))
+  if (!htmlHit || htmlHit.clauseId !== '5.2.1' || !htmlHit.text.includes('3.00m')) {
+    throw new Error(`HTML corpus package search failed: ${htmlOut}`)
   }
 
   // 12. P2 Before/After 文件级快照、图生图血缘记录与可逆一键回滚校验
@@ -1553,7 +1537,7 @@ experimental_bearer_token = "sk-test-token"
   if (imgSnaps.length !== 1 || !imgSnaps[0].beforeRefPath?.endsWith('before_render.png')) {
     throw new Error(`Image lineage snapshot failed: ${JSON.stringify(imgSnaps)}`)
   }
-  console.log('✅ [Hardening] DESIGN-AGENT.md protection + Tool Output Offload + Anthropic Cache + MCP hostState + Subagent Role Scoping + CC Switch Multi-Model / Unified Image + Empty Preset Stripping + Todo Settlement + 56-Task Forms + P1 SU Preset & Drag Fix + Regulation Search (native FTS5 when available) + P2 Before/After Diff & Rollback PASSED!')
+  console.log('✅ [Hardening] DESIGN-AGENT.md protection + Tool Output Offload + Anthropic Cache + MCP hostState + Subagent Role Scoping + CC Switch Multi-Model / Unified Image + Empty Preset Stripping + Todo Settlement + 56-Task Forms + P1 SU Preset & Drag Fix + Regulation Search (curated corpus packages) + P2 Before/After Diff & Rollback PASSED!')
 }
 
 /**
@@ -3235,7 +3219,36 @@ async function main(): Promise<void> {
   const tempRoot = makeTempRoot('design-agent-full-verify-')
   const resourcesRoot = resolve(__dirname, '../resources')
   const skillsRoot = join(resourcesRoot, 'skills')
-  const regulationsRoot = join(resourcesRoot, 'regulations')
+  // 主场景规范库：临时整理语料包（应用不再内置示例语料）
+  const regulationsRoot = join(tempRoot, 'regulations-corpus')
+  mkdirSync(regulationsRoot, { recursive: true })
+  writeFileSync(
+    join(regulationsRoot, 'GB50763-2012.json'),
+    JSON.stringify({
+      schema: 'design-agent/regulations@1',
+      citations: [
+        {
+          cite: 'GB50763-2012-3.9.3',
+          standardNo: 'GB50763-2012',
+          standardName: '无障碍设计规范',
+          clauseId: '3.9.3',
+          text: '无障碍厕所应设置轮椅回转空间，回转直径不应小于 1.50m。',
+          validityStatus: '现行',
+          isMandatory: true
+        },
+        {
+          cite: 'GB50763-2012-3.9.4',
+          standardNo: 'GB50763-2012',
+          standardName: '无障碍设计规范',
+          clauseId: '3.9.4',
+          text: '无障碍厕所的门应采用外开平开门或水平滑动门，通行净宽不应小于 800mm。',
+          validityStatus: '现行',
+          isMandatory: false
+        }
+      ]
+    }),
+    'utf8'
+  )
   const workspacesBase = join(tempRoot, 'workspaces')
 
   await verifyCadAnd3dServices(tempRoot, skillsRoot)
@@ -3264,7 +3277,7 @@ async function main(): Promise<void> {
   rmSync(tempRoot, { recursive: true, force: true })
 
   console.log('✅ [Full Agent Pipeline] ALL CAPABILITIES PASSED!')
-  console.log(`   - Regulation hits: ${primary.regulationHitCount} chunks (from sample-regulations.json)`)
+  console.log(`   - Regulation hits: ${primary.regulationHitCount} chunks (from temp curated corpus fixture)`)
   console.log(`   - Delivered edited render: ${primary.deliveredPath}`)
   console.log(`   - NextSuggestions emitted: ${JSON.stringify(primary.receivedSuggestions)}`)
   console.log('   - Distilled files verified: project_decisions.md + memory.md + distill_registry.json')

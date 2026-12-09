@@ -6,7 +6,7 @@
  *
  * 流程：
  * 1. electron-vite build + electron-builder --dir（免安装器目录形态，内容与安装结果一致）
- * 2. 断言解包目录结构（out/、resources/skills、runtime/python.exe、reg-indexer.exe）
+ * 2. 断言解包目录结构（out/、resources/skills、runtime/python.exe）
  * 3. 以 --design-agent-smoke 启动打包产物，主进程跑完整启动链路 + 首轮对话，输出 JSON 摘要退出
  * 4. 解析 stdout 中的 smoke JSON，判定 PASS/FAIL 并以退出码表达
  *
@@ -64,15 +64,13 @@ if (!asarHasMain) fail(`app.asar 内缺少 out/main/index.js（主进程入口�
 const required = [
   asarPath,
   join(resourcesDir, 'presets'),
-  join(resourcesDir, 'regulations'),
-  join(resourcesDir, 'runtime', 'python', 'python.exe'),
-  join(resourcesDir, 'runtime', 'reg-indexer.exe')
+  join(resourcesDir, 'runtime', 'python', 'python.exe')
 ]
 for (const p of required) {
   if (!existsSync(p)) fail(`打包产物缺少：${p}`)
 }
 const skillsCount = readdirSync(join(resourcesDir, 'skills')).length
-console.log(`  主程序 ✓  asar(out/main) ✓  skills(${skillsCount}) ✓  presets ✓  regulations ✓  runtime(python + reg-indexer) ✓`)
+console.log(`  主程序 ✓  asar(out/main) ✓  skills(${skillsCount}) ✓  presets ✓  runtime(python) ✓`)
 
 // ── 3. 启动冒烟 ──
 step('启动打包产物（--design-agent-smoke）')
