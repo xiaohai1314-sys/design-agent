@@ -1,15 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
+  BookOpen,
   BookOpenCheck,
   ChevronLeft,
   ChevronRight,
+  LayoutGrid,
+  List,
   LoaderCircle,
   RefreshCw,
   Search
 } from 'lucide-react'
 import clsx from 'clsx'
 import type { RegulationDocumentRow } from '@shared/ipc'
+import { RegulationBookView } from './RegulationBookView'
 
 type Kind = 'all' | 'gb' | 'industry' | 'local' | 'other'
 type StatusKey = 'all' | 'current' | 'superseded' | 'repealed'
@@ -68,6 +72,99 @@ function formatFileSize(bytes: number): string {
   return `${bytes} B`
 }
 
+const KIND_COVER: Record<Exclude<Kind, 'all'>, string> = {
+  gb: 'from-emerald-700 to-emerald-500',
+  industry: 'from-sky-700 to-sky-500',
+  local: 'from-violet-700 to-violet-500',
+  other: 'from-slate-600 to-slate-400'
+}
+
+function StandardCard({
+  row,
+  onOpenBook
+}: {
+  row: RegulationDocumentRow
+  onOpenBook: (standardNo: string) => void
+}): React.JSX.Element {
+  const noText = row.indexStatus === 'scanned'
+  const partial = row.indexStatus === 'partial'
+  const meta: string[] = [`${row.pageCount} 条`]
+  if (row.mandatoryCount) meta.push(`强条 ${row.mandatoryCount}`)
+  if (row.explanationCount) meta.push(`说明 ${row.explanationCount}`)
+  if (row.tableImageCount) meta.push(`表图 ${row.tableImageCount}`)
+  return (
+    <div
+      data-reg-card={row.standardCode}
+      className="rounded-xl border border-line bg-surface overflow-hidden flex flex-col hover:border-line-strong hover:shadow-sm transition-shadow cursor-pointer"
+      onClick={() => row.standardCode && onOpenBook(row.standardCode)}
+      title="整本阅读"
+    >
+      <div
+        className={clsx(
+          'h-24 px-4 py-3 bg-gradient-to-br text-white flex flex-col justify-between shrink-0',
+          KIND_COVER[kindOf(row.standardCode)]
+        )}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] opacity-90">{KIND_LABEL[kindOf(row.standardCode)]}</span>
+          <StatusBadge row={row} />
+        </div>
+        <div className="font-mono font-bold text-lg leading-tight truncate">
+          {row.standardCode || '—'}
+        </div>
+      </div>
+      <div className="px-4 py-3 flex flex-col gap-1.5 flex-1">
+        <div className="flex items-start gap-1.5">
+          <span className="text-sm font-semibold text-ink leading-snug line-clamp-2 flex-1">
+            {row.title || '未命名规范'}
+          </span>
+          {(noText || partial) && (
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+          )}
+        </div>
+        {(noText || partial) && (
+          <div className="text-[11px] text-amber-700">
+            {row.warningText || (noText ? '无文本层，需转可搜索 PDF' : '部分页无文本层')}
+          </div>
+        )}
+        <div className="text-xs text-secondary-ink">{meta.join(' · ')}</div>
+        <div className="mt-auto pt-1.5 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1">
+            {(row.carriers ?? []).map((carrier) => (
+              <span
+                key={carrier}
+                className="px-1.5 py-0.5 rounded bg-surface-muted border border-line text-[10px] font-mono text-muted-ink"
+              >
+                {carrier}
+              </span>
+            ))}
+          </span>
+          <span className="text-[11px] text-subtle-ink">
+            {formatDate(row.fileMtime)} · {formatFileSize(row.fileSize)}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 pt-1">
+          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800">
+            <BookOpen className="w-3 h-3" />
+            整本阅读
+          </span>
+          <button
+            type="button"
+            title="打开语料文件"
+            onClick={(e) => {
+              e.stopPropagation()
+              void window.designAgent.shell.openPath(row.filePath)
+            }}
+            className="px-2 py-1 rounded-lg border border-line bg-surface text-[11px] text-secondary-ink hover:bg-surface-hover cursor-pointer"
+          >
+            文件
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function StatusBadge({ row }: { row: RegulationDocumentRow }): React.JSX.Element {
   const status = statusOf(row)
   return (
@@ -89,11 +186,14 @@ function StatusBadge({ row }: { row: RegulationDocumentRow }): React.JSX.Element
 /** 规范库列表：按类型 / 状态筛选、排序、分页，数据来自本地语料包清单 */
 export function RegulationLibraryView({
   active,
-  onBackToChat
+  onBackToChat,
+  onOpenPdf
 }: {
   active: boolean
   onBackToChat: () => void
+  onOpenPdf?: (path: string, page: number) => void
 }): React.JSX.Element {
+  const [bookStandardNo, setBookStandardNo] = useState<string | null>(null)
   const [rows, setRows] = useState<RegulationDocumentRow[]>([])
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -102,6 +202,7 @@ export function RegulationLibraryView({
   const [status, setStatus] = useState<StatusKey>('all')
   const [sort, setSort] = useState<SortKey>('mtime')
   const [page, setPage] = useState(1)
+  const [view, setView] = useState<'card' | 'list'>('card')
 
   const refresh = async (): Promise<void> => {
     setLoading(true)
@@ -235,6 +336,30 @@ export function RegulationLibraryView({
         <span className="text-xs text-subtle-ink ml-auto">
           {filtered.length} 条结果
         </span>
+        <span className="inline-flex rounded-lg border border-line overflow-hidden">
+          <button
+            type="button"
+            title="卡片视图"
+            onClick={() => setView('card')}
+            className={clsx(
+              'px-2 py-1.5 cursor-pointer',
+              view === 'card' ? 'bg-surface-muted text-ink' : 'bg-surface text-muted-ink hover:bg-surface-hover'
+            )}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            title="列表视图"
+            onClick={() => setView('list')}
+            className={clsx(
+              'px-2 py-1.5 cursor-pointer',
+              view === 'list' ? 'bg-surface-muted text-ink' : 'bg-surface text-muted-ink hover:bg-surface-hover'
+            )}
+          >
+            <List className="w-3.5 h-3.5" />
+          </button>
+        </span>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto px-5 py-3">
@@ -253,6 +378,12 @@ export function RegulationLibraryView({
           </div>
         ) : filtered.length === 0 ? (
           <div className="py-8 text-center text-sm text-subtle-ink">没有匹配的规范</div>
+        ) : view === 'card' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {pageRows.map((row) => (
+              <StandardCard key={row.filePath} row={row} onOpenBook={setBookStandardNo} />
+            ))}
+          </div>
         ) : (
           <div className="rounded-xl border border-line overflow-hidden">
             <table className="w-full text-xs">
@@ -274,8 +405,8 @@ export function RegulationLibraryView({
                     <tr
                       key={row.filePath}
                       className="hover:bg-surface-hover/60 cursor-pointer"
-                      onClick={() => void window.designAgent.shell.openPath(row.filePath)}
-                      title={row.warningText || row.filePath}
+                      onClick={() => row.standardCode && setBookStandardNo(row.standardCode)}
+                      title={row.warningText || '整本阅读'}
                     >
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -296,7 +427,22 @@ export function RegulationLibraryView({
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums text-secondary-ink">{row.pageCount}</td>
                       <td className="px-3 py-2 text-right text-secondary-ink">{formatDate(row.fileMtime)}</td>
-                      <td className="px-3 py-2 text-right text-subtle-ink">{formatFileSize(row.fileSize)}</td>
+                      <td className="px-3 py-2 text-right text-subtle-ink">
+                        <span className="inline-flex items-center gap-2">
+                          <span>{formatFileSize(row.fileSize)}</span>
+                          <button
+                            type="button"
+                            title="打开语料文件"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              void window.designAgent.shell.openPath(row.filePath)
+                            }}
+                            className="px-1.5 py-0.5 rounded border border-line bg-surface text-[11px] text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                          >
+                            文件
+                          </button>
+                        </span>
+                      </td>
                     </tr>
                   )
                 })}
@@ -305,6 +451,14 @@ export function RegulationLibraryView({
           </div>
         )}
       </div>
+
+      {bookStandardNo && (
+        <RegulationBookView
+          standardNo={bookStandardNo}
+          onClose={() => setBookStandardNo(null)}
+          onOpenPdf={onOpenPdf}
+        />
+      )}
 
       <div className="shrink-0 border-t border-line px-5 py-2.5 flex items-center justify-between text-xs text-muted-ink">
         <span>

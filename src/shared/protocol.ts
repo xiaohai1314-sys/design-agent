@@ -128,7 +128,7 @@ export interface GenerateImageToolData {
 }
 
 import type { RegulationChunk } from './protocolRegulation'
-export type { RegulationChunk, RegulationCompareMatch, RegulationCompareSuccessor, RegulationCompareResult } from './protocolRegulation'
+export type { RegulationBookResult, RegulationBookStructureItem, RegulationChunk, RegulationCompareMatch, RegulationCompareSuccessor, RegulationCompareResult } from './protocolRegulation'
 
 export interface RegulationToolData {
   kind: 'regulation_chunks'
@@ -142,6 +142,32 @@ export interface RegulationClauseVerificationData {
   kind: 'regulation_clause_verification'
   verified: Array<RegulationChunk & { found: true; pageImage?: string }>
   missing: string[]
+}
+
+/** 证据登记里的一条条文：身份与效力字段 + 是否已二次核验 */
+export interface RegulationEvidenceClause {
+  cite: string
+  standardName: string
+  standardNo: string
+  clauseId: string
+  validityStatus: string
+  isMandatory: boolean
+  supersededBy?: string
+  verified: boolean
+}
+
+/** 证据登记结果：逐子问的条文覆盖与缺口，供引用抽屉展示证据状态 */
+export interface RegulationEvidenceData {
+  kind: 'regulation_evidence'
+  status: 'accepted' | 'review_evidence'
+  questionType: string
+  coverage: Array<{
+    question: string
+    gapReason?: string
+    clauses: RegulationEvidenceClause[]
+  }>
+  warnings: string[]
+  issues: string[]
 }
 
 /** 规范原文阅读：按 cite 定位条文，返回同标准的前后各 N 条 */

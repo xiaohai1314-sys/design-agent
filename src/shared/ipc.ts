@@ -29,6 +29,7 @@ import type {
   PptOperation,
   PptWorkbenchSelection,
   RegulationConfig,
+  RegulationBookResult,
   RegulationClauseContextResult,
   RegulationCompareResult,
   RegulationScope,
@@ -192,6 +193,7 @@ export const IPC_CHANNELS = {
   RegulationStats: 'regulations:stats',
   RegulationListDocs: 'regulations:list-docs',
   RegulationClauseContext: 'regulations:clause-context',
+  RegulationBook: 'regulations:book',
   RegulationCompare: 'regulations:compare',
   RegulationSemanticStatus: 'regulations:semantic-status',
   RegulationSemanticDownload: 'regulations:semantic-download',
@@ -286,7 +288,7 @@ export interface RegulationStatsResult {
   updatedAt?: string
 }
 
-/** 规范库语料包清单（按语料文件聚合条文：名称/编号/效力/条数） */
+/** 规范库语料包清单（按标准聚合条文：名称/编号/效力/条数，卡片展示用统计一并带上） */
 export interface RegulationDocumentRow {
   filePath: string
   title: string
@@ -299,6 +301,14 @@ export interface RegulationDocumentRow {
   fileMtime: number
   /** 索引报告里的说明（如扫描件无文本层、需外部转可搜索 PDF） */
   warningText?: string
+  /** 强制性条文数 */
+  mandatoryCount?: number
+  /** 带条文说明的条数 */
+  explanationCount?: number
+  /** 表格原图张数 */
+  tableImageCount?: number
+  /** 语料载体（JSON / HTML / MD），同标准多载体时并列 */
+  carriers?: string[]
 }
 
 export interface RegulationDocumentListResult {
@@ -1321,6 +1331,8 @@ export interface DesignAgentBridgeApi {
     listDocs: () => Promise<RegulationDocumentListResult>
     /** 按 cite 读取条文原文与同标准的前后条文（本地 JSON 语料） */
     clauseContext: (cite: string) => Promise<RegulationClauseContextResult>
+    /** 整本阅读：按标准号读取全部条文与章/节目录结构 */
+    book: (standardNo: string) => Promise<RegulationBookResult>
     /** 新旧条文对照：旧条给继任候选，新条给被它替代的旧条 */
     compare: (cite: string) => Promise<RegulationCompareResult>
     /** 语义模型下载状态与侧车索引状态 */

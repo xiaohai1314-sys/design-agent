@@ -61,6 +61,11 @@ import { useWorkspaceStore } from '../store/useWorkspaceStore'
 import { InspirationThumb } from './InspirationGallery'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { RegulationReaderModal } from './RegulationReaderModal'
+import {
+  RegulationEvidenceDrawer,
+  collectRegulationTurnData
+} from './RegulationEvidenceDrawer'
+import { RegulationBookView } from './RegulationBookView'
 import { useWindowPresence } from '../hooks/useWindowPresence'
 
 function formatSize(size?: number): string {
@@ -1245,6 +1250,10 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
   const [nowTs, setNowTs] = useState(() => Date.now())
   // 正文 <source>cite</source> 引用芯片点开的规范原文阅读器
   const [bodyCite, setBodyCite] = useState<string | null>(null)
+  // 规范引用抽屉与整本定位
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [bookTarget, setBookTarget] = useState<{ standardNo: string; clauseId: string } | null>(null)
+  const regTurn = React.useMemo(() => collectRegulationTurnData(turn.toolCalls), [turn.toolCalls])
   /**
    * 后置门禁：本轮真正检索到过的条号。正文里 <source> 引了集合外的条号时，
    * 芯片会标成「未核实」——模型凭记忆补条号是规范问答最危险的幻觉。
@@ -1458,6 +1467,28 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
         </div>
       ) : null}
 
+      {/* 规范依据入口：打开引用抽屉看命中条文与证据登记状态 */}
+      {(regTurn.chunks.length > 0 || regTurn.evidence) && (
+        <div className="flex items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>
+              规范依据 · 命中 {regTurn.chunks.length} 条
+              {regTurn.verifiedCites.size > 0 ? ` · 已核验 ${regTurn.verifiedCites.size} 条` : ''}
+              {regTurn.evidence
+                ? regTurn.evidence.status === 'accepted'
+                  ? ' · 证据已登记'
+                  : ' · 证据待补证'
+                : ''}
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* 交付到成果区 · N 个文件 */}
       {turn.deliverables && turn.deliverables.length > 0 && (
         <div className="pt-1 space-y-2.5">
@@ -1659,6 +1690,24 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
           cite={bodyCite}
           fallback={findRegulationChunk(turn.toolCalls, bodyCite)}
           onClose={() => setBodyCite(null)}
+          onOpenPdf={openPdfAtPage}
+        />
+      )}
+
+      {/* 规范引用抽屉：命中条文 + 证据登记状态 */}
+      {drawerOpen && (
+        <RegulationEvidenceDrawer
+          data={regTurn}
+          onClose={() => setDrawerOpen(false)}
+          onOpenClause={(chunk) => setBodyCite(chunk.cite)}
+          onOpenBook={(standardNo, clauseId) => setBookTarget({ standardNo, clauseId })}
+        />
+      )}
+      {bookTarget && (
+        <RegulationBookView
+          standardNo={bookTarget.standardNo}
+          initialClauseId={bookTarget.clauseId}
+          onClose={() => setBookTarget(null)}
           onOpenPdf={openPdfAtPage}
         />
       )}

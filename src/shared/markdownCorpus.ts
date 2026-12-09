@@ -11,7 +11,8 @@ import { inferClauseMandatory } from './regulationMandatory'
  * 切分原则与全库一致：以条号为界，一条一记录——条内的款、项、表格行、表注都归
  * 宿主条，绝不按字数切片；「条文说明」（分节或 <details> 块）并入对应条的
  * explanation，不另成记录。识别不出任何条文结构的文本返回 null，调用方整份
- * 跳过——不切碎硬塞。MD 内嵌图片语法保留为文本引用，不做图片处理。
+ * 跳过——不切碎硬塞。整行图片语法（表格原图）抽到 tableImages 并从正文移除，
+ * 路径由加载侧解析为本机绝对路径。
  * 强条标记：前置说明声明「全文强制」的规范整本按强条标记，其余逐条按措辞推断。
  */
 
@@ -31,7 +32,11 @@ export function extractHtmlCorpusData(html: string): string | null {
  */
 export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[] {
   const richness = (c: RegulationChunk): number =>
-    (c.pageNo ? 4 : 0) + (c.sourcePdf ? 2 : 0) + (c.explanation ? 1 : 0) + (c.isMandatory ? 1 : 0)
+    (c.pageNo ? 4 : 0) +
+    (c.sourcePdf ? 2 : 0) +
+    (c.tableImages?.length ? 1 : 0) +
+    (c.explanation ? 1 : 0) +
+    (c.isMandatory ? 1 : 0)
   const best = new Map<string, RegulationChunk>()
   for (const chunk of chunks) {
     const existing = best.get(chunk.cite)
@@ -49,12 +54,16 @@ export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[]
 
 /** 条号：至少两级点分（5.2.1）；条号后紧跟「条」的多是引用而非条首，另行排除 */
 const CLAUSE_START_RE = /^(?:第\s*)?(\d{1,3}(?:\.\d{1,3}){2,4}[A-Za-z]?)(?![\d条])/
+/** 章/节标题：编号一至两级（1 总则 / 4.1 套内空间），与条号（至少三级）不重叠 */
+const STRUCTURE_HEADING_RE = /^(\d{1,3}(?:\.\d{1,3})?)\s+(.+)$/
 const STANDARD_NO_RE = /([A-Z]{1,4}\s*\/?[A-Z]?\s*\d{1,6}(?:[-—]\d{4})?)/
 
 interface ClauseDraft {
   clauseId: string
   parts: string[]
   explanations: string[]
+  /** 整行图片语法抽出的表格原图相对路径（加载侧解析为绝对路径） */
+  images: string[]
 }
 
 /** 去掉行首的 Markdown 结构符号（标题 #、引用 >、列表标记），露出正文再认条号 */
@@ -165,7 +174,7 @@ export function parseMarkdownCorpus(
       existing.parts.push(firstLine)
       return
     }
-    current = { clauseId, parts: [firstLine], explanations: [] }
+    current = { clauseId, parts: [firstLine], explanations: [], images: [] }
     byId.set(clauseId, current)
     clauses.push(current)
   }
@@ -229,6 +238,18 @@ export function parseMarkdownCorpus(
       startClause(m[1], probe)
       continue
     }
+    // 整行图片语法：表格原图归宿主条的 tableImages，不进正文文本
+    if (mode === 'body' && current) {
+      const img = /^\s*!\[[^\]]*\]\(([^)\s]+)\)\s*$/.exec(rawLine)
+      if (img) {
+        current.images.push(img[1])
+        continue
+      }
+    }
+    // 章/节标题行不进条文正文（目录结构由 parseMarkdownStructure 另行提取）
+    if (mode === 'body' && rawTrim.startsWith('#') && STRUCTURE_HEADING_RE.test(probe)) {
+      continue
+    }
     if (mode === 'explanation') {
       pushExplLine(rawLine)
     } else {
@@ -258,9 +279,54 @@ export function parseMarkdownCorpus(
       standardNo: meta.standardNo,
       clauseId: clause.clauseId,
       text: body,
+      ...(clause.images.length > 0 ? { tableImages: clause.images } : {}),
       ...(explanations.length > 0 ? { explanation: explanations.join('\n\n') } : {}),
       validityStatus: '现行',
       isMandatory: meta.allMandatory ? true : inferClauseMandatory(body)
     }
   })
+}
+
+/**
+ * 提取 MD 语料的章/节目录结构（整本阅读的目录树用）。
+ * 只认正文部分的编号标题行；目录节与条文说明部分同名标题不重复计入。
+ */
+export function parseMarkdownStructure(
+  text: string
+): Array<{ id: string; title: string }> {
+  const out: Array<{ id: string; title: string }> = []
+  const seen = new Set<string>()
+  let skippingToc = false
+  let inExplanation = false
+  let detailsBuf = false
+  for (const rawLine of text.split(/\r?\n/)) {
+    if (detailsBuf) {
+      if (/<\/details>/i.test(rawLine)) detailsBuf = false
+      continue
+    }
+    if (/<details\b/i.test(rawLine)) {
+      if (!/<\/details>/i.test(rawLine)) detailsBuf = true
+      continue
+    }
+    const rawTrim = rawLine.trim()
+    if (!rawTrim.startsWith('#')) continue
+    const probe = probeLine(rawLine)
+    const compact = probe.replace(/\s+/g, '')
+    if (/^(目录|目次)/.test(compact)) {
+      skippingToc = true
+      continue
+    }
+    if (skippingToc) skippingToc = false
+    if (isExplanationHeading(probe)) {
+      inExplanation = true
+      continue
+    }
+    if (inExplanation) continue
+    const m = STRUCTURE_HEADING_RE.exec(probe)
+    if (m && !seen.has(m[1])) {
+      seen.add(m[1])
+      out.push({ id: m[1], title: m[2].trim() })
+    }
+  }
+  return out
 }

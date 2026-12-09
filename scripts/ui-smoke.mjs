@@ -98,6 +98,7 @@ function seedRegulationCorpus(userDataDir) {
       clauseId: '3.9.3',
       validityStatus: '现行',
       isMandatory: false,
+      tableImages: ['tables/smoke-table.png'],
       text: '无障碍厕所应方便乘轮椅者进入和进行回转，回转直径不小于1.50m；面积不应小于4.00㎡；门的通行净宽度不应小于800mm。'
     },
     {
@@ -119,7 +120,29 @@ function seedRegulationCorpus(userDataDir) {
       text: '洗手盆下部应留出宽750mm、高650mm、深450mm的容膝容脚空间；安全抓杆直径30mm～40mm，内侧距墙不小于40mm。'
     }
   ]
-  writeFileSync(join(dir, 'ui-smoke-corpus.json'), JSON.stringify({ citations }, null, 2))
+  writeFileSync(
+    join(dir, 'ui-smoke-corpus.json'),
+    JSON.stringify(
+      {
+        structure: [
+          { id: '3', title: '测试章' },
+          { id: '3.9', title: '测试节' }
+        ],
+        citations
+      },
+      null,
+      2
+    )
+  )
+  // 表格原图冒烟素材：1×1 PNG，断言阅读器能经 agent-preview 协议加载
+  mkdirSync(join(dir, 'tables'), { recursive: true })
+  writeFileSync(
+    join(dir, 'tables', 'smoke-table.png'),
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+      'base64'
+    )
+  )
 }
 
 async function main() {
@@ -581,6 +604,40 @@ async function main() {
       Boolean(regLibraryOpened && regLibraryOk),
       regLibraryOk ? '类型/状态筛选、搜索、返回对话齐全' : '规范库页未正确渲染'
     )
+
+    // 7b. 整本阅读：点规范卡片打开整本视图，断言目录树与条文渲染、目录点击定位
+    const bookRowClicked = await evalJs(`(() => {
+      const card = [...document.querySelectorAll('[data-reg-card]')].find(r => r.offsetParent !== null && (r.textContent||'').includes('无障碍设计规范'))
+      if (!card) return false
+      card.click(); return true
+    })()`)
+    const bookShown = bookRowClicked
+      ? await waitFor(
+          `(() => {
+            const t = document.body.innerText
+            return t.includes('整本阅读') && t.includes('第 3.9.3 条') && t.includes('回转直径不小于1.50m') && t.includes('测试节')
+          })()`,
+          15000,
+          '整本阅读视图'
+        ).catch(() => false)
+      : false
+    const bookLocated = bookShown
+      ? await evalJs(`(() => {
+          const b = [...document.querySelectorAll('button')].find(b => b.offsetParent !== null && (b.textContent||'').includes('3.9.4'))
+          if (!b) return false
+          b.click(); return true
+        })()`)
+      : false
+    record(
+      '整本阅读',
+      Boolean(bookShown && bookLocated),
+      bookShown ? '目录树与条文已渲染，目录点击可定位' : '整本阅读视图未正确渲染'
+    )
+    await evalJs(`(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      return true
+    })()`)
+    await new Promise((r) => setTimeout(r, 400))
     await evalJs(`(() => {
       const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '返回对话' && b.offsetParent !== null)
       if (b) b.click(); return true
@@ -644,6 +701,20 @@ async function main() {
       })()`)
       if (readerOpened) {
         await new Promise((r) => setTimeout(r, 500))
+        // 9b. 表格原图：阅读器应内嵌加载语料包 tables/ 下的表格截图
+        const tableImgLoaded = await waitFor(
+          `(() => {
+            const img = [...document.querySelectorAll('img')].find(i => (i.getAttribute('src')||'').startsWith('agent-preview://') && i.offsetParent !== null)
+            return Boolean(img && img.complete && img.naturalWidth > 0)
+          })()`,
+          10000,
+          '阅读器表格原图'
+        ).catch(() => false)
+        record(
+          '阅读器表格原图',
+          Boolean(tableImgLoaded),
+          tableImgLoaded ? '表格原图已内嵌加载' : '阅读器未加载表格原图'
+        )
         const compareClicked = await evalJs(`(() => {
           const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '新旧对照' && b.offsetParent !== null)
           if (!b) return false
@@ -667,6 +738,56 @@ async function main() {
         })()`)
       } else {
         record('新旧条文对照', false, '未找到「查看原文」入口')
+      }
+
+      // 9c. 引用抽屉：打开规范依据面板，断言命中条文列表与整本定位入口
+      const drawerBtn = await evalJs(`(() => {
+        const b = [...document.querySelectorAll('button')].find(b => b.offsetParent !== null && (b.textContent||'').includes('规范依据'))
+        if (!b) return false
+        b.click(); return true
+      })()`)
+      const drawerShown = drawerBtn
+        ? await waitFor(
+            `(() => {
+              const t = document.body.innerText
+              return t.includes('全部检索命中') && t.includes('无障碍设计规范') && t.includes('整本定位')
+            })()`,
+            10000,
+            '规范引用抽屉'
+          ).catch(() => false)
+        : false
+      record(
+        '规范引用抽屉',
+        Boolean(drawerShown),
+        drawerShown ? '命中条文与整本定位入口已渲染' : '引用抽屉未正确渲染'
+      )
+      if (drawerShown) {
+        const bookFromDrawer = await evalJs(`(() => {
+          const b = [...document.querySelectorAll('button')].find(b => b.offsetParent !== null && (b.textContent||'').trim() === '整本定位')
+          if (!b) return false
+          b.click(); return true
+        })()`)
+        const bookShown2 = bookFromDrawer
+          ? await waitFor(
+              `document.body.innerText.includes('整本阅读')`,
+              10000,
+              '抽屉整本定位'
+            ).catch(() => false)
+          : false
+        record(
+          '抽屉整本定位',
+          Boolean(bookShown2),
+          bookShown2 ? '抽屉可跳转整本阅读' : '抽屉整本定位未打开整本视图'
+        )
+        await evalJs(`(() => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+          return true
+        })()`)
+        await new Promise((r) => setTimeout(r, 300))
+        await evalJs(`(() => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+          return true
+        })()`)
       }
     } else {
       record('规范检索入口', false, '未找到规范检索入口或输入框')

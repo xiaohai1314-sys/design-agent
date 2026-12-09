@@ -8,6 +8,8 @@ export interface RegulationChunk {
   pageNo?: number
   /** 条文所在 PDF 的本机路径（语料里给了 path 且文件存在时才有，用于跳页看原文版面） */
   sourcePdf?: string
+  /** 条文表格原图的本机路径（语料包 tables/ 下，加载时已解析为绝对路径且确认文件存在） */
+  tableImages?: string[]
   text: string
   explanation?: string
   validityStatus: string
@@ -25,6 +27,22 @@ export interface RegulationCompareSuccessor {
   /** 继任标准里疑似对应的条文；match=none 时为空 */
   clauses: RegulationChunk[]
   match: RegulationCompareMatch
+}
+
+/** 规范目录结构项：章（id 如 "4"）/节（id 如 "4.1"）标题，供整本阅读的目录树 */
+export interface RegulationBookStructureItem {
+  id: string
+  title: string
+}
+
+/** 整本阅读：某部规范的全部条文（按条号排序）与目录结构 */
+export interface RegulationBookResult {
+  ok: boolean
+  standardNo: string
+  standardName: string
+  structure: RegulationBookStructureItem[]
+  clauses: RegulationChunk[]
+  error?: string
 }
 
 /** 新旧条文对照：旧条给继任候选，新条给被它替代的旧条 */
