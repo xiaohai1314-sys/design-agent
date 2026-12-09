@@ -25,7 +25,7 @@ export function extractHtmlCorpusData(html: string): string | null {
 
 /** 条号：至少两级点分（5.2.1）；条号后紧跟「条」的多是引用而非条首，另行排除 */
 const CLAUSE_START_RE = /^(?:第\s*)?(\d{1,3}(?:\.\d{1,3}){2,4}[A-Za-z]?)(?![\d条])/
-const STANDARD_NO_RE = /([A-Z]{1,4}\s*\/?[A-Z]?\s*\d{4,6}(?:[-—]\d{4})?)/
+const STANDARD_NO_RE = /([A-Z]{1,4}\s*\/?[A-Z]?\s*\d{1,6}(?:[-—]\d{4})?)/
 
 interface ClauseDraft {
   clauseId: string
@@ -100,7 +100,11 @@ export function parseMarkdownCorpus(
 
   const flushExpl = (): void => {
     if (!currentExpl) return
-    const body = currentExpl.parts.join('\n').trim()
+    // 说明小节的标题行（裸条号，如「4.1.1」或「4.1.1 条文说明」）不算说明正文，去掉
+    const parts = currentExpl.parts.slice()
+    const bareHead = new RegExp(`^${currentExpl.clauseId.replace(/\./g, '\\.')}\\s*(条文说明)?$`)
+    while (parts.length && bareHead.test(parts[0].trim())) parts.shift()
+    const body = parts.join('\n').trim()
     if (body) {
       const list = sectionExplanations.get(currentExpl.clauseId) ?? []
       list.push(body)
