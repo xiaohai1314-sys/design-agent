@@ -1,6 +1,6 @@
 import type { RegulationChunk } from './protocol'
 
-export type RegulationCompareMatch = 'same-clause' | 'keyword' | 'none'
+export type RegulationCompareMatch = 'mapped' | 'same-clause' | 'keyword' | 'none'
 
 export interface NumericFact {
   /** 原始写法（含单位），用于界面直接展示 */
@@ -127,7 +127,7 @@ export function clauseSimilarity(a: string, b: string): number {
 }
 
 /**
- * 在继任标准候选条文里挑对应条：优先同条号，其次文本相近。
+ * 在继任标准候选条文里挑对应条：优先语料标注的条款级映射，其次同条号，再次文本相近。
  * 返回空数组时由调用方明确提示「未定位到对应条文」，不能假装已对照。
  */
 export function pickSuccessorClauses(
@@ -135,6 +135,16 @@ export function pickSuccessorClauses(
   candidates: RegulationChunk[],
   limit = 3
 ): { clauses: RegulationChunk[]; match: RegulationCompareMatch } {
+  const mappedIds = (current.successorClauses ?? []).map(normalizeClauseId).filter(Boolean)
+  if (mappedIds.length > 0) {
+    const mapped = candidates.filter((candidate) =>
+      mappedIds.includes(normalizeClauseId(candidate.clauseId))
+    )
+    if (mapped.length > 0) {
+      // 标注映射是整理语料时逐条核对的对应关系，不按候选上限截断
+      return { clauses: mapped, match: 'mapped' }
+    }
+  }
   const targetClause = normalizeClauseId(current.clauseId)
   // PDF 语料的条号常是 P1/P2（按页切块），跨标准没有可比性，不能拿 P1 当同条号
   if (targetClause && !/^p\d+$/.test(targetClause)) {

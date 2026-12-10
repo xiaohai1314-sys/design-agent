@@ -59,6 +59,37 @@ describe('regulationCompare', () => {
     expect(picked.clauses[0]?.clauseId).toBe('3.2.1')
   })
 
+  it('标注映射优先于同条号，映射条不在候选时回落', () => {
+    const current = chunk({ successorClauses: ['7.1.3'] })
+    const same = chunk({
+      cite: 'GB55037-2022-5.5.17',
+      standardNo: 'GB 55037-2022',
+      clauseId: '5.5.17',
+      text: '与疏散距离无关的条文。'
+    })
+    const mapped = chunk({
+      cite: 'GB55037-2022-7.1.3',
+      standardNo: 'GB 55037-2022',
+      clauseId: '7.1.3',
+      text: '建筑中的最大疏散距离应根据建筑的耐火等级等因素确定。'
+    })
+    const picked = pickSuccessorClauses(current, [same, mapped])
+    expect(picked.match).toBe('mapped')
+    expect(picked.clauses.map((c) => c.clauseId)).toEqual(['7.1.3'])
+    // 映射条未在本地语料（继任标准未加载对应条）时回落到同条号定位
+    expect(pickSuccessorClauses(current, [same]).match).toBe('same-clause')
+  })
+
+  it('标注映射多条时不截断', () => {
+    const current = chunk({ successorClauses: ['7.4.8', '7.1.16', '7.1.3', '8.2.1'] })
+    const candidates = ['7.4.8', '7.1.16', '7.1.3', '8.2.1'].map((id) =>
+      chunk({ cite: `GB55037-2022-${id}`, standardNo: 'GB 55037-2022', clauseId: id, text: '条文。' })
+    )
+    const picked = pickSuccessorClauses(current, candidates)
+    expect(picked.match).toBe('mapped')
+    expect(picked.clauses).toHaveLength(4)
+  })
+
   it('完全不相关的条文不给候选', () => {
     const current = chunk({})
     const unrelated = chunk({

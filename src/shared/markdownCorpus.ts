@@ -46,7 +46,8 @@ export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[]
     (c.tableImages?.length ? 1 : 0) +
     (c.explanation ? 1 : 0) +
     (c.warningText ? 1 : 0) +
-    (c.supersededBy ? 1 : 0)
+    (c.supersededBy ? 1 : 0) +
+    (c.successorClauses?.length ? 1 : 0)
   const best = new Map<string, RegulationChunk>()
   for (const chunk of chunks) {
     const existing = best.get(chunk.cite)

@@ -14,12 +14,14 @@ export interface RegulationChunk {
   explanation?: string
   validityStatus: string
   supersededBy?: string
+  /** 继任标准中已标注的对应条号（语料包条款级新旧映射；对照时优先于同条号/文本相近定位） */
+  successorClauses?: string[]
   warningText?: string
   isMandatory?: boolean
   sourceFile?: string
 }
 
-export type RegulationCompareMatch = 'same-clause' | 'keyword' | 'none'
+export type RegulationCompareMatch = 'mapped' | 'same-clause' | 'keyword' | 'none'
 
 export interface RegulationCompareSuccessor {
   standardNo: string

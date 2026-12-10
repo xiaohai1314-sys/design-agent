@@ -98,8 +98,19 @@ function seedRegulationCorpus(userDataDir) {
       clauseId: '3.9.3',
       validityStatus: '现行',
       isMandatory: false,
+      supersededBy: 'GB 55019-2021《建筑与市政工程无障碍通用规范》',
+      successorClauses: ['3.2.1'],
       tableImages: ['tables/smoke-table.png'],
       text: '无障碍厕所应方便乘轮椅者进入和进行回转，回转直径不小于1.50m；面积不应小于4.00㎡；门的通行净宽度不应小于800mm。'
+    },
+    {
+      cite: 'GB55019-2021-3.2.1',
+      standardName: '建筑与市政工程无障碍通用规范',
+      standardNo: 'GB55019-2021',
+      clauseId: '3.2.1',
+      validityStatus: '现行',
+      isMandatory: true,
+      text: '无障碍卫生间应方便乘轮椅者进入和进行回转，回转直径不应小于1.50m，面积不应小于4.00㎡。'
     },
     {
       cite: 'GB50763-2012-3.9.2',
@@ -731,6 +742,22 @@ async function main() {
           '新旧条文对照',
           Boolean(compareClicked && compareShown),
           compareShown ? '阅读器内对照面板已渲染' : '对照面板未出现'
+        )
+        // 9d. 标注映射：种子语料 3.9.3 标注了 successorClauses，对照应走「已标注对应」并定位到 GB55019 第 3.2.1 条
+        const mappedShown = compareShown
+          ? await waitFor(
+              `(() => {
+                const t = document.body.innerText
+                return t.includes('已标注对应') && t.includes('GB 55019-2021') && t.includes('无障碍卫生间应方便乘轮椅者进入')
+              })()`,
+              10000,
+              '标注映射对照'
+            ).catch(() => false)
+          : false
+        record(
+          '新旧对照标注映射',
+          Boolean(mappedShown),
+          mappedShown ? '对照面板按标注映射定位到继任条文' : '未按标注映射定位'
         )
         await evalJs(`(() => {
           window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))

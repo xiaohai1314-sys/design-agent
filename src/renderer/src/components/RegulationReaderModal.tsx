@@ -284,11 +284,13 @@ export function RegulationReaderModal({
                       {compare.successor.standardName
                         ? `《${compare.successor.standardName}》`
                         : ''}
-                      {compare.successor.match === 'same-clause'
-                        ? ' · 同条号'
-                        : compare.successor.match === 'keyword'
-                          ? ' · 文本相近'
-                          : ''}
+                      {compare.successor.match === 'mapped'
+                        ? ' · 已标注对应'
+                        : compare.successor.match === 'same-clause'
+                          ? ' · 同条号'
+                          : compare.successor.match === 'keyword'
+                            ? ' · 文本相近'
+                            : ''}
                     </div>
                     {compare.successor.clauses.length > 0 ? (
                       compare.successor.clauses.map((chunk) => (

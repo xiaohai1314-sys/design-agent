@@ -92,6 +92,14 @@ export async function loadChunksFromFile(
         ...(typeof item.explanation === 'string' ? { explanation: item.explanation } : {}),
         validityStatus: String(item.validityStatus ?? '现行'),
         ...(typeof item.supersededBy === 'string' ? { supersededBy: item.supersededBy } : {}),
+        ...((): { successorClauses?: string[] } => {
+          const ids = Array.isArray(item.successorClauses)
+            ? item.successorClauses.filter(
+                (v): v is string => typeof v === 'string' && v.trim().length > 0
+              )
+            : []
+          return ids.length > 0 ? { successorClauses: ids } : {}
+        })(),
         ...(typeof item.warningText === 'string' ? { warningText: item.warningText } : {}),
         isMandatory: Boolean(item.isMandatory),
         sourceFile: filePath

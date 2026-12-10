@@ -10,6 +10,7 @@ import type {
 } from '@shared/protocol'
 import type { RegulationDocumentRow } from '@shared/ipc'
 import {
+  normalizeClauseId,
   normalizeStandardNo,
   pickSuccessorClauses,
   standardNameFromSupersededBy,
@@ -150,6 +151,26 @@ export class RegulationClauseService {
         cite: current.cite,
         current,
         note: '当前条文缺少标准号，无法反查被它替代的旧条文。'
+      }
+    }
+    // 标注了条款级映射的旧条文优先：只列明确对应本条的，不混入同标准其他被替代条文
+    const exact = all
+      .filter(
+        (chunk) =>
+          chunk.supersededBy &&
+          normalizeStandardNo(chunk.supersededBy).includes(currentNo) &&
+          (chunk.successorClauses ?? []).some(
+            (id) => normalizeClauseId(id) === normalizeClauseId(current.clauseId)
+          )
+      )
+      .sort((a, b) => compareClause(a.clauseId, b.clauseId))
+    if (exact.length > 0) {
+      return {
+        ok: true,
+        cite: current.cite,
+        current,
+        superseded: exact,
+        note: '以下旧条文已在语料中标注对应本条。'
       }
     }
     const superseded = all
@@ -423,6 +444,14 @@ async function parseCorpusFile(
         ...(typeof item.explanation === 'string' ? { explanation: item.explanation } : {}),
         validityStatus: String(item.validityStatus ?? '现行'),
         ...(typeof item.supersededBy === 'string' ? { supersededBy: item.supersededBy } : {}),
+        ...((): { successorClauses?: string[] } => {
+          const ids = Array.isArray(item.successorClauses)
+            ? item.successorClauses.filter(
+                (v): v is string => typeof v === 'string' && v.trim().length > 0
+              )
+            : []
+          return ids.length > 0 ? { successorClauses: ids } : {}
+        })(),
         ...(typeof item.warningText === 'string' ? { warningText: item.warningText } : {}),
         isMandatory: Boolean(item.isMandatory),
         sourceFile: filePath
