@@ -47,6 +47,8 @@ import type { OutboundRecord } from './outboundLog'
 import type { SelectedMcpConnector } from './mcp'
 import type { ProjectProfile } from './projectProfile'
 import type { JobRecord } from './jobs'
+import type { RegulationLoadWarning } from './regulationLoadDiagnostics'
+export type { RegulationLoadWarning, RegulationLoadWarningReason } from './regulationLoadDiagnostics'
 export type { FileSnapshotEntry } from './fileSnapshots'
 import type { FileSnapshotEntry } from './fileSnapshots'
 
@@ -313,6 +315,8 @@ export interface RegulationDocumentRow {
 
 export interface RegulationDocumentListResult {
   documents: RegulationDocumentRow[]
+  /** 未加载文件的可见诊断（无数据块 HTML / 无结构 MD / 解析失败 / 0 条），无则省略 */
+  warnings?: RegulationLoadWarning[]
   error?: string
 }
 

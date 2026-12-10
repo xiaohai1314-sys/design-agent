@@ -15,7 +15,14 @@ import type {
   RegulationToolData
 } from '@shared/protocol'
 import { TOOL_NAMES } from './toolNames'
-import { collectRegulationFiles, loadChunksFromFile } from './regulationFallback'
+import {
+  collectRegulationFiles,
+  loadChunksFromFileWithDiagnostic
+} from './regulationFallback'
+import {
+  companionJsonBaseKeys,
+  hasCompanionJson
+} from '@shared/regulationLoadDiagnostics'
 import { dedupeCorpusChunks } from '@shared/markdownCorpus'
 
 // R15：改为异步子进程，检索期间不再冻结整个 runtime（其他会话的流式输出、停止按钮照常工作）
@@ -129,8 +136,15 @@ async function loadCorpusChunks(folder: string): Promise<RegulationChunk[]> {
     return corpusCache.chunks
   }
   const loaded: RegulationChunk[] = []
+  const jsonKeys = companionJsonBaseKeys(files)
   for (const f of files) {
-    loaded.push(...(await loadChunksFromFile(f, folder)))
+    const { chunks, diagnostic } = await loadChunksFromFileWithDiagnostic(f, folder, {
+      hasCompanionJson: hasCompanionJson(f, jsonKeys)
+    })
+    if (diagnostic) {
+      console.warn(`[regulation] 未加载 ${diagnostic.file}：${diagnostic.reason}`)
+    }
+    loaded.push(...chunks)
   }
   // 同一规范的 JSON/HTML/MD 多载体同目录时按 cite 去重，检索池只留一份
   const allChunks = dedupeCorpusChunks(loaded)

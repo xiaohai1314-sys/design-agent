@@ -24,6 +24,12 @@ import {
   parseMarkdownStructure
 } from '@shared/markdownCorpus'
 import { resolveCorpusRelative, resolveTableImages } from '@shared/regulationTableImages'
+import {
+  companionJsonBaseKeys,
+  displayCorpusPath,
+  hasCompanionJson,
+  type RegulationLoadWarning
+} from '@shared/regulationLoadDiagnostics'
 
 /**
  * 规范原文上下文：按 cite 在本地语料里定位条文，返回相邻条文。
@@ -39,6 +45,7 @@ export class RegulationClauseService {
     chunks: RegulationChunk[]
     structureByStandard: Map<string, RegulationBookStructureItem[]>
     filesByStandard: Map<string, string[]>
+    warnings: RegulationLoadWarning[]
   } | null = null
 
   constructor(private readonly getFolder: () => string) {}
@@ -280,9 +287,18 @@ export class RegulationClauseService {
       stamp,
       chunks: data.chunks,
       structureByStandard: data.structureByStandard,
-      filesByStandard: data.filesByStandard
+      filesByStandard: data.filesByStandard,
+      warnings: data.warnings
     }
     return data.chunks
+  }
+
+  /** 未加载文件的可见诊断（跳过不再静默），供规范库列表页提示 */
+  async loadWarnings(): Promise<RegulationLoadWarning[]> {
+    const folder = this.getFolder().trim()
+    if (!folder || !existsSync(folder)) return []
+    await this.load(folder)
+    return this.cache?.warnings ?? []
   }
 
   /** 整本阅读：某部规范的全部条文（条号序）与章/节目录结构 */
@@ -323,10 +339,15 @@ export async function loadCorpusData(folder: string): Promise<{
   chunks: RegulationChunk[]
   structureByStandard: Map<string, RegulationBookStructureItem[]>
   filesByStandard: Map<string, string[]>
+  warnings: RegulationLoadWarning[]
 }> {
   const files = collectCorpusFiles(folder)
+  const jsonKeys = companionJsonBaseKeys(files)
   // 逐文件异步读取：避免主线程同步读大 JSON 语料（最长阻塞可达秒级）
-  const groups = await Promise.all(files.map((file) => parseCorpusFile(file, folder)))
+  const groups = await Promise.all(
+    files.map((file) => parseCorpusFile(file, folder, hasCompanionJson(file, jsonKeys)))
+  )
+  const warnings = groups.flatMap((g) => (g.diagnostic ? [g.diagnostic] : []))
   const structureByStandard = new Map<string, RegulationBookStructureItem[]>()
   const filesByStandard = new Map<string, string[]>()
   groups.forEach((group, i) => {
@@ -351,7 +372,8 @@ export async function loadCorpusData(folder: string): Promise<{
   return {
     chunks: dedupeCorpusChunks(groups.flatMap((g) => g.chunks)),
     structureByStandard,
-    filesByStandard
+    filesByStandard,
+    warnings
   }
 }
 
@@ -378,8 +400,25 @@ function collectCorpusFiles(root: string, acc: string[] = []): string[] {
 /** 表格原图路径解析：相对语料目录解析为绝对路径，只保留真实存在的图片文件 */
 async function parseCorpusFile(
   filePath: string,
-  folder: string
-): Promise<{ chunks: RegulationChunk[]; structure: RegulationBookStructureItem[] }> {
+  folder: string,
+  companionJson = false
+): Promise<{
+  chunks: RegulationChunk[]
+  structure: RegulationBookStructureItem[]
+  diagnostic?: RegulationLoadWarning
+}> {
+  const warn = (
+    reason: RegulationLoadWarning['reason'],
+    detail?: string
+  ): { chunks: RegulationChunk[]; structure: RegulationBookStructureItem[]; diagnostic: RegulationLoadWarning } => ({
+    chunks: [],
+    structure: [],
+    diagnostic: {
+      file: displayCorpusPath(folder, filePath),
+      reason,
+      ...(detail ? { detail } : {})
+    }
+  })
   try {
     const raw = await readFile(filePath, 'utf8')
     const ext = extname(filePath).toLowerCase()
@@ -389,22 +428,25 @@ async function parseCorpusFile(
       const parsed = parseMarkdownCorpus(raw, markdownCorpusMeta(raw, base))
       if (!parsed) {
         console.warn(`[regulation] 跳过无条文结构的 Markdown 语料：${filePath}`)
-        return { chunks: [], structure: [] }
+        return warn('md-no-structure')
       }
-      return {
-        chunks: parsed.map((chunk) => {
-          const tableImages = resolveTableImages(chunk.tableImages, folder, dirname(filePath))
-          return {
-            ...chunk,
-            ...(tableImages.length > 0 ? { tableImages } : { tableImages: undefined }),
-            sourceFile: filePath
-          }
-        }),
-        structure: parseMarkdownStructure(raw)
-      }
+      const chunks = parsed.map((chunk) => {
+        const tableImages = resolveTableImages(chunk.tableImages, folder, dirname(filePath))
+        return {
+          ...chunk,
+          ...(tableImages.length > 0 ? { tableImages } : { tableImages: undefined }),
+          sourceFile: filePath
+        }
+      })
+      return chunks.length > 0
+        ? { chunks, structure: parseMarkdownStructure(raw) }
+        : warn('empty')
     }
     const jsonText = ext === '.json' ? raw : extractHtmlCorpusData(raw)
-    if (jsonText === null) return { chunks: [], structure: [] }
+    if (jsonText === null) {
+      // HTML 人读底本（无数据块）：同目录有同名 JSON 时是正常陪衬，不报警
+      return companionJson ? { chunks: [], structure: [] } : warn('html-no-corpus-data')
+    }
     const parsed = JSON.parse(jsonText) as
       | Array<Record<string, unknown>>
       | {
@@ -461,9 +503,9 @@ async function parseCorpusFile(
         isMandatory: Boolean(item.isMandatory),
         sourceFile: filePath
       }))
-    return { chunks, structure }
-  } catch {
-    return { chunks: [], structure: [] }
+    return chunks.length > 0 ? { chunks, structure } : warn('empty')
+  } catch (err) {
+    return warn('parse-failed', err instanceof Error ? err.message : String(err))
   }
 }
 

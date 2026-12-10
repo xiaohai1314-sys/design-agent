@@ -118,7 +118,9 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
       store.resolveRegulationFolder()
     )
     try {
-      return { documents: await deps.regulationClauseService.documents() }
+      const documents = await deps.regulationClauseService.documents()
+      const warnings = await deps.regulationClauseService.loadWarnings()
+      return { documents, ...(warnings.length > 0 ? { warnings } : {}) }
     } catch (err) {
       return { documents: [], error: err instanceof Error ? err.message : String(err) }
     }
