@@ -22,6 +22,7 @@ import {
   parseMarkdownCorpus,
   parseMarkdownStructure
 } from '@shared/markdownCorpus'
+import { resolveTableImages } from '@shared/regulationTableImages'
 
 /**
  * 规范原文上下文：按 cite 在本地语料里定位条文，返回相邻条文。
@@ -349,19 +350,6 @@ function collectCorpusFiles(root: string, acc: string[] = []): string[] {
 }
 
 /** 表格原图路径解析：相对语料目录解析为绝对路径，只保留真实存在的图片文件 */
-function resolveTableImages(raw: unknown, folder: string): string[] {
-  if (!Array.isArray(raw)) return []
-  const out: string[] = []
-  for (const item of raw) {
-    if (typeof item !== 'string' || !item.trim()) continue
-    const p = item.trim()
-    if (!/\.(png|jpe?g|webp|gif|bmp)$/i.test(p)) continue
-    const resolved = isAbsolute(p) ? p : join(folder, p)
-    if (existsSync(resolved)) out.push(resolved)
-  }
-  return out
-}
-
 async function parseCorpusFile(
   filePath: string,
   folder: string

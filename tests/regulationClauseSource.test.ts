@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { RegulationClauseService } from '../src/main/regulationClauseService'
-import { pdfPathOf } from '../src/renderer/src/components/RegulationReaderModal'
+import { pdfPathOf } from '../src/renderer/src/components/RegulationReaderParts'
 
 /**
  * 条文跳页：只有语料里给了 path 且该 PDF 真实存在时才带 sourcePdf。

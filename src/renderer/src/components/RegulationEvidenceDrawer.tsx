@@ -5,10 +5,10 @@ import type {
   RegulationChunk,
   RegulationClauseVerificationData,
   RegulationEvidenceData,
-  RegulationToolData,
-  ToolCallRecord
+  RegulationToolData
 } from '@shared/protocol'
-import { ValidityBadge } from './RegulationReaderModal'
+import type { ToolCallRecord } from '@shared/ipc'
+import { ValidityBadge } from './RegulationReaderParts'
 
 /** 一轮对话里汇总的规范依据：检索命中 + 二次核验 + 证据登记 */
 export interface RegulationTurnData {

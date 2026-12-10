@@ -12,7 +12,7 @@ const RENDERER_CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:",
   "style-src 'self' 'unsafe-inline' https:",
-  "img-src 'self' data: blob: https:",
+  "img-src 'self' data: blob: https: agent-preview:",
   "font-src 'self' data: https:",
   "media-src 'self' data: blob: https: agent-preview:",
   "worker-src 'self' blob:",

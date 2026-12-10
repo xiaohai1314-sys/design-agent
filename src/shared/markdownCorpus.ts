@@ -146,6 +146,9 @@ export function parseMarkdownCorpus(
   const pushBodyLine = (line: string): void => {
     if (current) current.parts.push(line)
   }
+  const pushBodyImage = (path: string): void => {
+    if (current) current.images.push(path)
+  }
 
   const flushExpl = (): void => {
     if (!currentExpl) return
@@ -242,7 +245,7 @@ export function parseMarkdownCorpus(
     if (mode === 'body' && current) {
       const img = /^\s*!\[[^\]]*\]\(([^)\s]+)\)\s*$/.exec(rawLine)
       if (img) {
-        current.images.push(img[1])
+        pushBodyImage(img[1])
         continue
       }
     }

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { extname, isAbsolute, join } from 'node:path'
 import type { RegulationChunk } from '@shared/protocol'
 import { extractHtmlCorpusData, markdownCorpusMeta, parseMarkdownCorpus } from '@shared/markdownCorpus'
+import { resolveTableImages } from '@shared/regulationTableImages'
 
 /**
  * 运行时侧的整理语料加载（与主进程 regulationClauseService 同口径）：
@@ -27,20 +28,6 @@ export function collectRegulationFiles(root: string, acc: string[] = []): string
     // ignore
   }
   return acc
-}
-
-/** 表格原图路径解析：相对语料目录解析为绝对路径，只保留真实存在的图片文件 */
-function resolveTableImages(raw: unknown, folder: string): string[] {
-  if (!Array.isArray(raw)) return []
-  const out: string[] = []
-  for (const item of raw) {
-    if (typeof item !== 'string' || !item.trim()) continue
-    const p = item.trim()
-    if (!/\.(png|jpe?g|webp|gif|bmp)$/i.test(p)) continue
-    const resolved = isAbsolute(p) ? p : join(folder, p)
-    if (existsSync(resolved)) out.push(resolved)
-  }
-  return out
 }
 
 /** 读单个语料包文件并返回条文记录；不是语料包（HTML 无数据块 / MD 无条文结构）返回空 */

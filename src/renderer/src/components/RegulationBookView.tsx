@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { BookOpen, Check, Copy, FileText, LoaderCircle, Search, X } from 'lucide-react'
 import clsx from 'clsx'
 import type { RegulationBookResult, RegulationChunk } from '@shared/protocol'
-import { TableImages, ValidityBadge, pdfPathOf } from './RegulationReaderModal'
+import { TableImages, ValidityBadge, pdfPathOf } from './RegulationReaderParts'
 
 interface RegulationBookViewProps {
   standardNo: string
