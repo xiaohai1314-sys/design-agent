@@ -80,6 +80,19 @@ describe('regulationCompare', () => {
     expect(pickSuccessorClauses(current, [same]).match).toBe('same-clause')
   })
 
+  it('空数组表示已核查无对应，不再按文本相近猜测', () => {
+    const current = chunk({ successorClauses: [] })
+    const similar = chunk({
+      cite: 'GB55037-2022-7.1.3',
+      standardNo: 'GB 55037-2022',
+      clauseId: '7.1.3',
+      text: '公共建筑安全出口距离不应大于30m。'
+    })
+    const picked = pickSuccessorClauses(current, [similar])
+    expect(picked.match).toBe('none')
+    expect(picked.clauses).toHaveLength(0)
+  })
+
   it('标注映射多条时不截断', () => {
     const current = chunk({ successorClauses: ['7.4.8', '7.1.16', '7.1.3', '8.2.1'] })
     const candidates = ['7.4.8', '7.1.16', '7.1.3', '8.2.1'].map((id) =>

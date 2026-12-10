@@ -93,12 +93,12 @@ export async function loadChunksFromFile(
         validityStatus: String(item.validityStatus ?? '现行'),
         ...(typeof item.supersededBy === 'string' ? { supersededBy: item.supersededBy } : {}),
         ...((): { successorClauses?: string[] } => {
-          const ids = Array.isArray(item.successorClauses)
-            ? item.successorClauses.filter(
-                (v): v is string => typeof v === 'string' && v.trim().length > 0
-              )
-            : []
-          return ids.length > 0 ? { successorClauses: ids } : {}
+          // 数组（含空数组）原样保留：空数组是「已核查无对应」的标注，不能当未标注丢弃
+          if (!Array.isArray(item.successorClauses)) return {}
+          const ids = item.successorClauses.filter(
+            (v): v is string => typeof v === 'string' && v.trim().length > 0
+          )
+          return { successorClauses: ids }
         })(),
         ...(typeof item.warningText === 'string' ? { warningText: item.warningText } : {}),
         isMandatory: Boolean(item.isMandatory),

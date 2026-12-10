@@ -139,7 +139,12 @@ export class RegulationClauseService {
           match: picked.match
         },
         ...(picked.match === 'none'
-          ? { note: '本地语料未定位到继任标准中的对应条文；请按标准号查阅原文。' }
+          ? {
+              note:
+                current.successorClauses?.length === 0
+                  ? '语料已逐条核查：继任标准中无直接对应条文，去向见条文提示。'
+                  : '本地语料未定位到继任标准中的对应条文；请按标准号查阅原文。'
+            }
           : {})
       }
     }
@@ -445,12 +450,12 @@ async function parseCorpusFile(
         validityStatus: String(item.validityStatus ?? '现行'),
         ...(typeof item.supersededBy === 'string' ? { supersededBy: item.supersededBy } : {}),
         ...((): { successorClauses?: string[] } => {
-          const ids = Array.isArray(item.successorClauses)
-            ? item.successorClauses.filter(
-                (v): v is string => typeof v === 'string' && v.trim().length > 0
-              )
-            : []
-          return ids.length > 0 ? { successorClauses: ids } : {}
+          // 数组（含空数组）原样保留：空数组是「已核查无对应」的标注，不能当未标注丢弃
+          if (!Array.isArray(item.successorClauses)) return {}
+          const ids = item.successorClauses.filter(
+            (v): v is string => typeof v === 'string' && v.trim().length > 0
+          )
+          return { successorClauses: ids }
         })(),
         ...(typeof item.warningText === 'string' ? { warningText: item.warningText } : {}),
         isMandatory: Boolean(item.isMandatory),

@@ -135,8 +135,10 @@ export function pickSuccessorClauses(
   candidates: RegulationChunk[],
   limit = 3
 ): { clauses: RegulationChunk[]; match: RegulationCompareMatch } {
-  const mappedIds = (current.successorClauses ?? []).map(normalizeClauseId).filter(Boolean)
-  if (mappedIds.length > 0) {
+  if (current.successorClauses !== undefined) {
+    const mappedIds = current.successorClauses.map(normalizeClauseId).filter(Boolean)
+    // 空数组 = 已逐条核查无对应条文：直接返回 none，不再按文本相近猜测（猜测会把无关条文当对应条）
+    if (mappedIds.length === 0) return { clauses: [], match: 'none' }
     const mapped = candidates.filter((candidate) =>
       mappedIds.includes(normalizeClauseId(candidate.clauseId))
     )
@@ -144,6 +146,7 @@ export function pickSuccessorClauses(
       // 标注映射是整理语料时逐条核对的对应关系，不按候选上限截断
       return { clauses: mapped, match: 'mapped' }
     }
+    // 标注了对应条但本地未加载到（继任标准缺失对应条）时，回落同条号/文本相近
   }
   const targetClause = normalizeClauseId(current.clauseId)
   // PDF 语料的条号常是 P1/P2（按页切块），跨标准没有可比性，不能拿 P1 当同条号
