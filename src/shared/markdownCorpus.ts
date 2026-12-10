@@ -66,12 +66,21 @@ export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[]
 /** 条号：至少两级点分（5.2.1）、附录条（A.0.1）与附表（附表1）；条号后紧跟「条」的多是引用而非条首，另行排除 */
 const CLAUSE_START_RE =
   /^(?:第\s*)?(\d{1,3}(?:\.\d{1,3}){2,4}[A-Za-z]?|[A-Z]\.\d{1,3}\.\d{1,3}|附表\d+)(?![\d条])/
+/**
+ * 两段式条号（地方标准术语与章内条文，如 DB32/T 3904 的 3.1～3.8、DB32/T 3377 的 5.1～5.6）：
+ * 与节标题（4.1 套内空间）同形，不能只靠正则区分，须叠加护栏——非标题行、条号后空格接汉字、
+ * 行内无表格竖线、首段与当前章号一致、且该编号不是已知节标题/三段式条文的前缀。
+ * 表格数值行（6.0 | 12.2）、公式行（1.25——系数）靠空格+汉字与竖线两关挡住。
+ */
+const TWO_SEG_CLAUSE_RE = /^(?:第\s*)?(\d{1,3})\.(\d{1,3})\s+(?!条)[\u4e00-\u9fff]/
 /** 附录/附表标题：目录结构用（附录A 计算方法 / 附表1 构件耐火极限） */
 const APPENDIX_HEADING_RE = /^附录\s*([A-Z])\s+(.+)$/
 const TABLE_HEADING_RE = /^附表\s*(\d+)\s+(.+)$/
-/** 章/节标题：编号一至两级（1 总则 / 4.1 套内空间），与条号（至少三级）不重叠 */
+/** 章/节标题：编号一至两级（1 总则 / 4.1 套内空间），与三段式条号不重叠；两段式条文靠护栏与节标题区分 */
 const STRUCTURE_HEADING_RE = /^(\d{1,3}(?:\.\d{1,3})?)\s+(.+)$/
-const STANDARD_NO_RE = /([A-Z]{1,4}\s*\/?[A-Z]?\s*\d{1,6}(?:[-—]\d{4})?)/
+/** 标准号：地方标准 DBxx/T 分支须排在通用分支前，否则 DB32/T 3904-2020 会被通用分支截断为 DB32 */
+const STANDARD_NO_RE =
+  /(DB\d{2}\s*\/?\s*T\s*\d{1,6}(?:[-—]\d{4})?|[A-Z]{1,4}\s*\/?[A-Z]?\s*\d{1,6}(?:[-—]\d{4})?)/
 
 interface ClauseDraft {
   clauseId: string
@@ -117,7 +126,11 @@ export interface MarkdownCorpusMeta {
 export function markdownCorpusMeta(text: string, fileBaseName: string): MarkdownCorpusMeta {
   const head = text.split(/\r?\n/).slice(0, 40).join('\n')
   const noMatch = STANDARD_NO_RE.exec(head) ?? STANDARD_NO_RE.exec(fileBaseName)
-  const standardNo = noMatch ? noMatch[1].replace(/\s+/g, '') : ''
+  // 去空白保留斜杠（DB32/T3904-2020），使规范库按标准号归一后与 JSON 的「DB32/T 3904-2020」合并；
+  // 文件名形态 DB32T3904-2020 补回斜杠，两种写法归一到同一标准号
+  const standardNo = noMatch
+    ? noMatch[1].replace(/\s+/g, '').replace(/^DB(\d{2})\/?T/, 'DB$1/T')
+    : ''
   let standardName = ''
   for (const line of text.split(/\r?\n/).slice(0, 40)) {
     const probe = probeLine(line)
@@ -153,6 +166,45 @@ export function parseMarkdownCorpus(
   let current: ClauseDraft | null = null
   let currentExpl: { clauseId: string; parts: string[] } | null = null
   let detailsBuf: string[] | null = null
+  let currentChapter: string | null = null
+
+  // 两段式条号护栏的预扫描：已知节标题编号与三段式条文的节前缀都不是两段式条文
+  // （编号体系里 X.Y 若下辖 X.Y.1 式条文，它就是节而非条）
+  const headingSectionIds = new Set<string>()
+  const threeSegPrefixes = new Set<string>()
+  {
+    let toc = false
+    for (const rawLine of text.split(/\r?\n/)) {
+      const rawTrim = rawLine.trim()
+      if (rawTrim.startsWith('#')) {
+        const compact = probeLine(rawLine).replace(/\s+/g, '')
+        if (/^(目录|目次)/.test(compact)) {
+          toc = true
+          continue
+        }
+        toc = false
+        const s = STRUCTURE_HEADING_RE.exec(probeLine(rawLine))
+        if (s) headingSectionIds.add(s[1])
+        continue
+      }
+      if (toc) continue
+      const p = /^(?:第\s*)?(\d{1,3}\.\d{1,3})\.\d{1,3}/.exec(probeLine(rawLine))
+      if (p) threeSegPrefixes.add(p[1])
+    }
+  }
+
+  /** 两段式条首识别：格式关（空格+汉字、无表格竖线）+ 语境关（章号一致、非节编号）全过才算条 */
+  const matchTwoSegClause = (probe: string): string | null => {
+    const m = TWO_SEG_CLAUSE_RE.exec(probe)
+    if (!m) return null
+    if (/[|｜]/.test(probe)) return null
+    const id = `${m[1]}.${m[2]}`
+    // 说明小节引用正文已有条文：说明部分未必重排章标题，章号语境不可靠，以正文条号存在为准
+    if (mode === 'explanation' && byId.has(id)) return id
+    if (headingSectionIds.has(id) || threeSegPrefixes.has(id)) return null
+    if (currentChapter !== null && m[1] !== currentChapter) return null
+    return id
+  }
 
   // 两个游标只在闭包里赋值，控制流分析会把外层的读取收窄成 null，统一从这两个入口写
   const pushExplLine = (line: string): void => {
@@ -203,9 +255,10 @@ export function parseMarkdownCorpus(
     if (mode === 'explanation') {
       const probe = probeLine(content.split(/\r?\n/)[0] ?? '')
       const m = CLAUSE_START_RE.exec(probe)
-      if (m) {
+      const clauseId = m?.[1] ?? matchTwoSegClause(probe)
+      if (clauseId) {
         flushExpl()
-        currentExpl = { clauseId: m[1], parts: [content] }
+        currentExpl = { clauseId, parts: [content] }
       } else if (currentExpl) {
         currentExpl.parts.push(content)
       }
@@ -246,6 +299,11 @@ export function parseMarkdownCorpus(
     if (skippingToc) continue
 
     const probe = probeLine(rawLine)
+    // 章号语境：标题行更新当前章，供两段式条首识别核对首段（说明部分同名章标题同样更新）
+    if (rawTrim.startsWith('#')) {
+      const s = STRUCTURE_HEADING_RE.exec(probe)
+      if (s) currentChapter = s[1].split('.')[0]
+    }
     // 附录/附表标题行是目录结构，不是条首（附表N 与条号同形，须先于条号识别）
     if (
       rawTrim.startsWith("#") &&
@@ -262,6 +320,22 @@ export function parseMarkdownCorpus(
     if (m) {
       startClause(m[1], probe)
       continue
+    }
+    // 两段式条首只认正文行：标题行（### 4.1 目标）是节标题，永远不当条
+    if (!rawTrim.startsWith('#')) {
+      const twoSeg = matchTwoSegClause(probe)
+      if (twoSeg) {
+        startClause(twoSeg, probe)
+        continue
+      }
+      // 说明小节的裸两段式标题行（如「3.1」独行）：正文已有该条才认作说明小节，避免误拆
+      if (mode === 'explanation') {
+        const bare = /^(\d{1,3}\.\d{1,3})$/.exec(probe)
+        if (bare && byId.has(bare[1])) {
+          startClause(bare[1], probe)
+          continue
+        }
+      }
     }
     // 整行图片语法：表格原图归宿主条的 tableImages，不进正文文本
     if (mode === 'body' && current) {
@@ -287,6 +361,9 @@ export function parseMarkdownCorpus(
 
   if (clauses.length === 0) return null
 
+  // cite 前缀与 JSON 载体一致：标准号去空白与斜杠（DB32/T3904-2020 → DB32T3904-2020），
+  // 否则同包 MD/JSON 同条 cite 不等、多载体去重失效；standardNo 字段保留斜杠写法供书目归一合并
+  const citePrefix = meta.standardNo.replace(/[\s/]+/g, '')
   return clauses.map((clause) => {
     const body = clause.parts
       .join('\n')
@@ -299,7 +376,7 @@ export function parseMarkdownCorpus(
       .map((s) => s.trim())
       .filter(Boolean)
     return {
-      cite: meta.standardNo ? `${meta.standardNo}-${clause.clauseId}` : clause.clauseId,
+      cite: citePrefix ? `${citePrefix}-${clause.clauseId}` : clause.clauseId,
       standardName: meta.standardName,
       standardNo: meta.standardNo,
       clauseId: clause.clauseId,

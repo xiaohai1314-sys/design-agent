@@ -127,6 +127,126 @@ describe('parseMarkdownCorpus', () => {
   })
 })
 
+describe('地方标准（DBxx/T）与两段式条号', () => {
+  const dbMd = [
+    '# 电动自行车停放充电场所消防技术规范 DB32/T 3904-2020',
+    '',
+    '## 3 术语和定义',
+    '',
+    '3.0.1 下列术语和定义适用于本文件。',
+    '',
+    '3.1 电动自行车 electric bicycle',
+    '以车载蓄电池为辅助能源的两轮自行车。',
+    '',
+    '3.2 电动自行车停放充电场所 charging and parking places',
+    '用于电动自行车停放或充电的场所。',
+    '',
+    '## 4 目标和要求',
+    '',
+    '### 4.1 目标',
+    '',
+    '4.1.1 电动自行车停放充电场所防火设计应做到安全可靠。',
+    '',
+    '## 条文说明',
+    '',
+    '3.1 本条术语与 GB 17761 保持一致。'
+  ].join('\n')
+
+  it('DB32/T 标准号完整解析，不截断为 DB32，标准名不残留编号尾巴', () => {
+    const meta = markdownCorpusMeta(dbMd, 'x.md')
+    expect(meta.standardNo).toBe('DB32/T3904-2020')
+    expect(meta.standardName).toBe('电动自行车停放充电场所消防技术规范')
+  })
+
+  it('文件名形态 DB32T3904-2020 归一为同一标准号', () => {
+    const meta = markdownCorpusMeta('# 电动自行车停放充电场所消防技术规范\n\n1.0.1 …', 'DB32T3904-2020-电动自行车停放充电场所消防技术规范.md')
+    expect(meta.standardNo).toBe('DB32/T3904-2020')
+  })
+
+  it('两段式条文成条，cite 前缀与 JSON 载体一致（去斜杠），standardNo 保留斜杠', () => {
+    const chunks = parseMarkdownCorpus(dbMd, markdownCorpusMeta(dbMd, 'x.md'))!
+    expect(chunks.map((c) => c.clauseId)).toEqual(['3.0.1', '3.1', '3.2', '4.1.1'])
+    expect(chunks[1].cite).toBe('DB32T3904-2020-3.1')
+    expect(chunks[1].standardNo).toBe('DB32/T3904-2020')
+    expect(chunks[1].text).toContain('以车载蓄电池为辅助能源')
+    expect(chunks[1].explanation).toContain('与 GB 17761 保持一致')
+  })
+
+  it('节标题（### 4.1 目标）不误判为两段式条文，仍进目录结构', () => {
+    const chunks = parseMarkdownCorpus(dbMd, markdownCorpusMeta(dbMd, 'x.md'))!
+    expect(chunks.map((c) => c.clauseId)).not.toContain('4.1')
+    expect(chunks.find((c) => c.clauseId === '4.1.1')!.text).not.toContain('目标')
+    expect(parseMarkdownStructure(dbMd)).toContainEqual({ id: '4.1', title: '目标' })
+  })
+
+  it('无标题标记的两段式节名行（下辖三段式条文）不当条', () => {
+    const md = [
+      '## 4 目标和要求',
+      '',
+      '4.1 目标',
+      '',
+      '4.1.1 电动自行车停放充电场所防火设计应做到安全可靠。'
+    ].join('\n')
+    const chunks = parseMarkdownCorpus(md, meta)!
+    expect(chunks.map((c) => c.clauseId)).toEqual(['4.1.1'])
+  })
+
+  it('表格数值行与公式行不误判为两段式条文', () => {
+    const md = [
+      '## 3 防烟排烟',
+      '',
+      '3.2.1 排烟量应按下列公式计算，附加系数按表3.2.1确定。',
+      '',
+      '6.0 | 12.2 | 5.2 | 17.6',
+      '7.0 | 13.9 | 6.3 | 19.6',
+      '1.25——不严密处附加系数；',
+      '0.8m×2.1m单扇门，f=0.02㎡；',
+      '',
+      '3.2.2 排烟口应设在储烟仓内。'
+    ].join('\n')
+    const chunks = parseMarkdownCorpus(md, meta)!
+    expect(chunks.map((c) => c.clauseId)).toEqual(['3.2.1', '3.2.2'])
+    expect(chunks[0].text).toContain('6.0 | 12.2')
+    expect(chunks[0].text).toContain('附加系数')
+  })
+
+  it('首段与当前章号不一致的两段式行不当条（数值句防误拆）', () => {
+    const md = [
+      '## 3 术语和定义',
+      '',
+      '3.0.1 下列术语和定义适用于本文件，层高取值见下行。',
+      '',
+      '5.2 层高不应低于2.80m的规定在全国执行已有多年。',
+      '',
+      '3.1 电动自行车 electric bicycle',
+      '以车载蓄电池为辅助能源的两轮自行车。'
+    ].join('\n')
+    const chunks = parseMarkdownCorpus(md, meta)!
+    expect(chunks.map((c) => c.clauseId)).toEqual(['3.0.1', '3.1'])
+    expect(chunks[0].text).toContain('层高不应低于2.80m')
+  })
+
+  it('三段式条文解析不变（GB 形态回归）', () => {
+    const md = [
+      '# 建筑防烟排烟系统技术标准 GB 51251-2017',
+      '',
+      '## 4 防烟系统',
+      '',
+      '### 4.1 一般规定',
+      '',
+      '4.1.1 防烟系统的设置应符合本标准的规定。',
+      '',
+      '4.1.2 机械加压送风系统应采用管道送风。'
+    ].join('\n')
+    const chunks = parseMarkdownCorpus(md, markdownCorpusMeta(md, 'x.md'))!
+    expect(chunks.map((c) => c.cite)).toEqual(['GB51251-2017-4.1.1', 'GB51251-2017-4.1.2'])
+    expect(parseMarkdownStructure(md)).toEqual([
+      { id: '4', title: '防烟系统' },
+      { id: '4.1', title: '一般规定' }
+    ])
+  })
+})
+
 describe('markdownCorpusMeta', () => {
   it('标准号从正文首部取，标准名取标题行并去掉编号与书名号', () => {
     const meta = markdownCorpusMeta('# 《住宅项目规范》GB 55038-2025\n\n1.0.1 …', 'x.md')
