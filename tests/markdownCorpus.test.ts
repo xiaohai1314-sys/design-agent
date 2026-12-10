@@ -163,6 +163,40 @@ describe('地方标准（DBxx/T）与两段式条号', () => {
     expect(meta.standardNo).toBe('DB32/T3904-2020')
   })
 
+  it('DGJ32/J122-2011 标准号完整解析，不截断为 DGJ32，cite 与 JSON 一致', () => {
+    const md = '# 城市应急避难场所建设技术标准 DGJ32/J122-2011\n\n4.1.1 中心避难场所场地占地面积不应小于 20 万平方米。'
+    const meta = markdownCorpusMeta(md, 'x.md')
+    expect(meta.standardNo).toBe('DGJ32/J122-2011')
+    expect(meta.standardName).toBe('城市应急避难场所建设技术标准')
+    const chunks = parseMarkdownCorpus(md, meta)!
+    expect(chunks[0].cite).toBe('DGJ32J122-2011-4.1.1')
+    expect(chunks[0].standardNo).toBe('DGJ32/J122-2011')
+  })
+
+  it('文件名形态 DGJ32J122-2011 归一为同一标准号', () => {
+    const meta = markdownCorpusMeta('# 城市应急避难场所建设技术标准\n\n1.0.1 …', 'DGJ32J122-2011-城市应急避难场所建设技术标准.md')
+    expect(meta.standardNo).toBe('DGJ32/J122-2011')
+  })
+
+  it('RFJ 005-2011 标准号完整解析，cite 与 JSON 一致', () => {
+    const md = '# 人民防空医疗救护工程设计标准 RFJ 005-2011\n\n3.1.5 医疗救护工程应按战时功能划分防护单元。'
+    const meta = markdownCorpusMeta(md, 'x.md')
+    expect(meta.standardNo).toBe('RFJ005-2011')
+    expect(meta.standardName).toBe('人民防空医疗救护工程设计标准')
+    const chunks = parseMarkdownCorpus(md, meta)!
+    expect(chunks[0].cite).toBe('RFJ005-2011-3.1.5')
+  })
+
+  it('文件名形态 RFJ005-2011 归一为同一标准号', () => {
+    const meta = markdownCorpusMeta('# 人民防空医疗救护工程设计标准\n\n1.0.1 …', 'RFJ005-2011-人民防空医疗救护工程设计标准.md')
+    expect(meta.standardNo).toBe('RFJ005-2011')
+  })
+
+  it('GB/JGJ 标准号解析不回归', () => {
+    expect(markdownCorpusMeta('# 建筑设计防火规范 GB 50016-2014\n\n1.0.1 …', 'x.md').standardNo).toBe('GB50016-2014')
+    expect(markdownCorpusMeta('# 种植屋面工程技术规程 JGJ 155-2013\n\n1.0.1 …', 'x.md').standardNo).toBe('JGJ155-2013')
+  })
+
   it('两段式条文成条，cite 前缀与 JSON 载体一致（去斜杠），standardNo 保留斜杠', () => {
     const chunks = parseMarkdownCorpus(dbMd, markdownCorpusMeta(dbMd, 'x.md'))!
     expect(chunks.map((c) => c.clauseId)).toEqual(['3.0.1', '3.1', '3.2', '4.1.1'])

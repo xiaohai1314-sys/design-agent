@@ -78,9 +78,9 @@ const APPENDIX_HEADING_RE = /^附录\s*([A-Z])\s+(.+)$/
 const TABLE_HEADING_RE = /^附表\s*(\d+)\s+(.+)$/
 /** 章/节标题：编号一至两级（1 总则 / 4.1 套内空间），与三段式条号不重叠；两段式条文靠护栏与节标题区分 */
 const STRUCTURE_HEADING_RE = /^(\d{1,3}(?:\.\d{1,3})?)\s+(.+)$/
-/** 标准号：地方标准 DBxx/T 分支须排在通用分支前，否则 DB32/T 3904-2020 会被通用分支截断为 DB32 */
+/** 标准号：地方/行业标准 DBxx/T、DGJxx/J、RFJ 分支须排在通用分支前，否则 DB32/T 3904-2020 会被截断为 DB32、DGJ32/J122-2011 会被截断为 DGJ32 */
 const STANDARD_NO_RE =
-  /(DB\d{2}\s*\/?\s*T\s*\d{1,6}(?:[-—]\d{4})?|[A-Z]{1,4}\s*\/?[A-Z]?\s*\d{1,6}(?:[-—]\d{4})?)/
+  /(DB\d{2}\s*\/?\s*T\s*\d{1,6}(?:[-—]\d{4})?|DGJ\d{2}\s*\/?\s*J\s*\d{1,6}(?:[-—]\d{4})?|RFJ\s*\d{1,6}(?:[-—]\d{4})?|[A-Z]{1,4}\s*\/?[A-Z]?\s*\d{1,6}(?:[-—]\d{4})?)/
 
 interface ClauseDraft {
   clauseId: string
@@ -126,10 +126,13 @@ export interface MarkdownCorpusMeta {
 export function markdownCorpusMeta(text: string, fileBaseName: string): MarkdownCorpusMeta {
   const head = text.split(/\r?\n/).slice(0, 40).join('\n')
   const noMatch = STANDARD_NO_RE.exec(head) ?? STANDARD_NO_RE.exec(fileBaseName)
-  // 去空白保留斜杠（DB32/T3904-2020），使规范库按标准号归一后与 JSON 的「DB32/T 3904-2020」合并；
-  // 文件名形态 DB32T3904-2020 补回斜杠，两种写法归一到同一标准号
+  // 去空白保留斜杠（DB32/T3904-2020、DGJ32/J122-2011），使规范库按标准号归一后与 JSON 的带空格写法合并；
+  // 文件名形态 DB32T3904-2020、DGJ32J122-2011 补回斜杠，两种写法归一到同一标准号
   const standardNo = noMatch
-    ? noMatch[1].replace(/\s+/g, '').replace(/^DB(\d{2})\/?T/, 'DB$1/T')
+    ? noMatch[1]
+        .replace(/\s+/g, '')
+        .replace(/^DB(\d{2})\/?T/, 'DB$1/T')
+        .replace(/^DGJ(\d{2})\/?J/, 'DGJ$1/J')
     : ''
   let standardName = ''
   for (const line of text.split(/\r?\n/).slice(0, 40)) {
