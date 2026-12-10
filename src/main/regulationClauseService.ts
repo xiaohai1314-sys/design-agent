@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { extname, isAbsolute, join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import type {
   RegulationBookResult,
   RegulationBookStructureItem,
@@ -22,7 +22,7 @@ import {
   parseMarkdownCorpus,
   parseMarkdownStructure
 } from '@shared/markdownCorpus'
-import { resolveTableImages } from '@shared/regulationTableImages'
+import { resolveCorpusRelative, resolveTableImages } from '@shared/regulationTableImages'
 
 /**
  * 规范原文上下文：按 cite 在本地语料里定位条文，返回相邻条文。
@@ -367,7 +367,7 @@ async function parseCorpusFile(
       }
       return {
         chunks: parsed.map((chunk) => {
-          const tableImages = resolveTableImages(chunk.tableImages, folder)
+          const tableImages = resolveTableImages(chunk.tableImages, folder, dirname(filePath))
           return {
             ...chunk,
             ...(tableImages.length > 0 ? { tableImages } : { tableImages: undefined }),
@@ -412,12 +412,12 @@ async function parseCorpusFile(
           // 语料里的 path 指向原始 PDF 时，只有文件真的存在才带上——否则界面上会出现点不开的按钮
           const rawPath = typeof item.path === 'string' ? item.path.trim() : ''
           if (!rawPath || !rawPath.toLowerCase().endsWith('.pdf')) return {}
-          const resolved = isAbsolute(rawPath) ? rawPath : join(folder, rawPath)
-          return existsSync(resolved) ? { sourcePdf: resolved } : {}
+          const resolved = resolveCorpusRelative(rawPath, folder, dirname(filePath))
+          return resolved ? { sourcePdf: resolved } : {}
         })(),
         text: String(item.text ?? ''),
         ...((): { tableImages?: string[] } => {
-          const tableImages = resolveTableImages(item.tableImages, folder)
+          const tableImages = resolveTableImages(item.tableImages, folder, dirname(filePath))
           return tableImages.length > 0 ? { tableImages } : {}
         })(),
         ...(typeof item.explanation === 'string' ? { explanation: item.explanation } : {}),

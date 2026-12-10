@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { extname, isAbsolute, join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import type { RegulationChunk } from '@shared/protocol'
 import { extractHtmlCorpusData, markdownCorpusMeta, parseMarkdownCorpus } from '@shared/markdownCorpus'
-import { resolveTableImages } from '@shared/regulationTableImages'
+import { resolveCorpusRelative, resolveTableImages } from '@shared/regulationTableImages'
 
 /**
  * 运行时侧的整理语料加载（与主进程 regulationClauseService 同口径）：
@@ -53,7 +53,7 @@ export async function loadChunksFromFile(
       return []
     }
     return parsed.map((chunk) => {
-      const tableImages = resolveTableImages(chunk.tableImages, folder)
+      const tableImages = resolveTableImages(chunk.tableImages, folder, dirname(filePath))
       return {
         ...chunk,
         ...(tableImages.length > 0 ? { tableImages } : { tableImages: undefined }),
@@ -81,12 +81,12 @@ export async function loadChunksFromFile(
           // 语料里的 path 指向原始 PDF 时，只有文件真的存在才带上——否则会出现点不开的跳页入口
           const rawPath = typeof item.path === 'string' ? item.path.trim() : ''
           if (!rawPath || !rawPath.toLowerCase().endsWith('.pdf')) return {}
-          const resolved = isAbsolute(rawPath) ? rawPath : join(folder, rawPath)
-          return existsSync(resolved) ? { sourcePdf: resolved } : {}
+          const resolved = resolveCorpusRelative(rawPath, folder, dirname(filePath))
+          return resolved ? { sourcePdf: resolved } : {}
         })(),
         text: String(item.text ?? ''),
         ...((): { tableImages?: string[] } => {
-          const tableImages = resolveTableImages(item.tableImages, folder)
+          const tableImages = resolveTableImages(item.tableImages, folder, dirname(filePath))
           return tableImages.length > 0 ? { tableImages } : {}
         })(),
         ...(typeof item.explanation === 'string' ? { explanation: item.explanation } : {}),
