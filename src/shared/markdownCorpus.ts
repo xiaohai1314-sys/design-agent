@@ -31,12 +31,22 @@ export function extractHtmlCorpusData(html: string): string | null {
  * 避免检索前 8 名被同一条文的多个副本占满、阅读器相邻条重复。
  */
 export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[] {
+  // 结构化载体（JSON/HTML 数据块）的字段是整理时定版的，MD 的强条标记是文本推断，
+  // 同 cite 时结构化载体优先，避免推断把非强条误标强条后反客为主
+  const carrierRank = (c: RegulationChunk): number => {
+    const f = (c.sourceFile ?? "").toLowerCase()
+    if (f.endsWith(".json")) return 2
+    if (f.endsWith(".html") || f.endsWith(".htm")) return 1
+    return 0
+  }
   const richness = (c: RegulationChunk): number =>
+    carrierRank(c) * 8 +
     (c.pageNo ? 4 : 0) +
     (c.sourcePdf ? 2 : 0) +
     (c.tableImages?.length ? 1 : 0) +
     (c.explanation ? 1 : 0) +
-    (c.isMandatory ? 1 : 0)
+    (c.warningText ? 1 : 0) +
+    (c.supersededBy ? 1 : 0)
   const best = new Map<string, RegulationChunk>()
   for (const chunk of chunks) {
     const existing = best.get(chunk.cite)
@@ -52,8 +62,12 @@ export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[]
   return out
 }
 
-/** 条号：至少两级点分（5.2.1）；条号后紧跟「条」的多是引用而非条首，另行排除 */
-const CLAUSE_START_RE = /^(?:第\s*)?(\d{1,3}(?:\.\d{1,3}){2,4}[A-Za-z]?)(?![\d条])/
+/** 条号：至少两级点分（5.2.1）、附录条（A.0.1）与附表（附表1）；条号后紧跟「条」的多是引用而非条首，另行排除 */
+const CLAUSE_START_RE =
+  /^(?:第\s*)?(\d{1,3}(?:\.\d{1,3}){2,4}[A-Za-z]?|[A-Z]\.\d{1,3}\.\d{1,3}|附表\d+)(?![\d条])/
+/** 附录/附表标题：目录结构用（附录A 计算方法 / 附表1 构件耐火极限） */
+const APPENDIX_HEADING_RE = /^附录\s*([A-Z])\s+(.+)$/
+const TABLE_HEADING_RE = /^附表\s*(\d+)\s+(.+)$/
 /** 章/节标题：编号一至两级（1 总则 / 4.1 套内空间），与条号（至少三级）不重叠 */
 const STRUCTURE_HEADING_RE = /^(\d{1,3}(?:\.\d{1,3})?)\s+(.+)$/
 const STANDARD_NO_RE = /([A-Z]{1,4}\s*\/?[A-Z]?\s*\d{1,6}(?:[-—]\d{4})?)/
@@ -231,6 +245,13 @@ export function parseMarkdownCorpus(
     if (skippingToc) continue
 
     const probe = probeLine(rawLine)
+    // 附录/附表标题行是目录结构，不是条首（附表N 与条号同形，须先于条号识别）
+    if (
+      rawTrim.startsWith("#") &&
+      (APPENDIX_HEADING_RE.test(probe) || TABLE_HEADING_RE.test(probe))
+    ) {
+      continue
+    }
     if (isExplanationHeading(probe)) {
       mode = 'explanation'
       current = null
@@ -329,6 +350,18 @@ export function parseMarkdownStructure(
     if (m && !seen.has(m[1])) {
       seen.add(m[1])
       out.push({ id: m[1], title: m[2].trim() })
+      continue
+    }
+    const appendix = APPENDIX_HEADING_RE.exec(probe)
+    if (appendix && !seen.has(appendix[1])) {
+      seen.add(appendix[1])
+      out.push({ id: appendix[1], title: `附录${appendix[1]} ${appendix[2].trim()}` })
+      continue
+    }
+    const table = TABLE_HEADING_RE.exec(probe)
+    if (table && !seen.has(`附表${table[1]}`)) {
+      seen.add(`附表${table[1]}`)
+      out.push({ id: `附表${table[1]}`, title: `附表${table[1]} ${table[2].trim()}` })
     }
   }
   return out

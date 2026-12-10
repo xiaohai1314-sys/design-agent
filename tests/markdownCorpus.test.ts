@@ -231,3 +231,57 @@ describe('extractHtmlCorpusData', () => {
     expect(extractHtmlCorpusData('<html><body>正文</body></html>')).toBeNull()
   })
 })
+
+describe("附录与附表条号", () => {
+  const md = [
+    "# 建筑设计防火规范 GB 50016-2014",
+    "",
+    "## 5 民用建筑",
+    "",
+    "5.3.1 民用建筑的防火分区最大允许建筑面积应符合表5.3.1的规定。",
+    "",
+    "## 附录A 建筑高度和建筑层数的计算方法",
+    "",
+    "A.0.1 建筑高度应按建筑物室外设计地面至其屋面面层或檐口的高度计算。",
+    "",
+    "## 附表1 各类非木结构构件的燃烧性能和耐火极限",
+    "",
+    "附表1 各类非木结构构件的燃烧性能和耐火极限",
+    "普通黏土砖墙 | 120→2.50 | 不燃性"
+  ].join("\n")
+  const meta50016 = { standardName: "建筑设计防火规范（2018年版）", standardNo: "GB50016-2014" }
+
+  it("附录条（A.0.1）与附表伪条文可解析，附表标题不冒充条首", () => {
+    const chunks = parseMarkdownCorpus(md, meta50016)!
+    expect(chunks.map((c) => c.clauseId)).toEqual(["5.3.1", "A.0.1", "附表1"])
+    expect(chunks[2].cite).toBe("GB50016-2014-附表1")
+    expect(chunks[2].text).toContain("120→2.50")
+  })
+
+  it("附录/附表标题进目录结构", () => {
+    expect(parseMarkdownStructure(md)).toEqual([
+      { id: "5", title: "民用建筑" },
+      { id: "A", title: "附录A 建筑高度和建筑层数的计算方法" },
+      { id: "附表1", title: "附表1 各类非木结构构件的燃烧性能和耐火极限" }
+    ])
+  })
+})
+
+describe("dedupeCorpusChunks 载体优先级", () => {
+  it("MD 推断强条不敌 JSON 定版非强条（结构化载体优先）", () => {
+    const base = {
+      standardName: "建筑设计防火规范（2018年版）",
+      standardNo: "GB50016-2014",
+      clauseId: "5.3.2",
+      cite: "GB50016-2014-5.3.2",
+      text: "防火分区之间应采用防火墙分隔。",
+      validityStatus: "现行"
+    }
+    const mdCopy = { ...base, isMandatory: true, sourceFile: "GB50016-2014.md" }
+    const jsonCopy = { ...base, isMandatory: false, sourceFile: "GB50016-2014.json" }
+    const out = dedupeCorpusChunks([mdCopy, jsonCopy])
+    expect(out).toHaveLength(1)
+    expect(out[0].isMandatory).toBe(false)
+    expect(out[0].sourceFile).toBe("GB50016-2014.json")
+  })
+})
