@@ -1,0 +1,463 @@
+/**
+ * 审图工作台的纯逻辑：统一四类审图结果、整改记录（review.issues）与版本对比。
+ *
+ * - 四类结果都落到同一套 ReviewItem / ReviewStatus（见 reviewStatus.ts）；
+ * - 整改状态沿用人工审核的 { key, status, reason } 机制，写回各自结果 JSON 的 review.issues；
+ * - 版本对比只按真实结果做匹配，匹配不上的就如实算「新增 / 已消除」，不猜。
+ */
+import type { ReviewItem, ReviewStatus } from './reviewStatus'
+import { REVIEW_STATUS_LABELS } from './reviewStatus'
+
+export type ReviewResultKind = 'codecheck' | 'audit' | 'review' | 'imagereview'
+
+export const REVIEW_SOURCE_LABELS: Record<ReviewResultKind, string> = {
+  codecheck: '规范初查',
+  audit: '综合审查',
+  review: '人工审核',
+  imagereview: 'AI 效果图审查'
+}
+
+/** 整改处理状态：open 不写盘，等价于 review.issues 里没有这一条 */
+export type RectificationState = 'open' | 'fixed' | 'ignored'
+export type RectificationStatus = Exclude<RectificationState, 'open'>
+
+export const RECTIFICATION_LABELS: Record<RectificationState, string> = {
+  open: '待处理',
+  fixed: '已处理',
+  ignored: '已忽略'
+}
+
+export interface RectificationMark {
+  key: string
+  status: RectificationStatus
+  reason?: string
+  /** 标记时间（毫秒），导出时用于追溯；旧记录可能没有 */
+  at?: number
+}
+
+export interface RectificationRow {
+  sourceLabel: string
+  sourcePath: string
+  item: ReviewItem
+  state: RectificationState
+  reason?: string
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function compact(value: string): string {
+  return value.replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+/** 规范初查 / 综合审查 / 人工审核 / AI 效果图审查的结果文件识别 */
+export function reviewResultKindOf(path: string): ReviewResultKind | null {
+  const normalized = path.replace(/\\/g, '/')
+  if (/\.imagereview\.json$/i.test(normalized)) return 'imagereview'
+  if (/\.codecheck\.json$/i.test(normalized)) return 'codecheck'
+  if (/\.audit\.json$/i.test(normalized)) return 'audit'
+  if (/\.review\.json$/i.test(normalized)) return 'review'
+  return null
+}
+
+function basenameOf(path: string): string {
+  const normalized = path.replace(/\\/g, '/')
+  const index = normalized.lastIndexOf('/')
+  return index >= 0 ? normalized.slice(index + 1) : normalized
+}
+
+/** 同一图纸的基准名：去掉结果后缀与末尾版本号，用来把多个版本归到一起 */
+export function drawingBaseOf(path: string): string {
+  const name = basenameOf(path)
+  const base = name.replace(/\.(codecheck|audit|review|imagereview)\.json$/i, '')
+  return base.replace(/[._-](?:v|V)?\d+(?:[._-]\d+)*$/, '')
+}
+
+/** 版本标签：优先取文件名末尾的版本号，没有就用基准名 */
+export function versionLabelOf(path: string): string {
+  const name = basenameOf(path)
+  const base = name.replace(/\.(codecheck|audit|review|imagereview)\.json$/i, '')
+  const match = /[._-](?:v|V)?\d+(?:[._-]\d+)*$/.exec(base)
+  return match ? match[0].replace(/^[._-]/, '') : base
+}
+
+/** 跨版本 / 跨来源稳定的问题标识：显式 key > 构件 + 项目 > 文字语义 */
+export function reviewItemKey(item: ReviewItem): string {
+  if (item.key) return item.key
+  if (item.target) return `${item.target.kind}:${item.target.id}|${compact(item.title)}`
+  return `item:${reviewItemSemanticKey(item)}`
+}
+
+/** 构件 id 在不同版本里可能被重排；版本对比的兜底匹配用「项目 + 位置 + 条文」 */
+export function reviewItemSemanticKey(item: ReviewItem): string {
+  const clause = item.clauseRef
+    ? `${item.clauseRef.standard} 第 ${item.clauseRef.article} 条`
+    : item.clause
+  return [compact(item.title), normalizeMatchText(item.location), compact(clause)].join('|')
+}
+
+/**
+ * 匹配用的位置文本：去掉 D1 / C2 / W3 这类构件编号与括号。
+ * 重新提取后 id 会变，但「户门，主卧」这类位置描述不变；同一位置有多个同类问题时
+ * 由 diff 的「唯一匹配」规则拒绝配对，不会张冠李戴。
+ */
+function normalizeMatchText(value: string): string {
+  return compact(
+    value
+      .replace(/\b[A-Za-z]{1,4}\d+\b/g, ' ')
+      .replace(/[（）()]/g, ' ')
+  )
+}
+
+export function isProblemStatus(status: ReviewStatus): boolean {
+  return status === 'fail' || status === 'warn'
+}
+
+/** 整改记录需要处理的项：不满足 / 需注意 / 未判定；满足项不占整改清单 */
+export function isActionableStatus(status: ReviewStatus): boolean {
+  return status !== 'pass'
+}
+
+export function problemItemsOf(items: ReviewItem[]): ReviewItem[] {
+  return items.filter((item) => isProblemStatus(item.status))
+}
+
+export function countReviewStatuses(items: ReviewItem[]): Record<ReviewStatus, number> {
+  const counts: Record<ReviewStatus, number> = { fail: 0, warn: 0, pass: 0, unverified: 0 }
+  for (const item of items) counts[item.status] += 1
+  return counts
+}
+
+function issueListOf(data: unknown): unknown[] {
+  const record = asRecord(data)
+  const review = record ? asRecord(record.review) : null
+  const issues = review?.issues
+  return Array.isArray(issues) ? issues : []
+}
+
+/** 从结果 JSON 的 review.issues 读回逐条处理状态（非法项忽略） */
+export function readRectificationMarks(data: unknown): Record<string, RectificationMark> {
+  const marks: Record<string, RectificationMark> = {}
+  for (const raw of issueListOf(data)) {
+    const record = asRecord(raw)
+    if (!record) continue
+    const key = text(record.key).trim()
+    if (!key) continue
+    if (record.status !== 'fixed' && record.status !== 'ignored') continue
+    const reason = text(record.reason).trim()
+    const at = finiteNumber(record.at)
+    marks[key] = {
+      key,
+      status: record.status,
+      ...(reason ? { reason } : {}),
+      ...(at !== null ? { at } : {})
+    }
+  }
+  return marks
+}
+
+export function rectificationStateOf(
+  item: ReviewItem,
+  marks: Record<string, RectificationMark>
+): RectificationState {
+  return marks[reviewItemKey(item)]?.status ?? 'open'
+}
+
+/** 把处理状态写回结果 JSON：保留 review 下其他字段，只替换 issues */
+export function writeRectificationMarks(
+  data: Record<string, unknown>,
+  marks: Record<string, RectificationMark>,
+  now: number = Date.now()
+): Record<string, unknown> {
+  const review = asRecord(data.review) ?? {}
+  const issues = Object.values(marks)
+    .filter((mark) => mark.key)
+    .map((mark) => ({
+      key: mark.key,
+      status: mark.status,
+      ...(mark.reason ? { reason: mark.reason } : {}),
+      ...(mark.at !== undefined ? { at: mark.at } : {})
+    }))
+  return {
+    ...data,
+    review: { ...review, issues, updatedAt: new Date(now).toISOString() }
+  }
+}
+
+/** 人工审核准备文件（<图名>.review.json）里的待核项 → 统一 ReviewItem */
+export function readHumanReviewItems(data: unknown): ReviewItem[] {
+  const record = asRecord(data)
+  const issues = record?.issues
+  if (!Array.isArray(issues)) return []
+  const items: ReviewItem[] = []
+  issues.forEach((raw, index) => {
+    const issue = asRecord(raw)
+    if (!issue) return
+    const id = text(issue.id) || `I${index + 1}`
+    const key = text(issue.key).trim()
+    const level = text(issue.level)
+    const targetRecord = asRecord(issue.target)
+    const targetKind = targetRecord ? text(targetRecord.kind) : ''
+    const targetId = targetRecord ? text(targetRecord.id) : ''
+    const point = Array.isArray(issue.point) && issue.point.length >= 2 ? issue.point : null
+    const x = point ? finiteNumber(point[0]) : null
+    const y = point ? finiteNumber(point[1]) : null
+    items.push({
+      id,
+      ...(key ? { key } : {}),
+      // 人工审核的待核项是「提示核对」，warn 是提醒、info 是补充信息，都不能冒充已满足
+      status: level === 'warn' ? 'warn' : 'unverified',
+      title: text(issue.text) || '待核项',
+      location: '',
+      detail: '',
+      clause: '',
+      clauseRef: null,
+      requirement: '',
+      level,
+      target: targetKind && targetId ? { kind: targetKind, id: targetId } : null,
+      point: x !== null && y !== null ? [x, y] : null,
+      floor: null
+    })
+  })
+  return items
+}
+
+export interface ImageReviewRecord {
+  imagePath: string
+  referenceImagePath?: string
+  reviewed: boolean
+  pass: boolean | null
+  score?: number
+  issues: string[]
+  promptFix?: string
+  reason?: string
+}
+
+/** 解读 AI 效果图审查结果（对话 toolData 与 <图名>.imagereview.json 共用） */
+export function readImageReviewRecord(data: unknown): ImageReviewRecord | null {
+  const record = asRecord(data)
+  if (!record) return null
+  if (record.kind !== undefined && record.kind !== 'image_review') return null
+  const imagePath = text(record.imagePath) || text(record.image)
+  if (!imagePath) return null
+  const reference = text(record.referenceImagePath) || text(record.reference)
+  const reviewed = record.reviewed === true
+  const pass = record.pass === true ? true : record.pass === false ? false : null
+  const score = finiteNumber(record.score)
+  const issues = Array.isArray(record.issues)
+    ? record.issues.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    : []
+  const promptFix = text(record.promptFix)
+  const reason = text(record.reason)
+  return {
+    imagePath,
+    ...(reference ? { referenceImagePath: reference } : {}),
+    reviewed,
+    pass,
+    ...(score !== null && score >= 0 && score <= 100 ? { score } : {}),
+    issues,
+    ...(promptFix ? { promptFix } : {}),
+    ...(reason ? { reason } : {})
+  }
+}
+
+/** AI 审查结果 → 可落盘的 JSON（只写真实拿到过的判定，不补默认值） */
+export function imageReviewToJson(record: ImageReviewRecord): Record<string, unknown> {
+  return {
+    schema: 'design-agent/image-review@1',
+    kind: 'image_review',
+    image: record.imagePath,
+    ...(record.referenceImagePath ? { reference: record.referenceImagePath } : {}),
+    reviewed: record.reviewed,
+    pass: record.pass,
+    ...(record.score !== undefined ? { score: record.score } : {}),
+    issues: record.issues,
+    ...(record.promptFix ? { promptFix: record.promptFix } : {}),
+    ...(record.reason ? { reason: record.reason } : {})
+  }
+}
+
+/** 为 AI 审查结果生成 sidecar 路径：<图名>.imagereview.json */
+export function imageReviewSidecarPath(imagePath: string): string {
+  const normalized = imagePath.replace(/\\/g, '/')
+  const dot = normalized.lastIndexOf('.')
+  const slash = normalized.lastIndexOf('/')
+  return dot > slash ? `${normalized.slice(0, dot)}.imagereview.json` : `${normalized}.imagereview.json`
+}
+
+export function buildImageReviewSidecar(
+  record: ImageReviewRecord,
+  marks: Record<string, RectificationMark>,
+  now: number = Date.now()
+): Record<string, unknown> {
+  return writeRectificationMarks(imageReviewToJson(record), marks, now)
+}
+
+export type ReviewDiffChange = 'added' | 'resolved' | 'persisting'
+
+export interface ReviewDiffEntry {
+  key: string
+  change: ReviewDiffChange
+  before: ReviewItem | null
+  after: ReviewItem | null
+  beforeStatus: ReviewStatus | null
+  afterStatus: ReviewStatus | null
+  /** key=按稳定标识匹配；item=构件 id 变了，按「项目 + 条文」唯一匹配 */
+  matchedBy: 'key' | 'item' | null
+  statusChanged: boolean
+}
+
+export interface ReviewDiff {
+  entries: ReviewDiffEntry[]
+  added: ReviewDiffEntry[]
+  resolved: ReviewDiffEntry[]
+  persisting: ReviewDiffEntry[]
+  beforeProblems: number
+  afterProblems: number
+}
+
+function diffEntry(
+  change: ReviewDiffChange,
+  before: ReviewItem | null,
+  after: ReviewItem | null,
+  matchedBy: 'key' | 'item' | null
+): ReviewDiffEntry {
+  return {
+    key: after ? reviewItemKey(after) : before ? reviewItemKey(before) : '',
+    change,
+    before,
+    after,
+    beforeStatus: before?.status ?? null,
+    afterStatus: after?.status ?? null,
+    matchedBy,
+    statusChanged: Boolean(before && after && before.status !== after.status)
+  }
+}
+
+/**
+ * 两个版本的问题增减：
+ * 1. 先按稳定 key 精确匹配；
+ * 2. 剩下的按「项目 + 条文」匹配，但只接受两边都恰好一条的，避免张冠李戴；
+ * 3. 其余如实算新增 / 已消除。
+ */
+export function diffReviewProblems(beforeItems: ReviewItem[], afterItems: ReviewItem[]): ReviewDiff {
+  const before = problemItemsOf(beforeItems)
+  const after = problemItemsOf(afterItems)
+  const beforeUsed = new Set<number>()
+  const afterUsed = new Set<number>()
+  const entries: ReviewDiffEntry[] = []
+
+  const afterByKey = new Map<string, number[]>()
+  after.forEach((item, index) => {
+    const key = reviewItemKey(item)
+    const list = afterByKey.get(key)
+    if (list) list.push(index)
+    else afterByKey.set(key, [index])
+  })
+
+  before.forEach((item, index) => {
+    const candidates = afterByKey.get(reviewItemKey(item))
+    const match = candidates?.find((candidate) => !afterUsed.has(candidate))
+    if (match === undefined) return
+    beforeUsed.add(index)
+    afterUsed.add(match)
+    entries.push(diffEntry('persisting', item, after[match], 'key'))
+  })
+
+  const beforeRest = before
+    .map((item, index) => ({ item, index }))
+    .filter((entry) => !beforeUsed.has(entry.index))
+  const afterRest = after
+    .map((item, index) => ({ item, index }))
+    .filter((entry) => !afterUsed.has(entry.index))
+
+  const groupBySemantic = (list: Array<{ item: ReviewItem; index: number }>): Map<string, Array<{ item: ReviewItem; index: number }>> => {
+    const groups = new Map<string, Array<{ item: ReviewItem; index: number }>>()
+    for (const entry of list) {
+      const key = reviewItemSemanticKey(entry.item)
+      const group = groups.get(key)
+      if (group) group.push(entry)
+      else groups.set(key, [entry])
+    }
+    return groups
+  }
+
+  const beforeGroups = groupBySemantic(beforeRest)
+  const afterGroups = groupBySemantic(afterRest)
+  for (const [semantic, beforeGroup] of beforeGroups) {
+    if (beforeGroup.length !== 1) continue
+    const afterGroup = afterGroups.get(semantic)
+    if (!afterGroup || afterGroup.length !== 1) continue
+    const beforeEntry = beforeGroup[0]
+    const afterEntry = afterGroup[0]
+    beforeUsed.add(beforeEntry.index)
+    afterUsed.add(afterEntry.index)
+    entries.push(diffEntry('persisting', beforeEntry.item, afterEntry.item, 'item'))
+  }
+
+  before.forEach((item, index) => {
+    if (!beforeUsed.has(index)) entries.push(diffEntry('resolved', item, null, null))
+  })
+  after.forEach((item, index) => {
+    if (!afterUsed.has(index)) entries.push(diffEntry('added', null, item, null))
+  })
+
+  const added = entries.filter((entry) => entry.change === 'added')
+  const resolved = entries.filter((entry) => entry.change === 'resolved')
+  const persisting = entries.filter((entry) => entry.change === 'persisting')
+  return {
+    entries,
+    added,
+    resolved,
+    persisting,
+    beforeProblems: before.length,
+    afterProblems: after.length
+  }
+}
+
+function clauseTextOf(item: ReviewItem): string {
+  return item.clauseRef
+    ? `${item.clauseRef.standard} 第 ${item.clauseRef.article} 条`
+    : item.clause
+}
+
+function csvCell(value: unknown): string {
+  const textValue = String(value ?? '')
+  return /[",\r\n]/.test(textValue) ? `"${textValue.replace(/"/g, '""')}"` : textValue
+}
+
+/** 整改记录 CSV（带 BOM，Excel 直接打开中文不乱码） */
+export function buildRectificationCsv(rows: RectificationRow[]): string {
+  const header = ['序号', '来源', '来源文件', '项目', '位置', '审查结论', '说明', '依据', '处理状态', '处理原因']
+  const lines = [header.join(',')]
+  rows.forEach((row, index) => {
+    lines.push(
+      [
+        index + 1,
+        row.sourceLabel,
+        row.sourcePath,
+        row.item.title,
+        row.item.location,
+        REVIEW_STATUS_LABELS[row.item.status],
+        row.item.detail,
+        clauseTextOf(row.item),
+        RECTIFICATION_LABELS[row.state],
+        row.reason ?? ''
+      ]
+        .map(csvCell)
+        .join(',')
+    )
+  })
+  return `﻿${lines.join('\r\n')}\r\n`
+}

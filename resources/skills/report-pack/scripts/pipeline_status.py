@@ -86,11 +86,11 @@ def inspect(report_dir: Path, plan: Path | None, profile: Path | None,
     add(2, plan_path.is_file(), [plan_path] if plan_path.is_file() else [],
         '用 cad 技能 plan_extract.py 生成 plan.json，确认层高与门高')
 
-    # 3 规范初查
-    codecheck_json = _glob_any(report_dir, ['*codecheck*.json'])
+    # 3 规范初查 / 综合审查
+    codecheck_json = _glob_any(report_dir, ['*codecheck*.json', '*audit*.json'])
     codecheck_png = _glob_any(report_dir, ['*codecheck*.png'])
     add(3, bool(codecheck_json), codecheck_json + codecheck_png,
-        '跑 plan_codecheck.py --plan <plan.json>，不满足项用 retrieve_regulation_chunks 核对')
+        '跑 plan_codecheck.py --plan <plan.json>（几何/多层再跑 plan_audit.py），不满足项用 retrieve_regulation_chunks 核对')
 
     # 4 工程量（报价可选）
     quantity_json = _glob_any(report_dir, ['quantity*.json', 'quote*.json'])

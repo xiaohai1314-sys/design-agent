@@ -705,6 +705,7 @@ export const App: React.FC = () => {
         <RightWorkbench
           rootDir={activeTask?.rootDir}
           projectId={activeTask?.projectId ?? activeProjectId}
+          activeTaskId={activeTaskId}
           skills={skills}
           activeTab={workbenchTab}
           deliverables={deliverables}

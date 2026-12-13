@@ -7,7 +7,7 @@ description: CAD 读图解析与算量工具箱：解析 DWG/DXF 图幅、文字
 
 ## 能力分流（先选对路径）
 
-- **读图解析 / 建模提取 / 算量 / 规范初查（离线，不改原图）**：使用下方 `cad.py`、`plan_extract.py`、`plan_building.py`、`plan_codecheck.py`、`plan_quantity.py`、`plan_furnish.py` 系列工具。
+- **读图解析 / 建模提取 / 算量 / 规范初查（离线，不改原图）**：使用下方 `cad.py`、`plan_extract.py`、`plan_building.py`、`plan_codecheck.py`、`plan_audit.py`、`plan_quantity.py`、`plan_furnish.py` 系列工具。
 - **新建 CAD 图纸 / 在实时 CAD 里画图、改图、加标注、插块**：用 **`multicad` 技能**（对应 `multicad` MCP，连接本机 AutoCAD 2018+ / 中望CAD / 浩辰CAD / BricsCAD）。先读该技能的 `SKILL.md`，按其中的任务模式、落图前闸门、分批落图与截图验收流程执行。
 - `cad.py export` 输出的 DXF 仅用于把已有几何平移到原点供 SU/Rhino 建模或叠合校核，不替代 `multicad` 正式制图。
 
@@ -114,6 +114,19 @@ python <技能目录>/scripts/plan_quantity.py --plan xxx.plan.json [--prices �
 - **房间没识别全时也不判定**：识别到的房间合计不到外包面积一半时同样退出码 2，报告里说明原因。房间漏了一半，面积、门洞、采光都是拿错数在判。
 - **`plan_quantity.py`**：按房间计算地面、墙面（扣门窗洞口）、顶棚、踢脚线、防水面积，统计门窗表和墙体体积；给了 `--prices` 时生成报价单。输出 `.xlsx` 时包含「报价单 / 房间明细 / 工程量汇总」三张表，房间明细带面积置信度，金额是公式，用户改单价会自动重算；输出 `.json` 时供汇报包使用。单价表格式见 `resources/presets/price-table.sample.json`，**其中的数值只是示例，不是市场价**，用户没有提供单价表时要明确告诉他。
 - 两个脚本都需要吊顶后的净高时用 `--ceiling-height`，不给则按层高计算并在结果里注明。
+
+### 平面综合审查：plan_audit.py
+
+```bash
+python <技能目录>/scripts/plan_audit.py --plan xxx.plan.json
+python <技能目录>/scripts/plan_audit.py --building xxx.building.json
+```
+
+- 单层查几何自相矛盾（门窗重叠、洞口超出墙长、柱压洞口、墙端头没接上）、走道净宽、楼梯踏步、坡道坡度；`--building` 再加多层联合：上下层柱/墙对位、楼梯洞口衔接、管井对位。
+- **几何类是图纸自相矛盾**，直接判不满足或需注意；**尺寸类按设计常规给需注意**，`clause` 留空——这些限值随建筑类型和地方标准不同，正式结论前必须用 `retrieve_regulation_chunks` 检索现行条文核对，**不要把常规值当规范条文**。
+- 输出 `<图名>.audit.json`（与 codecheck 同一套 findings 结构，网页 / PPT / 审图面板都能直接读）和同名 `.md`；退出码 1 表示有「不满足」。
+- 多层检查先按轴网对齐；各层都没有轴网时按外包框对齐并给「多层对齐」提示，这时结论仅供参考。若两层外包框尺寸相差超过 `multi_floor.bounds_outline_tol`（默认 5%），说明按外包框对齐必然错位，只报一条对齐告警、跳过这一对楼层的逐项对位检查，不要拿错位的坐标报一堆「柱不对位」。
+- 消防疏散距离、安全出口数量、无障碍通行宽度、门开启方向冲突仍未覆盖，报告里要如实说明这些没查。
 
 ## 家具布置校验与出图：plan_furnish.py
 

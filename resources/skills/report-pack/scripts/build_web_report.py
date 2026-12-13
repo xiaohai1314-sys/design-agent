@@ -19,6 +19,12 @@ import mimetypes
 import sys
 from pathlib import Path
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import codecheck_view as cv  # noqa: E402
+
 
 def _resolve(base_dir: Path, raw):
     if not raw:
@@ -226,16 +232,24 @@ def build_html(manifest_path: Path, out_override=None, mode_override=None):
 
     # 7. 规范初查
     if codecheck:
-        items = codecheck.get("items") or codecheck.get("checks") or []
-        rows = ""
-        for it in items[:40]:
-            st = it.get("status") or it.get("result") or ""
-            badge_cls = "bad" if st in ("fail", "不满足") else ("warn" if st in ("warn", "需注意") else "ok")
-            rows += f'<tr><td>{_esc(it.get("target") or it.get("room") or "")}</td><td>{_esc(it.get("item") or it.get("rule") or "")}</td><td><span class="badge {badge_cls}">{_esc(st)}</span></td><td>{_esc(it.get("detail") or it.get("reason") or "")}</td></tr>'
+        state = cv.judge(codecheck)
+        label = cv.rules_label(codecheck)
+        head = state["summary"] + (f"｜{label}" if label else "")
+        body = f'<p class="disclaimer">提示：以下为依据内置规则库的初查结果，正式施工图结论以现行国家与地方规范条文为准。</p><p class="codecheck-summary">{_esc(head)}</p>'
+        if state["judged"]:
+            rows = ""
+            for it in state["findings"][:40]:
+                st = cv.status_of(it)
+                badge_cls = {"fail": "bad", "warn": "warn", "pass": "ok"}.get(st, "warn")
+                badge_txt = cv.STATUS_LABELS.get(st, st or "未判定")
+                rows += f'<tr><td>{_esc(it.get("location") or it.get("target") or it.get("room") or "")}</td><td>{_esc(it.get("item") or it.get("rule") or "")}</td><td><span class="badge {badge_cls}">{_esc(badge_txt)}</span></td><td>{_esc(it.get("detail") or it.get("reason") or "")}</td></tr>'
+            body += f'<div class="table-wrap"><table><thead><tr><th>对象</th><th>检查项</th><th>状态</th><th>说明</th></tr></thead><tbody>{rows}</tbody></table></div>'
+        else:
+            body += f'<div class="note-box"><h3>本次没有做判定</h3><p>{_esc(state["reason"])}</p><p>没有判定不等于满足规范，正式结论要等核对完房间、或换用对应建筑的规则库后再出。</p></div>'
         add_chapter(
             "codecheck",
             "规范初查",
-            f'<div class="sec-head"><span>05</span><h2>规范初查结果</h2></div><p class="disclaimer">提示：以下为依据内置规则库的初查结果，正式施工图结论以现行国家与地方规范条文为准。</p><div class="table-wrap"><table><thead><tr><th>对象</th><th>检查项</th><th>状态</th><th>说明</th></tr></thead><tbody>{rows or "<tr><td colspan=4>未发现不满足项</td></tr>"}</tbody></table></div>',
+            f'<div class="sec-head"><span>05</span><h2>规范初查结果</h2></div>{body}',
         )
 
     # 8. 工程量与造价估算
@@ -342,6 +356,7 @@ th{{background:var(--bg);font-size:12px;color:var(--muted)}}
 .note-box,.bullet-card{{padding:16px 20px;border-radius:14px;border:1px solid var(--border);background:var(--bg)}}
 .note-box h3{{margin:0 0 8px;font-size:14px}}
 .disclaimer{{font-size:12px;color:var(--muted);margin:0 0 12px}}
+.codecheck-summary{{font-size:14px;font-weight:600;margin:0 0 12px}}
 .steps-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}}
 .step-item{{display:flex;gap:12px;align-items:flex-start;padding:16px;border-radius:14px;border:1px solid var(--border);background:var(--bg)}}
 .step-num{{font-family:monospace;font-weight:700;color:var(--accent);font-size:15px}}

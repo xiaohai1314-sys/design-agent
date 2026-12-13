@@ -125,7 +125,7 @@ export interface WorkspaceState {
   ccSwitchLoading: boolean
   settingsModalOpen: boolean
   workbenchOpen: boolean
-  workbenchTab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory'
+  workbenchTab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory' | 'review'
   previewTarget: PreviewTarget | null
 
   init: () => Promise<void>
@@ -206,7 +206,7 @@ export interface WorkspaceState {
   importAndActivateCandidate: (candidate: CcSwitchCandidate) => Promise<void>
 
   setWorkbenchOpen: (open: boolean) => void
-  setWorkbenchTab: (tab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory') => void
+  setWorkbenchTab: (tab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory' | 'review') => void
   /** 重新扫描技能目录（模型自建技能、远端热更新后无需重启即可看到） */
   refreshSkills: () => Promise<void>
   openFilePreview: (

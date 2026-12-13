@@ -32,6 +32,9 @@ import {
   type POpening,
   type PRoof,
   type Pt,
+  type ReviewIssue,
+  type ReviewIssueMark,
+  type ReviewIssueState,
   type ReviewPrep,
   type RoofForm,
   type Selection,
@@ -55,6 +58,9 @@ import {
   polygonCentroid,
   projectOnWall,
   roomLabelPoint,
+  reviewIssueKey,
+  reviewIssueMarksFromPlan,
+  reviewIssueStatus,
   roundPt,
   setOpeningType,
   setRoofOutline,
@@ -145,6 +151,8 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
   const [hoveredLayer, setHoveredLayer] = useState<string | null>(null)
   const [pinnedLayer, setPinnedLayer] = useState<string | null>(null)
   const [activeIssueIdx, setActiveIssueIdx] = useState<number>(-1)
+  /** 逐条处理状态（已处理 / 忽略 + 原因），按待核项 key 存，确认时写回 plan.json 的 review.issues */
+  const [issueMarks, setIssueMarks] = useState<Record<string, ReviewIssueMark>>({})
   const [tplNameDraft, setTplNameDraft] = useState('')
 
   const historyRef = useRef<PlanDoc[]>([])
@@ -183,6 +191,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
         setBase(clone(plan))
         setDoc(plan)
         setPrep(prepData)
+        setIssueMarks(reviewIssueMarksFromPlan(plan))
         setNewWallThickness(mostCommon(plan.walls.map((w) => w.thickness), 200))
         const roles: Record<string, string> = {}
         for (const layer of prepData.layers ?? []) roles[layer.name] = layer.role ?? ''
@@ -701,7 +710,14 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
     setSubmitting(true)
     setError(null)
     try {
-      await onConfirm(doc as unknown as Record<string, unknown>)
+      // 逐条处理状态随 plan.json 交回合入：重新审核或下次打开时还能看出哪些已处理 / 已忽略
+      const marks = Object.values(issueMarks).map((m) => ({
+        key: m.key,
+        status: m.status,
+        ...(m.reason ? { reason: m.reason } : {})
+      }))
+      const prevReview = doc.review && typeof doc.review === 'object' ? (doc.review as Record<string, unknown>) : {}
+      await onConfirm({ ...doc, review: { ...prevReview, issues: marks } } as Record<string, unknown>)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       setSubmitting(false)
@@ -832,7 +848,16 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
   }
 
   const wallsById = new Map(doc.walls.map((w) => [w.id, w]))
-  const issueOpen = prep.issues.filter((i) => !i.target || exists(doc, i.target))
+  const issueAll = prep.issues.filter((i) => !i.target || exists(doc, i.target))
+  const issueMeta: Record<string, { state: ReviewIssueState; reason?: string }> = {}
+  for (const i of issueAll) {
+    const state = reviewIssueStatus(i, base, doc, issueMarks)
+    const mark = issueMarks[reviewIssueKey(i)]
+    issueMeta[i.id] = { state, ...(mark?.reason ? { reason: mark.reason } : {}) }
+  }
+  // 待核只剩真正没处理的：删掉的构件、改过的构件、人工标记的已处理 / 忽略都不再算待核
+  const issueOpen = issueAll.filter((i) => issueMeta[i.id].state === 'open')
+  const issueHandled = issueAll.filter((i) => issueMeta[i.id].state !== 'open')
   const activeIssue = activeIssueIdx >= 0 && activeIssueIdx < issueOpen.length ? issueOpen[activeIssueIdx] : null
   const handle = 5 * px
   const fontSize = 12 * px
@@ -845,6 +870,20 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
     const item = issueOpen[next]
     if (item.point) focusPoint(item.point)
     if (item.target) setSel(item.target)
+  }
+
+  const markIssue = (issue: ReviewIssue, status: 'fixed' | 'ignored' | null, reason?: string): void => {
+    const key = reviewIssueKey(issue)
+    setIssueMarks((prev) => {
+      const next = { ...prev }
+      if (!status) {
+        delete next[key]
+        return next
+      }
+      const trimmed = (reason ?? '').trim()
+      next[key] = { key, status, ...(trimmed ? { reason: trimmed } : {}) }
+      return next
+    })
   }
 
   return (
@@ -1069,6 +1108,9 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
                 selSiteCanopy={selSiteCanopy}
                 selSiteTrim={selSiteTrim}
                 issueOpen={issueOpen}
+                issueHandled={issueHandled}
+                issueMeta={issueMeta}
+                markIssue={markIssue}
                 activeIssueIdx={activeIssueIdx}
                 changes={changes}
                 submitting={submitting}

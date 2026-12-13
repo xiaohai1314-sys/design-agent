@@ -8,7 +8,8 @@
   {"schema", "plan", "image", "extent": [x0, y0, x1, y1], "issues": [...], "layers": [...], "roles": {...}}
 - image 是原图在 extent 范围内的渲染（plan 坐标，毫米），编辑框按 extent 把它铺在识别结果下面；
   原图读不到（文件挪走了、不是 DWG/DXF）时 image 为 null，编辑框照常能用。
-- issues 是编辑框侧栏的「待核」清单：每条带说明、定位点（plan 坐标）和关联构件。
+- issues 是编辑框侧栏的「待核」清单：每条带说明、定位点（plan 坐标）、关联构件，以及跨审核稳定的 key
+  （人工标记的「已处理 / 忽略」按 key 存在 plan.json 的 review.issues 里，重新审核时还能对上）。
 - layers 是原图里各图层的图元数和当前识别成的用途，编辑框可以改用途后要求重新识别。
 """
 import argparse
@@ -47,18 +48,28 @@ def _opening_point(o, walls):
 
 
 def collect_issues(plan):
-    """可疑项：低置信度房间、推断的过道、编号对不上的宽度、落不到墙上的门窗、可疑墙厚 / 短墙、楼梯警告。"""
+    """可疑项：低置信度房间、推断的过道、编号对不上的宽度、落不到墙上的门窗、可疑墙厚 / 短墙、楼梯警告。
+
+    每条带一个稳定的 key（有构件时按「类型:id」，否则按文字）：人工审核时逐条标记的「已处理 / 忽略」
+    按 key 存进 plan.json，下次审核重新生成待核清单时还能对上，不会被当成新问题重新冒出来。
+    """
     walls = {w["id"]: w for w in plan.get("walls", [])}
     openings = {o["id"]: o for o in plan.get("openings", [])}
     rooms = {r["id"]: r for r in plan.get("rooms", [])}
     stairs = {s["id"]: s for s in plan.get("stairs", [])}
     ox, oy = (plan.get("source") or {}).get("origin_offset") or (0.0, 0.0)
     issues = []
+    seen_keys = Counter()
 
     def add(level, text, kind=None, iid=None, point=None):
+        base_key = "%s:%s" % (kind, iid) if kind and iid else "text:" + re.sub(r"\s+", " ", str(text)).strip()[:160]
+        n = seen_keys[base_key]
+        seen_keys[base_key] += 1
+        key = base_key if n == 0 else "%s#%d" % (base_key, n + 1)
         issues.append(
             {
                 "id": "I%d" % (len(issues) + 1),
+                "key": key,
                 "level": level,
                 "text": text,
                 "target": {"kind": kind, "id": iid} if kind and iid else None,

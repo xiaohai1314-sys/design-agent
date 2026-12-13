@@ -15,7 +15,7 @@ description: 一键方案汇报包：把读图、平面数据、项目档案、�
 |---|---|---|---|
 | 1 | 资料与档案 | 读 `project_profile(action="get")`；缺少类型、面积、风格方向、预算、硬约束时用 `ask_user` 一次问齐，确认后 `update` 写回 | 档案内容是否正确 |
 | 2 | 平面数据 | 有 DWG / DXF 时用 cad 技能的 `plan_extract.py` 生成 plan.json，把墙、门窗、房间面积和“需确认”的默认值告诉用户；确认后 `project_profile(action="import_plan")` | 识别结果与层高、门高等默认值 |
-| 3 | 规范初查 | `plan_codecheck.py --plan …`，得到问题清单和标注图。对“不满足”的条目，用 `retrieve_regulation_chunks` 检索现行条文核对后再下结论 | 问题是否要调整平面，或在汇报中标注为待解决 |
+| 3 | 规范初查 | `plan_codecheck.py --plan …`，得到问题清单和标注图；几何 / 尺寸 / 多层联合用 `plan_audit.py`。对“不满足”的条目，用 `retrieve_regulation_chunks` 检索现行条文核对后再下结论 | 问题是否要调整平面，或在汇报中标注为待解决 |
 | 4 | 工程量（报价可选） | **默认出工程量**：`plan_quantity.py --plan … --out .design-agent/report/quantity.json`。用户明确要报价时再加 `--prices <单价表>` 并输出 `.xlsx`；没有单价表先问用户，只能用示例单价表时必须在汇报里注明“示例单价” | 工程量与净高是否合理；要报价时再确认单价表 |
 | 5 | 风格意向 | 按 image-prompt-rewrite 技能出一张情绪板（moodboard），风格、主材、否决项以项目档案为准；用 `review_image` 审查 | 风格方向 |
 | 6 | 效果图 | 选 3–5 个关键空间（默认客厅、餐厅、主卧，按用户要求增减）。有 SketchUp 白模时用模型视图作底图 `edit_image_with_ref`，否则用平面与档案写提示词 `generate_image`。每张都 `review_image`，不通过按 `prompt_fix` 重出一次 | 是否满意、哪张要重出 |
@@ -70,7 +70,7 @@ deck.json 里的路径可以写绝对路径，或相对 deck.json 所在目录�
   "date": "2026-11-27",
   "project_profile": "<项目档案 project.json 的路径>",
   "plan_image": "<plan_codecheck.py 输出的 .png>",
-  "codecheck_json": "<plan_codecheck.py 输出的 .json>",
+  "codecheck_json": "<plan_codecheck.py 输出的 .json；几何 / 多层审查可用 plan_audit.py 的 *.audit.json，结构相同>",
   "quantity_json": "quote.json",
   "analysis": [
     { "title": "功能与动线", "bullets": ["要点一", "要点二"], "image": "<可选，分析图>" }

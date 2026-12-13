@@ -226,6 +226,8 @@ export interface PlanDoc {
 
 export interface ReviewIssue {
   id: string
+  /** 跨审核稳定的标识：重新生成待核清单时按它找回人工标记的处理状态 */
+  key?: string
   level: 'warn' | 'info'
   text: string
   target: { kind: SelKind; id: string } | null
@@ -243,6 +245,94 @@ export interface ReviewPrep {
   layer_vector_totals?: Record<string, number>
   roles: Record<string, string[]>
   note?: string | null
+}
+
+/** 人工审核时逐条标记的处理状态，按待核项的 key 存进 plan.json 的 review.issues */
+export interface ReviewIssueMark {
+  key: string
+  status: 'fixed' | 'ignored'
+  reason?: string
+}
+
+export type ReviewIssueState = 'open' | 'modified' | 'fixed' | 'ignored'
+
+export function reviewIssueKey(issue: ReviewIssue): string {
+  if (issue.key) return issue.key
+  return issue.target ? `${issue.target.kind}:${issue.target.id}` : `text:${issue.text}`
+}
+
+/** 取待核项关联的构件对象；找不到（已删除）返回 undefined */
+export function reviewIssueTarget(doc: PlanDoc, target: { kind: SelKind; id: string }): unknown {
+  switch (target.kind) {
+    case 'wall':
+      return doc.walls.find((x) => x.id === target.id)
+    case 'opening':
+      return doc.openings.find((x) => x.id === target.id)
+    case 'column':
+      return (doc.columns ?? []).find((x) => x.id === target.id)
+    case 'room':
+      return doc.rooms.find((x) => x.id === target.id)
+    case 'stair':
+      return (doc.stairs ?? []).find((x) => x.id === target.id)
+    case 'railing':
+      return (doc.railings ?? []).find((x) => x.id === target.id)
+    case 'roof':
+      return (doc.roofs ?? []).find((x) => x.id === target.id)
+    default:
+      return undefined
+  }
+}
+
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, val) => {
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      return Object.fromEntries(
+        Object.entries(val as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      )
+    }
+    return val
+  })
+}
+
+/**
+ * 待核项的当前状态：人工标记优先；没标记时，关联构件相对载入时改过就算「已修改」，
+ * 不再一直挂在待核里（改完还显示原来的问题，用户没法判断哪些真的处理过）。
+ */
+export function reviewIssueStatus(
+  issue: ReviewIssue,
+  base: PlanDoc | null,
+  doc: PlanDoc,
+  marks: Record<string, ReviewIssueMark>
+): ReviewIssueState {
+  const mark = marks[reviewIssueKey(issue)]
+  if (mark) return mark.status
+  if (!issue.target || !base) return 'open'
+  const before = reviewIssueTarget(base, issue.target)
+  const after = reviewIssueTarget(doc, issue.target)
+  if (before === undefined || after === undefined) return 'open'
+  return stableJson(before) === stableJson(after) ? 'open' : 'modified'
+}
+
+/** 从 plan.json 的 review.issues 读回逐条处理状态（非法项忽略） */
+export function reviewIssueMarksFromPlan(plan: unknown): Record<string, ReviewIssueMark> {
+  const marks: Record<string, ReviewIssueMark> = {}
+  if (!plan || typeof plan !== 'object') return marks
+  const review = (plan as { review?: unknown }).review
+  if (!review || typeof review !== 'object') return marks
+  const list = (review as { issues?: unknown }).issues
+  if (!Array.isArray(list)) return marks
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as { key?: unknown; status?: unknown; reason?: unknown }
+    if (typeof rec.key !== 'string' || !rec.key) continue
+    if (rec.status !== 'fixed' && rec.status !== 'ignored') continue
+    marks[rec.key] = {
+      key: rec.key,
+      status: rec.status,
+      ...(typeof rec.reason === 'string' && rec.reason.trim() ? { reason: rec.reason.trim() } : {})
+    }
+  }
+  return marks
 }
 
 export type SelKind = 'wall' | 'opening' | 'column' | 'room' | 'stair' | 'railing' | 'roof' | 'site-step' | 'site-ramp' | 'site-canopy' | 'site-trim'

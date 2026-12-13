@@ -1,0 +1,31 @@
+{
+ "name": "平面综合审查（几何 / 尺寸 / 无障碍 / 多层）",
+ "version": "1.0.0",
+ "note": "几何类（门窗重叠、洞口超出墙长、柱压洞口、墙端头没接上）是图纸自相矛盾，直接判不满足或需注意；尺寸类（走道净宽、楼梯踏步、坡道坡度）按设计常规给需注意，限值随建筑类型和地方标准不同，正式结论前必须用 retrieve_regulation_chunks 检索现行条文核对，不要把常规值当规范条文。",
+ "geometry": {
+  "min_gap_mm": 5.0,
+  "wall_gap_mm": 300.0,
+  "column_opening_min_mm2": 100.0
+ },
+ "opening": {
+  "overlap_tol_mm": 1.0
+ },
+ "circulation": {
+  "corridor_min_mm": 1200.0,
+  "corridor_names": ["走廊", "走道", "过道", "内走道", "连廊"]
+ },
+ "stair": {
+  "max_riser_mm": 175.0,
+  "min_tread_mm": 260.0
+ },
+ "accessibility": {
+  "max_ramp_slope": 0.0833333
+ },
+ "multi_floor": {
+  "column_tol_mm": 50.0,
+  "wall_support_tol_mm": 150.0,
+  "stair_hole_overlap": 0.5,
+  "shaft_tol_mm": 300.0,
+  "bounds_outline_tol": 0.05
+ }
+}

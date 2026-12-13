@@ -84,6 +84,31 @@ function plainText(content: unknown): string {
   return String(content ?? '')
 }
 
+export interface ReviewVerdict {
+  pass: boolean
+  score?: number
+  issues: string[]
+  promptFix: string
+}
+
+/**
+ * 校验模型返回的审图结果，不合格返回 null。
+ * pass 必须是布尔值：模型返回 {} 或缺字段时不能当成「不通过」——那会把成图误拦成失败、白白重出。
+ * score 只接受 0–100 的有限数：超出范围的是模型乱写，不能当成真实评分。
+ */
+export function normalizeReviewResult(obj: Record<string, unknown>): ReviewVerdict | null {
+  if (typeof obj.pass !== 'boolean') return null
+  const score =
+    typeof obj.score === 'number' && Number.isFinite(obj.score) && obj.score >= 0 && obj.score <= 100
+      ? obj.score
+      : undefined
+  const issues = Array.isArray(obj.issues)
+    ? obj.issues.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    : []
+  const promptFix = typeof obj.prompt_fix === 'string' ? obj.prompt_fix : ''
+  return { pass: obj.pass, score, issues, promptFix }
+}
+
 /**
  * review_image：用视觉模型审查效果图，返回是否通过、问题清单与改提示词的建议。
  * 支持同时传参考底图做双图对照（发现图生图/局部修图的结构漂移）；>8MB 自动压缩后再审。
@@ -141,6 +166,21 @@ export function createImageReviewTool(params: {
         return JSON.stringify({ pass: null, reviewed: false, reason })
       }
       const refPrepared = refPath && refMime ? prepareImageForReview(readFileSync(refPath), refMime) : null
+      if (refPath && !refPrepared) {
+        // 要求了双图对照就不能悄悄退回单图：没有参考图，结构漂移看不出来，判「通过」等于没审
+        const sizeMb = Math.round(statSync(refPath).size / 1024 / 1024)
+        const reason = `参考图过大（${sizeMb}MB）且无法自动压缩，无法做双图对照；请先把参考图缩小到 8MB 以内再审查。本次没有判定`
+        params.recordToolData(callId, {
+          kind: 'image_review',
+          imagePath,
+          referenceImagePath: refPath.replace(/\\/g, '/'),
+          reviewed: false,
+          pass: null,
+          issues: [],
+          reason
+        })
+        return JSON.stringify({ pass: null, reviewed: false, reason })
+      }
       // 参考图只有成功编码后才回传路径，避免 toolData 声称做了双图对照而实际没传图
       const referenceImagePath =
         refPrepared && refPath ? refPath.replace(/\\/g, '/') : undefined
@@ -195,19 +235,19 @@ export function createImageReviewTool(params: {
           params.recordToolData(callId, { ...base, reviewed: false, pass: null, issues: [], reason })
           return JSON.stringify({ pass: null, reviewed: false, reason, raw: text.slice(0, 600) })
         }
-        const parsed = obj as {
-          pass?: boolean
-          score?: number
-          issues?: string[]
-          prompt_fix?: string
+        const verdict = normalizeReviewResult(obj)
+        if (!verdict) {
+          const reason = '审查模型返回的结果缺少有效的 pass 判定（格式不符合约定），没有据此拦截图片'
+          params.recordToolData(callId, { ...base, reviewed: false, pass: null, issues: [], reason })
+          return JSON.stringify({ pass: null, reviewed: false, reason, raw: text.slice(0, 600) })
         }
         const data: ImageReviewToolData = {
           ...base,
           reviewed: true,
-          pass: parsed.pass === true,
-          score: typeof parsed.score === 'number' ? parsed.score : undefined,
-          issues: Array.isArray(parsed.issues) ? parsed.issues : [],
-          promptFix: parsed.prompt_fix ?? ''
+          pass: verdict.pass,
+          score: verdict.score,
+          issues: verdict.issues,
+          promptFix: verdict.promptFix
         }
         params.recordToolData(callId, data)
         params.onReviewed?.(imagePath, { pass: data.pass === true, issues: data.issues })
