@@ -24,11 +24,23 @@ const suites = [
 ]
 
 for (const args of suites) {
-  const res = spawnSync(python, args, { stdio: 'inherit', cwd: root, env })
+  const label = args.join(' ')
+  console.log(`\n=== ${label} ===`)
+  const res = spawnSync(python, args, { cwd: root, env, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024 })
+  if (res.stdout) process.stdout.write(res.stdout)
+  if (res.stderr) process.stderr.write(res.stderr)
   if (res.error) {
     console.error('无法启动 Python：', res.error.message)
     process.exit(1)
   }
-  if (res.status !== 0) process.exit(res.status ?? 1)
+  if (res.status !== 0) {
+    // CI 日志不便回读时，把失败套件与输出尾巴打成 annotation，PR 页上直接可见
+    if (process.env.GITHUB_ACTIONS) {
+      const tail = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.slice(-1500)
+      const esc = tail.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
+      console.log(`::error title=test:plan 失败：${label}::${esc}`)
+    }
+    process.exit(res.status ?? 1)
+  }
 }
 process.exit(0)
