@@ -22,7 +22,7 @@ import { resolveImageGenChannels, sortChannelsForRole } from '@shared/imageChann
 import { resolveImageTaskRoute } from '../imageRouting'
 import { channelHonorsMask, channelMaxRefImages, runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
 import type { ApprovalGate } from './workspaceTools'
-import { runImageWithChannelChain } from './imageGenerateCore'
+import { runImageWithChannelChain, clearImageReviewSidecar } from './imageGenerateCore'
 import { TOOL_NAMES } from './toolNames'
 import { isImageCapableModel, profileGeneratesImages } from './imageCapability'
 
@@ -210,6 +210,7 @@ export function createImageTools(params: {
     const saveImageBuffer = (buf: Buffer, outPath: string): number => {
       mkdirSync(dirname(outPath), { recursive: true })
       writeFileSync(outPath, buf)
+      clearImageReviewSidecar(outPath)
       params.onImageWritten?.(outPath)
       return buf.byteLength
     }

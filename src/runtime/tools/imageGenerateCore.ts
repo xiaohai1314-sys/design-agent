@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { ImageChannelRole, ImageGenChannel, ImageGenConfig, ModelProviderProfile } from '@shared/protocol'
 import { capturePreEditSnapshot } from '@shared/fileSnapshots'
 import { resolveImageGenChannels, sortChannelsForRole } from '@shared/imageChannels'
+import { imageReviewSidecarPath } from '@shared/reviewWorkbench'
 import { imagePathWithMagicExt } from './imageMagic'
 import { channelHonorsMask, channelMaxRefImages, runImageOnChannel, type ImageRunRequest } from './imageChannelExec'
 import { profileGeneratesImages } from './imageCapability'
@@ -121,6 +122,18 @@ export function sanitizeImageName(name: string | undefined): string {
   return (name || `render_${Date.now()}`).replace(/[<>:"/\\|?*]/g, '_').replace(/\.png$/i, '')
 }
 
+/**
+ * 覆盖同名效果图后，旧图的 AI 审图 sidecar 必须一起失效。
+ * 否则工作台会把旧图的审查结论显示在新图旁边，用户会以为新图已经审过。
+ */
+export function clearImageReviewSidecar(imagePath: string): void {
+  try {
+    rmSync(imageReviewSidecarPath(imagePath), { force: true })
+  } catch (err) {
+    throw new Error(`新图已写入，但旧审图记录清理失败：${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
 /** 批量写盘到 renders/：首张用原名，其余加 _N；按魔数纠正扩展名，覆盖前留快照 */
 export function saveRenderedImages(params: {
   rootDir: string
@@ -147,6 +160,7 @@ export function saveRenderedImages(params: {
     }
     mkdirSync(dirname(finalPath), { recursive: true })
     writeFileSync(finalPath, buf)
+    clearImageReviewSidecar(finalPath)
     params.onImageWritten?.(finalPath)
     return finalPath
   })

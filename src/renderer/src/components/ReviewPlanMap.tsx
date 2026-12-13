@@ -203,7 +203,7 @@ export function ReviewPlanMap({
             const [x, y] = S(item.point)
             const r = Math.max(current.w, current.h) / 55
             const color = STATUS_COLOR[item.status]
-            const active = selectedItem !== null && selectedItem.id === item.id
+            const active = selectedItem !== null && item === selectedItem
             return (
               <g
                 key={`mark-${item.id}`}

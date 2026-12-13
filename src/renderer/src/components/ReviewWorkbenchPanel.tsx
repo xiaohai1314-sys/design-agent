@@ -31,6 +31,7 @@ import {
   readImageReviewRecord,
   readRectificationMarks,
   rectificationStateOf,
+  reviewItemAt,
   reviewItemKey,
   reviewResultKindOf,
   versionLabelOf,
@@ -392,12 +393,21 @@ async function writeSourceMarks(
   const res = await window.designAgent.files.saveText(source.path, `${JSON.stringify(next, null, 1)}\n`, rootDir)
   if (!res.ok) throw new Error(res.error ?? '写入失败')
 
-  // 人工审核的 key 原本就存在 plan.json 的 review.issues；镜像一份，重新打开审核框还能对上
+  // 人工审核的 key 原本就存在 plan.json 的 review.issues；镜像一份，重新打开审核框还能对上。
+  // 审核框读的是 plan.json，同步失败时不能只写一半还报成功。
   if (source.kind === 'review' && source.planPath) {
     const plan = await readJsonFile(source.planPath)
-    if (plan) {
-      const planNext = writeRectificationMarks(plan, marks)
-      await window.designAgent.files.saveText(source.planPath, `${JSON.stringify(planNext, null, 1)}\n`, rootDir)
+    if (!plan) {
+      throw new Error('审核结果已写入，但读不到 plan.json，未能同步整改状态')
+    }
+    const planNext = writeRectificationMarks(plan, marks)
+    const planRes = await window.designAgent.files.saveText(
+      source.planPath,
+      `${JSON.stringify(planNext, null, 1)}\n`,
+      rootDir
+    )
+    if (!planRes.ok) {
+      throw new Error(`审核结果已写入，但 plan.json 同步失败：${planRes.error ?? '写入失败'}`)
     }
   }
 }
@@ -423,7 +433,12 @@ export function ReviewWorkbenchPanel({
   const [view, setView] = useState<WorkbenchView>('issues')
   const [stateFilter, setStateFilter] = useState<StateFilter>('all')
   const [groupFilter, setGroupFilter] = useState<ReviewResultKind | 'all'>('all')
-  const [selectedRef, setSelectedRef] = useState<{ sourcePath: string; key: string } | null>(null)
+  const [selectedRef, setSelectedRef] = useState<{
+    sourcePath: string
+    key: string
+    index: number
+    floor: number | null
+  } | null>(null)
   const [floors, setFloors] = useState<FloorDoc[]>([])
   const [activeFloor, setActiveFloor] = useState<number | null>(null)
   const [planError, setPlanError] = useState<string | null>(null)
@@ -556,7 +571,8 @@ export function ReviewWorkbenchPanel({
 
   const selectedItem = useMemo(() => {
     if (!selectedSource || !selectedRef) return null
-    return selectedSource.items.find((item) => reviewItemKey(item) === selectedRef.key) ?? null
+    // 同一构件编号可能在多层重复；按点击时的下标 + key + 楼层取，避免选到另一层
+    return reviewItemAt(selectedSource.items, selectedRef)
   }, [selectedSource, selectedRef])
 
   useEffect(() => {
@@ -629,7 +645,13 @@ export function ReviewWorkbenchPanel({
   }
 
   const selectItem = (source: ReviewSource, item: ReviewItem): void => {
-    setSelectedRef({ sourcePath: source.path, key: reviewItemKey(item) })
+    const index = source.items.indexOf(item)
+    setSelectedRef({
+      sourcePath: source.path,
+      key: reviewItemKey(item),
+      index: index >= 0 ? index : 0,
+      floor: item.floor
+    })
     floorHintRef.current = item.floor
     if (item.floor !== null) setActiveFloor(item.floor)
   }
@@ -740,7 +762,10 @@ export function ReviewWorkbenchPanel({
   const afterSource = afterOptions.find((source) => source.path === compareAfterPath) ?? afterOptions[0] ?? null
   const diff: ReviewDiff | null = useMemo(() => {
     if (!beforeSource || !afterSource || beforeSource.path === afterSource.path) return null
-    return diffReviewProblems(beforeSource.items, afterSource.items)
+    return diffReviewProblems(beforeSource.items, afterSource.items, {
+      beforeJudged: beforeSource.judged,
+      afterJudged: afterSource.judged
+    })
   }, [beforeSource, afterSource])
 
   const exportCsv = async (): Promise<void> => {
@@ -984,6 +1009,9 @@ export function ReviewWorkbenchPanel({
                     <StatusBadge status={selectedItem.status} />
                     <span className="font-semibold text-ink">{selectedItem.title}</span>
                     {selectedItem.location && <span className="text-subtle-ink">{selectedItem.location}</span>}
+                    {selectedItem.floor !== null && (
+                      <span className="text-[10px] text-subtle-ink">第 {selectedItem.floor} 层</span>
+                    )}
                   </div>
                   <div className="text-[10px] text-subtle-ink truncate">{selectedSource.label}</div>
                 </div>
@@ -1139,7 +1167,10 @@ export function ReviewWorkbenchPanel({
                       )}
                       {visible.map((item, itemIndex) => {
                         const state = rectificationStateOf(item, marks)
-                        const active = selectedRef?.sourcePath === source.path && selectedRef.key === reviewItemKey(item)
+                        const active =
+                          selectedRef?.sourcePath === source.path &&
+                          selectedRef.key === reviewItemKey(item) &&
+                          selectedRef.floor === item.floor
                         return (
                           <button
                             key={`${source.path}::${reviewItemKey(item)}::${itemIndex}`}
@@ -1258,6 +1289,16 @@ export function ReviewWorkbenchPanel({
                   两版规则库不同（{beforeSource.rules || '未标注'} vs {afterSource.rules || '未标注'}），问题增减可能包含规则变化。
                 </div>
               )}
+              {beforeSource && afterSource && (!beforeSource.judged || !afterSource.judged) && (
+                <div
+                  title={(!beforeSource.judged ? beforeSource.reason : afterSource.reason) || undefined}
+                  className="rounded-lg border border-amber-200 bg-amber-50/60 px-2.5 py-1.5 text-amber-800"
+                >
+                  {!beforeSource.judged && !afterSource.judged
+                    ? '两版都没有做判定（规则不适用 / 覆盖率不足 / 没有检查项），无法对比问题增减。'
+                    : `${!beforeSource.judged ? '旧版本' : '新版本'}没有做判定（规则不适用 / 覆盖率不足 / 没有检查项），旧问题不能算作已消除，也无法给出可靠的新增 / 仍存在。`}
+                </div>
+              )}
               {diff ? (
                 <div className="space-y-2">
                   <div className="grid grid-cols-3 gap-1.5 text-center">
@@ -1317,7 +1358,7 @@ export function ReviewWorkbenchPanel({
                     )
                   })}
                 </div>
-              ) : (
+              ) : beforeSource && afterSource && (!beforeSource.judged || !afterSource.judged) ? null : (
                 <div className="rounded-lg border border-line bg-surface-muted/40 px-2.5 py-2 text-subtle-ink">
                   选两个不同版本的结果文件后显示问题增减。
                 </div>

@@ -11,6 +11,7 @@ import {
   readImageReviewRecord,
   readRectificationMarks,
   rectificationStateOf,
+  reviewItemAt,
   reviewItemKey,
   reviewResultKindOf,
   versionLabelOf,
@@ -52,6 +53,19 @@ describe('reviewResultKindOf / 版本标签', () => {
     expect(versionLabelOf('a/plan.v1.codecheck.json')).toBe('v1')
     expect(versionLabelOf('a/plan.codecheck.json')).toBe('plan')
   })
+  it('普通图号末尾数字不是版本号', () => {
+    expect(drawingBaseOf('a/A-101.codecheck.json')).toBe('A-101')
+    expect(drawingBaseOf('a/A-102.codecheck.json')).toBe('A-102')
+    expect(drawingBaseOf('a/A-101.codecheck.json')).not.toBe(drawingBaseOf('a/A-102.codecheck.json'))
+    expect(versionLabelOf('a/A-101.codecheck.json')).toBe('A-101')
+  })
+  it('显式版本号与日期戳仍能识别', () => {
+    expect(versionLabelOf('a/plan-2026-12-13.audit.json')).toBe('2026-12-13')
+    expect(drawingBaseOf('a/plan-2026-12-13-v2.audit.json')).toBe('plan')
+    expect(versionLabelOf('a/plan-2026-12-13-v2.audit.json')).toBe('v2')
+    expect(drawingBaseOf('a/plan_Rev3.codecheck.json')).toBe('plan')
+    expect(versionLabelOf('a/plan第2版.codecheck.json')).toBe('第2版')
+  })
 })
 
 describe('reviewItemKey（跨版本 / 跨来源稳定标识）', () => {
@@ -61,6 +75,26 @@ describe('reviewItemKey（跨版本 / 跨来源稳定标识）', () => {
   it('有构件时按「构件 + 项目」区分同一构件上的不同问题', () => {
     expect(reviewItemKey(item())).toBe('opening:D1|门洞宽度')
     expect(reviewItemKey(item({ title: '门洞高度' }))).toBe('opening:D1|门洞高度')
+  })
+  it('多层同编号问题带上楼层，不共用整改标记', () => {
+    const first = item({ floor: 1 })
+    const second = item({ floor: 2 })
+    expect(reviewItemKey(first)).toBe('opening:D1|门洞宽度|floor:1')
+    expect(reviewItemKey(second)).toBe('opening:D1|门洞宽度|floor:2')
+    expect(reviewItemKey(first)).not.toBe(reviewItemKey(second))
+  })
+  it('显式 key 不追加楼层，保持与 plan.json 对齐', () => {
+    expect(reviewItemKey(item({ key: 'wall:W1', floor: 2 }))).toBe('wall:W1')
+  })
+  it('按点击下标 + 楼层取回条目，同编号多层不会选错', () => {
+    const first = item({ floor: 1 })
+    const second = item({ floor: 2 })
+    const items = [first, second]
+    expect(reviewItemAt(items, { key: reviewItemKey(second), index: 1, floor: 2 })).toBe(second)
+    expect(reviewItemAt(items, { key: reviewItemKey(second), index: 1, floor: 2 })).not.toBe(first)
+    // 清单刷新后下标可能变化，仍按 key + 楼层兜底
+    expect(reviewItemAt(items, { key: reviewItemKey(second), index: 0, floor: 2 })).toBe(second)
+    expect(reviewItemAt(items, { key: reviewItemKey(second), index: 0, floor: 1 })).toBeNull()
   })
   it('没有构件时按项目 + 位置 + 条文兜底', () => {
     const key = reviewItemKey(item({ target: null, key: undefined }))
@@ -118,7 +152,7 @@ describe('整改记录 review.issues', () => {
 
 describe('diffReviewProblems（版本问题增减）', () => {
   it('按稳定 key 匹配，状态变化也保留', () => {
-    const diff = diffReviewProblems([item()], [item({ status: 'warn' })])
+    const diff = diffReviewProblems([item()], [item({ status: 'warn' })])!
     expect(diff.beforeProblems).toBe(1)
     expect(diff.afterProblems).toBe(1)
     expect(diff.persisting).toHaveLength(1)
@@ -129,7 +163,7 @@ describe('diffReviewProblems（版本问题增减）', () => {
   it('构件 id 变了但项目 + 位置 + 条文唯一时仍算同一问题', () => {
     const before = item({ target: { kind: 'opening', id: 'D1' }, location: 'D1（户门）' })
     const after = item({ target: { kind: 'opening', id: 'D9' }, location: 'D9（户门）' })
-    const diff = diffReviewProblems([before], [after])
+    const diff = diffReviewProblems([before], [after])!
     expect(diff.persisting).toHaveLength(1)
     expect(diff.persisting[0].matchedBy).toBe('item')
     expect(diff.added).toHaveLength(0)
@@ -140,7 +174,7 @@ describe('diffReviewProblems（版本问题增减）', () => {
     const beforeB = item({ target: { kind: 'opening', id: 'D2' }, location: 'D2（户门）' })
     const afterA = item({ target: { kind: 'opening', id: 'D8' }, location: 'D8（户门）' })
     const afterB = item({ target: { kind: 'opening', id: 'D9' }, location: 'D9（户门）' })
-    const diff = diffReviewProblems([beforeA, beforeB], [afterA, afterB])
+    const diff = diffReviewProblems([beforeA, beforeB], [afterA, afterB])!
     expect(diff.persisting).toHaveLength(0)
     expect(diff.resolved).toHaveLength(2)
     expect(diff.added).toHaveLength(2)
@@ -149,10 +183,26 @@ describe('diffReviewProblems（版本问题增减）', () => {
     const removed = item({ title: '卧室面积', target: { kind: 'room', id: 'R1' } })
     const added = item({ title: '直接采光', target: { kind: 'room', id: 'R2' } })
     const pass = item({ status: 'pass', title: '层高', target: null })
-    const diff = diffReviewProblems([removed, pass], [added, pass])
+    const diff = diffReviewProblems([removed, pass], [added, pass])!
     expect(diff.resolved.map((entry) => entry.before?.title)).toEqual(['卧室面积'])
     expect(diff.added.map((entry) => entry.after?.title)).toEqual(['直接采光'])
     expect(diff.persisting).toHaveLength(0)
+  })
+  it('任一版未判定时不产出增减，不能把旧问题算成已消除', () => {
+    expect(diffReviewProblems([item()], [], { beforeJudged: true, afterJudged: false })).toBeNull()
+    expect(diffReviewProblems([], [item()], { beforeJudged: false, afterJudged: true })).toBeNull()
+    expect(diffReviewProblems([item()], [item()], { beforeJudged: true, afterJudged: true })).not.toBeNull()
+  })
+  it('多层同编号问题不会跨楼层配对', () => {
+    const beforeFirst = item({ floor: 1 })
+    const beforeSecond = item({ floor: 2 })
+    const afterFirst = item({ floor: 1, status: 'warn' })
+    const diff = diffReviewProblems([beforeFirst, beforeSecond], [afterFirst])!
+    expect(diff.persisting).toHaveLength(1)
+    expect(diff.persisting[0].before?.floor).toBe(1)
+    expect(diff.resolved).toHaveLength(1)
+    expect(diff.resolved[0].before?.floor).toBe(2)
+    expect(diff.added).toHaveLength(0)
   })
 })
 
@@ -162,14 +212,15 @@ describe('整改记录导出', () => {
       {
         sourceLabel: '规范初查 · v1',
         sourcePath: 'C:/work/plan.codecheck.json',
-        item: item({ title: '门洞宽度, "户门"', detail: '第一行\n第二行' }),
+        item: item({ title: '门洞宽度, "户门"', detail: '第一行\n第二行', floor: 2 }),
         state: 'ignored',
         reason: '现场确认'
       }
     ]
     const csv = buildRectificationCsv(rows)
     expect(csv.charCodeAt(0)).toBe(0xfeff)
-    expect(csv).toContain('序号,来源,来源文件,项目,位置,审查结论,说明,依据,处理状态,处理原因')
+    expect(csv).toContain('序号,来源,来源文件,楼层,项目,位置,审查结论,说明,依据,处理状态,处理原因')
+    expect(csv).toContain('C:/work/plan.codecheck.json,2,')
     expect(csv).toContain('"门洞宽度, ""户门"""')
     expect(csv).toContain('"第一行\n第二行"')
     expect(csv).toContain('已忽略')

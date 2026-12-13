@@ -77,34 +77,69 @@ function basenameOf(path: string): string {
   return index >= 0 ? normalized.slice(index + 1) : normalized
 }
 
+/**
+ * 版本后缀只认显式写法（v1 / rev2 / 第2版）和日期戳（2026-12-13）。
+ * 普通图号末尾的数字（A-101、A-102）是图号本身，不能当成版本，否则两张不同的图会被归成同一张。
+ */
+const VERSION_SUFFIX =
+  /(?:[._-](?:v|rev|version)\s*\d+(?:[._-]\d+)*|第\s*\d+\s*版|[._-]\d{4}[._-]\d{1,2}[._-]\d{1,2})$/i
+
+function versionSuffixOf(base: string): string | null {
+  const match = VERSION_SUFFIX.exec(base)
+  return match ? match[0] : null
+}
+
 /** 同一图纸的基准名：去掉结果后缀与末尾版本号，用来把多个版本归到一起 */
 export function drawingBaseOf(path: string): string {
   const name = basenameOf(path)
-  const base = name.replace(/\.(codecheck|audit|review|imagereview)\.json$/i, '')
-  return base.replace(/[._-](?:v|V)?\d+(?:[._-]\d+)*$/, '')
+  let base = name.replace(/\.(codecheck|audit|review|imagereview)\.json$/i, '')
+  for (;;) {
+    const suffix = versionSuffixOf(base)
+    if (!suffix) return base
+    base = base.slice(0, base.length - suffix.length)
+  }
 }
 
 /** 版本标签：优先取文件名末尾的版本号，没有就用基准名 */
 export function versionLabelOf(path: string): string {
   const name = basenameOf(path)
   const base = name.replace(/\.(codecheck|audit|review|imagereview)\.json$/i, '')
-  const match = /[._-](?:v|V)?\d+(?:[._-]\d+)*$/.exec(base)
-  return match ? match[0].replace(/^[._-]/, '') : base
+  const suffix = versionSuffixOf(base)
+  return suffix ? suffix.replace(/^[._-]/, '') : base
 }
 
-/** 跨版本 / 跨来源稳定的问题标识：显式 key > 构件 + 项目 > 文字语义 */
+/** 多层图纸里同一构件编号会重复出现，问题键必须带上楼层，否则两层会共用整改标记 */
+function floorKeySuffix(item: ReviewItem): string {
+  return item.floor === null ? '' : `|floor:${item.floor}`
+}
+
+/** 跨版本 / 跨来源稳定的问题标识：显式 key > 构件 + 项目 + 楼层 > 文字语义 */
 export function reviewItemKey(item: ReviewItem): string {
   if (item.key) return item.key
-  if (item.target) return `${item.target.kind}:${item.target.id}|${compact(item.title)}`
+  if (item.target) {
+    return `${item.target.kind}:${item.target.id}|${compact(item.title)}${floorKeySuffix(item)}`
+  }
   return `item:${reviewItemSemanticKey(item)}`
 }
 
-/** 构件 id 在不同版本里可能被重排；版本对比的兜底匹配用「项目 + 位置 + 条文」 */
+/** 从清单里精确取回点击的条目：同编号多层时按下标 + key + 楼层核对，不取第一条 */
+export function reviewItemAt(
+  items: ReviewItem[],
+  ref: { key: string; index: number; floor: number | null }
+): ReviewItem | null {
+  const atIndex = items[ref.index]
+  if (atIndex && reviewItemKey(atIndex) === ref.key && atIndex.floor === ref.floor) return atIndex
+  return items.find((item) => reviewItemKey(item) === ref.key && item.floor === ref.floor) ?? null
+}
+
+/** 构件 id 在不同版本里可能被重排；版本对比的兜底匹配用「项目 + 位置 + 条文 + 楼层」 */
 export function reviewItemSemanticKey(item: ReviewItem): string {
   const clause = item.clauseRef
     ? `${item.clauseRef.standard} 第 ${item.clauseRef.article} 条`
     : item.clause
-  return [compact(item.title), normalizeMatchText(item.location), compact(clause)].join('|')
+  const parts = [compact(item.title), normalizeMatchText(item.location), compact(clause)]
+  if (item.floor !== null) parts.push(`floor:${item.floor}`)
+  return parts.join('|')
 }
 
 /**
@@ -351,7 +386,19 @@ function diffEntry(
  * 2. 剩下的按「项目 + 条文」匹配，但只接受两边都恰好一条的，避免张冠李戴；
  * 3. 其余如实算新增 / 已消除。
  */
-export function diffReviewProblems(beforeItems: ReviewItem[], afterItems: ReviewItem[]): ReviewDiff {
+export interface ReviewDiffOptions {
+  /** false 表示该版本没有做判定（规则不适用 / 覆盖率不足 / 没有检查项），不能拿它算增减 */
+  beforeJudged?: boolean
+  afterJudged?: boolean
+}
+
+export function diffReviewProblems(
+  beforeItems: ReviewItem[],
+  afterItems: ReviewItem[],
+  options: ReviewDiffOptions = {}
+): ReviewDiff | null {
+  // 有一版没判定时，旧问题只是「没被检查」，不能算作已消除
+  if (options.beforeJudged === false || options.afterJudged === false) return null
   const before = problemItemsOf(beforeItems)
   const after = problemItemsOf(afterItems)
   const beforeUsed = new Set<number>()
@@ -439,7 +486,7 @@ function csvCell(value: unknown): string {
 
 /** 整改记录 CSV（带 BOM，Excel 直接打开中文不乱码） */
 export function buildRectificationCsv(rows: RectificationRow[]): string {
-  const header = ['序号', '来源', '来源文件', '项目', '位置', '审查结论', '说明', '依据', '处理状态', '处理原因']
+  const header = ['序号', '来源', '来源文件', '楼层', '项目', '位置', '审查结论', '说明', '依据', '处理状态', '处理原因']
   const lines = [header.join(',')]
   rows.forEach((row, index) => {
     lines.push(
@@ -447,6 +494,7 @@ export function buildRectificationCsv(rows: RectificationRow[]): string {
         index + 1,
         row.sourceLabel,
         row.sourcePath,
+        row.item.floor === null ? '' : row.item.floor,
         row.item.title,
         row.item.location,
         REVIEW_STATUS_LABELS[row.item.status],
