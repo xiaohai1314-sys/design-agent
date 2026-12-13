@@ -23,7 +23,11 @@ from pathlib import Path
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _SCRIPT_DIR)
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    # 内置 Python（资源包）带 numpy；CI 的系统 Python 没有，缺了跳过而非失败
+    raise unittest.SkipTest('缺 numpy（内置 Python 才有），跳过网格配准测试')
 
 
 # ————— 假 Blender API（枚举严格按官方集合） —————
