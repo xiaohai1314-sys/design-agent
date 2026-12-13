@@ -182,6 +182,35 @@ def test_codecheck_narrow_door():
     check("判定依据含 900mm", "900mm" in (fails[0]["detail"] if fails else ""), True)
 
 
+def test_codecheck_region_and_mandatory():
+    section("规范初查：地区覆盖与强条过滤")
+    base = rules()
+    base["regions"] = {
+        "示例地区": {
+            "note": "示例地方覆盖（测试用，非真实地方标准）",
+            "height": [{"type": "storey", "min_mm": 2700}],
+            "room_area": [{"type": "bedroom", "level": "should"}],
+        }
+    }
+    merged = pc.apply_region(base, "示例地区")
+    check("地区覆盖层高限值", {r["type"]: r for r in merged["height"]}["storey"]["min_mm"], 2700)
+    check("未覆盖字段保留全国值", {r["type"]: r for r in merged["height"]}["storey"]["clause"], "GB 55038-2025 第 4.1.2 条")
+    check("原规则对象不被改动", {r["type"]: r for r in base["height"]}["storey"]["min_mm"], 3000)
+    # 夹具层高 2800：全国限值判不满足，示例地区 2700 则通过
+    findings = pc.check(bedroom_plan(), merged)
+    check("地区覆盖后层高判定", {f["item"]: f["status"] for f in findings}.get("层高"), "pass")
+    check("findings 带 level", all("level" in f for f in findings), True)
+    # 强条过滤：卧室面积被地区覆盖成 should 后，mandatory_only 不再判它
+    mandatory = pc.check(bedroom_plan(), merged, mandatory_only=True)
+    check("强条模式不判 should 项", any(f["item"] == "卧室面积" for f in mandatory), False)
+    check("强条模式仍判强条项", any(f["item"] == "层高" for f in mandatory), True)
+    try:
+        pc.apply_region(base, "不存在的地区")
+        check("未知地区报错", False, True)
+    except ValueError as error:
+        check("未知地区报错并列可选地区", "示例地区" in str(error), True)
+
+
 def test_price():
     section("报价：示例单价表套在主卧工程量上")
     with open(ROOT / "resources" / "presets" / "price-table.sample.json", encoding="utf-8") as f:
@@ -3102,6 +3131,7 @@ def main():
     test_codecheck()
     test_codecheck_wide_door()
     test_codecheck_narrow_door()
+    test_codecheck_region_and_mandatory()
     test_price()
     test_xlsx()
     test_extract_two_rooms()

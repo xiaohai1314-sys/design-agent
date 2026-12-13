@@ -137,3 +137,29 @@ export function addExternalResources(
     }
   }
 }
+
+const TEXTURE_SUBDIRS = ['textures', 'texture', 'maps', 'map', 'images', 'image', 'materials', 'tex']
+
+/**
+ * .3dm 贴图候选路径：Rhino 只存原机器上的路径，文件搬家后原路径多半失效。
+ * 依次尝试：原路径 → 模型同目录按相对尾段 → 同目录同名 → 常见贴图子目录同名。
+ * 只在模型所在目录树内找（原路径除外，那是文件自己声明的位置），不向上越界。
+ */
+export function textureCandidatePaths(modelPath: string, fileName: string): string[] {
+  const root = dirname(modelPath)
+  const normalized = fileName.trim().replace(/\\/g, '/')
+  const segments = normalized.split('/').filter((segment) => segment && segment !== '.')
+  const base = segments[segments.length - 1] ?? ''
+  if (!base || base === '..') return []
+  const candidates: string[] = []
+  const push = (candidate: string): void => {
+    if (candidate && !candidates.includes(candidate)) candidates.push(candidate)
+  }
+  if (isAbsolute(normalized) || /^[a-zA-Z]:\//.test(normalized)) push(normalized)
+  // 相对尾段：去掉盘符/根与 ..，保留最后两段（如 textures/wood.png）
+  const tail = segments.filter((segment) => segment !== '..' && !/^[a-zA-Z]:$/.test(segment))
+  if (tail.length > 1) push(join(root, ...tail.slice(-2)))
+  push(join(root, base))
+  for (const subdir of TEXTURE_SUBDIRS) push(join(root, subdir, base))
+  return candidates
+}

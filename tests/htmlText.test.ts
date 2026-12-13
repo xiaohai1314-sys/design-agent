@@ -16,6 +16,18 @@ describe('htmlToPlainText', () => {
     expect(text).not.toContain('<')
   })
 
+  it('colspan / rowspan 展开后再对齐表头，不挤错位', () => {
+    const html = `<table>
+      <tr><th>房间</th><th colspan="2">限值</th><th>备注</th></tr>
+      <tr><td rowspan="2">卧室</td><td>面积≥5㎡</td><td>净高≥2.60m</td><td>强条</td></tr>
+      <tr><td colspan="2">兼起居室≥9㎡</td><td>—</td></tr>
+    </table>`
+    const text = htmlToPlainText(html)
+    expect(text).toContain('房间：卧室；限值：面积≥5㎡；限值：净高≥2.60m；备注：强条')
+    // rowspan 续格补回房间列，colspan 值在同名表头下只保留一份，备注列不错位
+    expect(text).toContain('房间：卧室；限值：兼起居室≥9㎡；备注：—')
+  })
+
   it('解码数字与命名实体', () => {
     expect(htmlToPlainText('<p>A&amp;B&#160;C&#x4E2D;</p>')).toBe('A&B C中')
   })

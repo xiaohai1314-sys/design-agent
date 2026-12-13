@@ -3,10 +3,13 @@
 
 用法：
   python plan_codecheck.py --plan xxx.plan.json [--rules 规则.json] [--building-type residential]
-                           [--ceiling-height 2600] [--out 报告.md]
+                           [--ceiling-height 2600] [--region 地区] [--mandatory-only] [--out 报告.md]
 
 - 默认规则是同目录的 plan_rules.residential.json（按 GB 55038-2025《住宅项目规范》整理）。限值只用于初查：
   报告里列出的每一条，出具正式结论前都要用 retrieve_regulation_chunks 检索现行条文核对，地方标准更严时以地方为准。
+- 地区差异：规则文件可用 regions 按地区覆盖限值（同 type 条目合并、window_guard/daylight 部分覆盖），
+  用 --region 选择；规则库没声明该地区时直接报错并列出可选地区，不静默套用全国限值冒充地方标准。
+  每条规则可带 level（must=强条口径 / should=宜），--mandatory-only 只判强条项。
 - 规则文件用 building_types 声明适用范围。图上判断出的建筑类型不在范围内时不做判定，只出一份说明为什么没判的报告：
   拿住宅限值去判教室、病房，报出来的「不满足」全是误报，比不判更糟。建筑类型按房间名猜，猜不出时用 --building-type 指定。
 - 输出 <图名>.codecheck.md（问题清单）、同名 .json、同名 .png（问题位置用红圈编号标在平面上）。
@@ -14,6 +17,7 @@
   2 = 未做判定（规则库不覆盖这个建筑类型，或识别到的房间只占外包面积一半以下，先核对房间）。
 """
 import argparse
+import copy
 import json
 import re
 import sys
@@ -47,11 +51,47 @@ def door_requirement(item, rules):
     return None, None
 
 
-def check(plan, rules, ceiling_height=None):
+def apply_region(rules, region):
+    """按地区覆盖规则限值，返回新规则 dict（不改原对象）。
+
+    regions 结构：{"地区名": {"note": "...", "room_area": [{"type": ..., ...覆盖字段}],
+    "door_width": [...], "height": [...], "window_guard": {...}, "daylight": {...}}}
+    列表型按 type 合并（覆盖字段优先，未声明字段保留全国值）；未知地区抛 ValueError。
+    """
+    if not region:
+        return rules
+    regions = rules.get("regions") or {}
+    if region not in regions:
+        available = "、".join(sorted(regions)) or "（规则库未声明任何地区）"
+        raise ValueError(f"规则库没有「{region}」的地区覆盖，可选地区：{available}。请在规则 JSON 的 regions 里按地方标准填写后再用 --region 指定，不要拿全国限值冒充地方结论。")
+    override = regions[region] or {}
+    merged = copy.deepcopy(rules)
+    for key in ("room_area", "door_width", "height"):
+        if key not in override:
+            continue
+        by_type = {r["type"]: r for r in merged.get(key, [])}
+        for item in override[key] or []:
+            if item.get("type") in by_type:
+                by_type[item["type"]].update(item)
+            else:
+                merged.setdefault(key, []).append(copy.deepcopy(item))
+    for key in ("window_guard", "daylight"):
+        if isinstance(override.get(key), dict):
+            merged[key] = {**(merged.get(key) or {}), **override[key]}
+    merged["region"] = region
+    if override.get("note"):
+        merged["note"] = f"{merged.get('note', '')} 地区覆盖（{region}）：{override['note']}".strip()
+    return merged
+
+
+def check(plan, rules, ceiling_height=None, mandatory_only=False):
     findings = []
 
     def add(status, item, location, xy, detail, rule):
-        findings.append({"status": status, "item": item, "location": location, "xy": [round(xy[0]), round(xy[1])] if xy else None, "detail": detail, "clause": rule.get("clause", ""), "requirement": rule.get("text", "")})
+        level = rule.get("level", "must")
+        if mandatory_only and level != "must":
+            return
+        findings.append({"status": status, "item": item, "location": location, "xy": [round(xy[0]), round(xy[1])] if xy else None, "detail": detail, "clause": rule.get("clause", ""), "requirement": rule.get("text", ""), "level": level})
 
     area_rules = {r["type"]: r for r in rules.get("room_area", [])}
 
@@ -140,7 +180,7 @@ def check(plan, rules, ceiling_height=None):
     return findings
 
 
-def render_markdown(plan_path, plan, rules, findings, image_name, building_type=None, type_source="按房间名识别"):
+def render_markdown(plan_path, plan, rules, findings, image_name, building_type=None, type_source="按房间名识别", mandatory_only=False):
     fails = [f for f in findings if f["status"] == "fail"]
     warns = [f for f in findings if f["status"] == "warn"]
     passes = [f for f in findings if f["status"] == "pass"]
@@ -155,6 +195,13 @@ def render_markdown(plan_path, plan, rules, findings, image_name, building_type=
     ]
     if building_type:
         lines += [f"> 建筑类型：{pg.building_type_label(building_type)}（{type_source}，错了用 --building-type 指定）。", ""]
+    scope = []
+    if rules.get("region"):
+        scope.append(f"地区覆盖：{rules['region']}")
+    if mandatory_only:
+        scope.append("仅强条（level=must）")
+    if scope:
+        lines += [f"> 检查范围：{'；'.join(scope)}。", ""]
     lines += [
         f"共 {len(findings)} 项：❌ 不满足 {len(fails)}，⚠️ 需注意 {len(warns)}，✅ 满足 {len(passes)}。",
         "",
@@ -266,6 +313,8 @@ def main():
         help="建筑类型，默认按房间名识别；规则库不覆盖这个类型时不做判定",
     )
     parser.add_argument("--ceiling-height", type=float, help="吊顶后净高（mm），默认按层高计")
+    parser.add_argument("--region", help="地区名，套用规则 JSON regions 里的地方覆盖；未声明该地区时报错")
+    parser.add_argument("--mandatory-only", action="store_true", help="只判强条口径（level=must）的规则")
     parser.add_argument("--out", help="报告 .md 路径，默认与 plan.json 同目录")
     parser.add_argument("--no-image", action="store_true", help="不生成标注图")
     args = parser.parse_args()
@@ -277,7 +326,7 @@ def main():
     try:
         plan = pg.load_plan(args.plan)
         rules_path = Path(args.rules) if args.rules else SCRIPT_DIR / "plan_rules.residential.json"
-        rules = json.loads(rules_path.read_text(encoding="utf-8"))
+        rules = apply_region(json.loads(rules_path.read_text(encoding="utf-8")), args.region)
     except (OSError, ValueError) as error:
         sys.exit(f"ERROR: {error}")
 
@@ -323,7 +372,7 @@ def main():
         print("- 先核对房间（plan_extract 的「需确认 / 警告」），有房间轮廓线时用 --room-layer 指定后重提。")
         sys.exit(2)
 
-    findings = check(plan, rules, args.ceiling_height)
+    findings = check(plan, rules, args.ceiling_height, mandatory_only=args.mandatory_only)
 
     image_path = md_path.with_suffix(".png")
     image_name = None
@@ -337,9 +386,9 @@ def main():
         except Exception as error:  # 缺少 matplotlib 或字体时不影响清单
             print(f"- 警告：标注图生成失败：{error}")
     md_path.parent.mkdir(parents=True, exist_ok=True)
-    md_path.write_text(render_markdown(plan_path, plan, rules, findings, image_name, building_type, type_source), encoding="utf-8")
+    md_path.write_text(render_markdown(plan_path, plan, rules, findings, image_name, building_type, type_source, mandatory_only=args.mandatory_only), encoding="utf-8")
     md_path.with_suffix(".json").write_text(
-        json.dumps({"rules": rules.get("name"), "rulesVersion": rules.get("version"), "building_type": building_type, "covered": True, "findings": findings}, ensure_ascii=False, indent=1),
+        json.dumps({"rules": rules.get("name"), "rulesVersion": rules.get("version"), "building_type": building_type, "covered": True, "region": rules.get("region"), "mandatory_only": args.mandatory_only, "findings": findings}, ensure_ascii=False, indent=1),
         encoding="utf-8",
     )
 
