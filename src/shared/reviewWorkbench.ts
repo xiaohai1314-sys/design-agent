@@ -146,6 +146,48 @@ export function reviewItemSemanticKey(item: ReviewItem): string {
   return parts.join('|')
 }
 
+/** 升级前的旧键：显式 key 原样，派生 key 不带楼层。只用于迁移历史整改记录 */
+function legacyReviewItemKey(item: ReviewItem): string {
+  if (item.key) return item.key
+  if (item.target) return `${item.target.kind}:${item.target.id}|${compact(item.title)}`
+  const clause = item.clauseRef
+    ? `${item.clauseRef.standard} 第 ${item.clauseRef.article} 条`
+    : item.clause
+  return `item:${[compact(item.title), normalizeMatchText(item.location), compact(clause)].join('|')}`
+}
+
+/**
+ * 把升级前按旧键保存的整改记录迁移到带楼层的新键。
+ * 旧键能唯一对应一个条目时才迁移；对应多个楼层时无法判断属于哪一层，宁可不动也不跨楼层套用。
+ */
+export function migrateRectificationMarks(
+  items: ReviewItem[],
+  marks: Record<string, RectificationMark>
+): Record<string, RectificationMark> {
+  const currentKeys = new Set(items.map(reviewItemKey))
+  const legacyCandidates = new Map<string, ReviewItem[]>()
+  for (const item of items) {
+    const legacy = legacyReviewItemKey(item)
+    if (legacy === reviewItemKey(item)) continue
+    const list = legacyCandidates.get(legacy)
+    if (list) list.push(item)
+    else legacyCandidates.set(legacy, [item])
+  }
+  let migrated = false
+  const next = { ...marks }
+  for (const [key, mark] of Object.entries(marks)) {
+    if (currentKeys.has(key)) continue
+    const candidates = legacyCandidates.get(key)
+    if (!candidates || candidates.length !== 1) continue
+    const targetKey = reviewItemKey(candidates[0])
+    if (next[targetKey]) continue
+    next[targetKey] = { ...mark, key: targetKey }
+    delete next[key]
+    migrated = true
+  }
+  return migrated ? next : marks
+}
+
 /**
  * 匹配用的位置文本：去掉 D1 / C2 / W3 这类构件编号与括号。
  * 重新提取后 id 会变，但「户门，主卧」这类位置描述不变；同一位置有多个同类问题时

@@ -27,6 +27,7 @@ import {
   imageReviewToJson,
   isActionableStatus,
   isProblemStatus,
+  migrateRectificationMarks,
   readHumanReviewItems,
   readImageReviewRecord,
   readRectificationMarks,
@@ -308,17 +309,18 @@ async function loadReviewSource(path: string): Promise<ReviewSource | null> {
   if (kind === 'imagereview') {
     const record = readImageReviewRecord(data)
     if (!record) return null
+    const items = imageReviewItems(record)
     return {
       path,
       kind,
       label,
       data,
-      items: imageReviewItems(record),
+      items,
       judged: record.reviewed,
       summary: imageReviewSummary(record),
       reason: record.reason ?? '',
       rules: '',
-      marks: readRectificationMarks(data),
+      marks: migrateRectificationMarks(items, readRectificationMarks(data)),
       planPath: null,
       buildingPath: null,
       imagePath: record.imagePath
@@ -334,6 +336,7 @@ async function loadReviewSource(path: string): Promise<ReviewSource | null> {
       // 人工审核框只写 plan.json；它比准备文件新时以 plan.json 为准
       if (plan) marks = { ...marks, ...readRectificationMarks(plan) }
     }
+    marks = migrateRectificationMarks(items, marks)
     return {
       path,
       kind,
@@ -366,7 +369,7 @@ async function loadReviewSource(path: string): Promise<ReviewSource | null> {
     summary: verdict.summary,
     reason: verdict.reason,
     rules: verdict.rules,
-    marks: readRectificationMarks(data),
+    marks: migrateRectificationMarks(verdict.items, readRectificationMarks(data)),
     planPath,
     buildingPath: typeof data.building === 'string' && data.building ? data.building : null,
     imagePath: typeof data.image === 'string' && data.image ? data.image : null

@@ -7,6 +7,7 @@ import {
   drawingBaseOf,
   imageReviewSidecarPath,
   isActionableStatus,
+  migrateRectificationMarks,
   readHumanReviewItems,
   readImageReviewRecord,
   readRectificationMarks,
@@ -106,6 +107,57 @@ describe('reviewItemKey（跨版本 / 跨来源稳定标识）', () => {
     const key = reviewItemKey(item({ target: null, key: undefined }))
     expect(key).toContain('item:')
     expect(key).toContain('门洞宽度')
+  })
+})
+
+describe('旧整改记录迁移（升级前 key 没有楼层）', () => {
+  it('旧 key 只对应一个条目时迁移到带楼层的新 key', () => {
+    const items = [item({ floor: 2 })]
+    const oldKey = 'opening:D1|门洞宽度'
+    const marks = { [oldKey]: { key: oldKey, status: 'fixed' as const, reason: '现场确认' } }
+    const migrated = migrateRectificationMarks(items, marks)
+    expect(migrated['opening:D1|门洞宽度|floor:2']).toEqual({
+      key: 'opening:D1|门洞宽度|floor:2',
+      status: 'fixed',
+      reason: '现场确认'
+    })
+    expect(migrated[oldKey]).toBeUndefined()
+  })
+
+  it('旧 key 对应多个楼层时不猜，保持原样', () => {
+    const items = [item({ floor: 1 }), item({ floor: 2 })]
+    const oldKey = 'opening:D1|门洞宽度'
+    const marks = { [oldKey]: { key: oldKey, status: 'ignored' as const } }
+    const migrated = migrateRectificationMarks(items, marks)
+    expect(migrated).toEqual(marks)
+    expect(migrated['opening:D1|门洞宽度|floor:1']).toBeUndefined()
+    expect(migrated['opening:D1|门洞宽度|floor:2']).toBeUndefined()
+  })
+
+  it('显式 key 的旧记录同样按唯一楼层迁移', () => {
+    const items = [item({ key: 'shared', floor: 2 })]
+    const migrated = migrateRectificationMarks(items, { shared: { key: 'shared', status: 'fixed' } })
+    expect(migrated['shared|floor:2']).toEqual({ key: 'shared|floor:2', status: 'fixed' })
+    expect(migrated.shared).toBeUndefined()
+  })
+
+  it('单层 / 楼层未知的旧 key 本来就是新 key，不动', () => {
+    const items = [item({ floor: null })]
+    const marks = { 'opening:D1|门洞宽度': { key: 'opening:D1|门洞宽度', status: 'fixed' as const } }
+    expect(migrateRectificationMarks(items, marks)).toBe(marks)
+  })
+
+  it('新 key 已有记录时不覆盖，旧记录保留', () => {
+    const items = [item({ floor: 2 })]
+    const oldKey = 'opening:D1|门洞宽度'
+    const newKey = 'opening:D1|门洞宽度|floor:2'
+    const marks = {
+      [oldKey]: { key: oldKey, status: 'fixed' as const },
+      [newKey]: { key: newKey, status: 'ignored' as const }
+    }
+    const migrated = migrateRectificationMarks(items, marks)
+    expect(migrated[newKey].status).toBe('ignored')
+    expect(migrated[oldKey].status).toBe('fixed')
   })
 })
 
