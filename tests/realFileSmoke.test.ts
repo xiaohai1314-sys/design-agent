@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -17,6 +17,9 @@ import { parseDxfPreview } from '../src/main/cadParse'
 
 const FIXTURES = join(process.cwd(), 'scripts', 'fixtures')
 const PYTHON = join(process.cwd(), 'resources', 'runtime', 'python', 'python.exe')
+// 内置 Python 在资源包里、不入 Git：CI / 干净检出没有它，依赖它的用例跳过而非失败
+// （本机装了资源包时照常跑，覆盖不丢）。此前 CI 因此长期红，后续步骤全被跳过。
+const HAS_PYTHON = existsSync(PYTHON)
 
 describe('PPT：真实 pptx', () => {
   it('能解析出页面与元素，且没有零尺寸/空文本的幽灵元素', async () => {
@@ -68,7 +71,7 @@ describe('规范/文档 PDF：真实 pdf', () => {
     return JSON.parse(out) as Record<string, unknown>
   }
 
-  it('抽取到全部 3 页，且命中带正确页码', async () => {
+  it.skipIf(!HAS_PYTHON)('抽取到全部 3 页，且命中带正确页码', async () => {
     const res = await search('防火分区')
     expect(res.indexedFiles).toBe(1)
     expect(res.total as number).toBeGreaterThan(0)
@@ -80,7 +83,7 @@ describe('规范/文档 PDF：真实 pdf', () => {
     expect(hit.file).toBe('sample-standard.pdf')
   })
 
-  it('跨页检索也能命中（不只看第一页）', async () => {
+  it.skipIf(!HAS_PYTHON)('跨页检索也能命中（不只看第一页）', async () => {
     const res = await search('疏散走道')
     const hits = res.hits as Array<{ page?: number; text: string }>
     expect(hits.some((h) => h.page === 3 && h.text.includes('1.10m'))).toBe(true)
