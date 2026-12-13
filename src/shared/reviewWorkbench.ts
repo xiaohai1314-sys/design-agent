@@ -115,7 +115,11 @@ function floorKeySuffix(item: ReviewItem): string {
 
 /** 跨版本 / 跨来源稳定的问题标识：显式 key > 构件 + 项目 + 楼层 > 文字语义 */
 export function reviewItemKey(item: ReviewItem): string {
-  if (item.key) return item.key
+  if (item.key) {
+    // 人工审核的 key 由 plan_review_prep 生成并写进 plan.json，楼层未知时保持原样；
+    // 楼层已知时仍要带上楼层，避免外部结果里不同楼层共用同一个显式 key 时整改 / 对比串联
+    return item.floor === null ? item.key : `${item.key}|floor:${item.floor}`
+  }
   if (item.target) {
     return `${item.target.kind}:${item.target.id}|${compact(item.title)}${floorKeySuffix(item)}`
   }
@@ -262,6 +266,8 @@ export function readHumanReviewItems(data: unknown): ReviewItem[] {
       level,
       target: targetKind && targetId ? { kind: targetKind, id: targetId } : null,
       point: x !== null && y !== null ? [x, y] : null,
+      // 审核准备文件是单张平面的清单，key 直接对应 plan.json 的 review.issues；
+      // floor 保持 null，reviewItemKey 才不会给这些 key 追加楼层，审核框仍能对上
       floor: null
     })
   })

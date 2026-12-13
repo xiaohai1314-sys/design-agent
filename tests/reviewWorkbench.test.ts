@@ -83,8 +83,14 @@ describe('reviewItemKey（跨版本 / 跨来源稳定标识）', () => {
     expect(reviewItemKey(second)).toBe('opening:D1|门洞宽度|floor:2')
     expect(reviewItemKey(first)).not.toBe(reviewItemKey(second))
   })
-  it('显式 key 不追加楼层，保持与 plan.json 对齐', () => {
-    expect(reviewItemKey(item({ key: 'wall:W1', floor: 2 }))).toBe('wall:W1')
+  it('显式 key 在楼层未知时原样沿用，保持与 plan.json 对齐', () => {
+    expect(reviewItemKey(item({ key: 'wall:W1', floor: null }))).toBe('wall:W1')
+  })
+  it('显式 key 在楼层已知时追加楼层，防止跨楼层串联', () => {
+    expect(reviewItemKey(item({ key: 'wall:W1', floor: 2 }))).toBe('wall:W1|floor:2')
+    expect(reviewItemKey(item({ key: 'wall:W1', floor: 1 }))).not.toBe(
+      reviewItemKey(item({ key: 'wall:W1', floor: 2 }))
+    )
   })
   it('按点击下标 + 楼层取回条目，同编号多层不会选错', () => {
     const first = item({ floor: 1 })
@@ -145,7 +151,8 @@ describe('整改记录 review.issues', () => {
         { id: 'I2', key: 'text:合计', level: 'info', text: '合计面积偏低' }
       ]
     })
-    expect(items[0]).toMatchObject({ key: 'wall:W1', status: 'warn', title: '墙厚确认', target: { kind: 'wall', id: 'W1' }, point: [1, 2] })
+    expect(items[0]).toMatchObject({ key: 'wall:W1', status: 'warn', title: '墙厚确认', target: { kind: 'wall', id: 'W1' }, point: [1, 2], floor: null })
+    expect(reviewItemKey(items[0])).toBe('wall:W1')
     expect(items[1]).toMatchObject({ key: 'text:合计', status: 'unverified', target: null })
   })
 })
@@ -197,6 +204,17 @@ describe('diffReviewProblems（版本问题增减）', () => {
     const beforeFirst = item({ floor: 1 })
     const beforeSecond = item({ floor: 2 })
     const afterFirst = item({ floor: 1, status: 'warn' })
+    const diff = diffReviewProblems([beforeFirst, beforeSecond], [afterFirst])!
+    expect(diff.persisting).toHaveLength(1)
+    expect(diff.persisting[0].before?.floor).toBe(1)
+    expect(diff.resolved).toHaveLength(1)
+    expect(diff.resolved[0].before?.floor).toBe(2)
+    expect(diff.added).toHaveLength(0)
+  })
+  it('显式 key 相同但楼层不同时，版本对比也不跨楼层配对', () => {
+    const beforeFirst = item({ key: 'shared', floor: 1 })
+    const beforeSecond = item({ key: 'shared', floor: 2 })
+    const afterFirst = item({ key: 'shared', floor: 1, status: 'warn' })
     const diff = diffReviewProblems([beforeFirst, beforeSecond], [afterFirst])!
     expect(diff.persisting).toHaveLength(1)
     expect(diff.persisting[0].before?.floor).toBe(1)
