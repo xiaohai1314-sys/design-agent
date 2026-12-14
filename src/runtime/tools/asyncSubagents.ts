@@ -15,7 +15,7 @@ import { subagentModelProfile } from './imageTools'
 import { resolveToolCallId } from './callId'
 import { TOOL_NAMES, type BuiltinToolName } from './toolNames'
 // 仅类型引用：编译后擦除，运行期不会形成 index → asyncSubagents 的循环依赖
-import type { runAgentLoop } from '../index'
+import type { runAgentLoop } from '../agentLoop'
 
 export interface AsyncSubagentRecord {
   taskId: string

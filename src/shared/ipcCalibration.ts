@@ -1,0 +1,175 @@
+/** 校准工作台的共享类型。由 ipc.ts 统一转出。 */
+export interface CalibrationCheck {
+  severity: 'ok' | 'info' | 'warn' | 'error'
+  code: string
+  title: string
+  detail: string
+}
+
+export interface CalibrationFrameInfo {
+  index: number
+  frame: string
+  label: string
+  kind: 'plan' | 'elevation' | 'section' | 'ignore'
+  level: number | 'roof' | null
+  bbox: [number, number, number, number]
+  size_mm: [number, number]
+  entities: number
+  texts: number
+  layers: Record<string, number>
+  thumb: string | null
+}
+
+/**
+ * 校准长任务的分步进度事件（主进程 → 渲染进程广播）。
+ * 校准由多段 Python 脚本串行组成（逐层提取 → 审核底图 → 整楼合并 → 体检），
+ * 每段开始时推一条，前端据此显示当前阶段与整体进度，而不是只转圈。
+ */
+export interface CalibrationProgressEvent {
+  /** 哪个入口在跑：build / revise-floor / reextract-floor / apply-decisions / export-dxf / export-glb */
+  action: string
+  /** 机器可读阶段：extract / review-prep / building-merge / diagnose / export / apply */
+  stage: string
+  /** 给用户看的一句话（如「正在提取第 2/3 层：L2」） */
+  label: string
+  index?: number
+  total?: number
+  at: number
+}
+
+export interface CalibrationInspectResult {
+  file: string
+  name: string
+  units: string
+  scale_to_mm: number
+  tangent_warning: string | null
+  checks: CalibrationCheck[]
+  frames: CalibrationFrameInfo[]
+}
+
+export interface CalibrationLayerPreviewResult {
+  file: string
+  frame: string
+  image: string
+  extent: [number, number, number, number]
+  size_px: [number, number]
+  layers: Array<{ name: string; count: number; role: string; vectorCount: number; totalVectors?: number }>
+  layer_vectors: Record<string, Array<[number, number, number, number]>>
+  layer_vector_totals?: Record<string, number>
+}
+
+export interface CalibrationLayerVectorsResult {
+  layer: string
+  total: number
+  segments: Array<[number, number, number, number]>
+}
+
+export interface CalibrationExportGlbResult {
+  path: string
+  bytes: number
+  vertices: number
+  triangles: number
+  meshes: number
+  bounds_m: [number, number, number]
+}
+
+export interface CalibrationLayerTemplate {
+  id: string
+  name: string
+  builtin?: boolean
+  description?: string
+  roles: Record<string, string>
+  updatedAt: number
+}
+
+export interface CalibrationFloorSummary {
+  level: number
+  name: string
+  elevation: number
+  height: number
+  plan_path?: string
+  align_offset: [number, number]
+  wall_count: number
+  opening_count: number
+  room_count: number
+  low_conf_rooms: number
+  warnings_count: number
+  has_site: boolean
+  wall_segments: Array<[number, number, number, number]>
+}
+
+export interface CalibrationConflictItem {
+  id: string
+  severity: 'warn' | 'info'
+  category: 'storey_height' | 'window_sill' | 'opening_code' | 'parapet' | 'alignment' | 'site_grade'
+  level: number | null
+  target?: string | null
+  title: string
+  detail: string
+  plan_value?: string | null
+  elev_value?: string | null
+  current_choice: 'plan' | 'elev' | 'custom'
+}
+
+export interface CalibrationBuildingReport {
+  path: string
+  schema: string
+  building_type?: string
+  floors: CalibrationFloorSummary[]
+  facade: {
+    ground_elevation?: number | null
+    parapet_height?: number | null
+    cornice_count: number
+    base_zone?: Record<string, unknown> | null
+  }
+  conflicts: CalibrationConflictItem[]
+  /** apply-decisions 时同步各层独立 plan.json 失败等需要人看一眼的问题 */
+  warnings?: string[]
+}
+
+export interface CalibrationExportDxfResult {
+  path: string
+  floors: Array<{ level: number | string; tag: string; name?: string }>
+  counts: Record<string, number>
+  layers: string[]
+}
+
+export interface CalibrationBuildPayload {
+  rootDir?: string
+  planEntries: Array<{ file: string; frame: string; level: number | 'roof'; label: string }>
+  elevEntries: Array<{ file: string; frame: string; kind: 'elevation' | 'section' }>
+  layerRoles: Record<string, string>
+  defaultHeight?: number
+  buildingType?: string
+}
+
+export interface CalibrationBuildResult {
+  ok: boolean
+  outputPath: string
+  isBuilding: boolean
+  floorPlans: Array<{
+    level: number
+    name: string
+    planPath: string
+    prepPath: string
+    /** 审核底图 PNG 路径（来自 review.json 的 image 字段，非 review.json 本身） */
+    backdropPath: string | null
+  }>
+  report: CalibrationBuildingReport
+  log: string
+}
+
+export interface CalibrationDecisionPayload {
+  floor_heights?: Record<string, number>
+  floor_offsets?: Record<string, [number, number]>
+  parapet_height?: number | null
+  ground_elevation?: number | null
+  opening_overrides?: Array<{
+    level: number
+    id?: string
+    only_calibrated?: boolean
+    width?: number
+    height?: number
+    sill?: number
+  }>
+}

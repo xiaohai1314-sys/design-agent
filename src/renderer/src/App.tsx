@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react'
-import type { SceneParam } from '@shared/protocol'
 import type { CalibrationLayerTemplate, ProjectSummary } from '@shared/ipc'
 import {
   filterActiveRecognizedCandidates,
@@ -37,10 +36,9 @@ import { MODE_HEADLINE } from './components/WorkspaceModeHome'
 import { LocalLibraryView } from './components/LocalLibraryView'
 import { RegulationLibraryView } from './components/RegulationLibraryView'
 import { ProjectListView } from './components/ProjectListView'
-import { useQueuedSend } from './hooks/useQueuedSend'
-import { pushRegulationHistory } from './regulationHistory'
 import { useAttachmentHandlers } from './hooks/useAttachmentHandlers'
 import { useFeatureActions } from './hooks/useFeatureActions'
+import { useAppSend } from './hooks/useAppSend'
 // 重型面板按需加载：首屏只保留聊天壳，画布/校准台/平面审核进入时再拉取对应 chunk
 const PlanReviewModal = React.lazy(() => import('./components/PlanReviewModal').then((m) => ({ default: m.PlanReviewModal })))
 const CalibrationWorkbench = React.lazy(() => import('./components/CalibrationWorkbench').then((m) => ({ default: m.CalibrationWorkbench })))
@@ -264,130 +262,28 @@ export const App: React.FC = () => {
     setCharterOpen(true)
   }
 
-  const buildSendPayload = (
-    overrideText?: string
-  ): (Parameters<typeof sendMessage>[0] & { restore: () => void }) | null => {
-    const content = (overrideText ?? useWorkspaceStore.getState().composerText).trim()
-    const filesToSend = [...attachments]
-    const annotationsToSend = [...draftAnnotations]
-    const convRefsToSend = [...draftConversationRefs]
-    if (
-      !content &&
-      filesToSend.length === 0 &&
-      annotationsToSend.length === 0 &&
-      convRefsToSend.length === 0 &&
-      !pptSelection
-    )
-      return null
-    const sceneParam: SceneParam | undefined = activeScenePreset
-      ? {
-          ...(activeScenePreset.sceneParam ?? {}),
-          toolTitle: activeScenePreset.sceneParam?.toolTitle ?? activeScenePreset.title,
-          paramValues: sceneParamValues
-        }
-      : composerMode === 'regulation'
-        ? {
-            toolTitle:
-              regScope === 'retrieve'
-                ? '规范检索'
-                : regScope === 'qa'
-                  ? 'AI规范问答'
-                  : '建筑规范检索与合规核查'
-          }
-        : undefined
-    return {
-      text:
-        content ||
-        (annotationsToSend.length > 0
-          ? '请按照我附带的图纸/模型批注进行修改与分析。'
-          : '请分析我附带的资料与历史上下文。'),
-      attachments: filesToSend.length > 0 ? filesToSend : undefined,
-      annotations: annotationsToSend.length > 0 ? annotationsToSend : undefined,
-      conversationRefs: convRefsToSend.length > 0 ? convRefsToSend : undefined,
-      sceneParam,
-      regulationScope: composerMode === 'regulation' ? regScope : undefined,
-      restore: () => {
-        if (overrideText) return
-        setInputText(content)
-        setAttachments(filesToSend)
-        annotationsToSend.forEach(attachAnnotationRef)
-        convRefsToSend.forEach(attachConversationRef)
-        setActiveScenePreset(activeScenePreset); setSceneParamValues(sceneParamValues)
-      }
-    }
-  }
-
-  const queued = useQueuedSend<Parameters<typeof sendMessage>[0] & { restore: () => void }>({
+  const { handleSend, appendSideRequest, dispatchSend, queuedCount, clearQueued } = useAppSend({
     activeTaskId,
     running,
     sendMessage,
-    setSendError
+    setSendError,
+    setInputText,
+    attachments,
+    setAttachments,
+    draftAnnotations,
+    draftConversationRefs,
+    attachAnnotationRef,
+    attachConversationRef,
+    clearDraftAnnotations,
+    clearDraftConversationRefs,
+    activeScenePreset,
+    setActiveScenePreset,
+    sceneParamValues,
+    setSceneParamValues,
+    pptSelection,
+    composerMode,
+    regScope
   })
-  const { dispatchSend, queuedCount, queuedFor, clearQueued, bumpQueueVersion } = queued
-  const queuedSendRef = queued.queuedSendRef
-  const queuePausedRef = queued.queuePausedRef
-
-  const handleSend = async (overrideText?: string): Promise<void> => {
-    // 发送前先取草稿：下面清空输入框后 store 里已经没有了
-    const textBeforeSend = overrideText ?? useWorkspaceStore.getState().composerText
-    const payload = buildSendPayload(overrideText)
-    const hasQueued = queuedFor(activeTaskId) > 0
-    // 空输入也允许按回车：用来恢复暂停的排队消息
-    if (!payload && !(hasQueued && !running)) return
-    if (payload && !overrideText) {
-      setInputText('')
-      setAttachments([])
-      clearDraftAnnotations()
-      clearDraftConversationRefs()
-      setActiveScenePreset(null); setSceneParamValues({})
-    }
-    // 查规范入口：记录问题与入口，供首页「最近查询」快速回填
-    if (payload && composerMode === 'regulation' && textBeforeSend.trim()) {
-      pushRegulationHistory(textBeforeSend.trim(), regScope)
-    }
-    // 任务进行中不能并发发送：排到队尾，本轮结束后自动发出，不再静默丢弃。
-    // 本任务还有没发完的排队消息时也排到后面，保证先按先发
-    if (running || hasQueued) {
-      if (payload) queuedSendRef.current.push({ taskId: activeTaskId, payload })
-      queuePausedRef.current.delete(activeTaskId)
-      bumpQueueVersion()
-      return
-    }
-    if (payload) await dispatchSend(payload)
-  }
-
-  const appendSideRequest = async (text: string): Promise<string> => {
-    const content = text.trim()
-    if (!content) throw new Error('Nothing to add')
-    // 主任务运行中：直接并入主对话，不排队。运行中的回合在下一步就会看到这条用户消息；
-    // 回合刚好结束则留给下一回合，绝不进发送队列。
-    if (running && activeTaskId) {
-      const requestId =
-        typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `steer-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-      const res = await window.designAgent.agent.steer({
-        threadId: activeTaskId,
-        text: content,
-        requestId
-      })
-      if (!res.ok) throw new Error(res.error || 'Failed to add to the main conversation')
-      useWorkspaceStore.getState().appendSteerTurn(activeTaskId, {
-        id: `user_${requestId}`,
-        role: 'user',
-        text: content,
-        createdAt: Date.now()
-      })
-      return 'Added to the main conversation'
-    }
-    const payload: Parameters<typeof sendMessage>[0] & { restore: () => void } = {
-      text: content,
-      restore: () => {}
-    }
-    const result = await dispatchSend(payload)
-    if (!result.ok) throw new Error(result.error || 'Send failed, please retry')
-    return 'Sent to the main conversation'
-  }
 
   const refableTasks = tasks.filter((t) => t.id !== activeTaskId && t.transcriptPath)
   if (!initialized) {
