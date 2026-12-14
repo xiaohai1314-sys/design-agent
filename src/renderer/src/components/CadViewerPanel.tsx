@@ -1,20 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  Crosshair,
-  Info,
-  Layers,
-  LoaderCircle,
-  Maximize2,
-  MessageSquarePlus,
-  MousePointer,
-  Ruler,
-  Search,
-  Shapes,
-  SquarePen,
-  Trash2
-} from 'lucide-react'
+import { Info, LoaderCircle, MessageSquarePlus, Search, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
-import type { CadEntity, CadLayerInfo, CadPreviewResult, CadSnapPoint } from '@shared/ipc'
+import type { CadEntity, CadPreviewResult, CadSnapPoint } from '@shared/ipc'
 import { distPointToSeg, segSegIntersect } from '@shared/cadGeometry'
 import {
   buildSegmentGrid,
@@ -23,15 +10,11 @@ import {
   segmentsNear
 } from './cadSnapIndex'
 import type { ModelAnnotationRef } from '@shared/protocol'
-
-interface CadBoxAnnotation {
-  id: string
-  x0: number
-  y0: number
-  x1: number
-  y1: number
-  note: string
-}
+import type { CadBoxAnnotation, CadToolMode, DynamicSnapPoint } from './cadViewerTypes'
+import { cadScreenToWorld } from './cadViewport'
+import { useCadCanvasRenderer } from './useCadCanvasRenderer'
+import { CadToolbar } from './CadToolbar'
+import { CadLayerPanel } from './CadLayerPanel'
 
 interface CadViewerPanelProps {
   filePath: string
@@ -45,13 +28,6 @@ const SNAP_LABELS: Record<CadSnapPoint['kind'] | 'intersection' | 'perpendicular
   center: '圆心',
   intersection: '交点',
   perpendicular: '垂足'
-}
-
-interface DynamicSnapPoint {
-  x: number
-  y: number
-  kind: CadSnapPoint['kind'] | 'intersection' | 'perpendicular'
-  layer: string
 }
 
 export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
@@ -69,7 +45,7 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
   const [layerSearch, setLayerSearch] = useState('')
   const [inspectedEntity, setInspectedEntity] = useState<CadEntity | null>(null)
 
-  const [toolMode, setToolMode] = useState<'pan' | 'measure' | 'area' | 'annotate' | 'inspect'>('pan')
+  const [toolMode, setToolMode] = useState<CadToolMode>('pan')
   const [snapEnabled, setSnapEnabled] = useState(true)
   const [hoverSnap, setHoverSnap] = useState<DynamicSnapPoint | null>(null)
   const [cursorWorld, setCursorWorld] = useState<[number, number] | null>(null)
@@ -206,324 +182,15 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
   // 数据版本：换图/重新解析后必须让离屏静态层失效（filePath 相同也不复用旧画布）
   const dataVersionRef = useRef(0)
 
-  const screenToWorld = (sx: number, sy: number): [number, number] => {
-    const el = canvasRef.current
-    const w = el?.clientWidth ?? 1
-    const h = el?.clientHeight ?? 1
-    const { centerX, centerY, scale } = viewRef.current
-    return [centerX + (sx - w / 2) / scale, centerY - (sy - h / 2) / scale]
-  }
+  const screenToWorld = (sx: number, sy: number): [number, number] =>
+    cadScreenToWorld(canvasRef.current, viewRef.current, sx, sy)
 
-  const worldToScreen = (wx: number, wy: number, w: number, h: number): [number, number] => {
-    const { centerX, centerY, scale } = viewRef.current
-    return [(wx - centerX) * scale + w / 2, h / 2 - (wy - centerY) * scale]
-  }
-
-  // Canvas 主渲染循环
-  useEffect(() => {
-    const canvas = canvasRef.current
-    const container = containerRef.current
-    if (!canvas || !container || !data?.ok || !data.entities) return
-
-    const dpr = window.devicePixelRatio || 1
-    const w = container.clientWidth
-    const h = container.clientHeight
-    if (w <= 0 || h <= 0) return
-
-    // 只在尺寸变化时重设缓冲：每帧重设 canvas.width 会重新分配整块缓冲
-    const nextW = Math.floor(w * dpr)
-    const nextH = Math.floor(h * dpr)
-    if (canvas.width !== nextW || canvas.height !== nextH) {
-      canvas.width = nextW
-      canvas.height = nextH
-    }
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    // ---- 静态图纸层：按「视口 + 图层可见性 + 数据版本」缓存到离屏 canvas ----
-    // 大图每次鼠标移动都全量重绘 65k 图元会卡死；叠层（批注/测量/捕捉/十字线）
-    // 每次重画，图元只在缩放/平移/图层切换/数据更新时重绘
-    const { scale } = viewRef.current
-    const [vpMinX, vpMaxY] = screenToWorld(-40, -40)
-    const [vpMaxX, vpMinY] = screenToWorld(w + 40, h + 40)
-    const staticKey = `${filePath}|${dataVersionRef.current}|${w}x${h}@${dpr}|${viewRef.current.centerX},${viewRef.current.centerY},${scale}|${layerStyleKey}`
-    let staticCanvas = staticCanvasRef.current
-    if (!staticCanvas || staticKeyRef.current !== staticKey) {
-      const off = document.createElement('canvas')
-      off.width = canvas.width
-      off.height = canvas.height
-      const octx = off.getContext('2d')
-      if (!octx) return
-      octx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      octx.fillStyle = '#141619'
-      octx.fillRect(0, 0, w, h)
-      octx.lineWidth = 1
-
-      for (const ent of data.entities) {
-        if (layerVis[ent.layer] === false) continue
-        const stroke = ent.color ?? layerColorMap.get(ent.layer) ?? '#e4e4e7'
-
-        if (ent.kind === 'polyline') {
-          if (ent.pts.length < 2) continue
-          // 视口裁剪：折线包围盒完全在视口外（含 40px 余量）跳过，避免大图全量重绘
-          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-          for (const [px, py] of ent.pts) {
-            if (px < minX) minX = px
-            if (px > maxX) maxX = px
-            if (py < minY) minY = py
-            if (py > maxY) maxY = py
-          }
-          if (maxX < vpMinX || minX > vpMaxX || maxY < vpMinY || minY > vpMaxY) continue
-          octx.strokeStyle = stroke
-          if (ent.dashed) octx.setLineDash([6, 4])
-          else octx.setLineDash([])
-
-          octx.beginPath()
-          const [sx0, sy0] = worldToScreen(ent.pts[0][0], ent.pts[0][1], w, h)
-          octx.moveTo(sx0, sy0)
-          for (let k = 1; k < ent.pts.length; k++) {
-            const [sx, sy] = worldToScreen(ent.pts[k][0], ent.pts[k][1], w, h)
-            octx.lineTo(sx, sy)
-          }
-          if (ent.closed) octx.closePath()
-          octx.stroke()
-        } else if (ent.kind === 'circle') {
-          const sr = ent.r * scale
-          if (sr < 0.4) continue
-          const [cx, cy] = worldToScreen(ent.cx, ent.cy, w, h)
-          if (cx + sr < 0 || cx - sr > w || cy + sr < 0 || cy - sr > h) continue
-          octx.setLineDash([])
-          octx.strokeStyle = stroke
-          octx.beginPath()
-          octx.arc(cx, cy, sr, 0, Math.PI * 2)
-          octx.stroke()
-        } else if (ent.kind === 'arc') {
-          const sr = ent.r * scale
-          if (sr < 0.4) continue
-          const [cx, cy] = worldToScreen(ent.cx, ent.cy, w, h)
-          // 弧的包围盒取圆包围盒（半径 + 2px 余量），足够保守的视口裁剪
-          if (cx + sr + 2 < 0 || cx - sr - 2 > w || cy + sr + 2 < 0 || cy - sr - 2 > h) continue
-          octx.setLineDash([])
-          octx.strokeStyle = stroke
-          octx.beginPath()
-          // Canvas Y 轴向下，DXF 逆时针角度映射为负角逆时针绘制
-          octx.arc(cx, cy, sr, -ent.startAngle, -ent.endAngle, true)
-          octx.stroke()
-        } else if (ent.kind === 'text') {
-          const pxH = ent.height * scale
-          if (pxH < 5 || pxH > 200) continue
-          const [tx, ty] = worldToScreen(ent.x, ent.y, w, h)
-          if (tx < -150 || tx > w + 150 || ty < -60 || ty > h + 60) continue
-          octx.save()
-          octx.translate(tx, ty)
-          if (ent.rotation) octx.rotate((-ent.rotation * Math.PI) / 180)
-          octx.fillStyle = stroke
-          octx.font = `${Math.min(28, Math.max(8, Math.round(pxH)))}px sans-serif`
-          octx.fillText(ent.text, 0, 0)
-          octx.restore()
-        }
-      }
-
-      octx.setLineDash([])
-      staticCanvasRef.current = off
-      staticKeyRef.current = staticKey
-      staticCanvas = off
-    }
-    // 主画布：先贴静态层（设备像素 1:1），再在 CSS 像素坐标系画交互叠层
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.drawImage(staticCanvas, 0, 0)
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.lineWidth = 1
-
-    // 绘制已保存的批注框
-    annotations.forEach((ann, idx) => {
-      const [sx0, sy0] = worldToScreen(ann.x0, ann.y0, w, h)
-      const [sx1, sy1] = worldToScreen(ann.x1, ann.y1, w, h)
-      const left = Math.min(sx0, sx1)
-      const top = Math.min(sy0, sy1)
-      const bw = Math.abs(sx1 - sx0)
-      const bh = Math.abs(sy1 - sy0)
-      ctx.fillStyle = 'rgba(59, 130, 246, 0.16)'
-      ctx.strokeStyle = '#60a5fa'
-      ctx.lineWidth = 1.5
-      ctx.fillRect(left, top, bw, bh)
-      ctx.strokeRect(left, top, bw, bh)
-
-      ctx.fillStyle = '#2563eb'
-      ctx.fillRect(left, top - 18, 22, 18)
-      ctx.fillStyle = '#ffffff'
-      ctx.font = 'bold 11px sans-serif'
-      ctx.fillText(`#${idx + 1}`, left + 4, top - 5)
-    })
-
-    // 绘制正在拉框的待填批注区域
-    const boxToDraw =
-      pendingBox ??
-      (dragStartWorld && cursorWorld
-        ? {
-            x0: dragStartWorld[0],
-            y0: dragStartWorld[1],
-            x1: cursorWorld[0],
-            y1: cursorWorld[1]
-          }
-        : null)
-
-    if (boxToDraw) {
-      const [sx0, sy0] = worldToScreen(boxToDraw.x0, boxToDraw.y0, w, h)
-      const [sx1, sy1] = worldToScreen(boxToDraw.x1, boxToDraw.y1, w, h)
-      ctx.strokeStyle = '#fbbf24'
-      ctx.lineWidth = 1.5
-      ctx.setLineDash([5, 3])
-      ctx.strokeRect(
-        Math.min(sx0, sx1),
-        Math.min(sy0, sy1),
-        Math.abs(sx1 - sx0),
-        Math.abs(sy1 - sy0)
-      )
-      ctx.setLineDash([])
-    }
-
-    // 绘制测量线
-    if (measurePts.length >= 1) {
-      const p0 = measurePts[0]
-      const p1 = measurePts[1] ?? (hoverSnap ? [hoverSnap.x, hoverSnap.y] : cursorWorld)
-      const [sx0, sy0] = worldToScreen(p0[0], p0[1], w, h)
-      ctx.fillStyle = '#f97316'
-      ctx.beginPath()
-      ctx.arc(sx0, sy0, 4, 0, Math.PI * 2)
-      ctx.fill()
-
-      if (p1) {
-        const [sx1, sy1] = worldToScreen(p1[0], p1[1], w, h)
-        ctx.strokeStyle = '#f97316'
-        ctx.lineWidth = 1.5
-        ctx.setLineDash([4, 3])
-        ctx.beginPath()
-        ctx.moveTo(sx0, sy0)
-        ctx.lineTo(sx1, sy1)
-        ctx.stroke()
-        ctx.setLineDash([])
-
-        ctx.beginPath()
-        ctx.arc(sx1, sy1, 4, 0, Math.PI * 2)
-        ctx.fill()
-      }
-    }
-
-    // 绘制面积测量多边形
-    if (toolMode === 'area' && areaPts.length > 0) {
-      const pts = [...areaPts]
-      if (!areaClosed) {
-        const preview: [number, number] | null = hoverSnap
-          ? [hoverSnap.x, hoverSnap.y]
-          : cursorWorld
-        if (preview) pts.push(preview)
-      }
-      if (pts.length >= 2) {
-        ctx.beginPath()
-        const [sx0, sy0] = worldToScreen(pts[0][0], pts[0][1], w, h)
-        ctx.moveTo(sx0, sy0)
-        for (let i = 1; i < pts.length; i++) {
-          const [sx, sy] = worldToScreen(pts[i][0], pts[i][1], w, h)
-          ctx.lineTo(sx, sy)
-        }
-        if (areaClosed || areaPts.length >= 3) ctx.closePath()
-        if (areaPts.length >= 3) {
-          ctx.fillStyle = 'rgba(16, 185, 129, 0.16)'
-          ctx.fill()
-        }
-        ctx.strokeStyle = '#10b981'
-        ctx.lineWidth = 1.5
-        ctx.stroke()
-      }
-      for (const [px, py] of areaPts) {
-        const [sx, sy] = worldToScreen(px, py, w, h)
-        ctx.fillStyle = '#10b981'
-        ctx.beginPath()
-        ctx.arc(sx, sy, 3.5, 0, Math.PI * 2)
-        ctx.fill()
-      }
-    }
-
-    // 绘制捕捉特征点标记（端点方框 / 中点三角 / 圆心圆圈）
-    if (hoverSnap && (toolMode === 'measure' || snapEnabled)) {
-      const [hx, hy] = worldToScreen(hoverSnap.x, hoverSnap.y, w, h)
-      ctx.lineWidth = 2
-      if (hoverSnap.kind === 'endpoint') {
-        ctx.strokeStyle = '#22c55e'
-        ctx.strokeRect(hx - 5, hy - 5, 10, 10)
-      } else if (hoverSnap.kind === 'midpoint') {
-        ctx.strokeStyle = '#06b6d4'
-        ctx.beginPath()
-        ctx.moveTo(hx, hy - 6)
-        ctx.lineTo(hx - 6, hy + 5)
-        ctx.lineTo(hx + 6, hy + 5)
-        ctx.closePath()
-        ctx.stroke()
-      } else if (hoverSnap.kind === 'intersection') {
-        // 交点用叉号，和圆心圆圈区分开
-        ctx.strokeStyle = '#f472b6'
-        ctx.beginPath()
-        ctx.moveTo(hx - 5, hy - 5)
-        ctx.lineTo(hx + 5, hy + 5)
-        ctx.moveTo(hx + 5, hy - 5)
-        ctx.lineTo(hx - 5, hy + 5)
-        ctx.stroke()
-      } else {
-        ctx.strokeStyle = '#eab308'
-        ctx.beginPath()
-        ctx.arc(hx, hy, 5, 0, Math.PI * 2)
-        ctx.stroke()
-      }
-    }
-
-    // 十字光标叠层：贯穿画布的十字线 + 中心拾取框
-    if (cursorWorld && !panDragRef.current) {
-      const [cx, cy] = worldToScreen(cursorWorld[0], cursorWorld[1], w, h)
-      ctx.save()
-      ctx.lineWidth = 1
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)'
-      ctx.beginPath()
-      ctx.moveTo(0, cy)
-      ctx.lineTo(w, cy)
-      ctx.moveTo(cx, 0)
-      ctx.lineTo(cx, h)
-      ctx.stroke()
-      // 拾取框：开捕捉时略大，便于对齐
-      const box = snapEnabled ? 9 : 6
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.85)'
-      ctx.strokeRect(cx - box, cy - box, box * 2, box * 2)
-      ctx.restore()
-    }
-
-    // UCS 坐标轴图标：二维视图不旋转，X 恒朝右、Y 恒朝上
-    {
-      const ox = 36
-      const oy = h - 36
-      const len = 24
-      ctx.save()
-      ctx.lineWidth = 2
-      ctx.strokeStyle = '#ef4444'
-      ctx.beginPath()
-      ctx.moveTo(ox, oy)
-      ctx.lineTo(ox + len, oy)
-      ctx.stroke()
-      ctx.strokeStyle = '#22c55e'
-      ctx.beginPath()
-      ctx.moveTo(ox, oy)
-      ctx.lineTo(ox, oy - len)
-      ctx.stroke()
-      ctx.font = '11px ui-sans-serif, system-ui, sans-serif'
-      ctx.fillStyle = '#ef4444'
-      ctx.fillText('X', ox + len + 4, oy + 4)
-      ctx.fillStyle = '#22c55e'
-      ctx.fillText('Y', ox - 5, oy - len - 5)
-      ctx.restore()
-    }
-  }, [
+  useCadCanvasRenderer({
+    filePath,
     data,
     layerVis,
     layerColorMap,
+    layerStyleKey,
     renderTick,
     annotations,
     pendingBox,
@@ -534,8 +201,15 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
     areaClosed,
     hoverSnap,
     toolMode,
-    snapEnabled
-  ])
+    snapEnabled,
+    canvasRef,
+    containerRef,
+    staticCanvasRef,
+    staticKeyRef,
+    viewRef,
+    panDragRef,
+    dataVersionRef
+  })
 
   // 监听容器尺寸变化重绘
   useEffect(() => {
@@ -800,142 +474,22 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2">
       {/* CAD 交互工具条 */}
-      <div className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-xl bg-zinc-900 text-zinc-200 text-[11px]">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setToolMode('pan')}
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              toolMode === 'pan' ? 'bg-brand text-white' : 'hover:bg-zinc-800'
-            )}
-          >
-            <MousePointer className="w-3.5 h-3.5" />
-            <span>漫游</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setToolMode('measure')
-              setMeasurePts([])
-            }}
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              toolMode === 'measure' ? 'bg-orange-600 text-white' : 'hover:bg-zinc-800'
-            )}
-          >
-            <Ruler className="w-3.5 h-3.5" />
-            <span>量尺</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setToolMode('area')
-              setAreaPts([])
-              setAreaClosed(false)
-            }}
-            title="逐点拾取围合区域，双击闭合"
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              toolMode === 'area' ? 'bg-emerald-600 text-white' : 'hover:bg-zinc-800'
-            )}
-          >
-            <Shapes className="w-3.5 h-3.5" />
-            <span>面积</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setToolMode('annotate')}
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              toolMode === 'annotate' ? 'bg-brand text-white' : 'hover:bg-zinc-800'
-            )}
-          >
-            <SquarePen className="w-3.5 h-3.5" />
-            <span>框选批注</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setToolMode(toolMode === 'inspect' ? 'pan' : 'inspect')
-              setInspectedEntity(null)
-            }}
-            title="点击图纸对象查看图层与几何属性"
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              toolMode === 'inspect' ? 'bg-indigo-600 text-white' : 'hover:bg-zinc-800'
-            )}
-          >
-            <Info className="w-3.5 h-3.5" />
-            <span>属性</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSnapEnabled(!snapEnabled)}
-            title="端点/中点/圆心自动捕捉"
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              snapEnabled ? 'text-emerald-400 bg-zinc-800' : 'text-zinc-500 hover:bg-zinc-800'
-            )}
-          >
-            <Crosshair className="w-3.5 h-3.5" />
-            <span>捕捉</span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-1">
-          {data.frames && data.frames.length > 0 && (
-            <select
-              value=""
-              onChange={(e) => {
-                const frame = data.frames?.[Number(e.target.value)]
-                if (frame) fitView(frame)
-              }}
-              title="跳转到识别到的图幅"
-              className="bg-zinc-800 border border-zinc-700 rounded-md px-1.5 py-1 text-[11px] text-zinc-200 cursor-pointer"
-            >
-              <option value="" disabled>
-                图幅 ({data.frames.length})
-              </option>
-              {data.frames.map((f, idx) => (
-                <option key={`${f.name}-${idx}`} value={idx}>
-                  {f.name} #{idx + 1}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            type="button"
-            onClick={() => setSearchOpen(!searchOpen)}
-            title="搜索图纸文字并定位"
-            className={clsx(
-              'p-1 rounded-md cursor-pointer',
-              searchOpen ? 'bg-zinc-700 text-white' : 'hover:bg-zinc-800'
-            )}
-          >
-            <Search className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setLayerPanelOpen(!layerPanelOpen)}
-            className={clsx(
-              'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer',
-              layerPanelOpen ? 'bg-zinc-700 text-white' : 'hover:bg-zinc-800'
-            )}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>图层 ({data.layers?.length ?? 0})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => fitView()}
-            title="全图居中"
-            className="p-1 rounded-md hover:bg-zinc-800 cursor-pointer"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
+      <CadToolbar
+        data={data}
+        toolMode={toolMode}
+        setToolMode={setToolMode}
+        setMeasurePts={setMeasurePts}
+        setAreaPts={setAreaPts}
+        setAreaClosed={setAreaClosed}
+        snapEnabled={snapEnabled}
+        setSnapEnabled={setSnapEnabled}
+        fitView={fitView}
+        searchOpen={searchOpen}
+        setSearchOpen={setSearchOpen}
+        layerPanelOpen={layerPanelOpen}
+        setLayerPanelOpen={setLayerPanelOpen}
+        setInspectedEntity={setInspectedEntity}
+      />
 
       {/* 外部参照 / 缺失块告警：图面不完整必须说清楚，不能静默少画 */}
       {(() => {
@@ -1134,92 +688,14 @@ export const CadViewerPanel: React.FC<CadViewerPanelProps> = ({
           </div>
         )}
 
-        {/* LayerPanel 图层抽屉（支持搜索过滤与单独隔离显示） */}
-        {layerPanelOpen && data.layers && (
-          <div className="absolute right-2 top-2 bottom-2 w-56 rounded-xl bg-zinc-900/95 border border-zinc-700 p-2.5 flex flex-col shadow-xl">
-            <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-zinc-800 text-[11px] text-zinc-300">
-              <span className="font-semibold">图层列表</span>
-              <div className="flex gap-1.5 text-[10px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next: Record<string, boolean> = {}
-                    for (const l of data.layers ?? []) next[l.name] = true
-                    setLayerVis(next)
-                  }}
-                  className="text-teal-400 hover:underline cursor-pointer"
-                >
-                  全部显示
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next: Record<string, boolean> = {}
-                    for (const l of data.layers ?? []) next[l.name] = false
-                    setLayerVis(next)
-                  }}
-                  className="text-zinc-400 hover:underline cursor-pointer"
-                >
-                  全隐
-                </button>
-              </div>
-            </div>
-            <div className="relative mb-1.5">
-              <Search className="w-3 h-3 text-zinc-500 absolute left-2 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={layerSearch}
-                onChange={(e) => setLayerSearch(e.target.value)}
-                placeholder="搜索图层…"
-                className="w-full pl-6 pr-2 py-1 rounded bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-teal-400"
-              />
-            </div>
-            <div className="flex-1 overflow-y-auto space-y-1">
-              {data.layers
-                .filter((l: CadLayerInfo) =>
-                  layerSearch.trim()
-                    ? l.name.toLowerCase().includes(layerSearch.trim().toLowerCase())
-                    : true
-                )
-                .map((l: CadLayerInfo) => (
-                  <div
-                    key={l.name}
-                    className="group flex items-center gap-1.5 px-1.5 py-1 rounded hover:bg-zinc-800 text-[11px] text-zinc-200"
-                  >
-                    <label className="flex items-center gap-1.5 flex-1 min-w-0 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={layerVis[l.name] !== false}
-                        onChange={(e) =>
-                          setLayerVis((prev) => ({ ...prev, [l.name]: e.target.checked }))
-                        }
-                      />
-                      <span
-                        className="w-2.5 h-2.5 rounded-xs shrink-0"
-                        style={{ backgroundColor: l.color }}
-                      />
-                      <span className="truncate flex-1" title={l.name}>
-                        {l.name}
-                      </span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next: Record<string, boolean> = {}
-                        for (const item of data.layers ?? []) next[item.name] = item.name === l.name
-                        setLayerVis(next)
-                      }}
-                      title="仅显示此图层"
-                      className="opacity-0 group-hover:opacity-100 text-[10px] text-teal-400 hover:underline cursor-pointer shrink-0"
-                    >
-                      单显
-                    </button>
-                    <span className="text-[10px] text-zinc-500 tabular-nums">{l.entityCount}</span>
-                  </div>
-                ))}
-            </div>
-          </div>
-        )}
+        <CadLayerPanel
+          data={data}
+          layerPanelOpen={layerPanelOpen}
+          layerVis={layerVis}
+          setLayerVis={setLayerVis}
+          layerSearch={layerSearch}
+          setLayerSearch={setLayerSearch}
+        />
       </div>
 
       {/* 底部已添加的图纸批注条与“加入对话”按钮 */}
