@@ -24,12 +24,33 @@ export interface ReviewFeedbackStats {
   falsePositiveRate: number | null
 }
 
+/**
+ * 同一次审图判定的去重键：一次 review_image 调用只有一个 callId。
+ * 没有 callId 的旧记录无法判断是不是同一轮，返回 null 表示不参与去重。
+ */
+export function reviewFeedbackKey(record: ReviewFeedbackPayload): string | null {
+  return record.callId ? `call:${record.callId}` : null
+}
+
+/** 同一个 callId 只保留最后一条反馈：重复提交 / 改主意都只算一次，避免误杀率被重复记录拉偏 */
+export function dedupeReviewFeedback(records: ReviewFeedbackRecord[]): ReviewFeedbackRecord[] {
+  const lastIndex = new Map<string, number>()
+  records.forEach((r, i) => {
+    const key = reviewFeedbackKey(r)
+    if (key) lastIndex.set(key, i)
+  })
+  return records.filter((r, i) => {
+    const key = reviewFeedbackKey(r)
+    return !key || lastIndex.get(key) === i
+  })
+}
+
 export function computeReviewFeedbackStats(
   records: ReviewFeedbackRecord[]
 ): ReviewFeedbackStats {
   let confirmed = 0
   let falsePositive = 0
-  for (const r of records) {
+  for (const r of dedupeReviewFeedback(records)) {
     if (r.verdict === 'false-positive') falsePositive++
     else if (r.verdict === 'confirmed') confirmed++
   }

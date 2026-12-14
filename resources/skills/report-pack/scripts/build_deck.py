@@ -31,6 +31,12 @@ from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Emu, Inches, Pt
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import codecheck_view as cv  # noqa: E402
+
 W, H = Inches(13.333), Inches(7.5)
 PRIMARY = RGBColor(0x1F, 0x3A, 0x5F)
 ACCENT = RGBColor(0xC2, 0x7C, 0x2C)
@@ -216,19 +222,24 @@ def build(manifest_path):
     codecheck = resolve(base, m.get("codecheck_json"))
     if codecheck:
         data = json.loads(codecheck.read_text(encoding="utf-8"))
-        findings = data.get("findings", [])
-        bad = [f for f in findings if f["status"] != "pass"]
+        state = cv.judge(data)
         n += 1
         slide = page(prs, "规范初查", n)
-        rules_label = data.get("rules", "")
-        if data.get("rulesVersion"):
-            rules_label = f"{rules_label}（规则版本 {data['rulesVersion']}）"
-        summary = f"共 {len(findings)} 项，不满足 {sum(1 for f in bad if f['status'] == 'fail')} 项，需注意 {sum(1 for f in bad if f['status'] == 'warn')} 项（{rules_label}；正式结论以现行规范条文为准）"
+        rules_label = cv.rules_label(data)
+        summary = state["summary"] + (f"（{rules_label}；正式结论以现行规范条文为准）" if rules_label else "（正式结论以现行规范条文为准）")
         textbox(slide, Inches(0.7), Inches(1.2), Inches(11.9), Inches(0.6), summary, size=13, color=MUTED)
-        rows = [["状态", "项目", "位置", "实际 / 要求", "依据"]] + [["不满足" if f["status"] == "fail" else "需注意", f["item"], f["location"], f["detail"], f["clause"]] for f in bad[:10]]
-        if len(rows) == 1:
-            rows.append(["满足", "全部项目", "", "", ""])
-        table(slide, Inches(0.7), Inches(1.9), Inches(11.9), rows, [1.2, 1.8, 3.2, 3.6, 2.6], font_size=11)
+        if state["judged"]:
+            bad = [f for f in state["findings"] if cv.status_of(f) != "pass"]
+            bad.sort(key=lambda f: cv.STATUS_ORDER.index(cv.status_of(f)) if cv.status_of(f) in cv.STATUS_ORDER else len(cv.STATUS_ORDER))
+            rows = [["状态", "项目", "位置", "实际 / 要求", "依据"]]
+            for f in bad[:10]:
+                status = cv.status_of(f)
+                rows.append([cv.STATUS_LABELS.get(status, status or "需注意"), f.get("item", ""), f.get("location", ""), f.get("detail", ""), f.get("clause", "")])
+            if len(rows) == 1:
+                rows.append(["满足", "全部项目", "", "", ""])
+            table(slide, Inches(0.7), Inches(1.9), Inches(11.9), rows, [1.2, 1.8, 3.2, 3.6, 2.6], font_size=11)
+        else:
+            textbox(slide, Inches(0.7), Inches(1.9), Inches(11.9), Inches(4.6), [state["reason"], "", "没有判定不等于满足规范，汇报里不要写成全部满足。"], size=15)
 
     # 工程量与报价
     quantity = resolve(base, m.get("quantity_json"))

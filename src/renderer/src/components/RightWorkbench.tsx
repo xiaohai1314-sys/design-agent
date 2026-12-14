@@ -4,6 +4,7 @@ import {
   BookOpen,
   BrainCircuit,
   Check,
+  ClipboardCheck,
   CloudDownload,
   ExternalLink,
   Eye,
@@ -22,6 +23,7 @@ import clsx from 'clsx'
 import type { FileSnapshotEntry, SkillInfo, SkillSyncStateInfo, WorkspaceEntry } from '@shared/ipc'
 import type { AgentAttachment, Deliverable, ModelAnnotationRef, PptProposal, PptWorkbenchSelection } from '@shared/protocol'
 import { previewUrlFor } from '@shared/previewOrigin'
+import { isReviewResultPath } from '@shared/reviewStatus'
 import { looksLikePanorama } from '../panorama'
 import { BeforeAfterDiffView } from './BeforeAfterDiffView'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -45,6 +47,10 @@ const loadImageSize = (dataUrl: string): Promise<{ w: number; h: number }> =>
   })
 const ModelViewerPanel = React.lazy(() => import('./ModelViewerPanel').then((m) => ({ default: m.ModelViewerPanel })))
 const PptWorkbenchPanel = React.lazy(() => import('./PptWorkbenchPanel').then((m) => ({ default: m.PptWorkbenchPanel })))
+const PlanCheckPanel = React.lazy(() => import('./PlanCheckPanel').then((m) => ({ default: m.PlanCheckPanel })))
+const ReviewWorkbenchPanel = React.lazy(() =>
+  import('./ReviewWorkbenchPanel').then((m) => ({ default: m.ReviewWorkbenchPanel }))
+)
 const PdfPreviewPanel = React.lazy(() => import('./OfficePreviewPanels').then((m) => ({ default: m.PdfPreviewPanel })))
 const SheetPreviewPanel = React.lazy(() => import('./OfficePreviewPanels').then((m) => ({ default: m.SheetPreviewPanel })))
 const DocxPreviewPanel = React.lazy(() => import('./OfficePreviewPanels').then((m) => ({ default: m.DocxPreviewPanel })))
@@ -97,8 +103,10 @@ function parseCsvRows(text: string, sep: string): string[][] {
 interface RightWorkbenchProps {
   rootDir?: string
   projectId?: string | null
+  /** 当前任务：审图工作台从任务对话里取 AI 效果图审查结果 */
+  activeTaskId?: string | null
   skills: SkillInfo[]
-  activeTab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory'
+  activeTab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory' | 'review'
   previewTarget: {
     path: string
     title: string
@@ -107,7 +115,7 @@ interface RightWorkbenchProps {
   } | null
   pptSelection: PptWorkbenchSelection | null
   pendingPptProposals: Record<string, PptProposal>
-  onTabChange: (tab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory') => void
+  onTabChange: (tab: 'files' | 'deliverables' | 'preview' | 'skills' | 'memory' | 'review') => void
   /** 本任务已交付的成品（按轮次汇总） */
   deliverables: Array<Deliverable & { turnNumber?: number }>
   /** 重新扫描本地技能目录（模型自建 / 远端热更新后刷新列表） */
@@ -128,6 +136,7 @@ interface RightWorkbenchProps {
 export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   rootDir,
   projectId,
+  activeTaskId,
   skills,
   activeTab,
   deliverables,
@@ -255,6 +264,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   const isSheetTarget = targetExt === 'xlsx' || targetExt === 'xls' || targetExt === 'xlsm'
   const isDocxTarget = targetExt === 'docx'
   const isPptxTarget = targetExt === 'pptx' || targetExt === 'potx'
+  /** 规范初查 / 综合审查结果（*.codecheck.json / *.audit.json）用专门的审图面板打开 */
+  const isCodecheckTarget = isReviewResultPath(normalizedPreviewPath)
   const isHtmlTarget = targetExt === 'html' || targetExt === 'htm'
   const isVideoTarget = ['mp4', 'webm', 'mov', 'm4v'].includes(targetExt)
   // 浏览器内核不支持容器格式：给明确说明，而不是退化成「专业二进制格式」占位
@@ -416,7 +427,12 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   }
 
   return (
-    <aside className="w-[420px] xl:w-[540px] shrink-0 border-l border-line bg-surface flex flex-col h-full">
+    <aside
+      className={clsx(
+        'shrink-0 border-l border-line bg-surface flex flex-col h-full',
+        activeTab === 'review' ? 'w-[560px] xl:w-[720px]' : 'w-[420px] xl:w-[540px]'
+      )}
+    >
       <div className="h-12 px-3 border-b border-line flex items-center justify-between gap-2 shrink-0 bg-surface-muted/40">
         <div className="flex items-center gap-1 overflow-x-auto">
           <button
@@ -454,6 +470,19 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
             )}
           >
             专业预览
+          </button>
+          <button
+            type="button"
+            onClick={() => onTabChange('review')}
+            className={clsx(
+              'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
+              activeTab === 'review'
+                ? 'bg-brand text-white shadow-2xs'
+                : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
+            )}
+          >
+            <ClipboardCheck className="w-3.5 h-3.5" />
+            审图工作台
           </button>
           <button
             type="button"
@@ -547,6 +576,18 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
               </div>
             )}
           </div>
+        )}
+
+        {activeTab === 'review' && (
+          <ErrorBoundary name="审图工作台">
+            <React.Suspense fallback={<SkeletonLines rows={5} />}>
+              <ReviewWorkbenchPanel
+                rootDir={rootDir}
+                activeTaskId={activeTaskId}
+                onOpenPreview={onSelectPreview}
+              />
+            </React.Suspense>
+          </ErrorBoundary>
         )}
 
         {activeTab === 'files' && (
@@ -831,6 +872,10 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                       onChangeSelection={onChangePptSelection}
                       onResolveProposal={onResolvePptProposal}
                     /></React.Suspense>
+                  </ErrorBoundary>
+                ) : isCodecheckTarget ? (
+                  <ErrorBoundary name="规范初查" key={previewTarget.path}>
+                    <React.Suspense fallback={<SkeletonLines rows={5} />}><PlanCheckPanel filePath={previewTarget.path} title={previewTarget.title} /></React.Suspense>
                   </ErrorBoundary>
                 ) : (
                   <div className="flex-1 min-h-0 rounded-xl border border-line bg-surface-muted/50 overflow-auto p-3">

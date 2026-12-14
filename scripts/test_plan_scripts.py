@@ -182,6 +182,35 @@ def test_codecheck_narrow_door():
     check("判定依据含 900mm", "900mm" in (fails[0]["detail"] if fails else ""), True)
 
 
+def test_codecheck_region_and_mandatory():
+    section("规范初查：地区覆盖与强条过滤")
+    base = rules()
+    base["regions"] = {
+        "示例地区": {
+            "note": "示例地方覆盖（测试用，非真实地方标准）",
+            "height": [{"type": "storey", "min_mm": 2700}],
+            "room_area": [{"type": "bedroom", "level": "should"}],
+        }
+    }
+    merged = pc.apply_region(base, "示例地区")
+    check("地区覆盖层高限值", {r["type"]: r for r in merged["height"]}["storey"]["min_mm"], 2700)
+    check("未覆盖字段保留全国值", {r["type"]: r for r in merged["height"]}["storey"]["clause"], "GB 55038-2025 第 4.1.2 条")
+    check("原规则对象不被改动", {r["type"]: r for r in base["height"]}["storey"]["min_mm"], 3000)
+    # 夹具层高 2800：全国限值判不满足，示例地区 2700 则通过
+    findings = pc.check(bedroom_plan(), merged)
+    check("地区覆盖后层高判定", {f["item"]: f["status"] for f in findings}.get("层高"), "pass")
+    check("findings 带 level", all("level" in f for f in findings), True)
+    # 强条过滤：卧室面积被地区覆盖成 should 后，mandatory_only 不再判它
+    mandatory = pc.check(bedroom_plan(), merged, mandatory_only=True)
+    check("强条模式不判 should 项", any(f["item"] == "卧室面积" for f in mandatory), False)
+    check("强条模式仍判强条项", any(f["item"] == "层高" for f in mandatory), True)
+    try:
+        pc.apply_region(base, "不存在的地区")
+        check("未知地区报错", False, True)
+    except ValueError as error:
+        check("未知地区报错并列可选地区", "示例地区" in str(error), True)
+
+
 def test_price():
     section("报价：示例单价表套在主卧工程量上")
     with open(ROOT / "resources" / "presets" / "price-table.sample.json", encoding="utf-8") as f:
@@ -2370,6 +2399,400 @@ def test_calibration_dxf_export():
         check("只导出二层", ("2F-WALL" in names_lv, "1F-WALL" in names_lv), (True, False))
 
 
+def test_codecheck_clear_height():
+    section("规范初查：没给吊顶后净高时，净高不能判满足")
+    plan = bedroom_plan()
+    plan["storey"]["height"] = 3000
+    plan["openings"][0]["width"] = 1000
+    items = {f["item"]: f["status"] for f in pc.check(plan, rules())}
+    check("未给净高：按层高计但不判满足", items.get("卧室 / 起居室净高"), "warn")
+    items = {f["item"]: f["status"] for f in pc.check(plan, rules(), ceiling_height=2600)}
+    check("给净高 2600：判满足", items.get("卧室 / 起居室净高"), "pass")
+    items = {f["item"]: f["status"] for f in pc.check(plan, rules(), ceiling_height=2400)}
+    check("净高 2400 低于 2600：判不满足", items.get("卧室 / 起居室净高"), "fail")
+
+    missing_sill = bedroom_plan()
+    missing_sill["openings"][1].pop("sill")
+    findings = pc.check(missing_sill, rules())
+    check(
+        "缺窗台高度不中断初查，只提示核对",
+        any(f["item"] == "外窗防护" and f["status"] == "warn" and "未提供窗台高度" in f["detail"] for f in findings),
+        True,
+    )
+
+
+def test_codecheck_low_confidence_area():
+    section("规范初查：房间轮廓置信度低时，面积够也不判满足")
+    plan = bedroom_plan()
+    plan["storey"]["height"] = 3000
+    plan["openings"][0]["width"] = 1000
+    plan["rooms"][0]["confidence"] = "low"
+    plan["rooms"][0]["area_m2"] = 8.0
+    finding = next(f for f in pc.check(plan, rules()) if f["item"] == "卧室面积")
+    check("低置信度、面积够：不判满足", finding["status"], "warn")
+    check("低置信度：说明里提示核对轮廓", "置信度低" in finding["detail"], True)
+
+    plan["rooms"][0]["area_m2"] = 3.0
+    finding = next(f for f in pc.check(plan, rules()) if f["item"] == "卧室面积")
+    check("低置信度、面积不够：只提示核对，不判不满足", finding["status"], "warn")
+
+    plan["rooms"][0]["confidence"] = "high"
+    plan["rooms"][0]["area_m2"] = 8.0
+    finding = next(f for f in pc.check(plan, rules()) if f["item"] == "卧室面积")
+    check("高置信度、面积够：判满足", finding["status"], "pass")
+
+
+def test_codecheck_targets_and_clause_ref():
+    section("规范初查：问题带关联构件与条文号，JSON 带平面 / 标注图路径")
+    findings = pc.check(bedroom_plan(), rules())
+    by_item = {f["item"]: f for f in findings}
+    check("面积问题关联房间", by_item["卧室面积"]["target"], {"kind": "room", "id": "R1"})
+    check("门宽问题关联洞口", by_item["门洞宽度"]["target"], {"kind": "opening", "id": "D1"})
+    check("采光问题关联房间", by_item["直接采光"]["target"], {"kind": "room", "id": "R1"})
+    check("层高问题不关联构件", by_item["层高"]["target"], None)
+    check("条文号拆出标准与条号", by_item["层高"]["clause_ref"], {"standard": "GB 55038-2025", "article": "4.1.2"})
+    check("非「标准 + 第 x 条」格式返回 None", pc.clause_ref("说明性文字"), None)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "one.plan.json")
+        Path(path).write_text(json.dumps(bedroom_plan(), ensure_ascii=False), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "plan_codecheck.py"), "--plan", path],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        check("初查退出码 1（层高不满足）", proc.returncode, 1)
+        data = json.loads(Path(tmp, "one.codecheck.json").read_text(encoding="utf-8"))
+        check("JSON 记录平面路径", data.get("plan"), str(Path(path).resolve()))
+        check("JSON 记录标注图路径", bool(data.get("image")) and data["image"].replace("\\", "/").endswith("one.codecheck.png"), True)
+
+
+def audit_plan():
+    """8000×4000 一层：门洞重叠、洞口超墙长、柱压洞口、墙端头断开、窄走道、楼梯踏步、坡道过陡。"""
+    return {
+        "schema": "design-agent/plan@1",
+        "bounds": {"width": 8000, "depth": 4000},
+        "storey": {"height": 3000},
+        "walls": [
+            {"id": "W1", "start": [0, 0], "end": [8000, 0], "thickness": 200, "height": 3000},
+            {"id": "W2", "start": [8000, 0], "end": [8000, 4000], "thickness": 200, "height": 3000},
+            {"id": "W3", "start": [8000, 4000], "end": [0, 4000], "thickness": 200, "height": 3000},
+            {"id": "W4", "start": [0, 4000], "end": [0, 0], "thickness": 200, "height": 3000},
+            {"id": "W5", "start": [4000, 1000], "end": [4000, 3000], "thickness": 200, "height": 3000},
+            {"id": "W6", "start": [4300, 3000], "end": [5000, 3000], "thickness": 200, "height": 3000},
+        ],
+        "openings": [
+            {"id": "D1", "type": "door", "wall": "W1", "offset": 1000, "width": 900, "height": 2100, "sill": 0},
+            {"id": "D2", "type": "door", "wall": "W1", "offset": 1500, "width": 900, "height": 2100, "sill": 0},
+            {"id": "C1", "type": "window", "wall": "W3", "offset": 7000, "width": 1500, "height": 1500, "sill": 900},
+        ],
+        "columns": [{"id": "K1", "center": [1500, 0], "width": 600, "depth": 600, "height": 3000}],
+        "rooms": [
+            {"id": "R1", "name": "走廊", "area_m2": 3.0, "polygon": [[100, 100], [1100, 100], [1100, 3900], [100, 3900]]},
+        ],
+        "stairs": [
+            {
+                "id": "S1",
+                "box": [[6000, 500], [7800, 500], [7800, 3500], [6000, 3500]],
+                "hole": [[6000, 500], [7800, 500], [7800, 3500], [6000, 3500]],
+                "risers": 16,
+                "riser_height": 180,
+                "tread": 250,
+            }
+        ],
+        "site": {"ramps": [{"id": "RP1", "segments": [{"start": [0, -1000], "end": [1200, -1000], "width": 1500, "z0": -450, "z1": -20}]}]},
+    }
+
+
+def test_plan_audit():
+    section("综合审查：几何矛盾 / 走道 / 楼梯 / 坡道 / 多层联合")
+    import plan_audit as pa
+
+    with open(SCRIPTS / "plan_audit_rules.json", encoding="utf-8") as f:
+        rules = json.load(f)
+    findings = pa.check_plan(audit_plan(), rules)
+    by_item = {}
+    for item in findings:
+        by_item.setdefault(item["item"], []).append(item)
+
+    check("门窗重叠判不满足", [f["status"] for f in by_item.get("门窗重叠", [])], ["fail"])
+    check("重叠说明写出重叠量", "400mm" in by_item["门窗重叠"][0]["detail"], True)
+    check("洞口超出墙长判不满足", [f["status"] for f in by_item.get("洞口超出墙长", [])], ["fail"])
+    check("柱压两个洞口各报一次", len(by_item.get("柱压门窗洞口", [])), 2)
+    check("柱压洞口判不满足", by_item["柱压门窗洞口"][0]["status"], "fail")
+    check("墙端头断开判需注意", [f["status"] for f in by_item.get("墙体断开", [])], ["warn"])
+    check("窄走道判需注意", [f["status"] for f in by_item.get("走道净宽", [])], ["warn"])
+    check("走道净宽写出实测值", "1000mm" in by_item["走道净宽"][0]["detail"], True)
+    check("踏步高度超限", [f["status"] for f in by_item.get("楼梯踏步高度", [])], ["warn"])
+    check("踏步宽度不足", [f["status"] for f in by_item.get("楼梯踏步宽度", [])], ["warn"])
+    check("坡道过陡", [f["status"] for f in by_item.get("无障碍坡道坡度", [])], ["warn"])
+    check("尺寸类不冒充规范条文", by_item["走道净宽"][0]["clause"], "")
+    check("问题带关联构件", by_item["门窗重叠"][0]["target"], {"kind": "opening", "id": "D2"})
+
+    # 多层：上层柱下方无柱无墙、楼梯洞口错开、管井不对位
+    floor1 = audit_plan()
+    floor1["stairs"] = []
+    floor1["site"] = {}
+    floor2 = audit_plan()
+    floor2["openings"] = []
+    floor2["columns"] = [{"id": "K9", "center": [5000, 2000], "width": 600, "depth": 600, "height": 3000}]
+    floor2["stairs"] = [
+        {
+            "id": "S2",
+            "box": [[4000, 500], [6000, 500], [6000, 2500], [4000, 2500]],
+            "hole": [[4000, 500], [6000, 500], [6000, 2500], [4000, 2500]],
+            "risers": 16,
+            "riser_height": 175,
+            "tread": 260,
+        }
+    ]
+    floor2["rooms"] = [{"id": "R9", "name": "管道井", "area_m2": 2.0, "polygon": [[5000, 1000], [6000, 1000], [6000, 2000], [5000, 2000]]}]
+    building = {"schema": "design-agent/building@1", "floors": [
+        {"level": 1, "name": "一层", "elevation": 0, "plan": floor1},
+        {"level": 2, "name": "二层", "elevation": 3000, "plan": floor2},
+    ]}
+    multi = pa.check_multi_floor(building, rules)
+    items = {f["item"] for f in multi}
+    check("上层柱下方无支撑", "上下层柱不对位" in items, True)
+    check("楼梯洞口错开", "上下层楼梯洞口不对齐" in items, True)
+    check("管井不对位", "管井上下不对位" in items, True)
+    check("多层问题带楼层", {f.get("floor") for f in multi if f["item"] == "上下层柱不对位"}, {2})
+
+    # 没有轴网、两层外轮廓又差很多时，逐项对位没有意义，只报一次对齐告警
+    floor2b = audit_plan()
+    floor2b["bounds"] = {"width": 4000, "depth": 2000}
+    floor2b["openings"] = []
+    floor2b["stairs"] = []
+    floor2b["columns"] = [{"id": "K9", "center": [3000, 1000], "width": 600, "depth": 600, "height": 3000}]
+    mismatch = {"schema": "design-agent/building@1", "floors": [
+        {"level": 1, "name": "一层", "elevation": 0, "plan": audit_plan()},
+        {"level": 2, "name": "二层", "elevation": 3000, "plan": floor2b},
+    ]}
+    outline = pa.check_multi_floor(mismatch, rules)
+    check("外轮廓差太多时跳过逐项对位", any("外轮廓尺寸相差" in f["detail"] for f in outline), True)
+    check("外轮廓差太多时不再报柱不对位", [f["item"] for f in outline if f["item"] == "上下层柱不对位"], [])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        plan_path = Path(tmp) / "audit.plan.json"
+        plan_path.write_text(json.dumps(audit_plan(), ensure_ascii=False), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "plan_audit.py"), "--plan", str(plan_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        check("单层审查退出码 1（有几何不满足）", proc.returncode, 1)
+        data = json.loads((Path(tmp) / "audit.audit.json").read_text(encoding="utf-8"))
+        check("输出 schema", data.get("schema"), "design-agent/plan-audit@1")
+        check("输出记录平面路径", data.get("plan"), str(plan_path.resolve()))
+        check("输出 findings 结构", all({"status", "item", "detail", "target"} <= set(f) for f in data["findings"]), True)
+        check("同时写出 md 报告", (Path(tmp) / "audit.audit.md").exists(), True)
+
+        building_path = Path(tmp) / "audit.building.json"
+        building_path.write_text(json.dumps(building, ensure_ascii=False), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "plan_audit.py"), "--building", str(building_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        check("多层审查退出码 0 或 1", proc.returncode in (0, 1), True)
+        data = json.loads((Path(tmp) / "audit.audit.json").read_text(encoding="utf-8"))
+        check("多层输出记录 building 路径", data.get("building"), str(building_path.resolve()))
+        check("多层输出带楼层列表", [f["level"] for f in data.get("floors", [])], [1, 2])
+        check("多层输出含多层问题", any(f.get("category") == "multifloor" for f in data["findings"]), True)
+
+
+def test_review_marks_preserved_across_rerun():
+    section("审图结果重跑：review.issues（整改记录）原样保留")
+    with tempfile.TemporaryDirectory() as tmp:
+        plan_path = Path(tmp) / "marks.plan.json"
+        plan_path.write_text(json.dumps(bedroom_plan(), ensure_ascii=False), encoding="utf-8")
+        codecheck = SCRIPTS / "plan_codecheck.py"
+        for run in range(2):
+            subprocess.run(
+                [sys.executable, str(codecheck), "--plan", str(plan_path), "--no-image"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            if run == 0:
+                json_path = Path(tmp) / "marks.codecheck.json"
+                data = json.loads(json_path.read_text(encoding="utf-8"))
+                data["review"] = {"issues": [{"key": "room:R1|卧室面积", "status": "fixed", "reason": "已改"}]}
+                json_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        data = json.loads((Path(tmp) / "marks.codecheck.json").read_text(encoding="utf-8"))
+        check(
+            "规范初查重跑保留整改记录",
+            (data.get("review") or {}).get("issues"),
+            [{"key": "room:R1|卧室面积", "status": "fixed", "reason": "已改"}],
+        )
+
+        audit_plan_path = Path(tmp) / "marks-audit.plan.json"
+        audit_plan_path.write_text(json.dumps(audit_plan(), ensure_ascii=False), encoding="utf-8")
+        audit = SCRIPTS / "plan_audit.py"
+        for run in range(2):
+            subprocess.run(
+                [sys.executable, str(audit), "--plan", str(audit_plan_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            if run == 0:
+                json_path = Path(tmp) / "marks-audit.audit.json"
+                data = json.loads(json_path.read_text(encoding="utf-8"))
+                data["review"] = {"issues": [{"key": "opening:D2|门窗重叠", "status": "ignored", "reason": "现场确认"}]}
+                json_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        data = json.loads((Path(tmp) / "marks-audit.audit.json").read_text(encoding="utf-8"))
+        check(
+            "综合审查重跑保留整改记录",
+            (data.get("review") or {}).get("issues"),
+            [{"key": "opening:D2|门窗重叠", "status": "ignored", "reason": "现场确认"}],
+        )
+
+
+def test_review_issue_marks():
+    section("人工审核：待核项稳定 key + 逐条处理状态合入后保留")
+    import plan_review_prep as prp
+    import plan_revise as prv
+
+    plan = bedroom_plan()
+    plan["rooms"][0]["confidence"] = "low"
+    issues = prp.collect_issues(plan)
+    room_issue = next(i for i in issues if i.get("target") and i["target"]["kind"] == "room")
+    check("待核项带稳定 key", room_issue.get("key"), "room:R1")
+    keys = [i.get("key") for i in issues]
+    check("key 不重复", len(keys), len(set(keys)))
+    check("同一份图重新生成 key 不变", [i.get("key") for i in prp.collect_issues(plan)], keys)
+
+    base = bedroom_plan()
+    edited = bedroom_plan()
+    edited["review"] = {
+        "issues": [
+            {"key": "room:R1", "status": "ignored", "reason": "现场复核过，图上标注就是 3.6㎡"},
+            {"key": "wall:W1", "status": "fixed"},
+            {"key": "wall:W2", "status": "也许"},
+            {"status": "fixed"},
+            {"key": "room:R1", "status": "fixed"},
+        ]
+    }
+    revised, _report = prv.revise(base, edited)
+    marks = revised["review"]["issues"]
+    check("合入后保留逐条状态", [(m["key"], m["status"]) for m in marks], [("room:R1", "ignored"), ("wall:W1", "fixed")])
+    check("保留忽略原因", marks[0].get("reason"), "现场复核过，图上标注就是 3.6㎡")
+    check("非法状态 / 重复 key 被丢掉", len(marks), 2)
+    check("没有标记时不写 issues 字段", "issues" in prv.revise(base, bedroom_plan())[0]["review"], False)
+
+
+def test_report_codecheck_verdict():
+    section("汇报：规范初查没做判定时，网页 / PPT 不能写成全部满足")
+    import codecheck_view as cv
+
+    web_script = ROOT / "resources" / "skills" / "report-pack" / "scripts" / "build_web_report.py"
+    deck_script = ROOT / "resources" / "skills" / "report-pack" / "scripts" / "build_deck.py"
+
+    judged = {
+        "rules": "住宅户内基本尺寸",
+        "rulesVersion": "2.0.0",
+        "building_type": "residential",
+        "covered": True,
+        "findings": [
+            {"status": "fail", "item": "门洞宽度", "location": "D1（户门）", "detail": "850mm / 要求 ≥900mm", "clause": "GB 55038-2025 第 4.1.14 条"},
+            {"status": "pass", "item": "卧室面积", "location": "主卧", "detail": "12.00㎡ / 要求 ≥5㎡", "clause": "GB 55038-2025 第 4.1.1 条"},
+        ],
+    }
+    uncovered = {"rules": "住宅户内基本尺寸", "rulesVersion": "2.0.0", "building_type": "education", "covered": False, "findings": []}
+    unreliable = {"rules": "住宅户内基本尺寸", "rulesVersion": "2.0.0", "building_type": "residential", "covered": True, "room_coverage": 0.23, "findings": []}
+
+    state = cv.judge(judged)
+    check("有检查项时算做了判定", state["judged"], True)
+    check("不满足项计数", state["counts"]["fail"], 1)
+    check("规则库不覆盖时不判定", cv.judge(uncovered)["judged"], False)
+    check("不覆盖的说明写明建筑类型", "教育" in cv.judge(uncovered)["summary"], True)
+    check("房间占比过低时不判定", cv.judge(unreliable)["judged"], False)
+    check("占比说明写出 23%", "23%" in cv.judge(unreliable)["summary"], True)
+    check("findings 为空也不当成通过", cv.judge({"covered": True, "findings": []})["judged"], False)
+    check("综合审查 judged=true 的空结果算已判定", cv.judge({"judged": True, "findings": []})["judged"], True)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_p = Path(tmp)
+        base_manifest = {"title": "审图报告回归", "next_steps": ["复核门洞"]}
+
+        def manifest_for(name, data, out_name):
+            code_path = tmp_p / f"{name}.codecheck.json"
+            code_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            manifest = dict(base_manifest, codecheck_json=str(code_path), out=str(tmp_p / out_name))
+            manifest_path = tmp_p / f"{name}.deck.json"
+            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            return manifest_path
+
+        def render_web(name, data):
+            manifest_path = manifest_for(name, data, f"{name}.html")
+            out = tmp_p / f"{name}.html"
+            proc = subprocess.run(
+                [sys.executable, str(web_script), "--manifest", str(manifest_path), "--out", str(out)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            check(f"网页生成（{name}）退出码 0", proc.returncode, 0)
+            return out.read_text(encoding="utf-8") if out.exists() else ""
+
+        html = render_web("judged", judged)
+        check("网页列出不满足项", "门洞宽度" in html and "不满足" in html, True)
+        check("网页不再显示「未发现不满足项」", "未发现不满足项" in html, False)
+
+        html = render_web("uncovered", uncovered)
+        check("网页写明本次没有做判定", "本次没有做判定" in html, True)
+        check("规则库不覆盖时不写成全部满足", "全部满足" in html, False)
+        check("规则库不覆盖时不显示「未发现不满足项」", "未发现不满足项" in html, False)
+
+        html = render_web("sparse", unreliable)
+        check("网页写出房间占比 23%", "23%" in html, True)
+        check("房间不全时也写明没有做判定", "本次没有做判定" in html, True)
+
+        try:
+            import pptx
+        except ImportError:
+            print("  ⚠️ 没有 python-pptx，跳过 PPT 断言")
+            return
+
+        def render_deck(name, data):
+            manifest_path = manifest_for(name, data, f"{name}.pptx")
+            out = tmp_p / f"{name}.pptx"
+            proc = subprocess.run(
+                [sys.executable, str(deck_script), "--manifest", str(manifest_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            check(f"PPT 生成（{name}）退出码 0", proc.returncode, 0)
+            if not out.exists():
+                return ""
+            prs = pptx.Presentation(str(out))
+            texts = []
+            for slide in prs.slides:
+                for shape in slide.shapes:
+                    if shape.has_text_frame:
+                        texts.append(shape.text_frame.text)
+                    if getattr(shape, "has_table", False):
+                        texts += [cell.text for row in shape.table.rows for cell in row.cells]
+            return "\n".join(texts)
+
+        text = render_deck("judged", judged)
+        check("PPT 列出不满足项", "门洞宽度" in text and "不满足" in text, True)
+        check("PPT 有判定时不说「全部项目」", "全部项目" in text, False)
+
+        text = render_deck("uncovered", uncovered)
+        check("PPT 写明未做判定", "未做判定" in text, True)
+        check("PPT 规则库不覆盖时不写「全部项目满足」", "全部项目" in text, False)
+
+        text = render_deck("sparse", unreliable)
+        check("PPT 房间不全时写明未做判定", "未做判定" in text and "23%" in text, True)
+        check("PPT 房间不全时不写「全部项目满足」", "全部项目" in text, False)
+
+
 def test_glb_and_web_report():
     print("\n第二批交付闭环：纯 Python GLB 兜底导出 + 单文件离线交互汇报 HTML 与自动校验")
     import struct
@@ -3102,6 +3525,13 @@ def main():
     test_codecheck()
     test_codecheck_wide_door()
     test_codecheck_narrow_door()
+    test_codecheck_clear_height()
+    test_codecheck_low_confidence_area()
+    test_codecheck_targets_and_clause_ref()
+    test_plan_audit()
+    test_review_marks_preserved_across_rerun()
+    test_review_issue_marks()
+    test_codecheck_region_and_mandatory()
     test_price()
     test_xlsx()
     test_extract_two_rooms()
@@ -3145,6 +3575,7 @@ def main():
     test_calibration_workbench()
     test_calibration_dxf_export()
     test_glb_and_web_report()
+    test_report_codecheck_verdict()
     test_layer_coverage_gate()
     test_curved_walls()
     test_curved_wall_downstream()

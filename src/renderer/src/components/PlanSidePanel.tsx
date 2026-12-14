@@ -9,6 +9,8 @@ import {
   LAYER_ROLES,
   ROOF_FORMS,
   type PlanDoc,
+  type ReviewIssue,
+  type ReviewIssueState,
   type ReviewPrep,
   type POpening,
   type PRoof,
@@ -47,6 +49,9 @@ export interface PlanSidePanelProps {
   selSiteCanopy: PSiteCanopy | null
   selSiteTrim: PSiteTrim | null
   issueOpen: ReviewPrep['issues']
+  issueHandled: ReviewPrep['issues']
+  issueMeta: Record<string, { state: ReviewIssueState; reason?: string }>
+  markIssue: (issue: ReviewIssue, status: 'fixed' | 'ignored' | null, reason?: string) => void
   activeIssueIdx: number
   changes: number
   submitting: boolean
@@ -85,11 +90,13 @@ export interface PlanSidePanelProps {
 /** 平面审核侧栏内容：属性 / 屋顶 / 场地 / 待核 / 图层 五个页签（自 PlanReviewModal.tsx 原样外移，P1-2） */
 export const PlanSidePanel: React.FC<PlanSidePanelProps> = (props) => {
   const [layerFilter, setLayerFilter] = useState('')
+  const [ignoringId, setIgnoringId] = useState<string | null>(null)
+  const [ignoreReason, setIgnoreReason] = useState('')
   const {
     tab, setTab, doc, prep, sel,
     selWall, selOpening, selColumn, selRoom, selStair, selRailing,
     selSiteStep, selSiteRamp, selSiteCanopy, selSiteTrim,
-    issueOpen, activeIssueIdx, changes, submitting,
+    issueOpen, issueHandled, issueMeta, markIssue, activeIssueIdx, changes, submitting,
     roofDraw, siteDraw, layerRoles, activeHighlightLayer, pinnedLayer, layerTemplates, tplNameDraft,
     updateDoc, commit, removeSelected, jumpToIssue, handleReextract, focusPoint,
     handleAddRoof, useBuildingOutline, startRoofDraw,
@@ -643,11 +650,13 @@ export const PlanSidePanel: React.FC<PlanSidePanelProps> = (props) => {
             {tab === 'issues' && (
               <div className="space-y-2">
                 {prep.note && <div className="text-subtle-ink">{prep.note}</div>}
-                {issueOpen.length > 0 && (
-                  <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-line">
-                    <span className="text-[11px] text-muted-ink font-medium">
-                      异常定位 {activeIssueIdx >= 0 ? `${activeIssueIdx + 1}/${issueOpen.length}` : `共 ${issueOpen.length} 项`}
-                    </span>
+                <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-line">
+                  <span className="text-[11px] text-muted-ink font-medium">
+                    待核 {issueOpen.length} 项
+                    {issueHandled.length > 0 && <span className="text-subtle-ink"> · 已处理 {issueHandled.length}</span>}
+                    {issueOpen.length > 0 && activeIssueIdx >= 0 && ` · 第 ${activeIssueIdx + 1}/${issueOpen.length} 条`}
+                  </span>
+                  {issueOpen.length > 0 && (
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
@@ -664,51 +673,143 @@ export const PlanSidePanel: React.FC<PlanSidePanelProps> = (props) => {
                         下一条
                       </button>
                     </div>
+                  )}
+                </div>
+                {issueOpen.length === 0 && (
+                  <div className="text-subtle-ink">
+                    {issueHandled.length > 0 ? `没有待核项，${issueHandled.length} 项已处理 / 已忽略。` : '没有待核项，本层几何非常干净。'}
                   </div>
                 )}
-                {issueOpen.length === 0 && <div className="text-subtle-ink">没有待核项，本层几何非常干净。</div>}
                 {issueOpen.map((i, k) => (
-                  <button
-                    key={i.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveIssueIdx(k)
-                      if (i.point) focusPoint(i.point)
-                      if (i.target) {
-                        setSel(i.target)
-                      }
-                    }}
-                    onDoubleClick={() => {
-                      if (i.target) {
-                        setSel(i.target)
-                        setTab('props')
-                      }
-                    }}
-                    className={clsx(
-                      'w-full text-left rounded-lg border px-2.5 py-2 leading-relaxed cursor-pointer transition-colors',
-                      activeIssueIdx === k
-                        ? 'border-brand bg-brand-soft'
-                        : i.level === 'warn'
-                          ? 'border-rose-200 hover:bg-rose-50/40'
-                          : 'border-amber-200 hover:bg-amber-50/40'
-                    )}
-                  >
-                    <span className={clsx('font-semibold mr-1', i.level === 'warn' ? 'text-rose-600' : 'text-amber-600')}>{k + 1}.</span>
-                    {i.text}
-                    {i.target && (
-                      <span
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setSel(i.target!)
+                  <div key={i.id} className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveIssueIdx(k)
+                        if (i.point) focusPoint(i.point)
+                        if (i.target) {
+                          setSel(i.target)
+                        }
+                      }}
+                      onDoubleClick={() => {
+                        if (i.target) {
+                          setSel(i.target)
                           setTab('props')
+                        }
+                      }}
+                      className={clsx(
+                        'w-full text-left rounded-lg border px-2.5 py-2 leading-relaxed cursor-pointer transition-colors',
+                        activeIssueIdx === k
+                          ? 'border-brand bg-brand-soft'
+                          : i.level === 'warn'
+                            ? 'border-rose-200 hover:bg-rose-50/40'
+                            : 'border-amber-200 hover:bg-amber-50/40'
+                      )}
+                    >
+                      <span className={clsx('font-semibold mr-1', i.level === 'warn' ? 'text-rose-600' : 'text-amber-600')}>{k + 1}.</span>
+                      {i.text}
+                      {i.target && (
+                        <span
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setSel(i.target!)
+                            setTab('props')
+                          }}
+                          className="ml-1.5 text-[10px] text-brand underline"
+                        >
+                          去属性修改
+                        </span>
+                      )}
+                    </button>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIgnoringId(null)
+                          markIssue(i, 'fixed')
                         }}
-                        className="ml-1.5 text-[10px] text-brand underline"
+                        className="px-2 py-0.5 rounded border border-line text-[11px] text-emerald-700 hover:bg-emerald-50 cursor-pointer"
                       >
-                        去属性修改
-                      </span>
+                        标记已处理
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIgnoreReason('')
+                          setIgnoringId((cur) => (cur === i.id ? null : i.id))
+                        }}
+                        className="px-2 py-0.5 rounded border border-line text-[11px] text-amber-700 hover:bg-amber-50 cursor-pointer"
+                      >
+                        忽略…
+                      </button>
+                    </div>
+                    {ignoringId === i.id && (
+                      <div className="flex items-center gap-1">
+                        <input
+                          value={ignoreReason}
+                          onChange={(e) => setIgnoreReason(e.target.value)}
+                          placeholder="忽略原因（可留空）"
+                          className="flex-1 min-w-0 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            markIssue(i, 'ignored', ignoreReason)
+                            setIgnoringId(null)
+                            setIgnoreReason('')
+                          }}
+                          className="px-2 py-0.5 rounded bg-shade-strong text-white text-[11px] cursor-pointer"
+                        >
+                          确定
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIgnoringId(null)
+                            setIgnoreReason('')
+                          }}
+                          className="px-2 py-0.5 rounded border border-line text-[11px] cursor-pointer"
+                        >
+                          取消
+                        </button>
+                      </div>
                     )}
-                  </button>
+                  </div>
                 ))}
+                {issueHandled.length > 0 && (
+                  <div className="space-y-1 pt-2 border-t border-line">
+                    <div className="text-[11px] font-medium text-muted-ink">已处理 / 已忽略 {issueHandled.length} 项</div>
+                    {issueHandled.map((i) => {
+                      const meta = issueMeta[i.id]
+                      const state = meta?.state ?? 'fixed'
+                      return (
+                        <div key={i.id} className="rounded-lg border border-line bg-surface-muted/60 px-2.5 py-1.5 space-y-1">
+                          <div className="flex items-start gap-1.5">
+                            <span
+                              className={clsx(
+                                'shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold',
+                                state === 'ignored' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'
+                              )}
+                            >
+                              {state === 'ignored' ? '已忽略' : state === 'modified' ? '已修改' : '已处理'}
+                            </span>
+                            <span className="flex-1 text-muted-ink leading-relaxed">{i.text}</span>
+                          </div>
+                          {meta?.reason && <div className="text-subtle-ink">原因：{meta.reason}</div>}
+                          {state !== 'modified' && (
+                            <button
+                              type="button"
+                              onClick={() => markIssue(i, null)}
+                              className="text-[10px] text-brand underline cursor-pointer"
+                            >
+                              恢复待核
+                            </button>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             )}
 

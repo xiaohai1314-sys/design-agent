@@ -113,6 +113,18 @@ describe('parseDiagramItems（SmartArt 文字兜底）', () => {
     )
     expect(parseDiagramItems(tree)).toEqual(['目标', '路径'])
   })
+
+  it('同一节点的多个 run 拼接、多段落以空格连接，不拆成多个节点', () => {
+    const tree = parseXml(
+      `<dgm:dataModel xmlns:dgm="d" xmlns:a="a">
+         <dgm:ptLst>
+           <dgm:pt><dgm:t><a:p><a:r><a:t>目</a:t></a:r><a:r><a:t>标</a:t></a:r></a:p><a:p><a:r><a:t>2027 年</a:t></a:r></a:p></dgm:t></dgm:pt>
+           <dgm:pt><dgm:t><a:p><a:r><a:t>路径</a:t></a:r></a:p></dgm:t></dgm:pt>
+         </dgm:ptLst>
+       </dgm:dataModel>`
+    )
+    expect(parseDiagramItems(tree)).toEqual(['目标 2027 年', '路径'])
+  })
 })
 
 describe('parsePptxDeck 图表 / SmartArt 端到端', () => {

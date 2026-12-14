@@ -303,9 +303,11 @@ export function createPlanTools(params: {
       plan: z.string().describe('单层 plan.json 路径（工作区内）'),
       building_type: z.enum(buildingTypes).optional().describe('建筑类型；不传则用 plan.json 里记的，再没有就按房间名猜'),
       ceiling_height: z.number().optional().describe('吊顶后净高 mm，默认按层高计'),
-      rules: z.string().optional().describe('规则 JSON 路径，默认住宅规则库')
+      rules: z.string().optional().describe('规则 JSON 路径，默认住宅规则库'),
+      region: z.string().optional().describe('地区名，套用规则库 regions 里的地方覆盖；规则库未声明该地区时会报错，不要臆造地方限值'),
+      mandatory_only: z.boolean().optional().describe('只判强条口径（level=must）的规则')
     }),
-    func: async ({ plan, building_type, ceiling_height, rules }) => {
+    func: async ({ plan, building_type, ceiling_height, rules, region, mandatory_only }) => {
       const target = inside(plan, 'plan')
       if (/\.building\.json$/i.test(target)) {
         return '规范初查只接受单层 plan.json。building.json 里每层的平面在 floors[].plan，请先用 plan_extract 按层提取（或从 building.json 拆出），再逐层调用 plan_check。'
@@ -315,6 +317,8 @@ export function createPlanTools(params: {
       if (building_type) args.push('--building-type', building_type)
       if (ceiling_height) args.push('--ceiling-height', String(ceiling_height))
       if (rules) args.push('--rules', inside(rules, 'rules', true))
+      if (region) args.push('--region', region)
+      if (mandatory_only) args.push('--mandatory-only')
       const outPath = target.replace(/\.plan\.json$|\.json$/, '.codecheck.md')
       const before = mtimeOf(outPath)
       const result = await run('plan_codecheck.py', args)

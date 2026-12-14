@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import type { ModelPreviewResult } from '@shared/ipc'
-import { addExternalResources } from './modelExternalResources'
+import { addExternalResources, textureCandidatePaths } from './modelExternalResources'
 import {
   applyXformAndYUp as applyXformAndYUpPure,
   det3 as det3Of,
@@ -241,10 +241,8 @@ export async function convertModelToGlb(
           const tex = mat?.getBitmapTexture?.()
           const fileName = typeof tex?.fileName === 'string' ? tex.fileName.trim() : ''
           if (!fileName || tex.enabled === false) return undefined
-          // Rhino 只存原机器上的路径：先按原路径，再按 .3dm 同目录找同名文件
-          const candidates = isAbsolute(fileName)
-            ? [fileName, join(dirname(filePath), basename(fileName))]
-            : [join(dirname(filePath), fileName), join(dirname(filePath), basename(fileName))]
+          // Rhino 只存原机器上的路径：原路径失效时按相对尾段/同目录/常见贴图子目录找
+          const candidates = textureCandidatePaths(filePath, fileName)
           for (const candidate of candidates) {
             if (!existsSync(candidate)) continue
             const st = statSync(candidate)

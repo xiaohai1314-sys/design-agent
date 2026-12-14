@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { addExternalResources } from '../src/main/modelExternalResources'
+import { addExternalResources, textureCandidatePaths } from '../src/main/modelExternalResources'
 
 /**
  * 外部贴图注册：obj/gltf 之外补 fbx/dae。
@@ -88,5 +88,25 @@ describe('addExternalResources · fbx', () => {
       addExternalResources(fileList, { mainPath: model, ext: 'fbx', mainBytes: new Uint8Array(readFileSync(model)) })
     ).not.toThrow()
     expect(names).toEqual([])
+  })
+})
+
+describe('textureCandidatePaths（.3dm 贴图查找）', () => {
+  const model = join(dir, 'scene.3dm')
+
+  it('Windows 原路径失效时，按相对尾段与常见子目录找同名贴图', () => {
+    const candidates = textureCandidatePaths(model, 'C:\\Users\\designer\\project\\textures\\wood.png')
+    expect(candidates[0]).toBe('C:/Users/designer/project/textures/wood.png')
+    expect(candidates).toContain(join(dir, 'textures', 'wood.png'))
+    expect(candidates).toContain(join(dir, 'wood.png'))
+    expect(candidates).toContain(join(dir, 'maps', 'wood.png'))
+    // 不向上越界到模型目录之外（原路径除外）
+    expect(candidates.slice(1).every((candidate) => candidate.startsWith(dir))).toBe(true)
+  })
+
+  it('相对路径与空名处理', () => {
+    expect(textureCandidatePaths(model, 'tex/brick.jpg')).toContain(join(dir, 'tex', 'brick.jpg'))
+    expect(textureCandidatePaths(model, '')).toEqual([])
+    expect(textureCandidatePaths(model, '..')).toEqual([])
   })
 })

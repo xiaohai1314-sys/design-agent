@@ -9,6 +9,7 @@
   房间轮廓（除非人工拖过顶点）、柱区段、扣柱块、楼梯踏步与洞口、屋面外轮廓都在这里按墙重新算。
 - 人改过的构件带 "manual": true；整份 plan.json 带 review.status = "confirmed"，
   之后 plan_extract 再往同一路径写时会拒绝覆盖（要 --force）。
+- 审核框里逐条标记的「已处理 / 忽略（含原因）」按待核项的 key 存在 review.issues，合入时原样保留。
 - stdout 打印摘要；同目录写 <图名>.revise.json（修订记录、连带变化、警告）。
 """
 import argparse
@@ -34,6 +35,32 @@ from plan_wall import extend_wall_ends, wall_column_spans  # noqa: E402
 
 REVIEW_SCHEMA = "design-agent/plan-review@1"
 PREFIX = {"door": "D", "window": "C", "passage": "P"}
+REVIEW_ISSUE_STATUSES = ("fixed", "ignored")
+
+
+def review_issue_marks(edited):
+    """编辑框交回的逐条处理状态（已处理 / 忽略 + 原因），合入后原样保留在 review.issues 里。"""
+    marks = (edited.get("review") or {}).get("issues")
+    if not isinstance(marks, list):
+        return []
+    out, seen = [], set()
+    for item in marks:
+        if not isinstance(item, dict):
+            continue
+        key = item.get("key")
+        status = item.get("status")
+        if not isinstance(key, str) or not key.strip() or status not in REVIEW_ISSUE_STATUSES:
+            continue
+        key = key.strip()[:200]
+        if key in seen:
+            continue
+        seen.add(key)
+        mark = {"key": key, "status": status}
+        reason = item.get("reason")
+        if isinstance(reason, str) and reason.strip():
+            mark["reason"] = reason.strip()[:300]
+        out.append(mark)
+    return out[:200]
 
 
 # ---------------------------------------------------------------------------
@@ -769,11 +796,13 @@ def revise(base, edited, options=None):
     revised, warnings = rebuild_plan(edited, options)
     mark_manual(revised, revisions)
     effects = side_effects(base, revised)
+    issue_marks = review_issue_marks(edited)
     revised["review"] = {
         "status": "confirmed",
         "revisions": describe(revisions),
         "count": len(revisions),
         "base_summary": {k: (base.get("summary") or {}).get(k) for k in ("walls", "doors", "windows", "rooms", "room_area_m2")},
+        **({"issues": issue_marks} if issue_marks else {}),
     }
     report = {
         "schema": REVIEW_SCHEMA,

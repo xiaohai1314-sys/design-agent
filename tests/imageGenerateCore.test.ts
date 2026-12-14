@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { ImageGenConfig, ModelProviderProfile } from '../src/shared/protocol'
 import {
+  clearImageReviewSidecar,
   resolveCandidateImageChannels,
-  sanitizeImageName
+  sanitizeImageName,
+  saveRenderedImages
 } from '../src/runtime/tools/imageGenerateCore'
 import { profileGeneratesImages } from '../src/runtime/tools/imageCapability'
 
@@ -105,5 +110,42 @@ describe('sanitizeImageName', () => {
 
   it('缺省时给出带时间戳的 render_ 前缀', () => {
     expect(sanitizeImageName(undefined)).toMatch(/^render_\d+$/)
+  })
+})
+
+describe('覆盖出图时清理旧审图记录', () => {
+  it('同名效果图重写后，旧 .imagereview.json 不再留在磁盘上', () => {
+    const root = mkdtempSync(join(tmpdir(), 'design-agent-sidecar-'))
+    try {
+      const renders = join(root, 'renders')
+      mkdirSync(renders, { recursive: true })
+      const sidecar = join(renders, '客厅.imagereview.json')
+      writeFileSync(sidecar, '{"kind":"image_review"}')
+
+      // 最小 PNG 头，够 imagePathWithMagicExt 识别为 png
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+      const paths = saveRenderedImages({
+        rootDir: root,
+        safeName: '客厅',
+        bufs: [png],
+        prompt: '客厅效果图',
+        sourceTool: 'generate_image'
+      })
+
+      expect(paths).toHaveLength(1)
+      expect(existsSync(paths[0])).toBe(true)
+      expect(existsSync(sidecar)).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('没有旧审图记录时也正常（force 删除不报错）', () => {
+    const root = mkdtempSync(join(tmpdir(), 'design-agent-sidecar-'))
+    try {
+      expect(() => clearImageReviewSidecar(join(root, 'renders', '新图.png'))).not.toThrow()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

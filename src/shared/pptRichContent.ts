@@ -171,16 +171,40 @@ function richText(node: XmlNode | undefined): string | undefined {
   return text || undefined
 }
 
-/** SmartArt 只取节点文字，按出现顺序去重（drawing 缺失时的兜底） */
+/**
+ * SmartArt 只取节点文字，按出现顺序去重（drawing 缺失时的兜底）。
+ * 按 dgm:pt 节点拼：同一节点内多个 a:r run 拼接、多个 a:p 段落以空格连接，
+ * 避免「目」「标」这类拆开的 run 被当成两个节点；无 pt 结构时退回逐 a:t。
+ */
 export function parseDiagramItems(tree: XmlNode): string[] {
   const seen = new Set<string>()
   const items: string[] = []
-  for (const t of findAllDesc(tree, 't')) {
-    const text = t.text.trim()
-    if (!text || seen.has(text)) continue
+  const push = (raw: string): boolean => {
+    const text = raw.replace(/\s+/g, ' ').trim()
+    if (!text || seen.has(text)) return items.length < 40
     seen.add(text)
     items.push(text)
-    if (items.length >= 40) break
+    return items.length < 40
+  }
+  const points = findAllDesc(tree, 'pt')
+  if (points.length > 0) {
+    for (const point of points) {
+      const paragraphs = findAllDesc(point, 'p').map((paragraph) =>
+        findAllDesc(paragraph, 't')
+          .map((t) => t.text)
+          .join('')
+      )
+      const text =
+        paragraphs.filter((paragraph) => paragraph.trim()).join(' ') ||
+        findAllDesc(point, 't')
+          .map((t) => t.text)
+          .join('')
+      if (!push(text)) break
+    }
+    return items
+  }
+  for (const t of findAllDesc(tree, 't')) {
+    if (!push(t.text)) break
   }
   return items
 }
