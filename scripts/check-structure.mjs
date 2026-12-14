@@ -24,7 +24,6 @@ const DEFAULT_MAX_LINES = 800
 const LEGACY_FROZEN = new Map([
   ['src/renderer/src/components/CadViewerPanel.tsx', 1261],
   ['src/renderer/src/components/ModelViewerPanel.tsx', 1042],
-  ['src/renderer/src/components/PptWorkbenchPanel.tsx', 1140],
 ])
 const SCAN_DIRS = ['src/runtime', 'src/main', 'src/renderer/src', 'src/preload', 'src/shared']
 const EXTS = new Set(['.ts', '.tsx'])
