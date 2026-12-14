@@ -58,6 +58,7 @@ const api: DesignAgentBridgeApi = {
     setPermissionMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.AgentSetPermissionMode, mode),
     pickFiles: () => ipcRenderer.invoke(IPC_CHANNELS.AgentPickFiles),
     pickFolder: (purpose) => ipcRenderer.invoke(IPC_CHANNELS.AgentPickFolder, purpose),
+    liveThreads: () => ipcRenderer.invoke(IPC_CHANNELS.AgentLiveThreads),
     onEvent: (listener) => {
       const wrapped = (_event: Electron.IpcRendererEvent, data: RuntimeOutbound): void => {
         listener(data)

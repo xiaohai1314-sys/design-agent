@@ -213,6 +213,8 @@ interface ActiveTurnState {
   deliverables: Deliverable[]
   /** 本轮权限模式：「全部允许」只提升当前这一轮，不影响其他会话 */
   permissionMode: PermissionMode
+  /** 终态事件已发出、正在收尾（落盘 / 关 MCP）：此时新消息应等槽位释放，而不是报「已有任务在执行」 */
+  finishing: boolean
 }
 
 let globalPermissionMode: PermissionMode = 'default'
@@ -226,6 +228,30 @@ const activeTurns = new Map<string, ActiveTurnState>()
 const pendingSteers = new Map<string, string[]>()
 /** 每个会话当前轮的后台异步子任务取消器：前端卡片「取消」按 taskId 调用 */
 const asyncTaskCancellers = new Map<string, (taskId: string) => void>()
+/** 回合收尾（落盘 / 关 MCP）期间到达的新消息：在此等槽位释放，避免误报「已有任务在执行」 */
+const turnDoneWaiters = new Map<string, Set<() => void>>()
+/** 收尾有 10s 上限（见 turnOutcome.closeWithTimeout），等待留出余量 */
+const TURN_SLOT_WAIT_MS = 15_000
+
+function waitForTurnSlot(threadId: string, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const waiters = turnDoneWaiters.get(threadId) ?? new Set<() => void>()
+    const wake = (): void => {
+      if (timer) clearTimeout(timer)
+      waiters.delete(wake)
+      if (waiters.size === 0) turnDoneWaiters.delete(threadId)
+      resolve(true)
+    }
+    waiters.add(wake)
+    turnDoneWaiters.set(threadId, waiters)
+    timer = setTimeout(() => {
+      waiters.delete(wake)
+      if (waiters.size === 0) turnDoneWaiters.delete(threadId)
+      resolve(false)
+    }, timeoutMs)
+  })
+}
 
 /** 最多缓存多少个会话的上下文；超出后淘汰最久未使用的 threadId */
 const MAX_CACHED_THREADS = 20
@@ -944,7 +970,7 @@ async function applySuspendedResolution(params: {
 
 /** 单轮步数上限自动暂停的用户提示（与 aborted 事件一起发出） */
 const STEP_LIMIT_NOTICE =
-  '\n\n---\n⚠️ 本轮工具调用已达单轮步数上限（80 步）而自动暂停，当前生成的脚本、图片与对话上下文均已保留。请点击下方「从中断处继续」接着完成剩余步骤并交付成品。'
+  '\n\n---\n⚠️ 本轮工具调用已达单轮步数上限（80 步）而自动暂停，当前生成的脚本、图片与对话上下文均已保留。请在输入框发送「继续」，接着完成剩余步骤并交付成品。'
 
 async function executeTurn(
   msg:
@@ -973,16 +999,23 @@ async function executeTurn(
   } = msg
   const turnDiagnostics = new DiagnosticRecorder(rootDir)
 
-  if (activeTurns.has(threadId)) {
-    post({
-      type: 'error',
-      requestId,
-      threadId,
-      kind: 'preflight',
-      message: 'Turn already in flight',
-      userMessage: '当前会话已有任务正在执行，请等待完成或先点击停止。'
-    })
-    return
+  const existingTurn = activeTurns.get(threadId)
+  if (existingTurn) {
+    // 终态事件已发出、只剩收尾（落盘 / 关 MCP）时，等槽位释放再继续：
+    // 用户刚发送「继续」很容易撞上这段窗口，直接拒绝会让人以为任务还卡着。
+    // 回合仍在真正执行（finishing=false）则维持原语义：立即拒绝，由界面排队。
+    const released = existingTurn.finishing && (await waitForTurnSlot(threadId, TURN_SLOT_WAIT_MS))
+    if (!released || activeTurns.has(threadId)) {
+      post({
+        type: 'error',
+        requestId,
+        threadId,
+        kind: 'preflight',
+        message: 'Turn already in flight',
+        userMessage: '当前会话已有任务正在执行，请等待完成或先点击停止。'
+      })
+      return
+    }
   }
 
   if (msg.permissionMode) {
@@ -1023,7 +1056,8 @@ async function executeTurn(
     pendingPerspectiveCalibration: null,
     pendingPlanReview: null,
     deliverables: [],
-    permissionMode: initialPermissionMode
+    permissionMode: initialPermissionMode,
+    finishing: false
   }
 
   // 跨软件重启恢复同一 threadId 的完整 LLM 上下文（Checkpoint）
@@ -1444,8 +1478,15 @@ ${deferredMcp.summaryHint}`
   } catch (err) {
     reportTurnError(outcomeCtx, err)
   } finally {
+    // 先标记收尾：此后到达的新消息会等槽位释放，而不是被误判成并发任务
+    turnState.finishing = true
     await cleanupTurn(outcomeCtx)
     activeTurns.delete(threadId)
+    const waiters = turnDoneWaiters.get(threadId)
+    if (waiters) {
+      for (const wake of [...waiters]) wake()
+      turnDoneWaiters.delete(threadId)
+    }
     // 回合收尾后才到的 btw 消息：接在历史末尾留给下一回合，并补写一次断点，不能丢
     const leftoverSteers = pendingSteers.get(threadId)
     if (leftoverSteers && leftoverSteers.length > 0) {

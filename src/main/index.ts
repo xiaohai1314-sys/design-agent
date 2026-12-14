@@ -70,6 +70,7 @@ import {
   registerSystemIpc
 } from './ipc/system'
 import type { MainIpcDeps } from './ipc/types'
+import { installTextContextMenu } from './textContextMenu'
 
 let mainWindow: BrowserWindow | null = null
 let nativeThemeListenerAttached = false
@@ -267,6 +268,8 @@ function createMainWindow(): void {
       nodeIntegration: false
     }
   })
+
+  installTextContextMenu(mainWindow)
 
   mainWindow.on('maximize', () => {
     mainWindow?.webContents.send(IPC_CHANNELS.WindowMaximizeChanged, true)

@@ -72,6 +72,8 @@ export const IPC_CHANNELS = {
   AgentSaveAnnotatedImage: 'agent:save-annotated-image',
   AgentWriteTempImage: 'agent:write-temp-image',
   AgentEvent: 'agent:event',
+  /** 查询主进程当前仍在运行的会话：渲染层重载后据此恢复「运行中」状态 */
+  AgentLiveThreads: 'agent:live-threads',
 
   WindowMinimize: 'window:minimize',
   WindowMaximizeToggle: 'window:maximize-toggle',
@@ -1027,6 +1029,8 @@ export interface DesignAgentBridgeApi {
     setPermissionMode: (mode: PermissionMode) => Promise<PermissionMode>
     pickFiles: () => Promise<AgentAttachment[]>
     pickFolder: (purpose?: 'project' | 'library' | 'model-settings') => Promise<string | null>
+    /** 渲染层重载/重启后恢复运行状态：返回主进程仍在跑的会话 id */
+    liveThreads: () => Promise<string[]>
     onEvent: (listener: (event: RuntimeOutbound) => void) => () => void
   }
   tasks: {

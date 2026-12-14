@@ -120,8 +120,31 @@ export async function cleanupTurn(ctx: TurnOutcomeContext): Promise<void> {
     ctx.history.splice(0, ctx.history.length, ...cleanHist)
     saveRuntimeCheckpoint(ctx.transcriptPath, ctx.threadId, ctx.turnNum, ctx.history)
     ctx.cancelAsyncJobs()
-    await ctx.closeMcp()
+    await closeWithTimeout(ctx.closeMcp, MCP_CLOSE_TIMEOUT_MS)
   } catch (cleanupErr) {
     console.error('[runtime] turn cleanup failed:', cleanupErr)
+  }
+}
+
+/** 关闭 MCP 不能无限等：某个连接器卡死会一直占着回合槽位，界面点「继续」永远被拒 */
+const MCP_CLOSE_TIMEOUT_MS = 10_000
+
+async function closeWithTimeout(close: () => Promise<void>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      console.warn('[runtime] MCP close timed out; releasing turn slot anyway')
+      resolve()
+    }, timeoutMs)
+  })
+  try {
+    await Promise.race([
+      close().catch((err) => {
+        console.error('[runtime] MCP close failed:', err)
+      }),
+      timeout
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 }

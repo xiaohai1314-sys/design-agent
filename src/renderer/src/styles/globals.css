@@ -1,6 +1,53 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* 两种侧栏视图常驻，固定内容宽度，宽度动画只裁切展开视图。 */
+.workspace-sidebar {
+  width: var(--shell-sidebar-width);
+  transition: width 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.workspace-sidebar[data-collapsed="true"] {
+  width: 48px;
+}
+
+.workspace-sidebar__rail {
+  width: 47px;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 100ms ease, visibility 0s linear 100ms;
+}
+
+.workspace-sidebar[data-collapsed="true"] .workspace-sidebar__rail {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.workspace-sidebar__expanded {
+  width: calc(var(--shell-sidebar-width) - 1px);
+}
+
+.workspace-sidebar__expanded-clip {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 140ms ease, visibility 0s;
+}
+
+.workspace-sidebar[data-collapsed="true"] .workspace-sidebar__expanded-clip {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 100ms ease, visibility 0s linear 100ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-sidebar,
+  .workspace-sidebar__rail,
+  .workspace-sidebar__expanded-clip {
+    transition: none;
+  }
+}
+
 :root {
   --shell-sidebar-width: 232px;
   /* 分层（对标 Codex 实测）：侧栏/标题栏浅蓝 chrome / 内容区纯白阅读面 / 内部块冷蓝灰填充 */

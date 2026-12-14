@@ -122,6 +122,11 @@ export interface WorkspaceState {
   regulationStats: RegulationStatsResult | null
   generalSettings: AppGeneralSettings | null
   slices: Record<string, ThreadSlice>
+  /**
+   * 主进程确认仍在运行的会话 id（init 时回读、终态事件时移除）。
+   * 渲染层重载会丢失 slices 里的 running 标记，靠它恢复「运行中」，避免误判空闲后被运行时拒绝。
+   */
+  liveThreadIds: string[]
   permissionMode: PermissionMode
   thinkingEnabled: boolean
   aiSchemeMode: boolean

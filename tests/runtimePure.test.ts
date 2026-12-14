@@ -142,4 +142,18 @@ describe('createChatModel（模型工厂）', () => {
     expect(kwargs?.model).toBe('test-model')
     expect(kwargs?.anthropicApiUrl).toBe('https://api.anthropic.com')
   })
+  it('thinking 关闭时显式下发 disabled（兼容中转不会再把 reasoning effort 默认拉高）', () => {
+    const m = createChatModel({ ...base, protocol: 'anthropic', baseUrl: 'http://127.0.0.1:8788' })
+    const kwargs = (m as unknown as { lc_kwargs?: { thinking?: unknown } }).lc_kwargs
+    expect(kwargs?.thinking).toEqual({ type: 'disabled' })
+  })
+  it('thinking 开启且模型支持时下发 enabled 与预算', () => {
+    const m = createChatModel(
+      { ...base, protocol: 'anthropic', baseUrl: 'http://127.0.0.1:8788', supportsThinking: true },
+      { thinking: true }
+    )
+    const kwargs = (m as unknown as { lc_kwargs?: { thinking?: { type?: string; budget_tokens?: number } } }).lc_kwargs
+    expect(kwargs?.thinking?.type).toBe('enabled')
+    expect(kwargs?.thinking?.budget_tokens ?? 0).toBeGreaterThan(0)
+  })
 })

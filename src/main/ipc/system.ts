@@ -59,6 +59,9 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
   })
 
   ipcMain.handle(IPC_CHANNELS.AgentGetPermissionMode, () => store.getPermissionMode())
+  // 渲染层重载（HMR / 刷新）会丢掉内存里的 running 标记，但主进程仍知道哪些会话在跑：
+  // 初始化时回读一次，避免界面误判空闲、发送后被运行时以「已有任务正在执行」拒绝。
+  ipcMain.handle(IPC_CHANNELS.AgentLiveThreads, () => [...deps.liveRuntimeThreads])
   ipcMain.handle(IPC_CHANNELS.AgentSetPermissionMode, (_e, mode: PermissionMode) => {
     const saved = store.setPermissionMode(mode)
     runtimeHost.send({ type: 'set_permission_mode', permissionMode: saved })

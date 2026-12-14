@@ -4,7 +4,6 @@ import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import type { ImageGenConfig } from '@shared/protocol'
 import type { GenerateVideoToolData } from '@shared/videoTypes'
-import { resolveImageChannels } from '@shared/imageChannels'
 import { resolveToolCallId } from './callId'
 import { mimeForExt } from './imageChannelExec'
 import { compressImageUnderLimit } from './imageResize'
@@ -15,7 +14,12 @@ import {
   runVideoGeneration,
   type VideoProgressEvent
 } from './videoChannelExec'
-import { pendingVideoTasks, resolveResumeChannel, upsertVideoTaskLedger } from './videoTaskLedger'
+import {
+  pendingVideoTasks,
+  resolveResumeChannel,
+  upsertVideoTaskLedger,
+  videoCapableChannels
+} from './videoTaskLedger'
 import { extractKeyFrames, probeVideo, type VideoProbeDeps } from './videoProbe'
 import { resolveTarget, type ApprovalGate } from './workspaceTools'
 
@@ -122,9 +126,8 @@ export function createVideoTools(params: {
   /** 三帧视觉质检：调用方已按开关与视觉模型可用性决定是否传入 */
   describeFrame?: (imagePath: string) => Promise<string>
 }): DynamicStructuredTool[] {
-  const channels = resolveImageChannels(params.imageGenConfig).filter(
-    (c) => c.enabled && resolveVideoProtocol(c) !== null
-  )
+  // 与生图总开关解耦（同深度/3D 口径），与 videoCapableChannels / 前端入口保持单一来源
+  const channels = videoCapableChannels(params.imageGenConfig)
   if (channels.length === 0) return []
 
   const tool = new DynamicStructuredTool({

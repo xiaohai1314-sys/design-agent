@@ -24,7 +24,7 @@ import {
   stripImageGenParams
 } from '../imageGenParams'
 import { ImageGenParamsButton } from './ImageGenParamsPanel'
-import { imageChannelsOf, resolveImageChannels } from '@shared/imageChannels'
+import { imageChannelsOf, resolveVideoChannels } from '@shared/imageChannels'
 import { useWorkspaceStore } from '../store/useWorkspaceStore'
 
 /**
@@ -119,9 +119,7 @@ export const ComposerPromptTools: React.FC<{
   // 视频渠道校验：没有渠道启用视频协议时运行时不会注册 generate_video，
   // 开关置灰并指路设置页，避免用户发出“视频模式”提示词后智能体无工具可调
   const modelSettings = useWorkspaceStore((s) => s.modelSettings)
-  const hasVideoChannel = resolveImageChannels(modelSettings?.imageGen).some(
-    (c) => c.enabled && c.video?.enabled === true
-  )
+  const hasVideoChannel = resolveVideoChannels(modelSettings?.imageGen).length > 0
   // 输入区直接选本轮生图渠道（不再只能经模版/一键同款间接触发）
   const pendingChannelId = useWorkspaceStore((s) => s.pendingImageChannelId)
   const setPendingChannelId = useWorkspaceStore((s) => s.setPendingImageChannelId)

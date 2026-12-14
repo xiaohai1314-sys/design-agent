@@ -12,7 +12,7 @@ export function settleCompletedTodos(todos: TodoItem[]): TodoItem[] {
 }
 
 /**
- * 仅当上一轮因中断/报错结束且仍有未完成步骤时（如 80 步自动中断后点「从中断处继续」），
+ * 仅当上一轮因中断/报错结束且仍有未完成步骤时（如 80 步自动中断后发送「继续」），
  * 继承该未完成计划进度；若上一轮已自然完成，则返回空数组以免跨轮残留旧计划。
  */
 export function inheritInterruptedTodos(turns: PersistedTurnItem[]): TodoItem[] {

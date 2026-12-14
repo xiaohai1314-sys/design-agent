@@ -4,6 +4,7 @@ import {
   runDepthEstimation,
   type ResolvedDepthProtocol
 } from '../src/runtime/tools/depthChannelExec'
+import { testImageChannelConnection } from '../src/main/imageChannelTestService'
 
 /**
  * 深度通道两种模式：
@@ -135,5 +136,45 @@ describe('runDepthEstimation 异步模式', () => {
       { fetchImpl }
     )
     expect(bytes.length).toBe(IMG_BYTES)
+  })
+})
+
+describe('testImageChannelConnection 深度协议探活前置校验', () => {
+  it('baseUrl 为空时明确提示未配置 Base URL，不误报探活地址不安全', async () => {
+    const res = await testImageChannelConnection(
+      {
+        id: 'd1',
+        name: '深度测试',
+        enabled: true,
+        baseUrl: '',
+        apiKey: 'sk-test',
+        model: 'depth-anything',
+        protocol: 'auto',
+        depth: { enabled: true, submitPath: '/depth' }
+      },
+      'depth'
+    )
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('未配置 Base URL')
+    expect(res.error).not.toContain('探活地址不安全')
+  })
+
+  it('baseUrl 缺少协议头时提示地址格式无效，不误报探活地址不安全', async () => {
+    const res = await testImageChannelConnection(
+      {
+        id: 'd2',
+        name: '深度测试',
+        enabled: true,
+        baseUrl: 'depth.example.com',
+        apiKey: 'sk-test',
+        model: 'depth-anything',
+        protocol: 'auto',
+        depth: { enabled: true, submitPath: '/depth' }
+      },
+      'depth'
+    )
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('探活地址格式无效')
+    expect(res.error).not.toContain('探活地址不安全')
   })
 })

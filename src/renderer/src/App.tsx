@@ -12,7 +12,7 @@ import { ChatView } from './components/chat/ChatView'
 import { HomeView } from './components/home/HomeView'
 import { PageTabs } from './components/layout/PageTabs'
 import { usePageTabs } from './hooks/usePageTabs'
-import { useSidebarCollapsed } from './hooks/useSidebarCollapsed'
+import { SIDEBAR_EXPAND_EVENT } from './hooks/useSidebarCollapsed'
 import { useDirectImageEditPath } from './hooks/useDirectImageEditPath'
 import { useQuickChip } from './hooks/useQuickChip'
 import { WindowTitleBar } from './components/layout/WindowTitleBar'
@@ -170,7 +170,6 @@ export const App: React.FC = () => {
   const { openPages, openPage, closePage } = usePageTabs(activeView, setActiveView)
   const [sendError, setSendError] = useState<string | null>(null)
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
-  const [sidebarCollapsed, toggleSidebarCollapsed, expandSidebar] = useSidebarCollapsed()
   const [layerTemplates, setLayerTemplates] = useState<CalibrationLayerTemplate[]>([])
   const taskSearchInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -485,7 +484,7 @@ export const App: React.FC = () => {
         }}
         onFocusSearch={() => {
           if (activeView === 'calibration') setActiveView('chat')
-          if (sidebarCollapsed) expandSidebar()
+          window.dispatchEvent(new Event(SIDEBAR_EXPAND_EVENT))
           requestAnimationFrame(() => taskSearchInputRef.current?.focus())
         }}
         themeMode={generalSettings?.themeMode ?? 'light'}
@@ -524,8 +523,6 @@ export const App: React.FC = () => {
       <WorkspaceSidebar
         activeView={activeView}
         composerMode={composerMode}
-        collapsed={sidebarCollapsed}
-        onToggleCollapsed={toggleSidebarCollapsed}
         onNewTask={() => {
           setComposerMode('general')
           setActiveView('chat')

@@ -55,9 +55,16 @@ export function sanitizeVideoProtocol(
     lastFrameField: str('lastFrameField'),
     durationField: str('durationField'),
     ratioField: str('ratioField'),
-    resolutionField: str('resolutionField')
+    resolutionField: str('resolutionField'),
+    seedField: str('seedField'),
+    cameraField: str('cameraField')
   }
   return out
+}
+
+/** 渠道的视频生成是否可用：渠道本身可用 + 视频协议开关显式开启 */
+export function channelVideoEnabled(ch: ImageGenChannel): boolean {
+  return ch.enabled !== false && ch.video?.enabled === true
 }
 
 /** 深度估计协议子配置清洗（建模真实度第 3 项）：与视频协议同口径——只保留已知字段，enabled 仅显式 true 才开启 */
@@ -253,17 +260,48 @@ export function channelRefCapacity(
   return 1
 }
 
+/** 深度 / 3D / 视频协议的本地 HTTP 免 Key 判定（仅限本机回环地址） */
+function isLocalHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim())
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+    return (
+      parsed.protocol === 'http:' &&
+      (host === '127.0.0.1' || host === 'localhost' || host === '::1')
+    )
+  } catch {
+    return false
+  }
+}
+
 /**
- * 深度 / 图生 3D 用的渠道列表：**与生图总开关解耦**。
- * 生图总开关只约束「出图」这一路；深度与建模协议是渠道上的独立开关，
- * 用户关掉生图但配了深度服务时，深度工具仍应可用。
- * 注意 normalizeImageGenConfig 会用总开关覆盖主渠道的 enabled，这里按原始配置还原。
+ * 深度 / 图生 3D / 视频用的渠道列表：**与生图总开关解耦**。
+ * 生图总开关只约束「出图」这一路；深度、图生 3D 与视频协议是渠道上的独立开关，
+ * 用户关掉生图但配了对应服务时，这些工具仍应可用。
+ * 主渠道没有独立的渠道开关：normalizeImageGenConfig 会把总开关镜像进 channels[0].enabled，
+ * 所以这里不能拿它判断协议能力（否则关掉生图总开关会把主渠道的视频/深度/3D 一起关掉）。
+ * 主渠道协议是否可用只由协议自身的 enabled 决定；备用渠道仍按各自的 enabled。
  */
 export function modelingChannelsOf(config?: ImageGenConfig): ImageGenChannel[] {
   if (!config) return []
   const raw = config.channels ?? []
   const normalized = normalizeImageGenConfig(config).channels ?? []
-  return normalized.map((c, i) => ({ ...c, enabled: raw[i]?.enabled ?? c.enabled }))
+  return normalized.map((c, i) => ({
+    ...c,
+    enabled: i === 0 ? true : (raw[i]?.enabled ?? c.enabled)
+  }))
+}
+
+/**
+ * 视频工具与前端入口共用的渠道解析：**与生图总开关解耦**（同深度/3D 口径）。
+ * 只要渠道自身启用、显式开启了视频协议，且具备凭据（API Key / controlnet / 本地回环 HTTP）即可用。
+ */
+export function resolveVideoChannels(config?: ImageGenConfig): ImageGenChannel[] {
+  return modelingChannelsOf(config).filter(
+    (c) =>
+      channelVideoEnabled(c) &&
+      (Boolean(c.apiKey.trim()) || c.protocol === 'controlnet' || isLocalHttpUrl(c.baseUrl))
+  )
 }
 
 export function sortChannelsForRole(

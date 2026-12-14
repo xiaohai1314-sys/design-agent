@@ -47,6 +47,9 @@ export function withRequestTimeout(parentSignal: AbortSignal, timeoutMs: number)
 
 // Gemini / Nano-Banana 类中转生图模型通常原生走 /chat/completions，先走对话生图可省去 /images/* 60s 无效等待与重连超时
 export const CHAT_IMAGE_FIRST_RE = /(gemini-|nano-?banana|banana)/i
+// OpenAI 系生图模型（gpt-image / dall-e）只在 /images/* 暴露：拿它去请求 /chat/completions 必然 400，
+// 兜底只会多一次无效请求并把报错搅浑（"This model is not supported on the Chat Completions endpoint"）
+export const IMAGE_ONLY_MODEL_RE = /(gpt-image|dall-e)/i
 export const IMAGE_REQUEST_TIMEOUT_MS = 90000
 
 export function formatFetchError(err: unknown, parentSignal: AbortSignal, timeoutSec: number): string {
@@ -455,12 +458,16 @@ export async function runImageOnChannel(params: {
     }
   }
 
+  // OpenAI 系生图模型没有对话出图端点：images 失败后不必再打一次注定 400 的 /chat/completions
+  const chatFallbackUsable =
+    channel.protocol === 'chat-first' || !IMAGE_ONLY_MODEL_RE.test(targetModel)
+
   if (chatFirst) {
     await tryChatApi()
     if (!imgBufs) await tryImagesApi()
   } else {
     await tryImagesApi()
-    if (!imgBufs) await tryChatApi()
+    if (!imgBufs && chatFallbackUsable) await tryChatApi()
   }
 
   if (!imgBufs) {

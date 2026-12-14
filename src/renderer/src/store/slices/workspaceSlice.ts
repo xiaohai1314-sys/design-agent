@@ -40,7 +40,8 @@ export const createWorkspaceSlice: StateSliceCreator = (set, get) => ({
           [taskId]: {
             ...prev,
             turns: transcript,
-            running: prev.running || hasRestoredPending,
+            // 主进程仍认为该会话在跑（渲染层重载后 slices.running 会丢）：一并恢复运行态
+            running: prev.running || hasRestoredPending || state.liveThreadIds.includes(taskId),
             ...(restoredPending ?? {}),
             latestTodos:
               prev.running && prev.latestTodos.length > 0

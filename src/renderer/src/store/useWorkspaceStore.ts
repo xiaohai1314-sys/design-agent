@@ -104,6 +104,7 @@ function composeStore(set: (partial: Partial<WorkspaceState> | ((state: Workspac
   regulationStats: null,
   generalSettings: null,
   slices: {},
+  liveThreadIds: [],
   permissionMode: 'default',
   thinkingEnabled: false,
   aiSchemeMode: true,
@@ -128,7 +129,7 @@ function composeStore(set: (partial: Partial<WorkspaceState> | ((state: Workspac
     if (initInFlight) return initInFlight
 
     initInFlight = (async () => {
-      const [tasks, projects, modelSettings, permissionMode, skills, mcpConnectors, recentFiles, generalSettings, regulationStats, taskSnapshots] =
+      const [tasks, projects, modelSettings, permissionMode, skills, mcpConnectors, recentFiles, generalSettings, regulationStats, taskSnapshots, liveThreadIds] =
         await Promise.all([
           window.designAgent.tasks.list(),
           window.designAgent.projects.list(),
@@ -139,7 +140,11 @@ function composeStore(set: (partial: Partial<WorkspaceState> | ((state: Workspac
           window.designAgent.recentFiles.list(),
           window.designAgent.settings.getGeneral(),
           window.designAgent.regulations.stats(),
-          window.designAgent.tasks.snapshots()
+          window.designAgent.tasks.snapshots(),
+          // 旧版 preload 没有该接口（开发态渲染层先于主进程热更）：缺省按无运行任务处理
+          typeof window.designAgent.agent.liveThreads === 'function'
+            ? window.designAgent.agent.liveThreads()
+            : Promise.resolve([])
         ])
 
       offAgentEvents?.()
@@ -164,7 +169,8 @@ function composeStore(set: (partial: Partial<WorkspaceState> | ((state: Workspac
         mcpConnectors,
         recentFiles,
         generalSettings,
-        regulationStats
+        regulationStats,
+        liveThreadIds
       })
 
       void get().refreshCcSwitchCandidates()

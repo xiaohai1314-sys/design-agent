@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   channelDepthEnabled,
   channelRefCapacity,
+  channelVideoEnabled,
   isProtocolOnlyChannel,
   modelingChannelsOf,
   normalizeImageGenConfig,
   resolveImageGenChannels,
+  resolveVideoChannels,
   sortChannelsForRole
 } from '@shared/imageChannels'
 import { channelMaxRefImages } from '../src/runtime/tools/imageChannelExec'
@@ -248,9 +250,40 @@ describe('modelingChannelsOf（深度/3D 与生图总开关解耦）', () => {
     expect(channelDepthEnabled(channels[0])).toBe(true)
   })
 
-  it('渠道自身被关掉时不可用（总开关开着也一样）', () => {
-    const channels = modelingChannelsOf(withDepth(false, true))
-    expect(channelDepthEnabled(channels[0])).toBe(false)
+  it('主渠道的 enabled 是总开关镜像，不作为协议开关：总开关关闭时 depth 仍可用', () => {
+    // UI 关掉生图总开关后落盘的形态：channels[0].enabled 被 normalize 写成 false
+    const channels = modelingChannelsOf(withDepth(false, false))
+    expect(channels).toHaveLength(1)
+    expect(channels[0].enabled).toBe(true)
+    expect(channelDepthEnabled(channels[0])).toBe(true)
+  })
+
+  it('备用渠道仍按各自的 enabled 判定', () => {
+    const cfg = {
+      enabled: true,
+      baseUrl: 'https://img.example.com/v1',
+      apiKey: 'sk-main',
+      model: 'gpt-image-1',
+      channels: [
+        channel({
+          id: 'primary',
+          baseUrl: 'https://img.example.com/v1',
+          apiKey: 'sk-main',
+          depth: { enabled: true, submitPath: '/depth' }
+        }),
+        channel({
+          id: 'backup-off',
+          enabled: false,
+          baseUrl: 'https://d.example.com',
+          apiKey: 'sk-d',
+          model: 'depth-anything',
+          depth: { enabled: true, submitPath: '/depth' }
+        })
+      ]
+    } as never
+    const channels = modelingChannelsOf(cfg)
+    expect(channelDepthEnabled(channels[0])).toBe(true)
+    expect(channelDepthEnabled(channels[1])).toBe(false)
   })
 
   it('无配置返回空数组', () => {
@@ -260,5 +293,72 @@ describe('modelingChannelsOf（深度/3D 与生图总开关解耦）', () => {
   it('不影响出图链路的既有语义（resolveImageGenChannels 仍受总开关约束）', () => {
     expect(resolveImageGenChannels(withDepth(true, false) as never)).toEqual([])
     expect(modelingChannelsOf(withDepth(true, false))).toHaveLength(1)
+  })
+})
+
+describe('resolveVideoChannels（视频协议与生图总开关解耦）', () => {
+  it('关闭生图总开关后，已启用视频协议的备用渠道仍可解析，且不影响生图总开关语义', () => {
+    const cfg = {
+      enabled: false,
+      baseUrl: 'https://img.example.com/v1',
+      apiKey: 'sk-main',
+      model: 'gpt-image-1',
+      channels: [
+        channel({ id: 'primary', enabled: false, baseUrl: 'https://img.example.com/v1', apiKey: 'sk-main' }),
+        channel({
+          id: 'kling-backup',
+          enabled: true,
+          baseUrl: '',
+          apiKey: 'sk-kling',
+          video: { enabled: true, preset: 'kling', model: 'kling-v1' }
+        }),
+        channel({
+          id: 'local-video',
+          enabled: true,
+          baseUrl: 'http://127.0.0.1:8188',
+          apiKey: '',
+          video: { enabled: true, submitPath: '/videos' }
+        }),
+        channel({
+          id: 'cloud-no-key',
+          enabled: true,
+          baseUrl: 'https://video.example.com',
+          apiKey: '',
+          video: { enabled: true }
+        }),
+        channel({
+          id: 'disabled-video',
+          enabled: false,
+          baseUrl: 'https://video.example.com',
+          apiKey: 'sk-disabled',
+          video: { enabled: true }
+        })
+      ]
+    } as never
+
+    expect(resolveImageGenChannels(cfg)).toEqual([])
+    expect(resolveVideoChannels(cfg).map((c) => c.id)).toEqual(['kling-backup', 'local-video'])
+    expect(channelVideoEnabled(channel({ enabled: true, video: { enabled: true } }))).toBe(true)
+    expect(channelVideoEnabled(channel({ enabled: false, video: { enabled: true } }))).toBe(false)
+  })
+
+  it('主渠道启用视频协议时，关闭生图总开关（channels[0].enabled 被镜像为 false）仍可解析', () => {
+    const cfg = {
+      enabled: false,
+      baseUrl: 'https://img.example.com/v1',
+      apiKey: 'sk-main',
+      model: 'gpt-image-1',
+      channels: [
+        channel({
+          id: 'primary',
+          enabled: false,
+          baseUrl: 'https://img.example.com/v1',
+          apiKey: 'sk-main',
+          video: { enabled: true, preset: 'kling', model: 'kling-v1' }
+        })
+      ]
+    } as never
+    expect(resolveImageGenChannels(cfg)).toEqual([])
+    expect(resolveVideoChannels(cfg).map((c) => c.id)).toEqual(['primary'])
   })
 })

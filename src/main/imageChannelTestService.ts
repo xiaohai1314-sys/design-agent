@@ -283,6 +283,9 @@ async function probeVideoOrMeshProtocol(
       // 用 GET 探测可达性与鉴权，绝不触发真实推理（避免扣费）：
       // 异步模式探轮询端点（提交端点通常只接受 POST），同步模式探提交端点
       const base = channel.baseUrl.trim().replace(/\/+$/, '')
+      if (!base) {
+        return done({ ok: false, error: '未配置 Base URL，请先填写深度服务地址后再测试' })
+      }
       const rawPath = (proto.async && proto.pollPath ? proto.pollPath : proto.submitPath || '/depth')
         .trim()
         .replace('{taskId}', 'probe-check')
@@ -303,13 +306,20 @@ async function probeVideoOrMeshProtocol(
     if (isMaskedKey(channel.apiKey)) {
       return done({ ok: false, error: '当前为脱敏占位 Key，请重新输入真实 Key 后再测试' })
     }
-    let isLocalTarget = false
+    let parsed: URL
     try {
-      const parsed = new URL(targetUrl)
-      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
-      isLocalTarget =
-        parsed.protocol === 'http:' &&
-        (host === '127.0.0.1' || host === 'localhost' || host === '::1')
+      parsed = new URL(targetUrl)
+    } catch {
+      return done({
+        ok: false,
+        error: `探活地址格式无效（请检查 Base URL，需包含 http:// 或 https://）：${targetUrl}`
+      })
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+    const isLocalTarget =
+      parsed.protocol === 'http:' &&
+      (host === '127.0.0.1' || host === 'localhost' || host === '::1')
+    try {
       if (!isLocalTarget) assertSafeResultUrl(targetUrl)
     } catch (err) {
       return done({ ok: false, error: `探活地址不安全：${err instanceof Error ? err.message : String(err)}` })

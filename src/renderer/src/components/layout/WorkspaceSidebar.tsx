@@ -23,6 +23,7 @@ import clsx from 'clsx'
 import type { ProjectSummary, TaskSummary } from '@shared/ipc'
 import type { TaskSnapshot } from '@shared/taskSnapshot'
 import { FEATURE_CATALOG } from '../../features/taskForm/compose'
+import { useSidebarCollapsed, SIDEBAR_EXPAND_EVENT } from '../../hooks/useSidebarCollapsed'
 import { Badge } from '../ui/Badge'
 import {
   PINNABLE_NAV,
@@ -34,8 +35,6 @@ import {
 export interface WorkspaceSidebarProps {
   activeView: string
   composerMode: string
-  collapsed: boolean
-  onToggleCollapsed: () => void
   onNewTask: () => void
   onOpenCalibration: () => void
   onOpenLibrary: () => void
@@ -71,8 +70,6 @@ export interface WorkspaceSidebarProps {
 export function WorkspaceSidebar({
   activeView,
   composerMode,
-  collapsed,
-  onToggleCollapsed,
   onNewTask,
   onOpenCalibration,
   onOpenLibrary,
@@ -99,6 +96,7 @@ export function WorkspaceSidebar({
   activeProfileLabel,
   onOpenSettings
 }: WorkspaceSidebarProps): React.JSX.Element {
+  const [collapsed, toggleSidebarCollapsed, expandSidebar] = useSidebarCollapsed()
   const [editingProjId, setEditingProjId] = useState<string | null>(null)
   const [editingProjName, setEditingProjName] = useState('')
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
@@ -127,6 +125,14 @@ export function WorkspaceSidebar({
   useEffect(() => {
     if (moreActive && !collapsed) setMoreOpen(true)
   }, [moreActive, collapsed])
+
+  // expandSidebar 只依赖稳定的 React state setter 与模块常量，挂载时绑定一次即可。
+  // 保持自定义 Hook 只有 useState，避免开发热更新时旧 Hook 状态与新签名冲突。
+  useEffect(() => {
+    const onExpandSidebar = (): void => expandSidebar()
+    window.addEventListener(SIDEBAR_EXPAND_EVENT, onExpandSidebar)
+    return () => window.removeEventListener(SIDEBAR_EXPAND_EVENT, onExpandSidebar)
+  }, [])
 
   useEffect(() => {
     if (!collapsed) setRailFlyout(null)
@@ -170,9 +176,17 @@ export function WorkspaceSidebar({
       taskSearch.trim() ? t.title.toLowerCase().includes(taskSearch.trim().toLowerCase()) : true
     )
 
-  if (collapsed) {
-    return (
-      <aside className="w-12 shrink-0 border-r border-line bg-sidebar flex flex-col items-center py-2.5 gap-1 select-none transition-[width] duration-200">
+  return (
+    <aside
+      className="workspace-sidebar relative shrink-0 border-r border-line bg-sidebar select-none"
+      data-collapsed={collapsed}
+      aria-label="工作区导航"
+    >
+      <div
+        className="workspace-sidebar__rail absolute inset-y-0 left-0 flex flex-col items-center py-2.5 gap-1"
+        aria-hidden={!collapsed}
+        inert={!collapsed}
+      >
         <button
           type="button"
           onClick={onNewTask}
@@ -402,18 +416,15 @@ export function WorkspaceSidebar({
         </button>
         <button
           type="button"
-          onClick={onToggleCollapsed}
+          onClick={toggleSidebarCollapsed}
           title="展开侧栏"
           className="w-8 h-8 rounded-control flex items-center justify-center text-muted-ink hover:text-ink hover:bg-surface/70 cursor-pointer transition-colors"
         >
           <ChevronsRight className="w-4 h-4" />
         </button>
-      </aside>
-    )
-  }
-
-  return (
-    <aside className="w-[var(--shell-sidebar-width)] shrink-0 border-r border-line bg-sidebar flex flex-col select-none transition-[width] duration-200">
+      </div>
+      <div className="workspace-sidebar__expanded-clip absolute inset-0 overflow-hidden" aria-hidden={collapsed} inert={collapsed}>
+      <div className="workspace-sidebar__expanded absolute inset-y-0 left-0 flex flex-col">
       {/* 顶部功能导航区 */}
       <div className="p-2.5 space-y-1 border-b border-line relative">
         <button
@@ -864,14 +875,15 @@ export function WorkspaceSidebar({
         </button>
         <button
           type="button"
-          onClick={onToggleCollapsed}
+          onClick={toggleSidebarCollapsed}
           title="收起侧栏"
           className="p-2 rounded-control text-muted-ink hover:text-ink hover:bg-surface cursor-pointer transition-colors shrink-0"
         >
           <ChevronsLeft className="w-4 h-4" />
         </button>
       </div>
-
+      </div>
+      </div>
     </aside>
   )
 }

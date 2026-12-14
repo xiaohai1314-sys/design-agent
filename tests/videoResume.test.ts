@@ -191,6 +191,23 @@ describe('buildVideoResumeHint · 轮次开始注入的续查提醒', () => {
     expect(hint).toContain('resume_video_tasks')
     expect(hint).toContain('重复扣费')
   })
+
+  it('关闭生图总开关但备用视频渠道启用时仍能注入续查提醒', () => {
+    const root = tempRoot()
+    upsertVideoTaskLedger(root, taskEntry({ taskId: 'task-decoupled', channelId: 'v-backup' }))
+    const cfg = {
+      enabled: false,
+      baseUrl: '',
+      apiKey: '',
+      model: '',
+      channels: [
+        channel({ id: 'primary', enabled: false, video: { enabled: false } }),
+        channel({ id: 'v-backup', enabled: true, video: { enabled: true, model: 'kling-v1' } })
+      ]
+    } as never
+    const hint = buildVideoResumeHint(root, cfg)
+    expect(hint).toContain('task-decoupled')
+  })
 })
 
 describe('resolveResumeChannel · 续查按渠道 id 优先', () => {

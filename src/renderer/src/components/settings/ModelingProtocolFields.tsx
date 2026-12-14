@@ -7,8 +7,11 @@ import type { ImageChannelTestResult, ImageGenChannel } from '@shared/protocol'
 export const DepthProtocolFields: React.FC<{
   channel: ImageGenChannel
   onUpdateChannel: (id: string, patch: Partial<ImageGenChannel>) => void
-}> = ({ channel, onUpdateChannel }) => {
+  /** 是否挂载在主渠道（主渠道的 channel.model 是生图模型，留空回落容易误发） */
+  isPrimary?: boolean
+}> = ({ channel, onUpdateChannel, isPrimary = false }) => {
   const depth: DepthEstimationProtocol = channel.depth ?? {}
+  const fallbackImageModel = isPrimary && !depth.model?.trim() ? channel.model.trim() : ''
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<ImageChannelTestResult | null>(null)
   const reqSeqRef = useRef(0)
@@ -70,7 +73,8 @@ export const DepthProtocolFields: React.FC<{
   const textField = (
     label: string,
     key: keyof DepthEstimationProtocol,
-    placeholder: string
+    placeholder: string,
+    warn = false
   ): React.ReactNode => (
     <label className="block">
       <span className="block text-xs text-subtle-ink mb-1">{label}</span>
@@ -79,7 +83,9 @@ export const DepthProtocolFields: React.FC<{
         value={(depth[key] as string | undefined) ?? ''}
         onChange={(e) => patch({ [key]: e.target.value || undefined })}
         placeholder={placeholder}
-        className="w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface outline-none focus:border-brand text-sm"
+        className={`w-full px-2.5 py-1.5 rounded-lg border bg-surface outline-none focus:border-brand text-sm ${
+          warn ? 'border-amber-400' : 'border-line'
+        }`}
       />
     </label>
   )
@@ -102,7 +108,17 @@ export const DepthProtocolFields: React.FC<{
       </div>
       {depth.enabled && (
         <div className="grid grid-cols-2 gap-3">
-          {textField('深度模型（留空用渠道模型）', 'model', '如 depth-anything / marigold')}
+          {fallbackImageModel && (
+            <div className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+              当前未填写深度模型，留空将沿用主渠道生图模型「{fallbackImageModel}」发往深度端点，通常会导致接口报错，请填写具体深度模型名。
+            </div>
+          )}
+          {textField(
+            isPrimary ? '深度模型（主渠道请单独填写）' : '深度模型（留空用渠道模型）',
+            'model',
+            '如 depth-anything / marigold',
+            Boolean(fallbackImageModel)
+          )}
           {textField('提交端点', 'submitPath', '/depth')}
           {textField('原图字段名', 'imageField', 'image')}
           {textField('深度图字段路径', 'resultField', 'depth_image（可写 data.depth_image）')}
@@ -150,9 +166,14 @@ export const DepthProtocolFields: React.FC<{
 export const MeshGenProtocolFields: React.FC<{
   channel: ImageGenChannel
   onUpdateChannel: (id: string, patch: Partial<ImageGenChannel>) => void
-}> = ({ channel, onUpdateChannel }) => {
+  /** 是否挂载在主渠道（主渠道的 channel.model 是生图模型，留空回落容易误发） */
+  isPrimary?: boolean
+}> = ({ channel, onUpdateChannel, isPrimary = false }) => {
   const meshGen: MeshGenProtocol = channel.meshGen ?? {}
   const meta = getMeshVendorMeta(meshGen.preset)
+  // 混元 3D 预设请求体不携带模型字段，无需提示模型回落
+  const fallbackImageModel =
+    isPrimary && meshGen.preset !== 'hunyuan3d' && !meshGen.model?.trim() ? channel.model.trim() : ''
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<ImageChannelTestResult | null>(null)
   const reqSeqRef = useRef(0)
@@ -216,7 +237,8 @@ export const MeshGenProtocolFields: React.FC<{
   const textField = (
     label: string,
     key: keyof MeshGenProtocol,
-    placeholder: string
+    placeholder: string,
+    warn = false
   ): React.ReactNode => (
     <label className="block">
       <span className="block text-xs text-subtle-ink mb-1">{label}</span>
@@ -225,7 +247,9 @@ export const MeshGenProtocolFields: React.FC<{
         value={(meshGen[key] as string | undefined) ?? ''}
         onChange={(e) => patch({ [key]: e.target.value || undefined })}
         placeholder={placeholder}
-        className="w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface outline-none focus:border-brand text-sm"
+        className={`w-full px-2.5 py-1.5 rounded-lg border bg-surface outline-none focus:border-brand text-sm ${
+          warn ? 'border-amber-400' : 'border-line'
+        }`}
       />
     </label>
   )
@@ -275,6 +299,11 @@ export const MeshGenProtocolFields: React.FC<{
       )}
       {meshGen.enabled && (
         <div className="grid grid-cols-2 gap-3">
+          {fallbackImageModel && (
+            <div className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+              当前未填写图生 3D 模型，留空将沿用主渠道生图模型「{fallbackImageModel}」发往 3D 端点，通常会导致接口报错，请填写具体 3D 模型名。
+            </div>
+          )}
           <label className="block col-span-2">
             <span className="block text-xs text-subtle-ink mb-1">
               图生 3D 厂商预设（自动适配 Tripo 上传 / Meshy / 混元 POST 轮询）
@@ -313,7 +342,12 @@ export const MeshGenProtocolFields: React.FC<{
               <option value="POST">POST</option>
             </select>
           </label>
-          {textField('图生 3D 模型（留空用渠道模型）', 'model', '如 v2.5-20250123 / meshy-5')}
+          {textField(
+            isPrimary ? '图生 3D 模型（主渠道请单独填写）' : '图生 3D 模型（留空用渠道模型）',
+            'model',
+            '如 v2.5-20250123 / meshy-5',
+            Boolean(fallbackImageModel)
+          )}
           {textField('原图字段名', 'imageField', meta?.imageField ?? 'image')}
           {textField('提交端点', 'submitPath', meta?.submitPath ?? '/mesh-generations')}
           {textField('轮询端点模板', 'pollPath', meta?.pollPath ?? '/mesh-generations/{taskId}')}

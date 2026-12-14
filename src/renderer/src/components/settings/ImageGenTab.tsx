@@ -545,7 +545,7 @@ export function ImageGenTab({
         if (!primary) return null
         return (
           <>
-            <VideoProtocolFields key={`video-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} />
+            <VideoProtocolFields key={`video-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} isPrimary />
             <label className="flex items-start gap-2 rounded-xl border border-line p-3 text-xs cursor-pointer">
               <input
                 type="checkbox"
@@ -560,8 +560,8 @@ export function ImageGenTab({
                 </span>
               </span>
             </label>
-            <DepthProtocolFields key={`depth-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} />
-            <MeshGenProtocolFields key={`mesh-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} />
+            <DepthProtocolFields key={`depth-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} isPrimary />
+            <MeshGenProtocolFields key={`mesh-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} isPrimary />
           </>
         )
       })()}
