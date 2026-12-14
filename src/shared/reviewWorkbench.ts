@@ -71,7 +71,8 @@ export function reviewResultKindOf(path: string): ReviewResultKind | null {
   return null
 }
 
-function basenameOf(path: string): string {
+/** 路径末段文件名（兼容 Windows 反斜杠）；审图工作台界面与数据层共用这一份 */
+export function basenameOf(path: string): string {
   const normalized = path.replace(/\\/g, '/')
   const index = normalized.lastIndexOf('/')
   return index >= 0 ? normalized.slice(index + 1) : normalized

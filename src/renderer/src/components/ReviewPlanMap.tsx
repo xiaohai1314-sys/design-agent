@@ -22,7 +22,7 @@ interface View {
   h: number
 }
 
-function fitView(plan: PlanDoc): View | null {
+function fitPlanView(plan: PlanDoc): View | null {
   const pts: Pt[] = []
   for (const w of plan.walls ?? []) pts.push(w.start, w.end)
   for (const room of plan.rooms ?? []) pts.push(...room.polygon)
@@ -80,7 +80,7 @@ export function ReviewPlanMap({
   onSelect,
   className
 }: ReviewPlanMapProps): React.JSX.Element {
-  const fit = useMemo(() => fitView(plan), [plan])
+  const fit = useMemo(() => fitPlanView(plan), [plan])
   const [view, setView] = useState<View | null>(null)
 
   useEffect(() => {
