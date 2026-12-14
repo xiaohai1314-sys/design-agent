@@ -440,6 +440,9 @@ export function ReviewWorkbenchPanel({
     skipped: 0
   })
   const [reloadTick, setReloadTick] = useState(0)
+  // 重扫时保留已有列表，只有首次加载（还没有结果）才用“扫描中”占位，避免界面闪一下
+  const scanningInitial = scan.loading && sources.length === 0
+  const showResults = !scanningInitial && (!scan.error || sources.length > 0)
   const [fileMtimes, setFileMtimes] = useState<Record<string, number>>({})
   const [marksBySource, setMarksBySource] = useState<Record<string, Record<string, RectificationMark>>>({})
   const [view, setView] = useState<WorkbenchView>('issues')
@@ -465,10 +468,42 @@ export function ReviewWorkbenchPanel({
   const [compareAfterPath, setCompareAfterPath] = useState('')
   const floorHintRef = useRef<number | null>(null)
   const detailRef = useRef<HTMLDivElement | null>(null)
+  const lastScanRootRef = useRef<string | undefined>(undefined)
 
   const turns = useWorkspaceStore((state) =>
     activeTaskId ? state.slices[activeTaskId]?.turns : undefined
   )
+
+  // 同名图片重写完成后，出图工具会把 generate_image 结果写入当前任务的 toolData。
+  // 用稳定签名监听新增出图记录，触发工作区重扫以更新图片 mtime 和 sidecar 状态。
+  const imageWriteSignature = useMemo(() => {
+    if (!turns) return ''
+    const writes: Array<[string, string, string[]]> = []
+    for (const turn of turns) {
+      if (turn.role !== 'assistant') continue
+      for (const call of turn.toolCalls) {
+        const data = call.toolData
+        if (!data || typeof data !== 'object' || (data as { kind?: string }).kind !== 'generate_image') continue
+        const record = data as { imagePath?: unknown; imagePaths?: unknown }
+        const paths = Array.isArray(record.imagePaths)
+          ? record.imagePaths.filter((path): path is string => typeof path === 'string' && path.length > 0)
+          : typeof record.imagePath === 'string' && record.imagePath
+            ? [record.imagePath]
+            : []
+        if (paths.length > 0) writes.push([turn.id, call.id, paths])
+      }
+    }
+    return JSON.stringify(writes)
+  }, [turns])
+  const previousImageWriteRef = useRef<{ taskId: string | null | undefined; signature: string } | null>(null)
+
+  useEffect(() => {
+    const previous = previousImageWriteRef.current
+    previousImageWriteRef.current = { taskId: activeTaskId, signature: imageWriteSignature }
+    if (previous && previous.taskId === activeTaskId && previous.signature !== imageWriteSignature) {
+      setReloadTick((tick) => tick + 1)
+    }
+  }, [activeTaskId, imageWriteSignature])
 
   const liveToolData = useMemo(() => {
     const found: Array<{ data: unknown; reviewedAt: number }> = []
@@ -502,18 +537,23 @@ export function ReviewWorkbenchPanel({
     let alive = true
     const run = async (): Promise<void> => {
       if (!rootDir) {
+        lastScanRootRef.current = undefined
         setSources([])
+        setMarksBySource({})
         setFileMtimes({})
         setScan({ loading: false, error: null, files: 0, skipped: 0 })
         return
       }
-      setScan({ loading: true, error: null, files: 0, skipped: 0 })
-      setSources([])
-      setMarksBySource({})
-      setFileMtimes({})
+      // 只有工作区变了才清空旧结果；同一工作区重扫时保留列表，避免界面先空一下再回填
+      if (lastScanRootRef.current !== rootDir) {
+        lastScanRootRef.current = rootDir
+        setSources([])
+        setMarksBySource({})
+        setFileMtimes({})
+      }
+      setScan((prev) => ({ ...prev, loading: true, error: null }))
       try {
         const { files, mtimes } = await collectReviewResultFiles(rootDir)
-        setFileMtimes(mtimes)
         const loaded: ReviewSource[] = []
         let skipped = 0
         for (const file of files) {
@@ -538,17 +578,19 @@ export function ReviewWorkbenchPanel({
         }
         if (!alive) return
         loaded.sort(compareSources)
+        // 结果、mtime 与整改记录一起换上新值，中间不出现“新 mtime + 旧结果”的半更新状态
+        setFileMtimes(mtimes)
         setSources(loaded)
         setMarksBySource(Object.fromEntries(loaded.map((source) => [source.path, source.marks])))
         setScan({ loading: false, error: null, files: files.length, skipped })
       } catch (err) {
         if (!alive) return
-        setScan({
+        // 刷新失败时保留上一次的结果列表，只提示错误
+        setScan((prev) => ({
+          ...prev,
           loading: false,
-          error: err instanceof Error ? err.message : String(err),
-          files: 0,
-          skipped: 0
-        })
+          error: err instanceof Error ? err.message : String(err)
+        }))
       }
     }
     void run()
@@ -917,8 +959,8 @@ export function ReviewWorkbenchPanel({
           </div>
           <div className="text-[11px] text-subtle-ink truncate" title={rootDir}>
             {rootDir ? `工作区：${rootDir}` : '当前任务没有工作区'}
-            {!scan.loading && !scan.error ? ` · ${scan.files} 份结果` : ''}
-            {scan.skipped > 0 ? ` · ${scan.skipped} 份已跳过` : ''}
+            {showResults ? ` · ${scan.files} 份结果` : ''}
+            {showResults && scan.skipped > 0 ? ` · ${scan.skipped} 份已跳过` : ''}
           </div>
         </div>
         <button
@@ -1029,14 +1071,14 @@ export function ReviewWorkbenchPanel({
         )}
       </div>
 
-      {scan.loading && <div className="py-6 text-center text-subtle-ink">正在扫描工作区里的审图结果…</div>}
+      {scanningInitial && <div className="py-6 text-center text-subtle-ink">正在扫描工作区里的审图结果…</div>}
       {scan.error && (
         <div className="rounded-lg border border-rose-200 bg-rose-50/60 px-2.5 py-2 text-rose-700">
           扫描失败：{scan.error}
         </div>
       )}
 
-      {!scan.loading && !scan.error && view === 'issues' && (
+      {showResults && view === 'issues' && (
         <div className="space-y-2">
           {selectedSource && selectedItem ? (
             <div ref={detailRef} className="rounded-xl border border-line bg-surface p-2.5 space-y-2">
@@ -1270,7 +1312,7 @@ export function ReviewWorkbenchPanel({
         </div>
       )}
 
-      {!scan.loading && !scan.error && view === 'compare' && (
+      {showResults && view === 'compare' && (
         <div className="space-y-2">
           {comparableCandidates.length < 2 ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-2.5 py-2.5 text-amber-800 leading-relaxed">
