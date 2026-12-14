@@ -22,7 +22,6 @@ const DEFAULT_MAX_LINES = 800
 // 历史超限文件冻结表（整改前遗留，只减不增）：value 是冻结上限（登记时的实际行数）。
 // 新文件不得进入此表；超限即报错；降到 800 行以下后必须从此表移除（不能再退回豁免）。
 const LEGACY_FROZEN = new Map([
-  ['src/main/mcpManager.ts', 997],
   ['src/renderer/src/components/CadViewerPanel.tsx', 1261],
   ['src/renderer/src/components/ModelViewerPanel.tsx', 1042],
   ['src/renderer/src/components/PptWorkbenchPanel.tsx', 1140],
