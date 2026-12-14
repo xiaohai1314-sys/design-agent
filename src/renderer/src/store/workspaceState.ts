@@ -139,6 +139,8 @@ export interface WorkspaceState {
   }) => Promise<TaskSummary>
   /** 追问分支：从源任务某轮回答分叉出新任务（继承上下文），失败返回 null */
   branchTask: (sourceTaskId: string, turnId: string) => Promise<TaskSummary | null>
+  /** btw 侧问加入主对话：只追加一条用户回合（主进程已持久化），不新起回合、不排队 */
+  appendSteerTurn: (threadId: string, turn: Extract<PersistedTurnItem, { role: 'user' }>) => void
   renameTask: (taskId: string, title: string) => Promise<void>
   deleteTask: (taskId: string) => Promise<void>
   createProject: (name: string, folderPath: string) => Promise<ProjectSummary>

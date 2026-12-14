@@ -22,8 +22,8 @@ export interface SlashMenuControllerOpts {
   hasApiKey: boolean
   activeProfile: ModelProviderProfile | undefined
   configuredProfiles: ModelProviderProfile[]
-  /** 主会话发送（含排队机制）；旁问「追加到主任务」与普通发送共用这条既有通道 */
-  handleSend: (overrideText?: string) => void | Promise<void>
+  /** 将 btw 侧问原文加入主对话，并返回真实结果（运行中不排队，直接并入） */
+  appendSideRequest: (text: string) => Promise<string>
 }
 
 /**
@@ -37,7 +37,7 @@ export function useSlashMenuController(opts: SlashMenuControllerOpts): {
   handleKeyDown: (e: React.KeyboardEvent) => boolean
   ui: React.ReactNode
 } {
-  const { inputText, setInputText, hasApiKey, activeProfile, configuredProfiles, handleSend } = opts
+  const { inputText, setInputText, hasApiKey, activeProfile, configuredProfiles, appendSideRequest } = opts
 
   const activeTaskId = useWorkspaceStore((s) => s.activeTaskId)
   const activeSlice = useWorkspaceStore((s) => (s.activeTaskId ? s.slices[s.activeTaskId] : undefined))
@@ -193,28 +193,18 @@ export function useSlashMenuController(opts: SlashMenuControllerOpts): {
     [open, level, selected, runItem, setInputText]
   )
 
-  /** 旁问「追加到主任务」：走主会话既有发送通道（运行中自动排队），原话不改一字 */
-  const appendSideRequest = useCallback(
-    async (text: string): Promise<string> => {
-      const wasRunning = running
-      await handleSend(text)
-      return wasRunning ? '已追加到主任务，将在本轮结束后自动发出' : '已追加到主任务'
-    },
-    [handleSend, running]
-  )
-
   let lastHeader = ''
   const ui = (
     <>
       {open && (
         <div className="absolute inset-x-0 bottom-full z-40 mb-2 overflow-hidden rounded-2xl border border-line bg-surface shadow-xl">
           <div className="flex items-center justify-between border-b border-line px-3 py-1.5 text-[11px] text-subtle-ink">
-            <span>{level === 'root' ? '斜杠菜单 · 输入以筛选' : '切换模型'}</span>
+            <span>{level === 'root' ? 'Commands · type to filter' : 'Switch model'}</span>
             <span className="flex items-center gap-2">
-              <span>↑↓ 选择 · Enter 确认 · Esc {level === 'root' ? '关闭' : '返回'}</span>
+              <span>↑↓ select · Enter confirm · Esc {level === 'root' ? 'close' : 'back'}</span>
               <button
                 type="button"
-                aria-label="关闭菜单"
+                aria-label="Close menu"
                 onClick={() => (level === 'root' ? setDismissed(true) : setLevel('root'))}
                 className="rounded p-0.5 hover:bg-surface-hover hover:text-ink cursor-pointer"
               >
@@ -259,18 +249,20 @@ export function useSlashMenuController(opts: SlashMenuControllerOpts): {
                             : 'hover:bg-surface-hover cursor-pointer'
                     )}
                   >
-                    <span className="min-w-0">
-                      <span className="flex items-center gap-1.5 text-[13px] text-ink">
-                        {item.label}
-                        {item.current && (
-                          <span className="inline-flex items-center gap-0.5 text-[11px] text-brand">
-                            <Check className="h-3 w-3" />
-                            current
-                          </span>
-                        )}
-                      </span>
+                    <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                      {item.command ? (
+                        <span className="shrink-0 font-mono text-[12px] text-ink">/{item.command}</span>
+                      ) : (
+                        <span className="shrink-0 text-[12.5px] text-ink">{item.label}</span>
+                      )}
+                      {item.current && (
+                        <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-brand">
+                          <Check className="h-3 w-3" />
+                          current
+                        </span>
+                      )}
                       {(item.disabledReason || item.hint) && (
-                        <span className="block truncate text-[11px] text-subtle-ink">
+                        <span className="min-w-0 flex-1 truncate text-[11px] text-subtle-ink">
                           {item.disabledReason ?? item.hint}
                         </span>
                       )}

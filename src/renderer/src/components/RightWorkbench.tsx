@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   BookOpen,
@@ -85,6 +85,23 @@ function formatBytes(bytes?: number): string {
 function extOf(p: string): string {
   const m = /\.([a-z0-9]+)$/i.exec(p.trim())
   return m ? m[1].toLowerCase() : ''
+}
+
+/** 工作台宽度拖拽：存 localStorage；null 表示沿用各标签页的默认宽度 */
+const WORKBENCH_WIDTH_KEY = 'design-agent:workbench-width'
+const WORKBENCH_MIN_WIDTH = 320
+/** 拖宽时给左侧聊天区留的保底宽度 */
+const WORKBENCH_CHAT_MIN_WIDTH = 420
+
+function readStoredWorkbenchWidth(): number | null {
+  try {
+    const raw = window.localStorage.getItem(WORKBENCH_WIDTH_KEY)
+    if (!raw) return null
+    const n = Number(raw)
+    return Number.isFinite(n) && n >= WORKBENCH_MIN_WIDTH ? n : null
+  } catch {
+    return null
+  }
 }
 
 /** 本地文件 → agent-preview:// URL（主进程协议流式读盘，大 HTML 不经 IPC 整读内存） */
@@ -184,6 +201,105 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   const [pdfJump, setPdfJump] = useState<{ path: string; page: number } | null>(null)
   const [panoramaDataUrl, setPanoramaDataUrl] = useState<string | null>(null)
   const [panoramaError, setPanoramaError] = useState<string | null>(null)
+
+  // 工作台宽度：用户拖过分隔条后用固定像素宽度，否则沿用标签页默认宽度
+  const asideRef = useRef<HTMLElement | null>(null)
+  const [customWidth, setCustomWidth] = useState<number | null>(readStoredWorkbenchWidth)
+  const [resizing, setResizing] = useState(false)
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null)
+  /** 拖拽中最新算出的宽度：pointerup 时立即持久化，不等 React 提交后的 effect */
+  const latestWidthRef = useRef<number | null>(customWidth)
+  const widthRef = useRef<number | null>(customWidth)
+  useEffect(() => {
+    widthRef.current = customWidth
+  }, [customWidth])
+
+  const clampWorkbenchWidth = (w: number): number => {
+    const max = Math.max(WORKBENCH_MIN_WIDTH, window.innerWidth - WORKBENCH_CHAT_MIN_WIDTH)
+    return Math.round(Math.min(Math.max(w, WORKBENCH_MIN_WIDTH), max))
+  }
+  const persistWorkbenchWidth = (w: number | null): void => {
+    try {
+      if (w == null) window.localStorage.removeItem(WORKBENCH_WIDTH_KEY)
+      else window.localStorage.setItem(WORKBENCH_WIDTH_KEY, String(w))
+    } catch {
+      // 本地存储不可用时只是不记忆宽度，不影响拖拽
+    }
+  }
+  const beginWorkbenchResize = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const el = asideRef.current
+    if (!el) return
+    e.preventDefault()
+    dragRef.current = { startX: e.clientX, startWidth: el.getBoundingClientRect().width }
+    setResizing(true)
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const moveWorkbenchResize = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const drag = dragRef.current
+    if (!drag) return
+    const next = clampWorkbenchWidth(drag.startWidth + (drag.startX - e.clientX))
+    latestWidthRef.current = next
+    setCustomWidth(next)
+  }
+  const endWorkbenchResize = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (!dragRef.current) return
+    dragRef.current = null
+    setResizing(false)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    persistWorkbenchWidth(latestWidthRef.current)
+  }
+  const resetWorkbenchWidth = (): void => {
+    latestWidthRef.current = null
+    setCustomWidth(null)
+    persistWorkbenchWidth(null)
+  }
+  const nudgeWorkbenchWidth = (delta: number): void => {
+    const base =
+      widthRef.current ?? asideRef.current?.getBoundingClientRect().width ?? WORKBENCH_MIN_WIDTH
+    const next = clampWorkbenchWidth(base + delta)
+    latestWidthRef.current = next
+    setCustomWidth(next)
+    persistWorkbenchWidth(next)
+  }
+
+  // 首次挂载时校正上次存下的宽度（窗口可能已经变小）
+  useEffect(() => {
+    const stored = widthRef.current
+    if (stored == null) return
+    const clamped = clampWorkbenchWidth(stored)
+    if (clamped !== stored) {
+      setCustomWidth(clamped)
+      persistWorkbenchWidth(clamped)
+    }
+    // 只跑一次；clampWorkbenchWidth 依赖当前窗口尺寸
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // 窗口缩放时把工作台宽度重新夹回可用范围，保证聊天区仍有保底宽度
+  useEffect(() => {
+    if (customWidth == null) return
+    const onResize = (): void => {
+      setCustomWidth((w) => (w == null ? w : clampWorkbenchWidth(w)))
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [customWidth])
+
+  // 拖拽期间锁住光标与文本选择，松开即恢复
+  useEffect(() => {
+    if (!resizing) return
+    const prevCursor = document.body.style.cursor
+    const prevUserSelect = document.body.style.userSelect
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    return () => {
+      document.body.style.cursor = prevCursor
+      document.body.style.userSelect = prevUserSelect
+    }
+  }, [resizing])
+
   useEffect(() => {
     setCalibratorOpen(false)
     setPanoramaOpen(false)
@@ -428,11 +544,49 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
 
   return (
     <aside
+      ref={asideRef}
+      style={customWidth != null ? { width: customWidth } : undefined}
       className={clsx(
-        'shrink-0 border-l border-line bg-surface flex flex-col h-full',
-        activeTab === 'review' ? 'w-[560px] xl:w-[720px]' : 'w-[420px] xl:w-[540px]'
+        'relative shrink-0 border-l border-line bg-surface flex flex-col h-full',
+        customWidth == null &&
+          (activeTab === 'review' ? 'w-[560px] xl:w-[720px]' : 'w-[420px] xl:w-[540px]')
       )}
     >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖动调整工作台宽度"
+        aria-valuemin={WORKBENCH_MIN_WIDTH}
+        aria-valuemax={Math.max(WORKBENCH_MIN_WIDTH, window.innerWidth - WORKBENCH_CHAT_MIN_WIDTH)}
+        aria-valuenow={customWidth ?? undefined}
+        tabIndex={0}
+        title="拖动调整宽度，双击恢复默认"
+        onPointerDown={beginWorkbenchResize}
+        onPointerMove={moveWorkbenchResize}
+        onPointerUp={endWorkbenchResize}
+        onPointerCancel={endWorkbenchResize}
+        onDoubleClick={resetWorkbenchWidth}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault()
+            nudgeWorkbenchWidth(24)
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault()
+            nudgeWorkbenchWidth(-24)
+          } else if (e.key === 'Home') {
+            e.preventDefault()
+            resetWorkbenchWidth()
+          }
+        }}
+        className="group absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize touch-none focus:outline-none"
+      >
+        <div
+          className={clsx(
+            'mx-auto h-full w-[2px] transition-colors',
+            resizing ? 'bg-brand' : 'bg-transparent group-hover:bg-brand/60 group-focus-visible:bg-brand/60'
+          )}
+        />
+      </div>
       <div className="h-12 px-3 border-b border-line flex items-center justify-between gap-2 shrink-0 bg-surface-muted/40">
         <div className="flex items-center gap-1 overflow-x-auto">
           <button

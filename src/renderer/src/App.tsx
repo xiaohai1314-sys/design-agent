@@ -132,6 +132,7 @@ export const App: React.FC = () => {
   } = useAppBindings()
 
   const [inputText, setInputText] = useState('')
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('llm')
   const openSettingsAt = (tab: SettingsTabId = 'llm'): void => {
     setSettingsInitialTab(tab)
@@ -148,6 +149,20 @@ export const App: React.FC = () => {
   const [charterOpen, setCharterOpen] = useState(false)
   const [charterDraft, setCharterDraft] = useState('')
   const [isMaximized, setIsMaximized] = useState(false)
+  // 编辑已发送提问：ChatView 只负责把文本回填，聚焦交给持有 textarea 的这里
+  useEffect(() => {
+    const onFocusComposer = (): void => {
+      requestAnimationFrame(() => {
+        const el = composerTextareaRef.current
+        if (!el) return
+        el.focus()
+        const end = el.value.length
+        el.setSelectionRange(end, end)
+      })
+    }
+    window.addEventListener('design-agent:focus-composer', onFocusComposer)
+    return () => window.removeEventListener('design-agent:focus-composer', onFocusComposer)
+  }, [])
   const [activeScenePreset, setActiveScenePreset] = useState<SceneToolboxPreset | null>(null)
   const [sceneParamValues, setSceneParamValues] = useState<Record<string, string>>({})
   const [initialToolboxCode, setInitialToolboxCode] = useState<string | null>(null)
@@ -339,6 +354,39 @@ export const App: React.FC = () => {
     if (payload) await dispatchSend(payload)
   }
 
+  const appendSideRequest = async (text: string): Promise<string> => {
+    const content = text.trim()
+    if (!content) throw new Error('Nothing to add')
+    // 主任务运行中：直接并入主对话，不排队。运行中的回合在下一步就会看到这条用户消息；
+    // 回合刚好结束则留给下一回合，绝不进发送队列。
+    if (running && activeTaskId) {
+      const requestId =
+        typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `steer-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      const res = await window.designAgent.agent.steer({
+        threadId: activeTaskId,
+        text: content,
+        requestId
+      })
+      if (!res.ok) throw new Error(res.error || 'Failed to add to the main conversation')
+      useWorkspaceStore.getState().appendSteerTurn(activeTaskId, {
+        id: `user_${requestId}`,
+        role: 'user',
+        text: content,
+        createdAt: Date.now()
+      })
+      return 'Added to the main conversation'
+    }
+    const payload: Parameters<typeof sendMessage>[0] & { restore: () => void } = {
+      text: content,
+      restore: () => {}
+    }
+    const result = await dispatchSend(payload)
+    if (!result.ok) throw new Error(result.error || 'Send failed, please retry')
+    return 'Sent to the main conversation'
+  }
+
   const refableTasks = tasks.filter((t) => t.id !== activeTaskId && t.transcriptPath)
   if (!initialized) {
     return (
@@ -363,6 +411,7 @@ export const App: React.FC = () => {
 
   const composerCard = !replacesComposer ? (
     <ComposerCard
+      textareaRef={composerTextareaRef}
       isHomeEmpty={isHomeEmpty}
       showTodoBar={showTodoBar}
       headline={headline}
@@ -403,6 +452,7 @@ export const App: React.FC = () => {
       handlePaste={handlePaste}
       handlePickFiles={handlePickFiles}
       handleSend={handleSend}
+      appendSideRequest={appendSideRequest}
       onQuickChip={handleQuickChip}
       onOpenSettings={() => openSettingsAt('llm')}
     />

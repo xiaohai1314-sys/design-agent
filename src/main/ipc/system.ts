@@ -275,6 +275,22 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
     })
   })
 
+  // btw 侧问加入主对话：写一条用户回合并让运行中的回合在下一步并入，不新起回合、不排队。
+  // 与发送链的区别：不造占位助手回合、不触发队列；回合已结束时这条消息留给下一回合。
+  ipcMain.handle(
+    IPC_CHANNELS.AgentSteer,
+    async (_e, payload: { threadId: string; text: string; requestId: string }) => {
+      const threadId = (payload?.threadId ?? '').trim()
+      const text = (payload?.text ?? '').trim()
+      if (!threadId || !store.getTask(threadId)) return { ok: false, error: 'Task not found' }
+      if (!text) return { ok: false, error: 'Nothing to add' }
+      const requestId = payload.requestId || randomUUID()
+      store.appendSteerUserTurn({ threadId, requestId, text })
+      runtimeHost.send({ type: 'steer', requestId, threadId, text })
+      return { ok: true }
+    }
+  )
+
   // 画布 AI 节点直连出图：不经自然语言 Agent。默认权限模式下需渲染端先取得用户确认。
   ipcMain.handle(IPC_CHANNELS.AgentDirectImage, async (_e, payload: DirectImagePayload) => {
     const prompt = (payload?.prompt ?? '').trim()

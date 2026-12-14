@@ -29,6 +29,7 @@ import {
   ThumbsUp,
   Video,
   Wrench,
+  X,
   XCircle
 } from 'lucide-react'
 import clsx from 'clsx'
@@ -1169,7 +1170,18 @@ const DeliverableCard: React.FC<DeliverableCardProps> = ({
       </div>
       {promptOpen && imagePrompt && (
         <div className="mt-1.5 rounded-lg border border-line bg-surface p-2 text-xs text-muted-ink whitespace-pre-wrap">
-          <div className="mb-1 font-medium text-secondary-ink">当时的生图提示词</div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span className="font-medium text-secondary-ink">当时的生图提示词</span>
+            <button
+              type="button"
+              onClick={() => setPromptOpen(false)}
+              title="关闭提示词"
+              aria-label="关闭提示词"
+              className="-mr-0.5 -mt-0.5 p-0.5 rounded text-subtle-ink hover:text-ink hover:bg-surface-hover cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
           {imagePrompt}
         </div>
       )}

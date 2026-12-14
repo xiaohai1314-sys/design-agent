@@ -114,16 +114,21 @@ export interface RailLayout<T extends RailMarkLike = RailMarkLike> {
   hitHeightPx: number
 }
 
+/** 刻度目标间距，记录较少时保持紧凑，较多时自动铺满轨道 */
+export const RAIL_TARGET_GAP_PX = 10
+
 /** 第 idx 个（共 n 个）刻度的均匀排布位置 */
-function uniformTop(idx: number, n: number): number {
+function uniformTop(idx: number, n: number, railHeightPx: number): number {
   if (n <= 1) return 0.5
-  const span = 1 - RAIL_EDGE_PAD * 2
-  return RAIL_EDGE_PAD + (idx * span) / (n - 1)
+  const availableSpan = 1 - RAIL_EDGE_PAD * 2
+  const spacing = Math.min(RAIL_TARGET_GAP_PX / railHeightPx, availableSpan / (n - 1))
+  const span = spacing * (n - 1)
+  return (1 - span) / 2 + idx * spacing
 }
 
 /**
  * 刻度排布 + 聚合：
- * - 位置按顺序均匀排布，与真实滚动高度脱钩；
+ * - 位置按顺序均匀排布，与真实滚动高度脱钩；记录较少时按 10px 紧凑排列，数量增加后铺满轨道；
  * - 相邻刻度间距（px，按轨道高度换算）>= RAIL_MIN_GAP_PX 时不聚合；
  * - 间距过小时把相邻刻度按 ceil(最小间距 / 实际间距) 个一组并成组刻度，
  *   组位置取组内成员位置的均值；
@@ -138,14 +143,15 @@ export function layoutRailBars<T extends RailMarkLike>(
   if (n === 0) return { groups: [], hitHeightPx: RAIL_MAX_HIT_PX }
   if (n === 1 || railHeightPx <= 0) {
     return {
-      groups: marks.map((m, i) => ({ key: m.id, top: uniformTop(i, n), members: [m] })),
+      groups: marks.map((m, i) => ({ key: m.id, top: uniformTop(i, n, railHeightPx), members: [m] })),
       hitHeightPx: RAIL_MAX_HIT_PX
     }
   }
-  const spacingPx = ((1 - RAIL_EDGE_PAD * 2) * railHeightPx) / (n - 1)
+  const spacingPx =
+    Math.min(RAIL_TARGET_GAP_PX, ((1 - RAIL_EDGE_PAD * 2) * railHeightPx) / (n - 1))
   if (spacingPx >= RAIL_MIN_GAP_PX) {
     return {
-      groups: marks.map((m, i) => ({ key: m.id, top: uniformTop(i, n), members: [m] })),
+      groups: marks.map((m, i) => ({ key: m.id, top: uniformTop(i, n, railHeightPx), members: [m] })),
       hitHeightPx: Math.min(RAIL_MAX_HIT_PX, spacingPx)
     }
   }
@@ -153,7 +159,7 @@ export function layoutRailBars<T extends RailMarkLike>(
   const groups: RailGroup<T>[] = []
   for (let start = 0; start < n; start += groupSize) {
     const members = marks.slice(start, start + groupSize)
-    const topSum = members.reduce((acc, _m, j) => acc + uniformTop(start + j, n), 0)
+    const topSum = members.reduce((acc, _m, j) => acc + uniformTop(start + j, n, railHeightPx), 0)
     groups.push({
       key: `grp:${members[0].id}:${members.length}`,
       top: topSum / members.length,

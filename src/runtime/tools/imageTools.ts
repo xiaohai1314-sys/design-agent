@@ -44,7 +44,7 @@ export function resolveLocalFile(
 
 /** 能看图的模型。「能生图」和「能看图」是两件事，别用上面那个判断代替。 */
 const VISION_CAPABLE_MODEL_RE =
-  /(claude-|gpt-4o|gpt-4\.1|gpt-5|\bo3\b|\bo4\b|gemini|qwen[\w.-]*vl|glm-4(\.\d)?v|internvl|llava|pixtral|step-1v|yi-vision|doubao[\w.-]*vision|grok[\w.-]*vision|moonshot[\w.-]*vision|kimi[\w.-]*vision)/i
+  /(claude-|gpt-4o|gpt-4\.1|gpt-5|gpt-6|\bo3\b|\bo4\b|gemini|qwen[\w.-]*vl|glm-4(\.\d)?v|internvl|llava|pixtral|step-1v|yi-vision|doubao[\w.-]*vision|grok[\w.-]*vision|moonshot[\w.-]*vision|kimi[\w.-]*vision)/i
 
 export function isVisionCapableModel(modelName?: string): boolean {
   const m = (modelName || '').trim()

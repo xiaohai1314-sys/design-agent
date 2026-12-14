@@ -345,7 +345,7 @@ export interface InspirationRebuildProgress {
 
 export interface WebSearchConfig {
   enabled: boolean
-  provider: 'duckduckgo' | 'tavily' | 'bocha'
+  provider: 'duckduckgo' | 'bing' | 'tavily' | 'bocha'
   apiKey?: string
 }
 
@@ -599,6 +599,13 @@ export type RuntimeInbound =
         | { kind: 'ask_plan_review'; id: string; answer: PlanReviewAnswer }
     }
   | { type: 'resume'; requestId: string; threadId: string; decision: AgentDecision }
+  | {
+      /** btw 侧问加入主对话：运行中的回合在下一步看到这条用户消息，不新起回合、不排队 */
+      type: 'steer'
+      requestId: string
+      threadId: string
+      text: string
+    }
   | { type: 'set_permission_mode'; permissionMode: PermissionMode }
   | { type: 'forget_thread'; threadId: string } | { type: 'force_compact'; requestId: string; threadId: string; rootDir: string; transcriptPath?: string; modelProfile: ModelProviderProfile } | { type: 'side_question'; requestId: string; threadId: string; question: string; history: Array<{ role: 'user' | 'assistant'; text: string }>; contextDigest?: string; modelProfile: ModelProviderProfile }
   | { type: 'shutdown' }

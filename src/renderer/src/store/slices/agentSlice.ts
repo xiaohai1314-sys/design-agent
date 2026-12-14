@@ -103,6 +103,18 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
     return { ok: true }
   },
 
+  appendSteerTurn: (threadId, turn) => {
+    set((state) => {
+      const slice = state.slices[threadId] ?? emptySlice()
+      return {
+        slices: {
+          ...state.slices,
+          [threadId]: { ...slice, turns: [...slice.turns, turn] }
+        }
+      }
+    })
+  },
+
   resolveInterrupt: async (threadId, decision) => {
     // 「全部允许」只对当前这一轮生效（运行时按轮处理），不改写全局权限设置，
     // 否则徽章会显示「完全访问」而下一轮仍然逐条拦截

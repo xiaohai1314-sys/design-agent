@@ -61,6 +61,7 @@ export const IPC_CHANNELS = {
   AgentCancelAsyncTask: 'agent:cancel-async-task',
   AgentForceCompact: 'agent:force-compact',
   AgentSideAsk: 'agent:side-ask',
+  AgentSteer: 'agent:steer',
   AgentDirectImage: 'agent:direct-image',
   AgentCancelDirectImage: 'agent:cancel-direct-image',
   AgentGetPermissionMode: 'agent:get-permission-mode',
@@ -1013,6 +1014,11 @@ export interface DesignAgentBridgeApi {
     cancelAsyncTask: (payload: { threadId: string; taskId: string }) => Promise<void>
     forceCompact: (threadId: string) => Promise<ForceCompactResult>
     sideAsk: (payload: SideAskPayload) => Promise<SideAskResult>
+    /** btw 侧问加入主对话：不新起回合、不排队，运行中的回合在下一步看到这条用户消息 */
+    steer: (payload: { threadId: string; text: string; requestId: string }) => Promise<{
+      ok: boolean
+      error?: string
+    }>
     /** 画布 AI 节点直连出图；审批跟随当前权限模式 */
     directImage: (payload: DirectImagePayload) => Promise<DirectImageResult>
     /** 取消该任务进行中的直连出图（占位卡「停止」按钮） */

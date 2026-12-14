@@ -264,6 +264,22 @@ export class TasksDomain {
     this.touchTask(params.threadId)
   }
 
+  /**
+   * btw 侧问加入主对话：只追加一条用户回合，不造占位的助手回合（不新起回合）。
+   * 与 appendUserTurn 的区别：这条消息由运行中的回合在下一步并入历史，或留给下一回合。
+   */
+  appendSteerUserTurn(params: { threadId: string; requestId: string; text: string }): void {
+    const items = this.readTranscript(params.threadId)
+    items.push({
+      id: `user_${params.requestId}`,
+      role: 'user',
+      text: params.text,
+      createdAt: Date.now()
+    })
+    this.saveTranscript(params.threadId, items)
+    this.touchTask(params.threadId)
+  }
+
   applyRuntimeEventToTranscript(event: RuntimeOutbound): void {
     if (!('threadId' in event)) return
     const { threadId } = event

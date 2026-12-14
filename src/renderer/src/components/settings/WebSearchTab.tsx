@@ -45,7 +45,7 @@ export function WebSearchTab({ draft, setDraft }: WebSearchTabProps): React.JSX.
       <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-100 text-sky-900 leading-relaxed">
         挂载 <code className="font-mono">web_search</code>{' '}
         工具后，即使使用普通自定义大模型 API，智能体（及子任务）也可实时搜索最新材料工艺参数、设计案例或公开条文。默认使用免
-        Key 的 DuckDuckGo 通道，也可按需切换为 Tavily 或博查（Bocha）API。
+        Key 的 DuckDuckGo 通道（国内被反爬拦截时自动回退 Bing 中国站），也可按需切换为 Tavily 或博查（Bocha）API。
       </div>
 
       <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -72,7 +72,7 @@ export function WebSearchTab({ draft, setDraft }: WebSearchTabProps): React.JSX.
         <select
           value={provider}
           onChange={(e) => {
-            const nextProvider = e.target.value as 'duckduckgo' | 'tavily' | 'bocha'
+            const nextProvider = e.target.value as 'duckduckgo' | 'bing' | 'tavily' | 'bocha'
             setDraft({
               ...draft,
               webSearch: {
@@ -86,19 +86,20 @@ export function WebSearchTab({ draft, setDraft }: WebSearchTabProps): React.JSX.
           }}
           className="w-full px-3 py-2 rounded-lg border border-line bg-surface outline-none focus:border-brand"
         >
-          <option value="duckduckgo">DuckDuckGo HTML（免费免 API Key）</option>
+          <option value="duckduckgo">DuckDuckGo HTML（免费免 API Key，被拦截时自动回退 Bing）</option>
+          <option value="bing">Bing 中国站（免费免 API Key，国内可直连）</option>
           <option value="tavily">Tavily Search API（需填写 API Key）</option>
           <option value="bocha">博查 Bocha AI Search（国内中文检索佳，需 Key）</option>
         </select>
         {provider === 'duckduckgo' && (
           <div className="mt-1.5 text-xs text-amber-700 leading-relaxed">
-            国内网络直连 DuckDuckGo 常被反爬拦截或超时。若「测试搜索」报验证页/超时，请改用博查或 Tavily
-            并填入对应 Key。
+            国内网络直连 DuckDuckGo 常被反爬拦截或超时；被拦截时会自动改用 Bing 中国站。若两条都失败，请改用博查或
+            Tavily 并填入对应 Key。
           </div>
         )}
       </div>
 
-      {provider !== 'duckduckgo' && (
+      {(provider === 'tavily' || provider === 'bocha') && (
         <div>
           <label className="block font-medium text-secondary-ink mb-1">搜索服务 API Key</label>
           <div className="relative">

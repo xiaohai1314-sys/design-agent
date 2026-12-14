@@ -182,4 +182,7 @@ export class LocalAppStore {
     mcp?: SelectedMcpConnector[]
     sceneParam?: SceneParam
   }): void { this.tasksDomain.appendUserTurn(params) }
+  appendSteerUserTurn(params: { threadId: string; requestId: string; text: string }): void {
+    this.tasksDomain.appendSteerUserTurn(params)
+  }
 }

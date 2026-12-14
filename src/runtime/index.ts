@@ -222,6 +222,8 @@ const sessionPermissionGrants = new Set<string>()
 const conversationHistories = new Map<string, BaseMessage[]>()
 const turnCounters = new Map<string, number>()
 const activeTurns = new Map<string, ActiveTurnState>()
+/** btw 侧问加入主对话：等回合走到下一步（工具结果已落历史）再并入，避免插进 tool_calls 与 ToolMessage 之间 */
+const pendingSteers = new Map<string, string[]>()
 /** 每个会话当前轮的后台异步子任务取消器：前端卡片「取消」按 taskId 调用 */
 const asyncTaskCancellers = new Map<string, (taskId: string) => void>()
 
@@ -277,6 +279,8 @@ export async function runAgentLoop(params: {
   regulationStrict?: boolean
   /** 本轮规范检索/证据登记状态（由工具层写入） */
   regulationEvidence?: { searched: boolean; submitted: boolean }
+  /** btw 侧问加入主对话的待并消息：在每步模型调用前并入 history（工具结果已落盘的安全点） */
+  steerQueue?: string[]
 }): Promise<{ completedNaturally: boolean }> {
   const { model, systemPrompt, history, tools, signal, maxIterations = 80, compactContext } = params
   const toolImagesSupported = params.profile
@@ -295,6 +299,13 @@ export async function runAgentLoop(params: {
 
   for (let step = 0; step < maxIterations; step++) {
     signal.throwIfAborted()
+
+    // btw 侧问加入主对话：上一步的工具结果都已落进 history，此刻并入不会拆散 tool_calls/ToolMessage
+    if (params.steerQueue && params.steerQueue.length > 0) {
+      for (const text of params.steerQueue.splice(0)) {
+        history.push(new HumanMessage(text))
+      }
+    }
 
     // 若 tool_search 动态加载了新 MCP 工具，即时重绑工具集
     if (tools.length !== lastBoundCount || !boundModel) {
@@ -1360,11 +1371,14 @@ ${deferredMcp.summaryHint}`
       saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history)
     }
 
+    const steerQueue = pendingSteers.get(threadId) ?? []
+    pendingSteers.set(threadId, steerQueue)
     const loopRes = await runAgentLoop({
       model: mainModel,
       systemPrompt: finalSystemPrompt,
       history,
       tools: allTools,
+      steerQueue,
       signal: abortController.signal,
       offloadRootDir: rootDir,
       diagnosticsRoot: rootDir,
@@ -1432,6 +1446,13 @@ ${deferredMcp.summaryHint}`
   } finally {
     await cleanupTurn(outcomeCtx)
     activeTurns.delete(threadId)
+    // 回合收尾后才到的 btw 消息：接在历史末尾留给下一回合，并补写一次断点，不能丢
+    const leftoverSteers = pendingSteers.get(threadId)
+    if (leftoverSteers && leftoverSteers.length > 0) {
+      for (const text of leftoverSteers.splice(0)) history.push(new HumanMessage(text))
+      if (transcriptPath) saveRuntimeCheckpoint(transcriptPath, threadId, turnNum, history)
+    }
+    pendingSteers.delete(threadId)
     asyncTaskCancellers.delete(threadId)
   }
 }
@@ -1593,6 +1614,24 @@ onInbound((msg) => {
       break
     case 'cancel_async_task': {
       asyncTaskCancellers.get(msg.threadId)?.(msg.taskId)
+      break
+    }
+    case 'steer': {
+      const text = msg.text.trim()
+      if (!text) break
+      // 加个来源标记，让模型知道这条用户消息来自 btw 侧问、由用户主动加入主对话
+      const marked = `【btw 侧问 · 用户已加入主对话】${text}`
+      const history = conversationHistories.get(msg.threadId)
+      if (activeTurns.has(msg.threadId) && history) {
+        // 回合进行中：先排队，等循环走到下一步、工具结果都落进 history 后再并入
+        const queue = pendingSteers.get(msg.threadId) ?? []
+        queue.push(marked)
+        pendingSteers.set(msg.threadId, queue)
+      } else if (history) {
+        history.push(new HumanMessage(marked))
+      } else {
+        rememberThread(conversationHistories, msg.threadId, [new HumanMessage(marked)])
+      }
       break
     }
     case 'abort': {

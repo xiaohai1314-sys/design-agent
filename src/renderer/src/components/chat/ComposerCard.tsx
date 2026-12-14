@@ -44,6 +44,8 @@ import { useShallow } from 'zustand/react/shallow'
 export type RegulationScope = 'comprehensive' | 'retrieve' | 'qa'
 
 export interface ComposerCardProps {
+  /** 输入框 ref：编辑已发送提问后由 App 聚焦并定位到文末 */
+  textareaRef?: React.RefObject<HTMLTextAreaElement | null>
   isHomeEmpty: boolean
   showTodoBar: boolean
   headline: { title: string; subtitle: string }
@@ -85,6 +87,7 @@ export interface ComposerCardProps {
   handlePaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void
   handlePickFiles: (role?: 'project_material' | 'ppt_template') => Promise<void>
   handleSend: () => void | Promise<void>
+  appendSideRequest: (text: string) => Promise<string>
   /** 快速工具芯片被点击：激活对应场景预设（参数在 FunctionToolChips 里就地下拉） */
   onQuickChip: (chipId: string) => void
   /** 打开设置弹窗（固定落在模型渠道页签） */
@@ -208,6 +211,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     handlePaste,
     handlePickFiles,
     handleSend,
+    appendSideRequest,
     onQuickChip,
     onOpenSettings
   } = props
@@ -219,7 +223,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     hasApiKey,
     activeProfile,
     configuredProfiles,
-    handleSend
+    appendSideRequest
   })
 
   return (
@@ -434,6 +438,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
               onPick={onQuickChip}
             />
             <textarea
+              ref={props.textareaRef}
               rows={isHomeEmpty ? 3 : 2}
               value={inputText}
               disabled={Boolean(pendingInterrupt)}

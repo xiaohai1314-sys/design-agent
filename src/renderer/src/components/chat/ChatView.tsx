@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ChevronDown, FileText, PanelRight, X } from 'lucide-react'
+import { Activity, Check, ChevronDown, Copy, FileText, PanelRight, Pencil, X } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { McpConnectorHeaderMenu } from '../McpConnectorMenu'
 import { DeliveryPopover } from '../DeliveryPopover'
@@ -15,8 +15,17 @@ import type { PendingInterruptState, PendingAskUserState } from '../../store/wor
 import type { TodoItem, AskAnswer } from '@shared/protocol'
 import { useWorkspaceStore } from '../../store/useWorkspaceStore'
 import { applyImageGenParams } from '../../imageGenParams'
+import { buildResumePrompt, findResumeSource } from '../../resumePrompt'
 
 const EMPTY_TURNS: PersistedTurnItem[] = []
+
+/** 用户消息下方的时间戳（HH:mm），无效时间返回空串不渲染 */
+function formatMessageTime(ts?: number): string {
+  if (!ts || !Number.isFinite(ts)) return ''
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+}
 
 /**
  * 会话主面板（chat 视图）：header + 消息流 + 底部（错误条 / TodoBar / 打断卡 / 提问卡 / 输入卡）。
@@ -98,14 +107,34 @@ export const ChatView: React.FC<{
     let userNo = 0
     return turns.map((t) =>
       t.role === 'user'
-        ? { id: t.id, kind: 'user' as const, text: t.text ?? '', turnNo: (userNo += 1) }
-        : { id: t.id, kind: 'assistant' as const, text: t.content ?? '', turnNo: userNo || undefined }
+        ? { id: t.id, kind: 'user' as const, text: t.text ?? '', turnNo: (userNo += 1), createdAt: t.createdAt }
+        : { id: t.id, kind: 'assistant' as const, text: t.content ?? '', turnNo: userNo || undefined, createdAt: t.createdAt }
     )
   }, [turns])
   const scrollBottomRef = useRef<HTMLDivElement | null>(null)
   const atBottomRef = useRef(true)
   const [atBottom, setAtBottom] = useState(true)
   const [summaryOpen, setSummaryOpen] = useState(false)
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
+  const copiedTimerRef = useRef(0)
+  useEffect(() => () => window.clearTimeout(copiedTimerRef.current), [])
+
+  const copyUserMessage = async (id: string, text: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedMessageId(id)
+      window.clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = window.setTimeout(() => setCopiedMessageId(null), 1500)
+    } catch {
+      /* 剪贴板不可用（无权限/非安全上下文）时保持静默，不打断阅读 */
+    }
+  }
+
+  /** 编辑已发送提问：回填输入框并聚焦，用户可改完重新发送；不改写历史消息 */
+  const editUserMessage = (text: string): void => {
+    setInputText(text)
+    window.dispatchEvent(new CustomEvent('design-agent:focus-composer'))
+  }
 
   // 新消息 / 交互卡出现：强制回底（用户需要看到最新内容或待办）。
   // 注意 atBottom 不进依赖：否则用户上翻时 effect 重跑会把滚动条拽回底部，形成死锁。
@@ -149,7 +178,8 @@ export const ChatView: React.FC<{
 
   return (
     <>
-      <header className="h-12 px-4 border-b border-line bg-surface/90 backdrop-blur-xs flex items-center justify-between gap-3 shrink-0">
+      {/* z-30：header 的 backdrop-filter 会形成层叠上下文，不抬高整层会被消息流盖住，页头下拉菜单/交付物面板就显示在正文下面 */}
+      <header className="relative z-30 h-12 px-4 border-b border-line bg-surface/90 backdrop-blur-xs flex items-center justify-between gap-3 shrink-0">
         <div className="min-w-0 flex items-center gap-2.5">
           <h2 className="text-[14px] font-semibold text-ink truncate">
             {activeTask?.title ?? '空间设计工作台'}
@@ -201,8 +231,9 @@ export const ChatView: React.FC<{
       </header>
 
       <div className="flex-1 min-h-0 relative flex flex-col">
-        {/* 消息流与历史定位条并排成行：定位条占固定宽布局列，不覆盖消息内容 */}
+        {/* 历史定位条放在消息流左侧，占固定宽布局列，不覆盖消息内容 */}
         <div className="flex-1 min-h-0 relative flex">
+          <ChatHistoryRail containerRef={scrollContainerRef} marks={historyMarks} />
           <div
             ref={scrollContainerRef}
             onScroll={(e) => {
@@ -259,9 +290,38 @@ export const ChatView: React.FC<{
                       </div>
                     )}
                     {item.text && (
-                      <div className="max-w-[78%] rounded-2xl bg-brand-soft/85 border border-brand-border/70 text-ink px-4 py-3 text-[14px] leading-relaxed shadow-2xs">
-                        <div className="whitespace-pre-wrap break-words">{item.text}</div>
-                      </div>
+                      <>
+                        <div className="max-w-[78%] rounded-2xl bg-brand-soft/85 border border-brand-border/70 text-ink px-4 py-3 text-[14px] leading-relaxed shadow-2xs">
+                          <div className="whitespace-pre-wrap break-words">{item.text}</div>
+                        </div>
+                        <div className="flex items-center gap-0.5 pr-0.5 text-[11px] text-subtle-ink">
+                          {formatMessageTime(item.createdAt) && (
+                            <span className="px-1 tabular-nums">{formatMessageTime(item.createdAt)}</span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void copyUserMessage(item.id, item.text)}
+                            title={copiedMessageId === item.id ? '已复制' : '复制'}
+                            aria-label="复制这条提问"
+                            className="p-1 rounded-md hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
+                          >
+                            {copiedMessageId === item.id ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => editUserMessage(item.text)}
+                            title="编辑（填入输入框）"
+                            aria-label="编辑这条提问"
+                            className="p-1 rounded-md hover:bg-surface-hover hover:text-ink cursor-pointer transition-colors"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </>
                     )}
                   </div>
                 ) : (
@@ -284,7 +344,22 @@ export const ChatView: React.FC<{
                       )
                       useWorkspaceStore.getState().setPendingImageChannelId(meta.channelId ?? null)
                     }}
-                    onContinueInterrupted={() => handleSend('请从上次中断的步骤继续执行剩余任务。')}
+                    onContinueInterrupted={() => {
+                      const source = findResumeSource(turns, idx) ?? item
+                      const sourceIndex = turns.findIndex((turn) => turn.id === source.id)
+                      const sourceUser = sourceIndex > 0 ? turns[sourceIndex - 1] : undefined
+                      const prompt = buildResumePrompt(
+                        source,
+                        sourceUser?.role === 'user' ? sourceUser.text : undefined
+                      )
+                      // 中间已经有一次继续跑偏时，明确让模型以最初中断的步骤为准
+                      const drifted = source.id !== item.id
+                      handleSend(
+                        drifted
+                          ? `${prompt}\n注意：之后已有继续回合但可能跑偏，请以这次原始中断为准，不要沿用它们的结论。`
+                          : prompt
+                      )
+                    }}
                     onRetry={() => {
                       if (running) {
                         setSendError('当前回合正在运行，请等它结束后再重试')
@@ -315,8 +390,6 @@ export const ChatView: React.FC<{
               <div ref={scrollBottomRef} />
             </div>
           </div>
-
-          <ChatHistoryRail containerRef={scrollContainerRef} marks={historyMarks} />
 
           {!atBottom && turns.length > 0 && (
             <button

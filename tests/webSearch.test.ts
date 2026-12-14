@@ -22,6 +22,23 @@ const ddgHtml = `
 </div>
 `
 
+const bingHtml = `
+<ol id="b_results">
+  <li class="b_algo">
+    <h2><a target="_blank" href="https://example.com/a">Title A</a></h2>
+    <div class="b_caption"><p class="b_lineclamp2">Snippet A</p></div>
+  </li>
+  <li class="b_algo">
+    <h2><a target="_blank" href="https://www.bing.com/ck/a?!&amp;&amp;p=x&amp;u=a1aHR0cHM6Ly9leGFtcGxlLmNvbS9i&amp;ntb=1">Title B</a></h2>
+    <div class="b_caption"><p>Snippet B</p></div>
+  </li>
+  <li class="b_algo">
+    <h2><a href="javascript:alert(1)">Evil</a></h2>
+    <div class="b_caption"><p>Bad</p></div>
+  </li>
+</ol>
+`
+
 describe('runWebSearch（联网检索通道）', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -63,6 +80,49 @@ describe('runWebSearch（联网检索通道）', () => {
         signal: signal()
       })
     ).rejects.toThrow(/反爬验证/)
+  })
+
+  test('DuckDuckGo 被反爬拦截时自动回退 Bing 中国站', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).includes('duckduckgo')) {
+          return new Response('<html><body>unusual traffic detected, verify you are human</body></html>', {
+            status: 200
+          })
+        }
+        return new Response(bingHtml, { status: 200 })
+      })
+    )
+    const { provider, results } = await runWebSearch({
+      config: { enabled: true, provider: 'duckduckgo', apiKey: '' },
+      query: '测试',
+      signal: signal()
+    })
+    expect(provider).toBe('bing')
+    expect(results).toHaveLength(2)
+    expect(results[1].url).toBe('https://example.com/b')
+  })
+
+  test('Bing 通道：解析标题/摘要并丢弃非 http(s) 结果', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(bingHtml, { status: 200 }))
+    )
+    const { provider, results } = await runWebSearch({
+      config: { enabled: true, provider: 'bing', apiKey: '' },
+      query: '测试',
+      signal: signal()
+    })
+    expect(provider).toBe('bing')
+    expect(results).toHaveLength(2)
+    expect(results[0]).toMatchObject({
+      title: 'Title A',
+      url: 'https://example.com/a',
+      snippet: 'Snippet A'
+    })
+    // Bing 跳转链接里的 u=a1<base64url> 要还原成原始 URL
+    expect(results[1].url).toBe('https://example.com/b')
   })
 
   test('Bocha：优先取 summary（更长摘要）', async () => {

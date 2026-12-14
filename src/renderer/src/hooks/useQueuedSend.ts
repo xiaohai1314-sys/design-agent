@@ -30,7 +30,10 @@ export function useQueuedSend<T extends { restore: () => void }>(opts: {
     queuedSendRef.current.filter((q) => q.taskId === taskId).length
 
   /** fromQueue：排队消息出队发送。失败时放回队首并暂停，不把内容倒回输入框（用户可能正在打下一条） */
-  const dispatchSend = async (payload: T, fromQueue?: { taskId: string | null; payload: T }): Promise<void> => {
+  const dispatchSend = async (
+    payload: T,
+    fromQueue?: { taskId: string | null; payload: T }
+  ): Promise<{ ok: boolean; error?: string }> => {
     setSendError(null)
     const { restore, ...message } = payload
     let res: { ok: boolean; error?: string }
@@ -51,6 +54,7 @@ export function useQueuedSend<T extends { restore: () => void }>(opts: {
         restore()
       }
     }
+    return res
   }
 
   const clearQueued = (taskId: string | null): void => {
