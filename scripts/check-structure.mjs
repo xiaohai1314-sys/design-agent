@@ -24,7 +24,6 @@ const DEFAULT_MAX_LINES = 800
 const LEGACY_FROZEN = new Map([
   ['src/main/ccSwitchService.ts', 951],
   ['src/main/mcpManager.ts', 997],
-  ['src/renderer/src/components/AssistantTurnView.tsx', 1743],
   ['src/renderer/src/components/CadViewerPanel.tsx', 1261],
   ['src/renderer/src/components/chat/ComposerCard.tsx', 952],
   ['src/renderer/src/components/layout/WorkspaceSidebar.tsx', 889],
