@@ -131,7 +131,8 @@ export const App: React.FC = () => {
     deliverables
   } = useAppBindings()
 
-  const [inputText, setInputText] = useState('')
+  // 草稿放 store：按键只重渲染 ComposerCard，不牵动 App 与整段聊天记录
+  const setInputText = useWorkspaceStore((s) => s.setComposerText)
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('llm')
   const openSettingsAt = (tab: SettingsTabId = 'llm'): void => {
@@ -267,7 +268,7 @@ export const App: React.FC = () => {
   const buildSendPayload = (
     overrideText?: string
   ): (Parameters<typeof sendMessage>[0] & { restore: () => void }) | null => {
-    const content = (overrideText ?? inputText).trim()
+    const content = (overrideText ?? useWorkspaceStore.getState().composerText).trim()
     const filesToSend = [...attachments]
     const annotationsToSend = [...draftAnnotations]
     const convRefsToSend = [...draftConversationRefs]
@@ -328,6 +329,8 @@ export const App: React.FC = () => {
   const queuePausedRef = queued.queuePausedRef
 
   const handleSend = async (overrideText?: string): Promise<void> => {
+    // 发送前先取草稿：下面清空输入框后 store 里已经没有了
+    const textBeforeSend = overrideText ?? useWorkspaceStore.getState().composerText
     const payload = buildSendPayload(overrideText)
     const hasQueued = queuedFor(activeTaskId) > 0
     // 空输入也允许按回车：用来恢复暂停的排队消息
@@ -340,8 +343,8 @@ export const App: React.FC = () => {
       setActiveScenePreset(null); setSceneParamValues({})
     }
     // 查规范入口：记录问题与入口，供首页「最近查询」快速回填
-    if (payload && composerMode === 'regulation' && (overrideText ?? inputText).trim()) {
-      pushRegulationHistory((overrideText ?? inputText).trim(), regScope)
+    if (payload && composerMode === 'regulation' && textBeforeSend.trim()) {
+      pushRegulationHistory(textBeforeSend.trim(), regScope)
     }
     // 任务进行中不能并发发送：排到队尾，本轮结束后自动发出，不再静默丢弃。
     // 本任务还有没发完的排队消息时也排到后面，保证先按先发
@@ -423,7 +426,6 @@ export const App: React.FC = () => {
       enabledConnectors={enabledConnectors}
       refableTasks={refableTasks}
       attachments={attachments}
-      inputText={inputText}
       dragOver={dragOver}
       running={running}
       queuedCount={queuedCount}
@@ -437,7 +439,6 @@ export const App: React.FC = () => {
       plusSubmenu={plusSubmenu}
       permMenuOpen={permMenuOpen}
       modelMenuOpen={modelMenuOpen}
-      setInputText={setInputText}
       setAttachments={setAttachments}
       setDragOver={setDragOver}
       setActiveScenePreset={setActiveScenePreset}

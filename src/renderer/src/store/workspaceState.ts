@@ -109,6 +109,11 @@ export interface WorkspaceState {
   openTabIds: string[]
   activeView: 'chat' | 'toolbox' | 'library' | 'regulation-library' | 'calibration' | 'canvas' | 'projects'
   composerMode: ComposerMode
+  /**
+   * 输入框草稿：放在 store 而不是 App 的 useState 里，避免每次按键都重渲染 App
+   * 及其下整段聊天记录（长对话里 Markdown 全量重解析会把输入拖到几百毫秒）。
+   */
+  composerText: string
   /** 单次生图渠道覆盖（模板/一键同款选中）：仅下一次发送生效，不改全局主渠道 */
   pendingImageChannelId: string | null
   /** 校准台等外部页面送入画布的资产：CanvasBoard 消费后自动落成节点并清空 */
@@ -150,6 +155,8 @@ export interface WorkspaceState {
   closeTab: (taskId: string) => void
   setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'regulation-library' | 'calibration' | 'canvas' | 'projects') => void
   setComposerMode: (mode: ComposerMode) => void
+  /** 输入框草稿：支持 React 式函数更新，调用点无需区分直接值/updater */
+  setComposerText: (next: string | ((prev: string) => string)) => void
   setPendingImageChannelId: (id: string | null) => void
   setPendingCanvasAsset: (
     asset: { path: string; name: string; kind: 'image' | 'file' } | null

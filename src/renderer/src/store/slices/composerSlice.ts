@@ -5,6 +5,12 @@ import type { StateSliceCreator } from '../sliceTypes'
 // 每个方法体逐行原样外移，行为不变；set/get 仍是完整 WorkspaceState 的句柄。
 export const createComposerSlice: StateSliceCreator = (set, get) => ({
 
+  setComposerText: (next) => {
+    set((state) => ({
+      composerText: typeof next === 'function' ? next(state.composerText) : next
+    }))
+  },
+
   attachAnnotationRef: (ref) => {
     set((state) => {
       const rest = state.draftAnnotations.filter((a) => a.path !== ref.path)

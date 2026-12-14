@@ -97,6 +97,7 @@ function composeStore(set: (partial: Partial<WorkspaceState> | ((state: Workspac
   openTabIds: [],
   activeView: 'chat',
   composerMode: 'general',
+  composerText: '',
   pendingImageChannelId: null,
   pendingCanvasAsset: null,
   recentFiles: [],

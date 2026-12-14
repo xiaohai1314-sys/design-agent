@@ -57,7 +57,6 @@ export interface ComposerCardProps {
   enabledConnectors: McpConnectorInfo[]
   refableTasks: TaskSummary[]
   attachments: AgentAttachment[]
-  inputText: string
   dragOver: boolean
   running: boolean
   queuedCount: number
@@ -72,7 +71,6 @@ export interface ComposerCardProps {
   plusSubmenu: 'none' | 'recent' | 'conv' | 'mcp'
   permMenuOpen: boolean
   modelMenuOpen: boolean
-  setInputText: React.Dispatch<React.SetStateAction<string>>
   setAttachments: React.Dispatch<React.SetStateAction<AgentAttachment[]>>
   setDragOver: React.Dispatch<React.SetStateAction<boolean>>
   setActiveScenePreset: React.Dispatch<React.SetStateAction<SceneToolboxPreset | null>>
@@ -103,6 +101,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     attachConversationRef,
     ccSwitchLoading,
     composerMode,
+    composerText,
     draftAnnotations,
     draftConversationRefs,
     importAndActivateCandidate,
@@ -121,6 +120,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     setActiveProfileId,
     setAiSchemeMode,
     setComposerMode,
+    setComposerText,
     setPendingImageChannelId,
     setPermissionMode,
     setPptSelection,
@@ -135,6 +135,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
       attachConversationRef: s.attachConversationRef,
       ccSwitchLoading: s.ccSwitchLoading,
       composerMode: s.composerMode,
+      composerText: s.composerText,
       draftAnnotations: s.draftAnnotations,
       draftConversationRefs: s.draftConversationRefs,
       importAndActivateCandidate: s.importAndActivateCandidate,
@@ -153,6 +154,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
       setActiveProfileId: s.setActiveProfileId,
       setAiSchemeMode: s.setAiSchemeMode,
       setComposerMode: s.setComposerMode,
+      setComposerText: s.setComposerText,
       setPendingImageChannelId: s.setPendingImageChannelId,
       setPermissionMode: s.setPermissionMode,
       setPptSelection: s.setPptSelection,
@@ -162,6 +164,10 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
       toggleMcpConnector: s.toggleMcpConnector
     }))
   )
+
+  // 输入框草稿由 store 驱动：按键只重渲染本组件，不再牵动 App 与整段聊天记录
+  const inputText = composerText
+  const setInputText = setComposerText
 
   const pendingChannel =
     pendingImageChannelId && modelSettings?.imageGen?.enabled
@@ -182,7 +188,6 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     enabledConnectors,
     refableTasks,
     attachments,
-    inputText,
     dragOver,
     running,
     queuedCount,
@@ -196,7 +201,6 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     plusSubmenu,
     permMenuOpen,
     modelMenuOpen,
-    setInputText,
     setAttachments,
     setDragOver,
     setActiveScenePreset,
