@@ -30,7 +30,6 @@ const LEGACY_FROZEN = new Map([
   ['src/renderer/src/components/ModelViewerPanel.tsx', 1042],
   ['src/renderer/src/components/PlanSidePanel.tsx', 941],
   ['src/renderer/src/components/PptWorkbenchPanel.tsx', 1140],
-  ['src/renderer/src/components/RightWorkbench.tsx', 1382]
 ])
 const SCAN_DIRS = ['src/runtime', 'src/main', 'src/renderer/src', 'src/preload', 'src/shared']
 const EXTS = new Set(['.ts', '.tsx'])
