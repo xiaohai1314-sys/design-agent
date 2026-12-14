@@ -24,7 +24,6 @@ const DEFAULT_MAX_LINES = 800
 const LEGACY_FROZEN = new Map([
   ['src/main/mcpManager.ts', 997],
   ['src/renderer/src/components/CadViewerPanel.tsx', 1261],
-  ['src/renderer/src/components/layout/WorkspaceSidebar.tsx', 889],
   ['src/renderer/src/components/ModelViewerPanel.tsx', 1042],
   ['src/renderer/src/components/PptWorkbenchPanel.tsx', 1140],
 ])
