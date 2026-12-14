@@ -70,9 +70,14 @@ function seedHistoryTask(userDataDir) {
   writeFileSync(transcript, JSON.stringify(turns))
 }
 
-async function waitTarget(timeoutMs) {
+async function waitTarget(timeoutMs, child, stderrTail) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      throw new Error(
+        `CDP target 未出现（应用已退出，退出码 ${child.exitCode}）${stderrTail() ? `\n--- Electron stderr ---\n${stderrTail()}` : ''}`
+      )
+    }
     try {
       const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
       const page = list.find((t) => t.type === 'page')
@@ -82,7 +87,9 @@ async function waitTarget(timeoutMs) {
     }
     await new Promise((r) => setTimeout(r, 500))
   }
-  throw new Error('CDP target 未出现（应用未启动成功）')
+  throw new Error(
+    `CDP target 未出现（应用未启动成功）${stderrTail() ? `\n--- Electron stderr ---\n${stderrTail()}` : ''}`
+  )
 }
 
 /** 在独立 userData 里放一份最小规范语料包：规范库默认目录在无内置语料时就是这个目录。
@@ -163,14 +170,24 @@ async function main() {
   // 独立实例直接拉起 electron 二进制（electron 包在非 electron 进程里 require 出来就是可执行文件路径）
   // 本机 Node 24 的 spawn 对反斜杠可执行路径会 ENOENT，统一转正斜杠
   const electronBin = String(createRequire(import.meta.url)('electron')).replace(/\\/g, '/')
+  // 某些终端/自动化环境会把 electron.exe 当纯 Node 用（ELECTRON_RUN_AS_NODE=1）：
+  // 那会让主进程里的 electron.protocol 等 API 全为 undefined，界面永远起不来。
+  const env = { ...process.env }
+  delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(electronBin, ['.', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userDataDir}`], {
     cwd: ROOT,
-    stdio: 'ignore'
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env
+  })
+  // 启动失败时把主进程 stderr 带进错误信息，避免只剩一句「应用未启动成功」无从排查
+  let stderrTailText = ''
+  child.stderr?.on('data', (chunk) => {
+    stderrTailText = (stderrTailText + chunk.toString()).slice(-4000)
   })
 
   let ws = null
   try {
-    const page = await waitTarget(60000)
+    const page = await waitTarget(60000, child, () => stderrTailText)
     ws = new WebSocket(page.webSocketDebuggerUrl)
     await new Promise((r) => (ws.onopen = r))
     let idc = 1
@@ -456,7 +473,9 @@ async function main() {
     const slashText = await waitFor(
       `(() => {
         const t = document.body.innerText
-        return t.includes('Commands · type to filter') && ['btw','Compact context','Switch model','Fork from last answer'].every(s => t.includes(s)) ? t : ''
+        // 菜单行按 Claude Code 风格显示命令名（/btw、/compact、/fork、/model），
+        // 中文标题只作为过滤关键词保留，不再直接渲染。
+        return t.includes('Commands · type to filter') && ['/btw','/compact','/fork','/model'].every(s => t.includes(s)) ? t : ''
       })()`,
       5000,
       '斜杠菜单'
@@ -467,7 +486,20 @@ async function main() {
       )
       record('斜杠菜单', slashOk, slashOk ? '英文命令齐全，真实键盘触发' : '仍含中文旧文案')
     } else {
-      record('斜杠菜单', false, '菜单未出现或条目不全')
+      const diag = await evalJs(`(() => {
+        const ta = [...document.querySelectorAll('textarea')].find(t => t.offsetParent !== null && (t.placeholder||'').includes('给智能体发消息'))
+        const ae = document.activeElement
+        const t = document.body.innerText
+        return JSON.stringify({
+          value: ta ? ta.value : null,
+          activeTag: ae ? ae.tagName : null,
+          activeIsTextarea: Boolean(ta && ae === ta),
+          hasHeader: t.includes('Commands'),
+          hasBtw: t.includes('btw'),
+          snippet: t.slice(-260)
+        })
+      })()`)
+      record('斜杠菜单', false, `菜单未出现或条目不全：${diag}`)
     }
     await evalJs(`(() => {
       const ta = [...document.querySelectorAll('textarea')].find(t => t.offsetParent !== null && (t.placeholder||'').includes('给智能体发消息'))

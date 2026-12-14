@@ -1,5 +1,6 @@
 import type { SelectedMcpConnector } from './mcp'
 import type { FileCategory } from './fileCategory'
+import type { TurnUsageStats } from './protocolUsage'
 
 export interface AgentToolAction {
   name: string
@@ -790,14 +791,4 @@ export type RuntimeOutbound =
       usage?: TurnUsageStats
     }
 
-export interface TurnUsageStats {
-  inputTokens: number
-  outputTokens: number
-  cacheReadTokens: number
-  cacheCreationTokens: number
-  totalTokens: number
-  modelCalls: number
-  /** 最后一次模型调用的 inputTokens：上下文用量显示用它（整轮累计会把多调用轮次虚高成 100%） */
-  lastInputTokens?: number
-  model?: string
-}
+export type { TurnUsageStats } from './protocolUsage'

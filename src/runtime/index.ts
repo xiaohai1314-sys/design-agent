@@ -52,6 +52,7 @@ import { createTurnTools } from './turnTools'
 import { COMPOSER_MODE_LABELS, MODE_DROP_GROUPS } from './toolModePolicy'
 import { prepareTurnContext } from './turnContext'
 import { runRegulationRetrieveShortcut } from './turnRegulationSearch'
+import { buildDirectImageUnavailableNotice } from './turnDirectImageNotice'
 import { abortTurnByStepLimit, cleanupTurn, finishTurnNaturally, reportTurnError, type TurnOutcomeContext } from './turnOutcome'
 import { detectExtraRuntimePaths, findPythonExe } from './runtimePaths'
 import { createDeliverTool } from './tools/deliver'
@@ -251,6 +252,18 @@ function waitForTurnSlot(threadId: string, timeoutMs: number): Promise<boolean> 
       resolve(false)
     }, timeoutMs)
   })
+}
+
+/**
+ * 回合槽位预检：没有回合在跑直接放行；终态已发出、只剩收尾则等槽位释放；
+ * 回合仍在真正执行（finishing=false）则立即拒绝，由界面排队。
+ */
+async function canStartTurnInSlot(threadId: string): Promise<boolean> {
+  const existingTurn = activeTurns.get(threadId)
+  if (!existingTurn) return true
+  if (!existingTurn.finishing) return false
+  const released = await waitForTurnSlot(threadId, TURN_SLOT_WAIT_MS)
+  return released && !activeTurns.has(threadId)
 }
 
 /** 最多缓存多少个会话的上下文；超出后淘汰最久未使用的 threadId */
@@ -972,11 +985,43 @@ async function applySuspendedResolution(params: {
 const STEP_LIMIT_NOTICE =
   '\n\n---\n⚠️ 本轮工具调用已达单轮步数上限（80 步）而自动暂停，当前生成的脚本、图片与对话上下文均已保留。请在输入框发送「继续」，接着完成剩余步骤并交付成品。'
 
-async function executeTurn(
-  msg:
-    | Extract<RuntimeInbound, { type: 'chat' }>
-    | Extract<RuntimeInbound, { type: 'resume_suspended_turn' }>
-): Promise<void> {
+type TurnRequestMessage =
+  | Extract<RuntimeInbound, { type: 'chat' }>
+  | Extract<RuntimeInbound, { type: 'resume_suspended_turn' }>
+
+/** 本轮起始权限：消息里的全局回声不撤销会话级授权；恢复轮次点「始终允许」登记会话级授权 */
+function resolveTurnInitialPermissionMode(
+  msg: TurnRequestMessage,
+  isResumeTurn: boolean
+): PermissionMode {
+  if (msg.permissionMode) {
+    globalPermissionMode = msg.permissionMode
+    // 注意：chat/resume 消息里的 permissionMode 是主进程回填的全局设置回显，不是用户当轮的显式
+    // 意图，不能在这里撤销会话级授权（否则全局 default 会把上一轮刚登记的「始终允许」立刻删掉）。
+    // 用户显式的降级/升级只走 set_permission_mode 消息，那里负责增删授权。
+  }
+  let mode: PermissionMode = msg.permissionMode ?? globalPermissionMode
+  // 会话级授权压过消息里带的全局设置：该会话点过「始终允许」后，后续轮次延续 auto。
+  // （主进程每轮都注入 store.getPermissionMode()，msg.permissionMode 几乎总是存在，
+  //   所以这里不能以「消息没带」为前提。）
+  if (sessionPermissionGrants.has(msg.threadId)) {
+    mode = 'auto'
+  }
+  if (
+    isResumeTurn &&
+    msg.type === 'resume_suspended_turn' &&
+    msg.resolution.kind === 'interrupt' &&
+    msg.resolution.decision.type === 'approve' &&
+    msg.resolution.decision.scope === 'all'
+  ) {
+    mode = 'auto'
+    // 恢复轮次里点「始终允许」同样登记会话级授权
+    sessionPermissionGrants.add(msg.threadId)
+  }
+  return mode
+}
+
+async function executeTurn(msg: TurnRequestMessage): Promise<void> {
   const isResumeTurn = msg.type === 'resume_suspended_turn'
   const {
     requestId,
@@ -999,51 +1044,22 @@ async function executeTurn(
   } = msg
   const turnDiagnostics = new DiagnosticRecorder(rootDir)
 
-  const existingTurn = activeTurns.get(threadId)
-  if (existingTurn) {
-    // 终态事件已发出、只剩收尾（落盘 / 关 MCP）时，等槽位释放再继续：
-    // 用户刚发送「继续」很容易撞上这段窗口，直接拒绝会让人以为任务还卡着。
-    // 回合仍在真正执行（finishing=false）则维持原语义：立即拒绝，由界面排队。
-    const released = existingTurn.finishing && (await waitForTurnSlot(threadId, TURN_SLOT_WAIT_MS))
-    if (!released || activeTurns.has(threadId)) {
-      post({
-        type: 'error',
-        requestId,
-        threadId,
-        kind: 'preflight',
-        message: 'Turn already in flight',
-        userMessage: '当前会话已有任务正在执行，请等待完成或先点击停止。'
-      })
-      return
-    }
+  if (!(await canStartTurnInSlot(threadId))) {
+    post({
+      type: 'error',
+      requestId,
+      threadId,
+      kind: 'preflight',
+      message: 'Turn already in flight',
+      userMessage: '当前会话已有任务正在执行，请等待完成或先点击停止。'
+    })
+    return
   }
 
-  if (msg.permissionMode) {
-    globalPermissionMode = msg.permissionMode
-    // 注意：chat/resume 消息里的 permissionMode 是主进程回填的全局设置回显，不是用户当轮的显式
-    // 意图，不能在这里撤销会话级授权（否则全局 default 会把上一轮刚登记的「始终允许」立刻删掉）。
-    // 用户显式的降级/升级只走 set_permission_mode 消息，那里负责增删授权。
-  }
-  let initialPermissionMode: PermissionMode = msg.permissionMode ?? globalPermissionMode
-  // 会话级授权压过消息里带的全局设置：该会话点过「始终允许」后，后续轮次延续 auto。
-  // （主进程每轮都注入 store.getPermissionMode()，msg.permissionMode 几乎总是存在，
-  //   所以这里不能以「消息没带」为前提。）
-  if (sessionPermissionGrants.has(threadId)) {
-    initialPermissionMode = 'auto'
-  }
+  const initialPermissionMode = resolveTurnInitialPermissionMode(msg, isResumeTurn)
   // 任务上下文仅 chat 消息携带（恢复轮次无此字段）：提升到此处供生图渠道按任务路由使用
   const turnSceneParam: SceneParam | undefined =
     msg.type === 'chat' ? msg.sceneParam : undefined
-  if (
-    isResumeTurn &&
-    msg.resolution.kind === 'interrupt' &&
-    msg.resolution.decision.type === 'approve' &&
-    msg.resolution.decision.scope === 'all'
-  ) {
-    initialPermissionMode = 'auto'
-    // 恢复轮次里点「始终允许」同样登记会话级授权
-    sessionPermissionGrants.add(threadId)
-  }
 
   const abortController = new AbortController()
   const turnState: ActiveTurnState = {
@@ -1258,14 +1274,7 @@ async function executeTurn(
         ? createImageDescriber({ modelProfile: visionProfile, signal: abortController.signal })
         : undefined
     if (!isResumeTurn && !imageCapable && isDirectImageGenerationIntent(msg.text)) {
-      const fastNotice = [
-        `当前所选对话模型（\`${modelProfile.model}\`）本身不具备生图能力，且你尚未配置或开启独立的「效果图 / 图生图 API」，因此无法直接生成图片（已为你跳过耗时的图纸解析与预处理，避免浪费 Token）。`,
-        '',
-        '你可以按以下任意方式继续：',
-        '1. **配置独立生图 API（推荐）**：点击左下角「设置」→ 切换到 **「效果图 / 图生图 API」**，开启并填写支持出图的模型与 API Key（如 FLUX / Kolors / GPT-Image / Gemini 生图），保存后重发即可；这样主对话可以继续用 DeepSeek！',
-        '2. **切换支持生图的模型**：在输入框右下角模型菜单切换为支持出图的多模态生图模型后再试。',
-        '3. 如果你只是想先让我分析图纸尺寸、房间构成或写汇报方案，告诉我具体分析要求即可。'
-      ].join('\n')
+      const fastNotice = buildDirectImageUnavailableNotice(modelProfile.model)
       post({ type: 'token', requestId, threadId, delta: fastNotice })
       history.push(new AIMessage(fastNotice))
       post({
@@ -1293,17 +1302,6 @@ async function executeTurn(
     const mainModel = createChatModel(modelProfile, { thinking })
 
     const pptSelection = isResumeTurn ? undefined : msg.pptSelection
-    const protectedPptPaths = pptSelection?.documentPath ? [pptSelection.documentPath] : []
-    const allowedReadPaths = [
-      ...('filelist' in msg
-        ? (msg.filelist ?? []).flatMap((file) => (file.path ? [file.path] : []))
-        : []),
-      ...('conversationRefs' in msg
-        ? (msg.conversationRefs ?? []).flatMap((reference) =>
-            reference.path ? [reference.path] : []
-          )
-        : [])
-    ]
 
     // 工具装配段外移至 turnTools.ts（原内联块逐行等价）：主工具集 + 子智能体 + 延迟 MCP
     const composerMode = 'composerMode' in msg ? msg.composerMode : undefined

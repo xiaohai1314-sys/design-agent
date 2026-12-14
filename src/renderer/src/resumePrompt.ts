@@ -40,7 +40,7 @@ function shortLabel(value: string | undefined, max = 40): string {
   return text.length > max ? `${text.slice(0, max)}…` : text
 }
 
-function toolLabel(tc: AssistantTurn['toolCalls'][number]): string {
+function toolCallLabel(tc: AssistantTurn['toolCalls'][number]): string {
   const detail = shortLabel(tc.delta || tc.message)
   return detail ? `${tc.name}（${detail}）` : tc.name
 }
@@ -68,14 +68,14 @@ export function buildResumePrompt(turn: AssistantTurn, originalRequest?: string)
 
   const done = (turn.toolCalls ?? []).filter((t) => t.status === 'success').slice(-4)
   if (done.length > 0) {
-    lines.push(`最近完成：${done.map(toolLabel).join('、')}`)
+    lines.push(`最近完成：${done.map(toolCallLabel).join('、')}`)
   }
 
   const stuck = [...(turn.toolCalls ?? [])]
     .reverse()
     .find((t) => t.status === 'error' || t.status === 'running')
   if (stuck) {
-    lines.push(`中断时卡在：${toolLabel(stuck)}（${stuck.status === 'error' ? '失败' : '运行中'}）`)
+    lines.push(`中断时卡在：${toolCallLabel(stuck)}（${stuck.status === 'error' ? '失败' : '运行中'}）`)
   }
 
   const delivered = turn.deliverables ?? []
