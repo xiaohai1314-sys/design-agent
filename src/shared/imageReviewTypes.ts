@@ -3,6 +3,8 @@ export interface ImageReviewToolData {
   kind: 'image_review'
   imagePath: string
   referenceImagePath?: string
+  /** 审查时图片的 mtime；图片被覆盖后据此判断旧审查结论已过期 */
+  imageMtimeMs?: number
   reviewed: boolean
   /** null 表示未能自动审查（模型不支持看图 / 超时 / 图片过大） */
   pass: boolean | null

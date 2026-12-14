@@ -12,7 +12,6 @@ import {
   RefreshCw,
   XCircle
 } from 'lucide-react'
-import { useShallow } from 'zustand/react/shallow'
 import type { WorkspaceEntry } from '@shared/ipc'
 import { REVIEW_STATUS_LABELS, REVIEW_STATUS_ORDER, readCodecheckVerdict, type ReviewItem, type ReviewStatus } from '@shared/reviewStatus'
 import {
@@ -26,6 +25,7 @@ import {
   imageReviewSidecarPath,
   imageReviewToJson,
   isActionableStatus,
+  isImageReviewStale,
   isProblemStatus,
   migrateRectificationMarks,
   readHumanReviewItems,
@@ -241,8 +241,15 @@ async function readJsonFile(path: string): Promise<Record<string, unknown> | nul
   }
 }
 
-async function collectReviewResultFiles(root: string): Promise<string[]> {
+interface ReviewScanResult {
+  files: string[]
+  /** 扫描到的文件 mtime（规范路径 → 毫秒），用来判断图片是否在审查后被覆盖 */
+  mtimes: Record<string, number>
+}
+
+async function collectReviewResultFiles(root: string): Promise<ReviewScanResult> {
   const files: string[] = []
+  const mtimes: Record<string, number> = {}
   const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }]
   const seen = new Set<string>()
   while (queue.length > 0 && files.length < 400) {
@@ -264,10 +271,11 @@ async function collectReviewResultFiles(root: string): Promise<string[]> {
         }
         continue
       }
+      mtimes[normalizePathKey(entry.path)] = entry.updatedAt
       if (reviewResultKindOf(entry.path)) files.push(entry.path)
     }
   }
-  return files.sort((a, b) => a.localeCompare(b))
+  return { files: files.sort((a, b) => a.localeCompare(b)), mtimes }
 }
 
 async function loadPlanDocs(source: ReviewSource): Promise<FloorDoc[]> {
@@ -432,6 +440,7 @@ export function ReviewWorkbenchPanel({
     skipped: 0
   })
   const [reloadTick, setReloadTick] = useState(0)
+  const [fileMtimes, setFileMtimes] = useState<Record<string, number>>({})
   const [marksBySource, setMarksBySource] = useState<Record<string, Record<string, RectificationMark>>>({})
   const [view, setView] = useState<WorkbenchView>('issues')
   const [stateFilter, setStateFilter] = useState<StateFilter>('all')
@@ -457,29 +466,34 @@ export function ReviewWorkbenchPanel({
   const floorHintRef = useRef<number | null>(null)
   const detailRef = useRef<HTMLDivElement | null>(null)
 
-  const liveToolData = useWorkspaceStore(
-    useShallow((state) => {
-      const turns = activeTaskId ? state.slices[activeTaskId]?.turns : undefined
-      if (!turns) return []
-      const found: unknown[] = []
-      for (const turn of turns) {
-        if (turn.role !== 'assistant') continue
-        for (const call of turn.toolCalls) {
-          const data = call.toolData
-          if (data && typeof data === 'object' && (data as { kind?: string }).kind === 'image_review') {
-            found.push(data)
-          }
-        }
-      }
-      return found
-    })
+  const turns = useWorkspaceStore((state) =>
+    activeTaskId ? state.slices[activeTaskId]?.turns : undefined
   )
 
+  const liveToolData = useMemo(() => {
+    const found: Array<{ data: unknown; reviewedAt: number }> = []
+    if (!turns) return found
+    for (const turn of turns) {
+      if (turn.role !== 'assistant') continue
+      for (const call of turn.toolCalls) {
+        const data = call.toolData
+        if (data && typeof data === 'object' && (data as { kind?: string }).kind === 'image_review') {
+          // 图片审查记录没有单独时间戳；用所属轮次的结束时间判断图片是否在审查后被覆盖。
+          // 还在流式输出的轮次尚未结束，不能用开始时间误判成过期。
+          const reviewedAt =
+            turn.finishedAt ?? (turn.status === 'streaming' ? Number.MAX_SAFE_INTEGER : turn.createdAt)
+          found.push({ data, reviewedAt })
+        }
+      }
+    }
+    return found
+  }, [turns])
+
   const liveReviews = useMemo(() => {
-    const byImage = new Map<string, ImageReviewRecord>()
-    for (const raw of liveToolData) {
-      const record = readImageReviewRecord(raw)
-      if (record) byImage.set(normalizePathKey(record.imagePath), record)
+    const byImage = new Map<string, { record: ImageReviewRecord; reviewedAt: number }>()
+    for (const { data, reviewedAt } of liveToolData) {
+      const record = readImageReviewRecord(data)
+      if (record) byImage.set(normalizePathKey(record.imagePath), { record, reviewedAt })
     }
     return [...byImage.values()]
   }, [liveToolData])
@@ -489,20 +503,38 @@ export function ReviewWorkbenchPanel({
     const run = async (): Promise<void> => {
       if (!rootDir) {
         setSources([])
+        setFileMtimes({})
         setScan({ loading: false, error: null, files: 0, skipped: 0 })
         return
       }
       setScan({ loading: true, error: null, files: 0, skipped: 0 })
       setSources([])
       setMarksBySource({})
+      setFileMtimes({})
       try {
-        const files = await collectReviewResultFiles(rootDir)
+        const { files, mtimes } = await collectReviewResultFiles(rootDir)
+        setFileMtimes(mtimes)
         const loaded: ReviewSource[] = []
         let skipped = 0
         for (const file of files) {
           const source = await loadReviewSource(file)
-          if (source) loaded.push(source)
-          else skipped += 1
+          if (!source) {
+            skipped += 1
+            continue
+          }
+          // 同名图片被覆盖后，旧 sidecar 不能继续挂在新图上
+          if (source.kind === 'imagereview') {
+            const record = readImageReviewRecord(source.data)
+            if (record) {
+              const current = mtimes[normalizePathKey(record.imagePath)]
+              const sidecarMtime = mtimes[normalizePathKey(file)] ?? 0
+              if (isImageReviewStale(record, current, sidecarMtime)) {
+                skipped += 1
+                continue
+              }
+            }
+          }
+          loaded.push(source)
         }
         if (!alive) return
         loaded.sort(compareSources)
@@ -531,8 +563,10 @@ export function ReviewWorkbenchPanel({
     list.forEach((source, index) => {
       if (source.kind === 'imagereview' && source.imagePath) byImage.set(normalizePathKey(source.imagePath), index)
     })
-    for (const record of liveReviews) {
+    for (const { record, reviewedAt } of liveReviews) {
       const key = normalizePathKey(record.imagePath)
+      // 图片在审查后被覆盖时，历史 toolData 里的结论已经过期，不能再挂在新图旁边
+      if (isImageReviewStale(record, fileMtimes[key], reviewedAt)) continue
       const index = byImage.get(key)
       if (index !== undefined) {
         const existing = list[index]
@@ -565,7 +599,7 @@ export function ReviewWorkbenchPanel({
       }
     }
     return list.sort(compareSources)
-  }, [sources, liveReviews])
+  }, [sources, liveReviews, fileMtimes])
 
   const selectedSource = useMemo(() => {
     if (!selectedRef) return null
@@ -884,7 +918,7 @@ export function ReviewWorkbenchPanel({
           <div className="text-[11px] text-subtle-ink truncate" title={rootDir}>
             {rootDir ? `工作区：${rootDir}` : '当前任务没有工作区'}
             {!scan.loading && !scan.error ? ` · ${scan.files} 份结果` : ''}
-            {scan.skipped > 0 ? ` · ${scan.skipped} 份无法解析` : ''}
+            {scan.skipped > 0 ? ` · ${scan.skipped} 份已跳过` : ''}
           </div>
         </div>
         <button

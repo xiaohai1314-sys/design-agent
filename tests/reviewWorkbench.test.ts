@@ -7,6 +7,7 @@ import {
   drawingBaseOf,
   imageReviewSidecarPath,
   isActionableStatus,
+  isImageReviewStale,
   migrateRectificationMarks,
   readHumanReviewItems,
   readImageReviewRecord,
@@ -314,6 +315,7 @@ describe('AI 效果图审查结果', () => {
       readImageReviewRecord({
         kind: 'image_review',
         imagePath: 'C:/work/render.png',
+        imageMtimeMs: 123456,
         reviewed: true,
         pass: false,
         score: 62,
@@ -322,6 +324,7 @@ describe('AI 效果图审查结果', () => {
       })
     ).toMatchObject({
       imagePath: 'C:/work/render.png',
+      imageMtimeMs: 123456,
       reviewed: true,
       pass: false,
       score: 62,
@@ -338,18 +341,36 @@ describe('AI 效果图审查结果', () => {
   it('sidecar 路径与内容保留真实判定和整改记录', () => {
     expect(imageReviewSidecarPath('C:\\work\\render.png')).toBe('C:/work/render.imagereview.json')
     const sidecar = buildImageReviewSidecar(
-      { imagePath: 'C:/work/render.png', reviewed: true, pass: false, issues: ['窗位置不对'] },
+      { imagePath: 'C:/work/render.png', reviewed: true, pass: false, issues: ['窗位置不对'], imageMtimeMs: 987 },
       { 'image:窗位置不对#1': { key: 'image:窗位置不对#1', status: 'fixed' } },
       0
     )
     expect(sidecar).toMatchObject({
       kind: 'image_review',
       image: 'C:/work/render.png',
+      imageMtimeMs: 987,
       pass: false,
       issues: ['窗位置不对']
     })
     expect((sidecar.review as Record<string, unknown>).issues).toEqual([
       { key: 'image:窗位置不对#1', status: 'fixed' }
     ])
+  })
+})
+
+describe('图片审查记录过期判断', () => {
+  it('审查时记录了图片 mtime，mtime 变了就过期', () => {
+    const record = { imagePath: 'a.png', reviewed: true, pass: true, issues: [], imageMtimeMs: 100 }
+    expect(isImageReviewStale(record, 100, 999)).toBe(false)
+    expect(isImageReviewStale(record, 101, 999)).toBe(true)
+  })
+  it('旧记录没有 mtime 时退回审查时间', () => {
+    const record = { imagePath: 'a.png', reviewed: true, pass: true, issues: [] }
+    expect(isImageReviewStale(record, 100, 200)).toBe(false)
+    expect(isImageReviewStale(record, 300, 200)).toBe(true)
+  })
+  it('当前 mtime 未知时不判过期', () => {
+    const record = { imagePath: 'a.png', reviewed: true, pass: true, issues: [], imageMtimeMs: 1 }
+    expect(isImageReviewStale(record, undefined, 0)).toBe(false)
   })
 })

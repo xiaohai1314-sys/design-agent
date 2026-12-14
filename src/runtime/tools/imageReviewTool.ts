@@ -144,6 +144,8 @@ export function createImageReviewTool(params: {
       if (!existsSync(target)) throw new Error(`图片不存在：${target}`)
       const mime = MIME[extname(target).toLowerCase()]
       if (!mime) throw new Error('只支持 png / jpg / webp 图片')
+      const imageStat = statSync(target)
+      const imageMtimeMs = imageStat.mtimeMs
       const refPath = reference_image_path
         ? resolveLocalFile(params.rootDir, reference_image_path, params.allowedReadPaths, params.readOnlyRoots)
         : null
@@ -154,10 +156,11 @@ export function createImageReviewTool(params: {
       const imagePath = target.replace(/\\/g, '/')
       const prepared = prepareImageForReview(readFileSync(target), mime)
       if (!prepared) {
-        const reason = `图片过大（${Math.round(statSync(target).size / 1024 / 1024)}MB）且无法自动压缩，请先缩小尺寸再审查`
+        const reason = `图片过大（${Math.round(imageStat.size / 1024 / 1024)}MB）且无法自动压缩，请先缩小尺寸再审查`
         params.recordToolData(callId, {
           kind: 'image_review',
           imagePath,
+          imageMtimeMs,
           reviewed: false,
           pass: null,
           issues: [],
@@ -173,6 +176,7 @@ export function createImageReviewTool(params: {
         params.recordToolData(callId, {
           kind: 'image_review',
           imagePath,
+          imageMtimeMs,
           referenceImagePath: refPath.replace(/\\/g, '/'),
           reviewed: false,
           pass: null,
@@ -187,6 +191,7 @@ export function createImageReviewTool(params: {
       const base: Omit<ImageReviewToolData, 'reviewed' | 'pass' | 'issues'> = {
         kind: 'image_review',
         imagePath,
+        imageMtimeMs,
         ...(referenceImagePath ? { referenceImagePath } : {})
       }
 

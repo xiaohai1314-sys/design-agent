@@ -319,6 +319,8 @@ export function readHumanReviewItems(data: unknown): ReviewItem[] {
 export interface ImageReviewRecord {
   imagePath: string
   referenceImagePath?: string
+  /** 审查时图片的 mtime；图片被覆盖后据此判断旧结论已过期 */
+  imageMtimeMs?: number
   reviewed: boolean
   pass: boolean | null
   score?: number
@@ -338,6 +340,7 @@ export function readImageReviewRecord(data: unknown): ImageReviewRecord | null {
   const reviewed = record.reviewed === true
   const pass = record.pass === true ? true : record.pass === false ? false : null
   const score = finiteNumber(record.score)
+  const imageMtimeMs = finiteNumber(record.imageMtimeMs)
   const issues = Array.isArray(record.issues)
     ? record.issues.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
     : []
@@ -346,6 +349,7 @@ export function readImageReviewRecord(data: unknown): ImageReviewRecord | null {
   return {
     imagePath,
     ...(reference ? { referenceImagePath: reference } : {}),
+    ...(imageMtimeMs !== null ? { imageMtimeMs } : {}),
     reviewed,
     pass,
     ...(score !== null && score >= 0 && score <= 100 ? { score } : {}),
@@ -362,6 +366,7 @@ export function imageReviewToJson(record: ImageReviewRecord): Record<string, unk
     kind: 'image_review',
     image: record.imagePath,
     ...(record.referenceImagePath ? { reference: record.referenceImagePath } : {}),
+    ...(record.imageMtimeMs !== undefined ? { imageMtimeMs: record.imageMtimeMs } : {}),
     reviewed: record.reviewed,
     pass: record.pass,
     ...(record.score !== undefined ? { score: record.score } : {}),
@@ -369,6 +374,21 @@ export function imageReviewToJson(record: ImageReviewRecord): Record<string, unk
     ...(record.promptFix ? { promptFix: record.promptFix } : {}),
     ...(record.reason ? { reason: record.reason } : {})
   }
+}
+
+/**
+ * 图片被覆盖后，旧审查记录不能再挂在新图上。
+ * 优先比审查时记录的图片 mtime；旧记录没有 mtime 时退回审查时间（图片比审查还新即为过期）。
+ * 当前 mtime 未知（不在扫描范围内）时不判过期，避免误删真实结果。
+ */
+export function isImageReviewStale(
+  record: ImageReviewRecord,
+  currentMtimeMs: number | undefined,
+  reviewedAt: number
+): boolean {
+  if (currentMtimeMs === undefined) return false
+  if (record.imageMtimeMs !== undefined) return currentMtimeMs !== record.imageMtimeMs
+  return reviewedAt > 0 && currentMtimeMs > reviewedAt
 }
 
 /** 为 AI 审查结果生成 sidecar 路径：<图名>.imagereview.json */
