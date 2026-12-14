@@ -14,7 +14,6 @@ const EXACT_BUDGETS = [
   { path: 'src/runtime/index.ts', maxLines: 500, fn: 'executeTurn', fileMaxLines: 664, note: 'executeTurn 与整文件双冻结：只减不增，新逻辑进 turn* / agentLoop 等模块' },
   { path: 'src/main/index.ts', maxLines: 600, note: '新 IPC handler 进 src/main/ipc/ 域模块' },
   { path: 'src/renderer/src/store/useWorkspaceStore.ts', maxLines: 450, note: '新方法进 slices/ 对应切片' },
-  { path: 'src/renderer/src/components/canvas/CanvasBoard.tsx', maxLines: 1700, note: '新交互进 useCanvasDrag / canvasModel，新渲染进 CanvasNodeView / CanvasParts' },
   { path: 'src/renderer/src/components/CalibrationWorkbench.tsx', maxLines: 750, note: '存量巨石已按向导步骤拆入 calibration/（2026-12-04）；新视图进 calibration/ 对应步骤组件' }
 ]
 const DEFAULT_MAX_LINES = 800
