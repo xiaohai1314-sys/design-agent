@@ -3075,6 +3075,28 @@ def test_glb_and_web_report():
         web_meta = json.loads(r_web.stdout)
         check("离线 HTML 嵌入了 3D 交互视口与素材图片", (web_meta["has_3d_viewer"], web_meta["embedded_images"] >= 1, web_meta["chapter_count"] >= 4), (True, True, True))
 
+        # 纯默认层高待核：档案没有确认层高数值，网页也必须显示待核与平面默认值
+        pending_profile = td_p / "pending.project.json"
+        pending_profile.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "storey_height_source": "default",
+            "storey_height_status": "pending",
+            "storey_height_plan_mm": 2800,
+        }, ensure_ascii=False), encoding="utf-8")
+        pending_manifest = td_p / "pending.deck.json"
+        pending_manifest.write_text(json.dumps({
+            "title": "待核层高样例",
+            "project_profile": str(pending_profile),
+        }, ensure_ascii=False), encoding="utf-8")
+        pending_html = td_p / "pending.html"
+        r_pending = subprocess.run(
+            [sys.executable, str(web_script), "--manifest", str(pending_manifest), "--out", str(pending_html)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        pending_text = pending_html.read_text(encoding="utf-8") if pending_html.exists() else ""
+        check("build_web_report 纯默认待核层高退出码 0", r_pending.returncode, 0)
+        check("网页纯默认层高显示待核", "待核（平面默认 2800 mm）" in pending_text, True)
+
         r_val = subprocess.run([sys.executable, str(val_script), "--manifest", str(manifest_path), "--html", str(html_path)], capture_output=True, text=True, encoding="utf-8")
         check("validate_web_report 正常通过", (r_val.returncode, json.loads(r_val.stdout)["ok"]), (0, True))
 
@@ -3825,6 +3847,73 @@ def test_pipeline_status():
         wrong_deck = pstat.inspect(versioned, None, None)
         check("deck 绑定别的项目档案不得通过第 7 阶段", wrong_deck["nextStage"], 7)
         check("deck 绑定错误提示 project_profile", "project_profile" in wrong_deck["nextHint"], True)
+
+        # 缺层高确认状态视为旧格式/被删改产物，不再按兼容放行
+        legacy = folder / "legacy"
+        bind_project(legacy)
+        write_media(legacy)
+        write_deck(legacy)
+        make_deck(legacy)
+        legacy_cc = json.loads((legacy / "codecheck.json").read_text(encoding="utf-8"))
+        legacy_cc.pop("heightStatus", None)
+        (legacy / "codecheck.json").write_text(json.dumps(legacy_cc, ensure_ascii=False), encoding="utf-8")
+        legacy_q = json.loads((legacy / "quantity.json").read_text(encoding="utf-8"))
+        legacy_q["parameters"].pop("storey_height_status", None)
+        (legacy / "quantity.json").write_text(json.dumps(legacy_q, ensure_ascii=False), encoding="utf-8")
+        legacy_state = pstat.inspect(legacy, None, None)
+        check(
+            "缺少层高确认状态的初查不得通过第 3 阶段",
+            next(s for s in legacy_state["stages"] if s["stage"] == 3)["done"],
+            False,
+        )
+        check(
+            "缺少层高确认状态的工程量不得通过第 4 阶段",
+            next(s for s in legacy_state["stages"] if s["stage"] == 4)["done"],
+            False,
+        )
+        check(
+            "缺层高状态提示与当前版本不一致",
+            "不一致" in next(s for s in legacy_state["stages"] if s["stage"] == 3)["hint"],
+            True,
+        )
+
+        # 工程量 JSON 外层 parameters 与内层 quantities.parameters 必须一致，矛盾时不得通过验收
+        nested = folder / "nested-status"
+        bind_project(nested)
+        write_media(nested)
+        write_deck(nested)
+        make_deck(nested)
+        nested_path = nested / "quantity.json"
+        nested_q = json.loads(nested_path.read_text(encoding="utf-8"))
+        nested_q["quantities"]["parameters"] = {"storey_height": 3000, "storey_height_status": "pending"}
+        nested_path.write_text(json.dumps(nested_q, ensure_ascii=False), encoding="utf-8")
+        check(
+            "工程量 JSON 内外层确认状态矛盾不得通过第 4 阶段",
+            next(s for s in pstat.inspect(nested, None, None)["stages"] if s["stage"] == 4)["done"],
+            False,
+        )
+        nested_q["quantities"]["parameters"] = {"storey_height": 2800, "storey_height_status": "confirmed"}
+        nested_path.write_text(json.dumps(nested_q, ensure_ascii=False), encoding="utf-8")
+        check(
+            "工程量 JSON 内外层层高矛盾不得通过第 4 阶段",
+            next(s for s in pstat.inspect(nested, None, None)["stages"] if s["stage"] == 4)["done"],
+            False,
+        )
+        nested_q["parameters"]["storey_height_status"] = "pending"
+        nested_q["quantities"]["parameters"] = {"storey_height": 3000, "storey_height_status": "confirmed"}
+        nested_path.write_text(json.dumps(nested_q, ensure_ascii=False), encoding="utf-8")
+        check(
+            "工程量 JSON 外层待核内层确认矛盾不得通过第 4 阶段",
+            next(s for s in pstat.inspect(nested, None, None)["stages"] if s["stage"] == 4)["done"],
+            False,
+        )
+        nested_q["parameters"]["storey_height_status"] = "confirmed"
+        nested_path.write_text(json.dumps(nested_q, ensure_ascii=False), encoding="utf-8")
+        check(
+            "工程量 JSON 内外层一致可通过第 4 阶段",
+            next(s for s in pstat.inspect(nested, None, None)["stages"] if s["stage"] == 4)["done"],
+            True,
+        )
 
         skipdir = folder / "skip"
         bind_project(skipdir, codecheck=False, quantity=False)

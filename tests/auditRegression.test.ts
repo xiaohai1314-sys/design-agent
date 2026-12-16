@@ -73,7 +73,7 @@ describe('审计问题回归', () => {
     expect(new Set(out.map(r => r.cite)).size).toBe(2)
     expect(out.every(r => r.warningText?.includes('核对原文'))).toBe(true)
     expect(out.every(r => r.versionConflict)).toBe(true)
-    expect(out.some(r => r.validityStatus.includes('版本冲突'))).toBe(true)
+    expect(out.every(r => r.validityStatus.includes('版本冲突') && r.validityStatus.includes('待核对'))).toBe(true)
   })
 
   it('同条号冲突规范的任一条都不能登记为已核准证据', async () => {
@@ -115,8 +115,10 @@ describe('审计问题回归', () => {
       const submit = tools.find(t => t.name === TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE)!
       const retrieved = JSON.parse(String(await retrieve.invoke({ query: '住宅 层高 不应 低于' })))
       expect(retrieved.chunks).toHaveLength(2)
-      expect(retrieved.chunks.every((c: { versionConflict?: boolean; warningText?: string }) =>
-        c.versionConflict === true && c.warningText?.includes('核对原文')
+      expect(retrieved.chunks.every((c: { versionConflict?: boolean; warningText?: string; validityStatus?: string }) =>
+        c.versionConflict === true &&
+        c.warningText?.includes('核对原文') &&
+        c.validityStatus?.includes('待核对')
       )).toBe(true)
       const result = JSON.parse(String(await submit.invoke({
         question_type: '条文精准检索',
@@ -172,8 +174,10 @@ describe('审计问题回归', () => {
     const submit = tools.find(t => t.name === TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE)!
     const retrieved = JSON.parse(String(await retrieve.invoke({ query: '住宅 层高 不应 低于' })))
     expect(retrieved.chunks).toHaveLength(2)
-    expect(retrieved.chunks.every((c: { versionConflict?: boolean; warningText?: string }) =>
-      c.versionConflict === true && c.warningText?.includes('核对原文')
+    expect(retrieved.chunks.every((c: { versionConflict?: boolean; warningText?: string; validityStatus?: string }) =>
+      c.versionConflict === true &&
+      c.warningText?.includes('核对原文') &&
+      c.validityStatus?.includes('待核对')
     )).toBe(true)
     for (const chunk of retrieved.chunks as Array<{ cite: string }>) {
       const result = JSON.parse(String(await submit.invoke({

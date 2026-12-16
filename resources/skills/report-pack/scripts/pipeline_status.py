@@ -166,11 +166,12 @@ def _effective_height(plan: dict, profile: dict) -> tuple[float | None, str]:
 
 
 def _height_matches(height, status, expected_height, expected_status) -> bool:
+    # 层高确认状态是当前版本产物的必需字段：缺状态说明是旧格式或被删改的产物，不能按兼容放行
+    if status not in ("confirmed", "pending") or status != expected_status:
+        return False
     if expected_height is not None:
         if not isinstance(height, (int, float)) or abs(float(height) - float(expected_height)) > 0.5:
             return False
-    if status is not None and status != expected_status:
-        return False
     return True
 
 
@@ -564,12 +565,24 @@ def inspect(report_dir: Path, plan: Path | None, profile: Path | None,
             return False
         if not plan_hash or source.get("planSha256") != plan_hash:
             return False
-        params = doc.get("parameters") if isinstance(doc.get("parameters"), dict) else {}
-        if not params and isinstance(doc.get("quantities"), dict):
-            inner = doc["quantities"].get("parameters")
-            if isinstance(inner, dict):
-                params = inner
-        return _height_matches(params.get("storey_height"), params.get("storey_height_status"), expected_height, expected_status)
+        outer = doc.get("parameters")
+        quantities = doc.get("quantities")
+        if "parameters" in doc and not isinstance(outer, dict):
+            return False
+        if isinstance(quantities, dict) and "parameters" in quantities and not isinstance(quantities["parameters"], dict):
+            return False
+        layers = []
+        if isinstance(outer, dict):
+            layers.append(outer)
+        if isinstance(quantities, dict) and isinstance(quantities.get("parameters"), dict):
+            layers.append(quantities["parameters"])
+        if not layers:
+            return False
+        # 外层 parameters 与 quantities.parameters 都是确认状态来源，任一层与当前有效层高不符即拒绝。
+        return all(
+            _height_matches(layer.get("storey_height"), layer.get("storey_height_status"), expected_height, expected_status)
+            for layer in layers
+        )
 
     # 3 规范初查 / 综合审查
     raw_codecheck = _glob_any(report_dir, ['*codecheck*.json', '*audit*.json'], plan_time) if artifacts_allowed else []

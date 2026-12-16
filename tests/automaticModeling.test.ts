@@ -95,8 +95,10 @@ describe('automatic modeling: real Python build, mesh readback and deliver', () 
     const result = await simulateTurn(step => {
       if (step === 0) return call(TOOL_NAMES.AUTO_MODEL_PLAN, { plan_path: 'input.plan.json' })
       if (step === 1) {
-        writeFileSync(String(recorded.modelPath), 'broken')
-        return call(TOOL_NAMES.DELIVER, { items: [{ path: recorded.modelPath }] })
+        const modelPath = typeof recorded.modelPath === 'string' ? recorded.modelPath : ''
+        if (!modelPath) throw new Error('自动建模失败时不应产出可交付的 modelPath')
+        writeFileSync(modelPath, 'broken')
+        return call(TOOL_NAMES.DELIVER, { items: [{ path: modelPath }] })
       }
       if (step === 2) return undefined
       return new AIMessage('模型已经交付')

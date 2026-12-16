@@ -159,6 +159,11 @@ def build(manifest_path):
             if conflict:
                 note += f"（与平面 {p['storey_height_plan_mm']} mm 不一致）"
             facts.append(f"层高：{p['storey_height_mm']} mm{note}")
+        elif p.get("storey_height_status") == "pending":
+            plan_mm = p.get("storey_height_plan_mm")
+            facts.append(
+                f"层高：待核（平面默认 {plan_mm} mm）" if plan_mm is not None else "层高：待核（未确认层高）"
+            )
         style = p.get("style") or {}
         if style.get("direction") or style.get("keywords"):
             facts.append("风格：" + "、".join([style.get("direction", "")] + style.get("keywords", [])).strip("、"))

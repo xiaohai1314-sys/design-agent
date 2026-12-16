@@ -380,15 +380,73 @@ describe('dedupeCorpusChunks', () => {
   it('同条号缺少版本信息且正文冲突时保留全部记录并标记', () => {
     const a = { ...base, text: '冲突文本甲' }
     const b = { ...base, text: '冲突文本乙' }
-    for (const rows of [[a, b], [b, a]]) {
-      const out = dedupeCorpusChunks(rows)
+    const outputs = [[a, b], [b, a]].map((rows) => dedupeCorpusChunks(rows))
+    for (const out of outputs) {
       expect(out).toHaveLength(2)
       expect(out.map((c) => c.text).sort()).toEqual(['冲突文本甲', '冲突文本乙'].sort())
       expect(new Set(out.map((c) => c.cite)).size).toBe(2)
-      expect(out[0].warningText).toContain('核对原文')
-      expect(out[1].validityStatus).toContain('版本冲突')
-      expect(out[1].warningText).toContain('核对原文')
+      expect(out.every((c) => c.warningText?.includes('核对原文'))).toBe(true)
+      expect(out.every((c) => c.validityStatus.includes('版本冲突'))).toBe(true)
+      expect(out.every((c) => c.validityStatus.includes('待核对'))).toBe(true)
+      expect(out.every((c) => c.versionConflict)).toBe(true)
     }
+    // 输入顺序互换后，主记录与冲突记录的顺序和 cite 保持稳定
+    expect(outputs[0].map((c) => c.text)).toEqual(outputs[1].map((c) => c.text))
+    expect(outputs[0].map((c) => c.cite)).toEqual(outputs[1].map((c) => c.cite))
+  })
+
+  it('已废止规范发生版本冲突时保留废止标记', () => {
+    const a = { ...base, validityStatus: '废止', text: '废止文本甲' }
+    const b = { ...base, validityStatus: '废止', text: '废止文本乙' }
+    for (const rows of [[a, b], [b, a]]) {
+      const out = dedupeCorpusChunks(rows)
+      expect(out).toHaveLength(2)
+      expect(out.every((c) => c.validityStatus.includes('废止'))).toBe(true)
+      expect(out.every((c) => c.validityStatus.includes('版本冲突'))).toBe(true)
+      expect(out.every((c) => c.validityStatus.includes('待核对'))).toBe(true)
+      expect(out.every((c) => c.versionConflict)).toBe(true)
+    }
+  })
+
+  it('同条文重复来源信息量相同时引用编号不随加载顺序变化', () => {
+    const a = { ...base, cite: 'GB55038-2025-7.4.5', sourceFile: 'a.json' }
+    const b = { ...base, cite: 'GB55038-2025 第7.4.5条', sourceFile: 'b.json' }
+    const first = dedupeCorpusChunks([a, b])
+    const second = dedupeCorpusChunks([b, a])
+    expect(first).toHaveLength(1)
+    expect(second).toHaveLength(1)
+    expect(first[0].cite).toBe(second[0].cite)
+    expect(first[0].sourceFile).toBe(second[0].sourceFile)
+  })
+
+  it('年份推断的旧版本与部分条文被替代记录发生冲突时保留原效力信息', () => {
+    const current = { ...base, standardName: '样例规范（2025年版）', text: '现行文本' }
+    const oldA = { ...base, standardName: '样例规范（2010年版）', text: '旧版文本甲' }
+    const oldB = { ...base, standardName: '样例规范（2010年版）', text: '旧版文本乙' }
+    const inferred = dedupeCorpusChunks([current, oldA, oldB]).filter((c) => c.standardName.includes('2010'))
+    expect(inferred).toHaveLength(2)
+    expect(inferred.every((c) => c.validityStatus.includes('旧版本'))).toBe(true)
+    expect(inferred.every((c) => c.validityStatus.includes('版本冲突'))).toBe(true)
+    expect(inferred.every((c) => c.validityStatus.includes('待核对'))).toBe(true)
+
+    const replacedA = { ...base, validityStatus: '部分条文已被替代', text: '替代文本甲' }
+    const replacedB = { ...base, validityStatus: '部分条文已被替代', text: '替代文本乙' }
+    const replaced = dedupeCorpusChunks([replacedA, replacedB])
+    expect(replaced).toHaveLength(2)
+    expect(replaced.every((c) => c.validityStatus.includes('部分条文已被替代'))).toBe(true)
+    expect(replaced.every((c) => c.validityStatus.includes('版本冲突'))).toBe(true)
+    expect(replaced.every((c) => c.validityStatus.includes('待核对'))).toBe(true)
+  })
+
+  it('同一年份不同历史状态交换加载顺序后引用编号仍指向同一正文', () => {
+    const a = { ...base, standardName: '样例规范（2025年版）', validityStatus: '废止', text: '废止文本' }
+    const b = { ...base, standardName: '样例规范（2025年版）', validityStatus: '旧版本', text: '旧版本文本' }
+    const first = dedupeCorpusChunks([a, b])
+    const second = dedupeCorpusChunks([b, a])
+    expect(first).toHaveLength(2)
+    expect(second).toHaveLength(2)
+    expect(first.map((c) => c.cite)).toEqual(second.map((c) => c.cite))
+    expect(first.map((c) => c.text)).toEqual(second.map((c) => c.text))
   })
 })
 

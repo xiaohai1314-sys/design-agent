@@ -171,6 +171,11 @@ def build_html(manifest_path: Path, out_override=None, mode_override=None):
                 height_text += "（待核）"
                 if profile.get("storey_height_plan_mm") not in (None, profile.get("storey_height_mm")):
                     height_text += f"，与平面 {profile['storey_height_plan_mm']} mm 不一致"
+        elif profile.get("storey_height_status") == "pending":
+            plan_mm = profile.get("storey_height_plan_mm")
+            height_text = (
+                f"待核（平面默认 {plan_mm} mm）" if plan_mm is not None else "待核（未确认层高）"
+            )
         kv_pairs = [
             ("项目名称", profile.get("name") or title),
             ("建筑类型", profile.get("building_type") or "—"),

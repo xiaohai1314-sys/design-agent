@@ -54,6 +54,7 @@ export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[]
     Number(/((?:19|20)\d{2})\s*年版/.exec(c.standardName)?.[1] ?? 0)
   const normalizeText = (text: string): string => (text ?? '').replace(/\s+/g, '').trim()
   interface VersionBucket {
+    key: string
     edition: number
     isOld: boolean
     /** 同一版本内按正文分组：正文相同视为多载体，只留信息最全的一份 */
@@ -69,6 +70,12 @@ export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[]
     const clause = normalizeClause(c.clauseId)
     return no && clause ? `id:${no}|${clause}` : `cite:${normalizeId(c.cite)}`
   }
+  const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+  // 信息量相同的重复来源按稳定字段定序，避免保留者及其 cite 随文件加载顺序变化。
+  const carrierKey = (c: RegulationChunk): string =>
+    [c.cite ?? '', c.sourceFile ?? '', String(c.pageNo ?? ''), c.validityStatus ?? '', c.text ?? ''].join('\u0000')
+  const compareCarrier = (a: RegulationChunk, b: RegulationChunk): number =>
+    compareText(carrierKey(a), carrierKey(b))
   const groups = new Map<string, Map<string, VersionBucket>>()
   for (const c of chunks) {
     const identity = identityOf(c)
@@ -78,34 +85,66 @@ export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[]
     const key = `${edition(c)}:${isOld ? c.validityStatus : 'active'}`
     let bucket = versions.get(key)
     if (!bucket) {
-      bucket = { edition: edition(c), isOld, byText: new Map() }
+      bucket = { key, edition: edition(c), isOld, byText: new Map() }
       versions.set(key, bucket)
     }
     const textKey = normalizeText(c.text)
     const existing = bucket.byText.get(textKey)
-    if (!existing || richness(c) > richness(existing)) bucket.byText.set(textKey, c)
+    const richnessDelta = existing ? richness(c) - richness(existing) : 1
+    if (!existing || richnessDelta > 0 || (richnessDelta === 0 && compareCarrier(c, existing) < 0)) {
+      bucket.byText.set(textKey, c)
+    }
   }
   const conflictNote = (count: number): string =>
     `同条号存在 ${count} 份缺少版本区分且内容不一致的记录，请核对原文后再引用`
   const appendWarning = (c: RegulationChunk, note: string): string =>
     c.warningText ? `${c.warningText}；${note}` : note
+  const rankVariants = (a: RegulationChunk, b: RegulationChunk): number =>
+    richness(b) - richness(a) ||
+    compareText(normalizeText(a.text), normalizeText(b.text)) ||
+    compareText(a.cite ?? '', b.cite ?? '')
+  // 旧版桶既可能来自显式废止/旧版本标记，也可能来自年份推断；两种信息都要保留。
+  const oldValidityStatus = (c: RegulationChunk, inferredOld: boolean): string => {
+    const status = (c.validityStatus ?? '').trim()
+    if (old(c)) return status || '旧版本'
+    if (!inferredOld) return status
+    return status && status !== '现行' ? `${status}·旧版本` : '旧版本'
+  }
+  // 版本冲突不能覆盖原有的效力标记（废止/旧版本/部分条文已被替代等）。
+  const conflictStatus = (c: RegulationChunk, inferredOld = false): string => {
+    const base = oldValidityStatus(c, inferredOld)
+    if (!base || base === '现行') return '版本冲突（待核对）'
+    return /版本冲突/.test(base) ? base : `${base}（版本冲突，待核对）`
+  }
   const out: RegulationChunk[] = []
   for (const [, versions] of groups) {
     const buckets = [...versions.values()].sort(
-      (a, b) => Number(a.isOld) - Number(b.isOld) || b.edition - a.edition
+      (a, b) =>
+        Number(a.isOld) - Number(b.isOld) ||
+        b.edition - a.edition ||
+        compareText(a.key, b.key)
     )
     const latest = buckets[0]
-    const latestChunk = [...latest.byText.values()].sort((a, b) => richness(b) - richness(a))[0]
+    const latestChunk = [...latest.byText.values()].sort(rankVariants)[0]
     const baseCite = latestChunk?.cite || ''
     let oldIndex = 0
     for (const [bucketIndex, bucket] of buckets.entries()) {
-      const variants = [...bucket.byText.values()].sort((a, b) => richness(b) - richness(a))
+      const variants = [...bucket.byText.values()].sort(rankVariants)
       const conflict = variants.length > 1
       const note = conflict ? conflictNote(variants.length) : ''
       for (const [variantIndex, c] of variants.entries()) {
         if (bucketIndex === 0 && variantIndex === 0) {
-          // 最新版的主记录保留原 cite；若同版本存在无版本信息的冲突文本，在主记录上也标出提醒与冲突标记
-          out.push(conflict ? { ...c, warningText: appendWarning(c, note), versionConflict: true } : c)
+          // 最新版的主记录保留原 cite；若同版本存在无版本信息的冲突文本，两条都直观标成待核对
+          out.push(
+            conflict
+              ? {
+                  ...c,
+                  validityStatus: conflictStatus(c),
+                  warningText: appendWarning(c, note),
+                  versionConflict: true
+                }
+              : c
+          )
           continue
         }
         if (bucketIndex === 0) {
@@ -113,7 +152,7 @@ export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[]
           out.push({
             ...c,
             cite: `${baseCite}~conflict-${variantIndex}`,
-            validityStatus: '版本冲突',
+            validityStatus: conflictStatus(c),
             warningText: appendWarning(c, note),
             versionConflict: true
           })
@@ -128,8 +167,8 @@ export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[]
           ...c,
           cite: `${baseCite}~${suffix}`,
           validityStatus: conflict
-            ? `${old(c) ? c.validityStatus : '旧版本'}（版本冲突）`
-            : old(c) ? c.validityStatus : '旧版本',
+            ? conflictStatus(c, bucketIndex > 0)
+            : oldValidityStatus(c, bucketIndex > 0),
           supersededBy: c.supersededBy ?? latestChunk?.standardName,
           ...(conflict ? { warningText: appendWarning(c, note), versionConflict: true } : {})
         })
