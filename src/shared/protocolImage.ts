@@ -50,7 +50,7 @@ export interface ImageGenConfig {
   /** 多渠道列表（按顺序即降级链顺序）。channels[0] 与上方平铺字段互为镜像（主渠道），
    * 旧版单槽配置在 store 加载时自动迁移为一条渠道，见 @shared/imageChannels。 */
   channels?: ImageGenChannel[]
-  /** 自动审图闸门：hard=审图未通过禁止交付（默认）；soft=仅提示不拦截 */
+  /** 自动审图闸门：hard=必须审图通过；soft=仅提示；未设置时拦截明确失败的图片 */
   reviewGate?: 'hard' | 'soft'
   /** 出片后用视觉模型检查首/中/尾三帧（黑屏、畸变、主体缺失）；默认关闭，开启后每支视频多 3 次视觉调用 */
   videoQc?: boolean

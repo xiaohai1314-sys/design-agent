@@ -300,7 +300,7 @@ def source_cache_key(source: Path) -> str:
 
 # 遍历结果的缓存按内容寻址、不随代码变化：判定逻辑（图框、单位、图层）改了就加一，
 # 否则升级后同一张图还会拿到旧结果。
-TRAVERSAL_CACHE_VERSION = 2
+TRAVERSAL_CACHE_VERSION = 3
 
 
 def result_path(key: str | None, layout_id: str, kind: str) -> Path | None:
@@ -366,8 +366,15 @@ def open_document(source: Path):
         raise CadError(f"只支持 .dwg/.dxf，收到 {extension or '无扩展名'}")
     dxf_path = dxf_path_for(source)
 
-    import ezdxf
-    from ezdxf import recover
+    try:
+        import ezdxf
+        from ezdxf import recover
+    except ImportError as error:
+        raise CadError(
+            "缺少 Python 依赖 ezdxf（当前解释器：%s）。请改用随包 Python，或先执行 "
+            "python -m pip install -r scripts/requirements-test.txt 再运行；"
+            "未安装依赖时无法读取 DWG/DXF。" % sys.executable
+        ) from error
 
     try:
         return ezdxf.readfile(str(dxf_path)), []
@@ -1188,6 +1195,9 @@ def collect_layout(spec):
         elif kind == "DIMENSION":
             dimensions.append(make_dimension_item(entity, node.layer, item_id, node.block))
         elif kind in ("LWPOLYLINE", "POLYLINE"):
+            # 房间面积多段线常常与整张平面的外包框同量级，不能按房间拆图。
+            if re.fullmatch(r"(?:(?:A|ARCH)[-_])?(?:ROOMS?|SPACE|房间|空间)(?:[-_]?(?:边界|轮廓|面积|AREA|BOUNDARY))?", node.layer, re.I):
+                continue
             box = closed_polyline_box(entity)
             if box:
                 frame_boxes.append(box)

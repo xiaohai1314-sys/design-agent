@@ -26,6 +26,7 @@ export interface CalibrationFrameInfo {
  * 每段开始时推一条，前端据此显示当前阶段与整体进度，而不是只转圈。
  */
 export interface CalibrationProgressEvent {
+  requestId?: string
   /** 哪个入口在跑：build / revise-floor / reextract-floor / apply-decisions / export-dxf / export-glb */
   action: string
   /** 机器可读阶段：extract / review-prep / building-merge / diagnose / export / apply */
@@ -135,6 +136,7 @@ export interface CalibrationExportDxfResult {
 }
 
 export interface CalibrationBuildPayload {
+  requestId?: string
   rootDir?: string
   planEntries: Array<{ file: string; frame: string; level: number | 'roof'; label: string }>
   elevEntries: Array<{ file: string; frame: string; kind: 'elevation' | 'section' }>

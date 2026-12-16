@@ -93,7 +93,7 @@ export interface ModelProviderProfile {
 
 import type { ImageGenConfig, VisionConfig } from './protocolImage'
 import type { PerspectiveCalibrationAnswer } from './protocolCalibration'
-import type { PptOperation, PptWorkbenchSelection } from './protocolPpt'
+import type { PptOperation, PptReference, PptWorkbenchSelection } from './protocolPpt'
 
 export type {
   PptAlign,
@@ -131,6 +131,8 @@ export interface PptProposal {
   pptPath: string
   summary: string
   operations: PptOperation[]
+  /** 生成提案时用户选中的引用范围；接受提案时据此复核操作是否越界（空数组=未限制） */
+  scopeReferences: PptReference[]
   status: 'pending' | 'accepted' | 'rejected'
   createdAt: number
 }

@@ -48,17 +48,93 @@ export function dedupeCorpusChunks(chunks: RegulationChunk[]): RegulationChunk[]
     (c.warningText ? 1 : 0) +
     (c.supersededBy ? 1 : 0) +
     (c.successorClauses !== undefined ? 1 : 0)
-  const best = new Map<string, RegulationChunk>()
-  for (const chunk of chunks) {
-    const existing = best.get(chunk.cite)
-    if (!existing || richness(chunk) > richness(existing)) best.set(chunk.cite, chunk)
+  // 先区分同条号的修订版，再在同一版本内选择载体。版本推断只用于本次加载。
+  const old = (c: RegulationChunk): boolean => /旧版本|废止/.test(c.validityStatus ?? '')
+  const edition = (c: RegulationChunk): number =>
+    Number(/((?:19|20)\d{2})\s*年版/.exec(c.standardName)?.[1] ?? 0)
+  const normalizeText = (text: string): string => (text ?? '').replace(/\s+/g, '').trim()
+  interface VersionBucket {
+    edition: number
+    isOld: boolean
+    /** 同一版本内按正文分组：正文相同视为多载体，只留信息最全的一份 */
+    byText: Map<string, RegulationChunk>
   }
-  const seen = new Set<string>()
+  // 条号身份按「标准号 + 条号」归一，不依赖 cite 的写法：不同载体里 cite 可能是
+  // 「GB55038-2025-4.1.2」或「GB55038-2025 第4.1.2条」，同条号正文冲突仍必须识别出来。
+  const normalizeId = (value: string | undefined): string =>
+    (value ?? '').replace(/[—–]/g, '-').replace(/\s+/g, '').toLowerCase()
+  const normalizeClause = (value: string | undefined): string => normalizeId(value).replace(/[第条]/g, '')
+  const identityOf = (c: RegulationChunk): string => {
+    const no = normalizeId(c.standardNo)
+    const clause = normalizeClause(c.clauseId)
+    return no && clause ? `id:${no}|${clause}` : `cite:${normalizeId(c.cite)}`
+  }
+  const groups = new Map<string, Map<string, VersionBucket>>()
+  for (const c of chunks) {
+    const identity = identityOf(c)
+    let versions = groups.get(identity)
+    if (!versions) groups.set(identity, versions = new Map())
+    const isOld = old(c)
+    const key = `${edition(c)}:${isOld ? c.validityStatus : 'active'}`
+    let bucket = versions.get(key)
+    if (!bucket) {
+      bucket = { edition: edition(c), isOld, byText: new Map() }
+      versions.set(key, bucket)
+    }
+    const textKey = normalizeText(c.text)
+    const existing = bucket.byText.get(textKey)
+    if (!existing || richness(c) > richness(existing)) bucket.byText.set(textKey, c)
+  }
+  const conflictNote = (count: number): string =>
+    `同条号存在 ${count} 份缺少版本区分且内容不一致的记录，请核对原文后再引用`
+  const appendWarning = (c: RegulationChunk, note: string): string =>
+    c.warningText ? `${c.warningText}；${note}` : note
   const out: RegulationChunk[] = []
-  for (const chunk of chunks) {
-    if (seen.has(chunk.cite)) continue
-    seen.add(chunk.cite)
-    out.push(best.get(chunk.cite)!)
+  for (const [, versions] of groups) {
+    const buckets = [...versions.values()].sort(
+      (a, b) => Number(a.isOld) - Number(b.isOld) || b.edition - a.edition
+    )
+    const latest = buckets[0]
+    const latestChunk = [...latest.byText.values()].sort((a, b) => richness(b) - richness(a))[0]
+    const baseCite = latestChunk?.cite || ''
+    let oldIndex = 0
+    for (const [bucketIndex, bucket] of buckets.entries()) {
+      const variants = [...bucket.byText.values()].sort((a, b) => richness(b) - richness(a))
+      const conflict = variants.length > 1
+      const note = conflict ? conflictNote(variants.length) : ''
+      for (const [variantIndex, c] of variants.entries()) {
+        if (bucketIndex === 0 && variantIndex === 0) {
+          // 最新版的主记录保留原 cite；若同版本存在无版本信息的冲突文本，在主记录上也标出提醒与冲突标记
+          out.push(conflict ? { ...c, warningText: appendWarning(c, note), versionConflict: true } : c)
+          continue
+        }
+        if (bucketIndex === 0) {
+          // 缺少版本区分但正文冲突：保留全部记录并给出独立 cite 与冲突标记，不能按信息量丢弃
+          out.push({
+            ...c,
+            cite: `${baseCite}~conflict-${variantIndex}`,
+            validityStatus: '版本冲突',
+            warningText: appendWarning(c, note),
+            versionConflict: true
+          })
+          continue
+        }
+        oldIndex += 1
+        const suffix = variantIndex === 0
+          ? `old-${bucket.edition || 'base'}-${oldIndex}`
+          : `old-${bucket.edition || 'base'}-${oldIndex}-conflict-${variantIndex}`
+        // 旧版单独保留可回查的标识，避免证据表按 cite 覆盖现行条文。
+        out.push({
+          ...c,
+          cite: `${baseCite}~${suffix}`,
+          validityStatus: conflict
+            ? `${old(c) ? c.validityStatus : '旧版本'}（版本冲突）`
+            : old(c) ? c.validityStatus : '旧版本',
+          supersededBy: c.supersededBy ?? latestChunk?.standardName,
+          ...(conflict ? { warningText: appendWarning(c, note), versionConflict: true } : {})
+        })
+      }
+    }
   }
   return out
 }
@@ -146,7 +222,9 @@ export function markdownCorpusMeta(text: string, fileBaseName: string): Markdown
       if (standardName) break
     }
   }
-  if (!standardName) standardName = fileBaseName.replace(/\.[^.]+$/, '')
+  if (!standardName || /^\d+(?:\.\d+)+$/.test(standardName)) standardName = fileBaseName.replace(/\.[^.]+$/, '')
+  const editionLabel = fileBaseName.match(/(?:19|20)\d{2}\s*年版/)?.[0]
+  if (editionLabel && !standardName.includes(editionLabel)) standardName += `（${editionLabel}）`
   // 全文强制声明认前置说明里的规范表述（「本规范为全文强制性工程建设规范」）或显式标记行；
   // 只扫首部窗口，避免正文/说明里引用他规范时误触发。部分强制的「其中…为强制性条文」不命中。
   const allMandatory = /全文强制/.test(head)

@@ -14,6 +14,7 @@ import {
   sideBySideRgba,
   sortDiffsForFix,
   summarizeAcceptance,
+  normalizeAcceptanceDiffs,
   type AcceptanceDiff,
   type CorrectionMapping,
   type RgbaImage
@@ -45,6 +46,21 @@ describe('modelingAcceptance · 差异清单汇总与收敛', () => {
     const s = summarizeAcceptance([diff({ severity: 'high', status: 'open' })])
     expect(s.converged).toBe(false)
     expect(s.openHigh).toBe(1)
+  })
+
+  it('normalizeAcceptanceDiffs 拒绝空对象与字段非法条目，合法条目原样归一', () => {
+    expect(normalizeAcceptanceDiffs([{}])).toBeNull()
+    expect(normalizeAcceptanceDiffs([diff({}), {}])).toBeNull()
+    expect(normalizeAcceptanceDiffs([diff({ status: 'done' as never })])).toBeNull()
+    expect(normalizeAcceptanceDiffs([diff({ severity: 'critical' as never })])).toBeNull()
+    expect(normalizeAcceptanceDiffs([diff({ kind: 'unknown' as never })])).toBeNull()
+    expect(normalizeAcceptanceDiffs([{ ...diff({}), deviationMm: '12' as never }])).toBeNull()
+    expect(normalizeAcceptanceDiffs({ oops: true })).toBeNull()
+    expect(normalizeAcceptanceDiffs([diff({})])).toEqual([diff({})])
+    // 兼容宿主 snake_case 偏差字段
+    const snake = { ...diff({}), deviation_mm: 12 } as Record<string, unknown>
+    delete snake.deviationMm
+    expect(normalizeAcceptanceDiffs([snake])?.[0].deviationMm).toBe(12)
   })
 
   it('下一步：收敛→done，未收敛未满轮→fix，满 3 轮→stop', () => {

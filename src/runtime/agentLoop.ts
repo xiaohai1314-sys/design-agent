@@ -27,6 +27,7 @@ import {
 import { DiagnosticRecorder, formatDiagnosticHint } from './diagnostics'
 import type { createChatModel } from './modelFactory'
 import { shouldNudgeRegulationEvidence } from './regulationGate'
+import { ModelingContinuation } from './modelingContinuation'
 import { PermissionRejectedError } from './turnInteraction'
 import { profileSeesImages } from './tools/imageTools'
 import type { UsageDelta } from './tools/asyncSubagents'
@@ -81,6 +82,7 @@ export async function runAgentLoop(params: {
   let completedNaturally = false
   /** 严格证据模式只补一次，避免模型卡在登记步骤反复循环 */
   let regulationEvidenceNudged = false
+  const modelingContinuation = new ModelingContinuation(params.offloadRootDir)
 
   for (let step = 0; step < maxIterations; step++) {
     signal.throwIfAborted()
@@ -130,7 +132,8 @@ export async function runAgentLoop(params: {
         if (!aiChunk) continue
         const { textDelta, reasoningDelta } = extractAdapterStreamDeltas(aiChunk)
         if (reasoningDelta) params.onReasoning(reasoningDelta)
-        if (textDelta) params.onToken(textDelta)
+        // 建模尚未交付时，先等本轮工具结果，避免提前流出“已完成”。
+        if (textDelta && !modelingContinuation.active) params.onToken(textDelta)
         agg = concatAiChunks(agg, aiChunk)
       }
       return agg
@@ -166,12 +169,11 @@ export async function runAgentLoop(params: {
       }
     }
 
+    if (!aggregated && modelingContinuation.active) aggregated = new AIMessage('')
     if (!aggregated) {
       completedNaturally = true
       break
     }
-    history.push(aggregated)
-
     const facts = readAiMessageFacts(aggregated)
     if (facts.usage && params.onUsage) {
       const { inputTokens: inp, outputTokens: outp, cacheReadTokens: cacheRead, cacheCreationTokens: cacheCreate, totalTokens: total } = facts.usage
@@ -189,6 +191,19 @@ export async function runAgentLoop(params: {
     const toolCalls = facts.toolCalls
     const invalidCalls = facts.invalidToolCalls
 
+    if (modelingContinuation.active && !toolCalls.length && !invalidCalls.length) {
+      const modelingNext = modelingContinuation.next()
+      if (modelingNext && step + 1 < maxIterations) {
+        history.push(new HumanMessage(modelingNext))
+        continue
+      }
+      const incomplete = modelingContinuation.incomplete()
+      history.push(new AIMessage(incomplete))
+      params.onToken(incomplete)
+      completedNaturally = true
+      break
+    }
+    history.push(aggregated)
     if (toolCalls.length === 0 && invalidCalls.length === 0) {
       // 严格证据模式（设置项，默认关闭）：正文出现 <source> 引用但本轮从未登记证据时，
       // 补一轮让模型先核实并登记。只补一次；未开启时保持原有软门槛（正文芯片标「未核实」）。
@@ -271,6 +286,7 @@ export async function runAgentLoop(params: {
             })
           : rawOutput
         const recorded = params.takeRecordedToolData(callId)
+        modelingContinuation.record(callName, callArgs, recorded)
         params.onToolEnd(callId, callName, true, recorded ?? null)
         diagnostics.note(callName, true)
         let toolContent: unknown = safeOutput
@@ -294,6 +310,7 @@ export async function runAgentLoop(params: {
           throw err
         }
         const msg = err instanceof Error ? err.message : String(err)
+        modelingContinuation.failed(callName, callArgs, msg)
         params.onToolEnd(callId, callName, false, null)
         diagnostics.note(callName, false, msg)
         const diag = diagnostics.record({

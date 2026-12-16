@@ -1,4 +1,4 @@
-import type { AcceptanceSummary, DimensionCheckResult } from './modelingAcceptance'
+import { DEFAULT_DIMENSION_TOLERANCE_MM, type AcceptanceSummary, type DimensionCheckResult, type DimensionExpectation } from './modelingAcceptance'
 import type { EvidencePack } from './evidencePack'
 import { evidenceReadiness } from './evidencePack'
 
@@ -69,6 +69,8 @@ export function normalizeGeometryLintReport(raw: unknown): GeometryLintSummary |
 /** 统一闸门：所有“不许宣称完成”的规则在这里收敛成 readyToDeliver。 */
 export function evaluateModelingGate(input: {
   state: ModelingGateState
+  expectations?: DimensionExpectation[]
+  requireExpectations?: boolean
   dimensionSourcePath?: string
   evidencePack?: EvidencePack
   evidencePackPath?: string
@@ -116,9 +118,23 @@ export function evaluateModelingGate(input: {
     blockers.push(`视觉比对已满 ${maxVisual} 轮仍未收敛，须如实报告未收敛`)
   }
 
+  if (input.requireExpectations && !input.expectations?.length) {
+    blockers.push('登记模型前须在 dimension_source.json 中列出待测尺寸 dimensions')
+  }
   if (!dimensionResults || dimensionResults.length === 0) {
     blockers.push('缺尺寸断言结果：至少跑一次 dimension_assert 并保存报告')
   } else {
+    const byId = new Map(dimensionResults.map((r) => [r.id, r]))
+    if (byId.size !== dimensionResults.length) blockers.push('尺寸断言报告存在重复编号')
+    for (const exp of input.expectations ?? []) {
+      const result = byId.get(exp.id)
+      const tolerance = exp.toleranceMm ?? DEFAULT_DIMENSION_TOLERANCE_MM
+      if (!result) blockers.push('尺寸断言缺测：' + exp.id)
+      else if (result.expectedMm !== exp.expectedMm) blockers.push('尺寸断言与源数据期望值不符：' + exp.id)
+      else if (result.measuredMm !== null && Math.abs(result.measuredMm - exp.expectedMm) > tolerance) {
+        blockers.push('尺寸断言未通过，超过源数据容差：' + exp.id)
+      }
+    }
     const failed = dimensionResults.filter((r) => r.status !== 'pass')
     if (failed.length > 0) {
       const missing = failed.filter((r) => r.status === 'missing').length

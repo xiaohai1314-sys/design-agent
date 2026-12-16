@@ -67,6 +67,7 @@ import {
 import { createProjectSchemeTool } from '../src/runtime/tools/projectSchemeTool'
 import { createPlanTools } from '../src/runtime/tools/planTools'
 import { createSearchInspirationTool } from '../src/runtime/tools/inspirationTool'
+import { createWebFetchTool } from '../src/runtime/tools/webFetchTool'
 import { createWebSearchTool } from '../src/runtime/tools/webSearchTool'
 import { ALL_BUILTIN_TOOL_NAMES, APPROVAL_GATED_TOOL_NAMES, TOOL_NAMES } from '../src/runtime/tools/toolNames'
 import { scoreText, tokenizeQuery } from '../src/runtime/tools/textSearch'
@@ -75,7 +76,11 @@ import {
   discoverModelingPresets,
   matchModelingPreset
 } from '../src/runtime/presets'
-import { ROLE_TOOL_ALLOWLISTS, selectToolsForSubagentRole } from '../src/runtime/tools/asyncSubagents'
+import {
+  ROLE_TOOL_ALLOWLISTS,
+  buildSubagentToolPool,
+  selectToolsForSubagentRole
+} from '../src/runtime/tools/asyncSubagents'
 import { createImageTools } from '../src/runtime/tools/imageTools'
 import { createVideoTools } from '../src/runtime/tools/videoTools'
 import { createModelingTools } from '../src/runtime/tools/modelingTools'
@@ -3625,13 +3630,13 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
     pythonExe: 'python',
     skillsRoot: join(process.cwd(), 'resources', 'skills'),
     signal
-  }).filter((t) => t.name !== TOOL_NAMES.REVIEW_PLAN)
+  })
   const regTools = createLocalRegulationTools({
     rootDir: tempRoot,
     regulationFolder: join(process.cwd(), 'resources', 'regulations'),
     pythonExe: 'python',
     recordToolData: () => {}
-  }).filter((t) => t.name !== TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE)
+  })
   const docTools = createDocumentTools({ documentFolder: tempRoot, pythonExe: 'python' })
   const inspTool = createSearchInspirationTool({
     inspirationFolder: tempRoot,
@@ -3675,12 +3680,18 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
     waitForImageEdit: async () => ({ action: 'cancel' }),
     recordToolData: () => {}
   })
-  const allSubTools: DynamicStructuredTool[] = [
-    ...workspaceTools,
-    ...planTools,
-    ...regTools,
-    ...docTools,
-    inspTool,
+  // 与生产 turnTools 调用同一装配函数，测试不再手工拼清单
+  const subagentPool: DynamicStructuredTool[] = buildSubagentToolPool({
+    workspaceTools,
+    planTools,
+    regulationTools: regTools,
+    documentTools: docTools,
+    inspirationTool: inspTool,
+    webSearchTool: webTool,
+    webFetchTool: createWebFetchTool({ signal })
+  })
+  // 主智能体专属的审批工具只用于校验审批闸门名称已注册，不混入子智能体可用集合
+  const mainApprovalTools: DynamicStructuredTool[] = [
     ...imageTools,
     ...createModelingTools({
       rootDir: tempRoot,
@@ -3696,15 +3707,23 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
       recordToolData: () => {}
     }),
     createModelingGateTool({ rootDir: tempRoot, recordToolData: () => {} }),
-    ...createModelingPrecisionTools({ rootDir: tempRoot, allowedReadPaths: [], recordToolData: () => {} }),
-    ...(webTool ? [webTool] : [])
+    ...createModelingPrecisionTools({ rootDir: tempRoot, allowedReadPaths: [], recordToolData: () => {} })
   ]
+  const allSubTools: DynamicStructuredTool[] = [...subagentPool, ...mainApprovalTools]
+  const subagentNames = new Set(subagentPool.map((t) => t.name))
   const realNames = new Set(allSubTools.map((t) => t.name))
+  if (
+    subagentNames.has(TOOL_NAMES.REVIEW_PLAN) ||
+    subagentNames.has(TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE) ||
+    !subagentNames.has(TOOL_NAMES.WEB_FETCH)
+  ) {
+    throw new Error(`子智能体工具池过滤异常：${[...subagentNames].join(', ')}`)
+  }
 
   const missing: string[] = []
   for (const [role, allow] of Object.entries(ROLE_TOOL_ALLOWLISTS)) {
     for (const toolName of allow) {
-      if (!(ALL_BUILTIN_TOOL_NAMES as ReadonlySet<string>).has(toolName) || !realNames.has(toolName)) {
+      if (!(ALL_BUILTIN_TOOL_NAMES as ReadonlySet<string>).has(toolName) || !subagentNames.has(toolName)) {
         missing.push(`${role}:${toolName}`)
       }
     }
@@ -3761,12 +3780,24 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
     })
   )
   const deferred = createDeferredMcpTools(fakeMcpTools, [])
-  const poolWithMcp = [...allSubTools, fakeMcpTools[0], ...deferred.initialTools]
+  const poolWithMcp = [...subagentPool, fakeMcpTools[0], ...deferred.initialTools]
+
+  const generalNames = new Set(selectToolsForSubagentRole(undefined, poolWithMcp).tools.map((t) => t.name))
+  if (
+    !generalNames.has(TOOL_NAMES.WEB_FETCH) ||
+    !generalNames.has(TOOL_NAMES.WEB_SEARCH) ||
+    !generalNames.has(TOOL_NAMES.WRITE_FILE) ||
+    !generalNames.has('sketchup__op_0')
+  ) {
+    throw new Error(`general 角色工具集合异常：${[...generalNames].join(', ')}`)
+  }
 
   const researchNames = new Set(selectToolsForSubagentRole('research', poolWithMcp).tools.map((t) => t.name))
   if (
     !researchNames.has(TOOL_NAMES.SEARCH_DOCUMENTS) ||
     !researchNames.has(TOOL_NAMES.RETRIEVE_REGULATION_CHUNKS) ||
+    !researchNames.has(TOOL_NAMES.WEB_SEARCH) ||
+    !researchNames.has(TOOL_NAMES.WEB_FETCH) ||
     researchNames.has(TOOL_NAMES.WRITE_FILE) ||
     researchNames.has(TOOL_NAMES.EXECUTE) ||
     researchNames.has('sketchup__op_0')
@@ -3778,6 +3809,8 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
   if (
     !cadNames.has(TOOL_NAMES.PLAN_EXTRACT) ||
     !cadNames.has(TOOL_NAMES.SEARCH_DOCUMENTS) ||
+    !cadNames.has(TOOL_NAMES.WEB_SEARCH) ||
+    !cadNames.has(TOOL_NAMES.WEB_FETCH) ||
     cadNames.has(TOOL_NAMES.WRITE_FILE)
   ) {
     throw new Error(`cad-analyzer 角色工具集合异常：${[...cadNames].join(', ')}`)
@@ -3788,7 +3821,8 @@ async function verifySubagentToolRegistry(tempRoot: string): Promise<void> {
     !modelerNames.has('sketchup__op_0') ||
     !modelerNames.has(TOOL_NAMES.MCP_TOOLS) ||
     !modelerNames.has(TOOL_NAMES.TOOL_SEARCH) ||
-    !modelerNames.has(TOOL_NAMES.WRITE_FILE)
+    !modelerNames.has(TOOL_NAMES.WRITE_FILE) ||
+    modelerNames.has(TOOL_NAMES.WEB_FETCH)
   ) {
     throw new Error(`modeler 角色工具集合异常：${[...modelerNames].join(', ')}`)
   }

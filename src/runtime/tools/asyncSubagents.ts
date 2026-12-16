@@ -93,6 +93,37 @@ const ROLE_INSTRUCTIONS: Record<SubagentRole, string> = {
   general: '【角色：综合专项子智能体】可根据任务自由调用已挂载的文件、规范检索、联网或 MCP 建模工具。'
 }
 
+/** 子智能体工具池的输入来源：生产与校验脚本共用同一装配/过滤函数，避免测试清单漂移 */
+export interface SubagentToolSources {
+  workspaceTools: DynamicStructuredTool[]
+  planTools: DynamicStructuredTool[]
+  regulationTools: DynamicStructuredTool[]
+  documentTools: DynamicStructuredTool[]
+  inspirationTool: DynamicStructuredTool
+  webSearchTool?: DynamicStructuredTool | null
+  webFetchTool: DynamicStructuredTool
+  mcpTools?: DynamicStructuredTool[]
+}
+
+/**
+ * 组装子智能体可用工具池。生产 turnTools 与 verify-runtime 都调用本函数：
+ * - 平面审核弹框只给主智能体，子智能体不挂 review_plan；
+ * - 证据登记是主智能体门槛，子智能体不挂 submit_regulation_evidence（共用提交计数会被抢走补证机会）；
+ * - web_search 按配置可选，web_fetch 独立常驻，MCP 工具透传。
+ */
+export function buildSubagentToolPool(sources: SubagentToolSources): DynamicStructuredTool[] {
+  return [
+    ...sources.workspaceTools,
+    ...sources.planTools.filter((tool) => tool.name !== TOOL_NAMES.REVIEW_PLAN),
+    ...sources.regulationTools.filter((tool) => tool.name !== TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE),
+    ...sources.documentTools,
+    sources.inspirationTool,
+    ...(sources.webSearchTool ? [sources.webSearchTool] : []),
+    sources.webFetchTool,
+    ...(sources.mcpTools ?? [])
+  ]
+}
+
 /**
  * 按子智能体职责角色裁剪工具白名单，避免长任务误调用无关写入或建模工具。
  */

@@ -486,7 +486,11 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
         )
     for oid, width, code, nominal in mismatched:
         warnings.append("%s 的实测宽 %s 与编号 %s 的 %s 相差超过 %d%%，宽度按实测值算，请核对这个编号是不是标错了位置。" % (oid, r(width), code, r(nominal), int(CODE_SNAP_TOL * 100)))
-    assumptions.append("层高 %s、窗台 %s 为默认值，未匹配到编号的门高 %s、窗顶 %s 也是默认值（图上没有这些信息），请按实际修改 plan.json。" % (r(storey), r(cfg["window_sill"]), r(cfg["door_height"]), r(cfg["window_head"])))
+    defaults = [f"{label} {r(cfg[key])}" for key, label in (
+        ("storey_height", "层高"), ("window_sill", "窗台"), ("door_height", "未匹配编号的门高"),
+        ("window_head", "未匹配编号的窗顶")) if (options or {}).get(key) is None]
+    if defaults:
+        assumptions.append("、".join(defaults) + " 为默认值，请按实际修改 plan.json。")
 
     width = max(p[0] for p in all_pts) - ox
     depth = max(p[1] for p in all_pts) - oy
@@ -494,7 +498,11 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
         "schema": SCHEMA,
         "units": "mm",
         "source": dict(source or {}, origin_offset=rp((ox, oy))),
-        "storey": {"height": r(storey)},
+        "storey": {
+            "height": r(storey),
+            "height_source": "default" if (options or {}).get("storey_height") is None else "explicit",
+            "height_status": "pending" if (options or {}).get("storey_height") is None else "confirmed",
+        },
         "bounds": {"width": r(width), "depth": r(depth)},
         "walls": out_walls,
         "openings": out_openings,

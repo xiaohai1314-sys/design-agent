@@ -485,8 +485,8 @@
         "code": "B2.7.r1",
         "label": "空间类型",
         "widget": "text",
-        "required": true,
-        "placeholder": "请填写本次空间类型及装修内容",
+        "required": false,
+        "placeholder": "选填；留空时由 AI 根据毛坯照片推断空间类型与装修内容",
         "order": 2
       },
       {

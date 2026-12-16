@@ -58,7 +58,27 @@ export function createProjectProfileTool(params: { profilePath: string; rootDir:
         return `${summary}。\n当前档案摘要：\n${summarizeProfile(profile)}`
       }
       if (!patch || Object.keys(patch).length === 0) throw new Error('update 需要非空的 patch')
-      const next = applyProfilePatch(current, patch)
+      const normalizedPatch = { ...patch }
+      if (Object.prototype.hasOwnProperty.call(normalizedPatch, 'storey_height_mm')) {
+        if (normalizedPatch.storey_height_mm === null || normalizedPatch.storey_height_mm === undefined) {
+          normalizedPatch.storey_height_mm = null
+          normalizedPatch.storey_height_source = null
+          normalizedPatch.storey_height_status = null
+          normalizedPatch.storey_height_plan_mm = null
+        } else if (
+          normalizedPatch.storey_height_source === undefined &&
+          normalizedPatch.storey_height_status === undefined &&
+          Number(normalizedPatch.storey_height_mm) === current.storey_height_mm
+        ) {
+          // 层高数值没变：只是随其它字段一起回写，不能因此清掉待核状态或冲突来源
+        } else if (normalizedPatch.storey_height_source === undefined) {
+          // 用户/AI 明确写入新层高视为已确认的用户值，冲突提醒随之清除
+          normalizedPatch.storey_height_source = 'user'
+          normalizedPatch.storey_height_status = 'confirmed'
+          normalizedPatch.storey_height_plan_mm = null
+        }
+      }
+      const next = applyProfilePatch(current, normalizedPatch)
       snapshotBeforeWrite()
       saveProjectProfile(params.profilePath, next)
       return `已更新项目档案字段：${Object.keys(patch).filter((k) => k !== 'replace').join('、')}。\n当前档案摘要：\n${summarizeProfile(next)}`

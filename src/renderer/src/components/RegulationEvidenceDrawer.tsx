@@ -129,7 +129,7 @@ export function RegulationEvidenceDrawer({
               {evidence
                 ? evidence.status === 'accepted'
                   ? '证据已登记'
-                  : '证据待补证'
+                  : evidence.status === 'unverified' ? '证据未核实' : '证据待补证'
                 : '尚未登记证据'}
             </div>
           </div>
@@ -161,7 +161,7 @@ export function RegulationEvidenceDrawer({
                 <span>
                   {evidence.status === 'accepted'
                     ? `证据已登记（${evidence.questionType}），回答按下列条文作答`
-                    : '证据登记未通过，正在补证'}
+                    : evidence.status === 'unverified' ? '证据未核实，不能据此作出规范结论' : '证据登记未通过，正在补证'}
                 </span>
               </div>
               {evidence.issues.length > 0 && (

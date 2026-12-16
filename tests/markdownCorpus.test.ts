@@ -376,6 +376,20 @@ describe('dedupeCorpusChunks', () => {
     expect(out.map((c) => c.clauseId)).toEqual(['4.1.2', '4.1.1'])
     expect(out[0].pageNo).toBe(12)
   })
+
+  it('同条号缺少版本信息且正文冲突时保留全部记录并标记', () => {
+    const a = { ...base, text: '冲突文本甲' }
+    const b = { ...base, text: '冲突文本乙' }
+    for (const rows of [[a, b], [b, a]]) {
+      const out = dedupeCorpusChunks(rows)
+      expect(out).toHaveLength(2)
+      expect(out.map((c) => c.text).sort()).toEqual(['冲突文本甲', '冲突文本乙'].sort())
+      expect(new Set(out.map((c) => c.cite)).size).toBe(2)
+      expect(out[0].warningText).toContain('核对原文')
+      expect(out[1].validityStatus).toContain('版本冲突')
+      expect(out[1].warningText).toContain('核对原文')
+    }
+  })
 })
 
 describe('extractHtmlCorpusData', () => {

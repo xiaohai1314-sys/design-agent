@@ -134,6 +134,20 @@ class GlbMeshBuilder:
 
     def __init__(self):
         self.buckets = {m[0]: [] for m in MATERIALS}  # mat_name -> [(p0, p1, p2), ...] in CAD mm
+        self.objects = []
+        self.level = 1
+
+    def begin_object(self, kind, object_id):
+        self.objects.append({
+            'kind': kind, 'id': str(object_id), 'level': self.level,
+            'ranges': {name: [len(tris), len(tris)] for name, tris in self.buckets.items()},
+        })
+
+    def end_object(self):
+        record = self.objects[-1]
+        for name, tris in self.buckets.items():
+            record['ranges'][name][1] = len(tris)
+        record['ranges'] = {k: v for k, v in record['ranges'].items() if v[1] > v[0]}
 
     def add_tri(self, mat, p0, p1, p2):
         e1 = _sub3(p1, p0)
@@ -172,6 +186,20 @@ class GlbMeshBuilder:
             a = pts[i]
             b = pts[(i + 1) % n]
             self.add_quad(mat, (a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], z1), (a[0], a[1], z1))
+
+    def add_cut_floor(self, mat, room, columns, z0, z1):
+        from plan_mesh_cuts import floor_grid
+        xs, ys, cells, _ = floor_grid(room, columns)
+        for i, j in sorted(cells):
+            corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+            top = [(xs[x], ys[y], z1) for x, y in corners]
+            bottom = [(xs[x], ys[y], z0) for x, y in corners]
+            self.add_quad(mat, *top)
+            self.add_quad(mat, *reversed(bottom))
+            for k, neighbor in enumerate(((i, j - 1), (i + 1, j), (i, j + 1), (i - 1, j))):
+                if neighbor not in cells:
+                    end = (k + 1) % 4
+                    self.add_quad(mat, bottom[k], bottom[end], top[end], top[k])
 
     def add_wall_box(self, mat, origin, d, n, u0, u1, z0, z1, v0, v1):
         if u1 - u0 < 1.0 or z1 - z0 < 1.0 or v1 - v0 < 1.0:
@@ -341,6 +369,7 @@ class GlbMeshBuilder:
 
         gltf_json = {
             "asset": {"version": "2.0", "generator": "DesignAgent plan_export_glb.py"},
+            "extras": {"designAgent": {"originMm": [cx, cy, 0], "objects": self.objects}},
             "scene": 0,
             "scenes": [{"name": "DesignAgentModel", "nodes": list(range(len(nodes)))}],
             "nodes": nodes,
@@ -397,17 +426,24 @@ def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
 
     # 1. 墙体（按洞口拆段 + 窗台 + 过梁）与精细门窗
     for w in walls:
+        mb.begin_object('wall', w.get('id'))
         sx, sy = float(w["start"][0]), float(w["start"][1])
         ex, ey = float(w["end"][0]), float(w["end"][1])
         length = math.hypot(ex - sx, ey - sy)
         if length < 10.0:
+            mb.end_object()
             continue
         t = float(w.get("thickness") or 200.0)
         wh = float(w.get("height") or storey_h)
         d = ((ex - sx) / length, (ey - sy) / length)
         n = (-d[1], d[0])
         half = t * 0.5
-        ops = sorted(by_wall.get(w.get("id"), []), key=lambda x: float(x.get("offset", 0)))
+        ops = list(by_wall.get(w.get("id"), []))
+        if w.get("column_spans"):
+            from plan_mesh_cuts import validate_spans
+            validate_spans(w, columns, ops)
+            ops.extend({"offset": a, "width": b - a, "type": "column_cut"} for a, b in w["column_spans"])
+        ops.sort(key=lambda x: float(x.get("offset", 0)))
 
         cursor = 0.0
         for o in ops:
@@ -417,6 +453,9 @@ def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
                 continue
             if u0 - cursor > 1.0:
                 mb.add_wall_box("DA_Wall", (sx, sy), d, n, cursor, u0, z_base, z_base + wh, -half, half)
+            if o.get("type") == "column_cut":
+                cursor = u1
+                continue
             sill = max(0.0, float(o.get("sill", 0)))
             oh = max(100.0, float(o.get("height", 2100)))
             head = min(wh, sill + oh)
@@ -473,13 +512,16 @@ def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
             cursor = u1
         if length - cursor > 1.0:
             mb.add_wall_box("DA_Wall", (sx, sy), d, n, cursor, length, z_base, z_base + wh, -half, half)
+        mb.end_object()
 
     # 2. 结构柱
     for col in columns:
+        mb.begin_object('column', col.get('id'))
         cx, cy = float(col["center"][0]), float(col["center"][1])
         cw, cd = float(col.get("width", 400)) * 0.5, float(col.get("depth", 400)) * 0.5
         ch = float(col.get("height") or storey_h)
         mb.add_prism("DA_Column", [(cx - cw, cy - cd), (cx + cw, cy - cd), (cx + cw, cy + cd), (cx - cw, cy + cd)], z_base, z_base + ch)
+        mb.end_object()
 
     # 3. 房间地面（跳过 void 挑空与 stair 梯井）
     for rm in rooms:
@@ -487,8 +529,13 @@ def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
             continue
         poly = rm.get("polygon") or []
         if len(poly) >= 3:
+            mb.begin_object('room', rm.get('id'))
             mat = "DA_FloorTile" if WET_ROOM_RE.search(rm.get("name") or "") else "DA_Floor"
-            mb.add_prism(mat, poly, z_base, z_base + 20.0)
+            if rm.get("column_cuts"):
+                mb.add_cut_floor(mat, rm, columns, z_base, z_base + 20.0)
+            else:
+                mb.add_prism(mat, poly, z_base, z_base + 20.0)
+            mb.end_object()
 
     # 4. 非首层楼板（顶层屋面另建）
     if not is_bottom and len(outline) >= 3:
@@ -621,6 +668,7 @@ def export_plan_or_building_to_glb(input_path, out_path=None):
     if schema.startswith("design-agent/building@"):
         floors = data.get("floors") or []
         for idx, fl in enumerate(floors):
+            mb.level = fl.get('level', idx + 1)
             p_obj = fl.get("plan") if isinstance(fl.get("plan"), dict) else fl
             z_base = float(fl.get("elevation", 0.0))
             sh = float(fl.get("height") or (p_obj.get("storey") or {}).get("height", 2800.0))
@@ -649,6 +697,7 @@ def export_plan_or_building_to_glb(input_path, out_path=None):
                         v0, v1 = (0.0, proj) if sign > 0 else (-proj, 0.0)
                         mb.add_wall_box("DA_Trim", p0, d, n, 0, ln, cz, cz + ch, v0, v1)
     else:
+        mb.level = data.get('level', 1)
         sh = float((data.get("storey") or {}).get("height", 2800.0))
         # 单层平面：坡屋顶和平屋面都算顶层，否则平屋面与女儿墙会被漏掉
         has_top = bool(data.get("roofs") or data.get("roof"))

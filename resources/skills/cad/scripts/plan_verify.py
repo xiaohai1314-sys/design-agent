@@ -76,6 +76,11 @@ def compare_plan(plan, model, tol_mm=5.0, tol_area=0.02, upper=False, below_hole
             issues.append(f"墙 {w['id']}：模型里没有")
             continue
         length = math.dist(w["start"], w["end"])
+        if m.get("length_basis") == "wall_mesh" and w.get("column_spans"):
+            cuts = w["column_spans"]
+            start = cuts[0][1] if cuts[0][0] == 0 else 0
+            end = cuts[-1][0] if cuts[-1][1] == length else length
+            length = end - start
         check(abs(m["length"] - length) <= tol_mm, f"墙 {w['id']} 长度：plan {length:.0f} / 模型 {m['length']:.0f}")
         check(abs(m["thickness"] - float(w["thickness"])) <= tol_mm, f"墙 {w['id']} 厚度：plan {w['thickness']} / 模型 {m['thickness']}")
         check(abs(m["height"] - float(w["height"])) <= tol_mm, f"墙 {w['id']} 高度：plan {w['height']} / 模型 {m['height']}")
@@ -99,7 +104,7 @@ def compare_plan(plan, model, tol_mm=5.0, tol_area=0.02, upper=False, below_hole
         candidates.remove(m)
         check(m.get("wall") == o["wall"], f"洞口 {o['id']} 所在墙：plan {o['wall']} / 模型 {m.get('wall')}")
         for key, label in (("width", "宽"), ("sill", "窗台"), ("height", "高")):
-            check(abs(float(m.get(key, 0)) - float(o.get(key, 0))) <= tol_mm, f"洞口 {o['id']} {label}：plan {o.get(key)} / 模型 {m.get(key)}")
+            check(m.get(key) is not None and abs(float(m[key]) - float(o.get(key, 0))) <= tol_mm, f"洞口 {o['id']} {label}：plan {o.get(key)} / 模型 {m.get(key)}")
 
     columns = {c["id"]: c for c in model.get("columns", [])}
     for c in plan.get("columns", []):

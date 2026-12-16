@@ -18,10 +18,25 @@ import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PORT = 9333
+const STARTED_AT = Date.now()
 const results = []
 const record = (name, ok, detail) => {
   results.push({ name, ok, detail })
   console.log(`${ok ? '✅' : '❌'} ${name}${detail ? ' —— ' + detail : ''}`)
+}
+
+function writeFailureReport(payload) {
+  try {
+    const dir = join(ROOT, '.design-agent')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'ui-smoke-failure.json'), JSON.stringify({
+      elapsedMs: Date.now() - STARTED_AT,
+      ...payload,
+      results
+    }, null, 2))
+  } catch {
+    /* 失败诊断写盘失败不影响退出码 */
+  }
 }
 
 /** 在独立 userData 里预置一条有多轮问答的任务，让历史定位条有真实刻度可断言。
@@ -174,20 +189,45 @@ async function main() {
   // 那会让主进程里的 electron.protocol 等 API 全为 undefined，界面永远起不来。
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
-  const child = spawn(electronBin, ['.', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userDataDir}`], {
-    cwd: ROOT,
-    stdio: ['ignore', 'ignore', 'pipe'],
-    env
-  })
-  // 启动失败时把主进程 stderr 带进错误信息，避免只剩一句「应用未启动成功」无从排查
-  let stderrTailText = ''
-  child.stderr?.on('data', (chunk) => {
-    stderrTailText = (stderrTailText + chunk.toString()).slice(-4000)
-  })
+  // 默认保留 Chromium 沙箱；只有明确设置 UI_SMOKE_NO_SANDBOX=1 才跳过。
+  // 若部分 Windows 会话/管理员环境因已知沙箱启动失败（STATUS_BREAKPOINT / 2147483651）退出，
+  // 自动回退一次 --no-sandbox 并告警；需要严格验证沙箱时设 UI_SMOKE_REQUIRE_SANDBOX=1 禁止回退。
+  const baseArgs = ['.', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userDataDir}`]
+  const explicitNoSandbox = process.env.UI_SMOKE_NO_SANDBOX === '1'
+  const requireSandbox = process.env.UI_SMOKE_REQUIRE_SANDBOX === '1'
+  const spawnElectron = (noSandbox) => {
+    const proc = spawn(electronBin, [...baseArgs, ...(noSandbox ? ['--no-sandbox'] : [])], {
+      cwd: ROOT,
+      stdio: ['ignore', 'ignore', 'pipe'],
+      env
+    })
+    // 启动失败时把主进程 stderr 带进错误信息，避免只剩一句「应用未启动成功」无从排查
+    let stderrTail = ''
+    proc.stderr?.on('data', (chunk) => {
+      stderrTail = (stderrTail + chunk.toString()).slice(-4000)
+    })
+    return { proc, stderrTail: () => stderrTail }
+  }
+  let currentLaunch = spawnElectron(explicitNoSandbox)
+  let child = currentLaunch.proc
 
   let ws = null
   try {
-    const page = await waitTarget(60000, child, () => stderrTailText)
+    let page
+    try {
+      page = await waitTarget(60000, child, () => currentLaunch.stderrTail())
+    } catch (err) {
+      const exitCode = child.exitCode
+      const sandboxCrash = [2147483651, -2147483645, 3221226505].includes(exitCode)
+      if (explicitNoSandbox || requireSandbox || !sandboxCrash) throw err
+      console.warn(
+        `Chromium 沙箱在当前环境启动即退出（退出码 ${exitCode}），自动改用 --no-sandbox 重试；` +
+          '如需严格验证沙箱请设 UI_SMOKE_REQUIRE_SANDBOX=1。'
+      )
+      currentLaunch = spawnElectron(true)
+      child = currentLaunch.proc
+      page = await waitTarget(60000, child, () => currentLaunch.stderrTail())
+    }
     ws = new WebSocket(page.webSocketDebuggerUrl)
     await new Promise((r) => (ws.onopen = r))
     let idc = 1
@@ -219,13 +259,24 @@ async function main() {
         )
       })
     const waitFor = async (expr, timeoutMs, label) => {
-      const deadline = Date.now() + timeoutMs
+      const started = Date.now()
+      const deadline = started + timeoutMs
       while (Date.now() < deadline) {
         const v = await evalJs(expr)
         if (v) return v
         await new Promise((r) => setTimeout(r, 300))
       }
-      throw new Error(`等待超时：${label}`)
+      let page = null
+      try {
+        page = await evalJs(`(() => ({
+          title: document.title,
+          url: location.href,
+          text: ((document.body && document.body.innerText) || '').replace(/\\s+/g, ' ').slice(0, 400)
+        }))()`)
+      } catch {
+        /* 页面不可达时只记录耗时 */
+      }
+      throw new Error(`等待超时：${label}（耗时 ${Date.now() - started}ms，页面 ${JSON.stringify(page)}）`)
     }
     const clickExact = (text) =>
       evalJs(`(() => {
@@ -649,11 +700,11 @@ async function main() {
     )
 
     // 7b. 整本阅读：点规范卡片打开整本视图，断言目录树与条文渲染、目录点击定位
-    const bookRowClicked = await evalJs(`(() => {
+    const bookRowClicked = await waitFor(`(() => {
       const card = [...document.querySelectorAll('[data-reg-card]')].find(r => r.offsetParent !== null && (r.textContent||'').includes('无障碍设计规范'))
       if (!card) return false
       card.click(); return true
-    })()`)
+    })()`, 15000, '无障碍规范卡片').catch((err) => { console.warn(err.message); return false })
     const bookShown = bookRowClicked
       ? await waitFor(
           `(() => {
@@ -662,19 +713,19 @@ async function main() {
           })()`,
           15000,
           '整本阅读视图'
-        ).catch(() => false)
+        ).catch((err) => { console.warn(err.message); return false })
       : false
     const bookLocated = bookShown
-      ? await evalJs(`(() => {
+      ? await waitFor(`(() => {
           const b = [...document.querySelectorAll('button')].find(b => b.offsetParent !== null && (b.textContent||'').includes('3.9.4'))
           if (!b) return false
           b.click(); return true
-        })()`)
+        })()`, 15000, '阅读目录按钮').catch((err) => { console.warn(err.message); return false })
       : false
     record(
       '整本阅读',
       Boolean(bookShown && bookLocated),
-      bookShown ? '目录树与条文已渲染，目录点击可定位' : '整本阅读视图未正确渲染'
+      !bookShown ? '整本阅读视图未正确渲染' : bookLocated ? '目录树与条文已渲染，目录点击可定位' : '未找到目录按钮'
     )
     await evalJs(`(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
@@ -737,11 +788,11 @@ async function main() {
         return Boolean(el)
       })()`)
       await new Promise((r) => setTimeout(r, 400))
-      const readerOpened = await evalJs(`(() => {
+      const readerOpened = await waitFor(`(() => {
         const b = [...document.querySelectorAll('button')].find(b => (b.textContent||'').trim() === '查看原文' && b.offsetParent !== null)
         if (!b) return false
         b.click(); return true
-      })()`)
+      })()`, 15000, '查看原文按钮').catch((err) => { console.warn(err.message); return false })
       if (readerOpened) {
         await new Promise((r) => setTimeout(r, 500))
         // 9b. 表格原图：阅读器应内嵌加载语料包 tables/ 下的表格截图
@@ -752,7 +803,7 @@ async function main() {
           })()`,
           10000,
           '阅读器表格原图'
-        ).catch(() => false)
+        ).catch((err) => { console.warn(err.message); return false })
         record(
           '阅读器表格原图',
           Boolean(tableImgLoaded),
@@ -877,11 +928,14 @@ async function main() {
   }
 
   const failed = results.filter((r) => !r.ok)
-  console.log(`\n=== UI 冒烟：${failed.length === 0 ? '✅ PASS' : `❌ FAIL（${failed.map((f) => f.name).join('、')}）`} ===`)
+  if (failed.length > 0) writeFailureReport({ error: 'UI 断言失败', failed: failed.map((f) => f.name) })
+  console.log(`\n=== UI 冒烟：${failed.length === 0 ? '✅ PASS' : `❌ FAIL（${failed.map((f) => f.name).join('、')}）`}（耗时 ${Date.now() - STARTED_AT}ms）===`)
   process.exit(failed.length === 0 ? 0 : 1)
 }
 
 main().catch((err) => {
-  console.error('UI 冒烟异常：', err instanceof Error ? err.message : String(err))
+  const message = err instanceof Error ? err.message : String(err)
+  writeFailureReport({ error: message })
+  console.error(`UI 冒烟异常（耗时 ${Date.now() - STARTED_AT}ms）：`, message)
   process.exit(1)
 })

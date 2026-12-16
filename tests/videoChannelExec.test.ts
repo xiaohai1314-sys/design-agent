@@ -112,7 +112,8 @@ describe('videoChannelExec · 协议解析与字段路径', () => {
     if (failed.state === 'failed') expect(failed.message).toBe('额度不足')
     expect(parseVideoPoll({ video_url: 'https://v/y.mp4' }, proto).state).toBe('success')
     const doneNoUrl = parseVideoPoll({ status: 'completed' }, proto)
-    expect(doneNoUrl.state).toBe('failed')
+    expect(doneNoUrl.state).toBe('result_missing')
+    if (doneNoUrl.state === 'result_missing') expect(doneNoUrl.message).toContain('video_url')
   })
 })
 

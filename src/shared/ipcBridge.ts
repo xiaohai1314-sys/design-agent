@@ -376,7 +376,7 @@ export interface DesignAgentBridgeApi {
     exportDxf: (payload: { outputPath: string; levels?: string }) => Promise<CalibrationExportDxfResult>
     exportGlb: (payload: { sourcePath: string }) => Promise<CalibrationExportGlbResult>
     /** 取消正在运行的校准 Python 任务；返回被终止的进程数 */
-    cancel: () => Promise<{ ok: boolean; cancelled: number }>
+    cancel: (requestId?: string) => Promise<{ ok: boolean; cancelled: number }>
     /** 订阅校准长任务的分步进度（主进程广播） */
     onProgress: (listener: (ev: CalibrationProgressEvent) => void) => () => void
   }

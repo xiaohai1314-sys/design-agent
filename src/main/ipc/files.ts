@@ -9,6 +9,7 @@ import JSZip from 'jszip'
 import { PptEditService } from '../pptEditService'
 import { isPathWithinRoot, resolvePathWithinRoot, samePath } from '@shared/workspacePaths'
 import { isBlockedOpenExtension } from '../security'
+import { validatePptProposal } from '@shared/pptProposalScope'
 import { imageMayHaveAlpha } from '../imageAlphaHint'
 import {
   parseThumbCacheMeta,
@@ -359,11 +360,26 @@ export function registerFilesIpc(deps: MainIpcDeps): void {
   })
 
   ipcMain.handle(IPC_CHANNELS.PptWorkbenchApplyProposal, async (_e, proposal: PptProposal) => {
-    proposal.pptPath = guards().assertWritableWorkspacePath(proposal.pptPath)
+    if (
+      !proposal ||
+      typeof proposal !== 'object' ||
+      typeof proposal.pptPath !== 'string' ||
+      !proposal.pptPath.trim() ||
+      typeof proposal.proposalId !== 'string' ||
+      !proposal.proposalId.trim()
+    ) {
+      return { ok: false, appliedCount: 0, canUndo: false, error: '提案格式非法' }
+    }
+    // 接受提案前复核操作结构与生成时的选区范围，避免元素级授权被页面级/整页操作绕过
+    const checked = validatePptProposal(proposal, { requireScope: true })
+    if (!checked.ok) {
+      return { ok: false, appliedCount: 0, canUndo: false, error: checked.error }
+    }
+    const pptPath = guards().assertWritableWorkspacePath(proposal.pptPath)
     // 接受 AI 提案与手动编辑走同一条写回通道：压撤销栈、bump revision，
     // 否则接受提案后无法撤销，且下一个手动编辑的乐观锁版本对不上
     deps.pptEditService ??= new PptEditService(join(app.getPath('userData'), 'ppt-undo'))
-    return deps.pptEditService.apply(proposal.pptPath, proposal.operations, {
+    return deps.pptEditService.apply(pptPath, checked.operations, {
       operationId: proposal.proposalId
     })
   })

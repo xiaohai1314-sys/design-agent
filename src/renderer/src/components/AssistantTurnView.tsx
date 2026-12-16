@@ -335,7 +335,7 @@ export const AssistantTurnView: React.FC<AssistantTurnViewProps> = ({
               {regTurn.evidence
                 ? regTurn.evidence.status === 'accepted'
                   ? ' · 证据已登记'
-                  : ' · 证据待补证'
+                  : regTurn.evidence.status === 'unverified' ? ' · 证据未核实' : ' · 证据待补证'
                 : ''}
             </span>
           </button>

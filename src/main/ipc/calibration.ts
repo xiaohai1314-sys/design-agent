@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { dialog, ipcMain } from 'electron'
 import { basename, join, resolve } from 'node:path'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
@@ -92,27 +93,23 @@ export function registerCalibrationIpc(deps: MainIpcDeps): void {
         planEntries: (payload.planEntries ?? []).map((e) => ({ ...e, file: assertAuthorizedReadPath(e.file) })),
         elevEntries: (payload.elevEntries ?? []).map((e) => ({ ...e, file: assertAuthorizedReadPath(e.file) }))
       }
-      // 纳入统一任务账本：JobDock 可见、可取消；幂等键按图幅清单指纹，重复提交复用进行中的构建
-      const fingerprint = [
-        workRoot,
-        ...checkedPayload.planEntries.map((e) => `${e.file}#${e.frame ?? ''}#${e.level}`),
-        ...checkedPayload.elevEntries.map((e) => `${e.file}#${e.frame ?? ''}`)
-      ].join('|')
+      const version = (file: string): number[] => {
+        const st = statSync(file)
+        return [st.size, st.mtimeMs]
+      }
+      const fingerprint = createHash('sha256').update(JSON.stringify([
+        workRoot, checkedPayload.defaultHeight, checkedPayload.buildingType,
+        Object.entries(checkedPayload.layerRoles ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+        checkedPayload.planEntries.map(e => [e.file, version(e.file), e.frame, e.level]),
+        checkedPayload.elevEntries.map(e => [e.file, version(e.file), e.frame, e.kind])
+      ])).digest('hex')
       const tracked = await deps.jobManager.track({
         kind: 'calibration-build',
         title: '图纸校准构建',
         idempotencyKey: `calibration-build:${fingerprint}`,
         input: { workRoot, payload: checkedPayload },
         cancellable: true,
-        registerCanceller: (jobId) => {
-          deps.jobManager.registerCanceller(jobId, () => {
-            calibrationService.cancelAll()
-          })
-        },
-        execute: async ({ report }) => {
-          report({ step: '正在提取楼层并执行平立剖联动校准…' })
-          return calibrationService.build(checkedPayload, workRoot)
-        },
+        execute: async (task) => calibrationService.build(checkedPayload, workRoot, task),
         artifactOf: (result) => result.outputPath
       })
       if (tracked.reused) throw new Error('相同图幅的校准构建已在进行中，请稍候')
@@ -177,17 +174,11 @@ export function registerCalibrationIpc(deps: MainIpcDeps): void {
     }
   )
 
-  // 取消正在运行的校准 Python 任务（inspect / build / 导出等共用同一进程集合）
-  ipcMain.handle(IPC_CHANNELS.CalibrationCancel, () => {
-    // 先让账本把进行中的构建落为 cancelled（JobDock 的停止按钮走同一路径），再杀进程树
-    for (const job of deps.jobManager.list()) {
-      if (job.kind === 'calibration-build' && job.status === 'running') {
-        deps.jobManager.cancel(job.id)
-      }
-    }
-    return {
-      ok: true,
-      cancelled: calibrationService.cancelAll()
-    }
+  ipcMain.handle(IPC_CHANNELS.CalibrationCancel, (_e, requestId?: string) => {
+    // 未带请求号的检查和导出不得中止其他窗口或后台续跑中的构建。
+    if (!requestId) return { ok: true, cancelled: calibrationService.cancelAll(false) }
+    const job = deps.jobManager.list().find(j => j.kind === 'calibration-build' &&
+      j.status === 'running' && (j.input as { payload?: { requestId?: string } })?.payload?.requestId === requestId)
+    return { ok: true, cancelled: job && deps.jobManager.cancel(job.id) ? 1 : 0 }
   })
 }

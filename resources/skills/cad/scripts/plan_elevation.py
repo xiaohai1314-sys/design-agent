@@ -484,7 +484,7 @@ def derive_floor_elevations(floors, views):
 def update_plan_storey_height(plan, new_height, warnings=None):
     """把单层 plan.json 的层高更新为 new_height：同步墙高、柱高、重排楼梯踏步与洞口。"""
     old_height = float((plan.get("storey") or {}).get("height") or new_height)
-    plan["storey"] = dict(plan.get("storey") or {}, height=r(new_height))
+    plan["storey"] = dict(plan.get("storey") or {}, height=r(new_height), height_source="calibrated", height_status="confirmed")
     if abs(new_height - old_height) < 1.0:
         return
     for w in plan.get("walls") or []:

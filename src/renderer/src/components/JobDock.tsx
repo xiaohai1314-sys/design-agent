@@ -111,13 +111,11 @@ export function JobDock(): React.JSX.Element | null {
                   )}
                 </div>
                 <div className="text-[11px] text-muted-ink truncate" title={job.error ?? job.step}>
-                  {job.error
-                    ? `失败：${job.error}`
-                    : job.status === 'cancelled'
-                      ? '已取消'
-                      : job.status === 'interrupted'
-                        ? '上次退出时未完成'
-                        : job.step ?? (job.status === 'succeeded' ? '已完成' : '进行中…')}
+                  {job.status === 'cancelled'
+                    ? '已取消'
+                    : job.status === 'interrupted'
+                      ? job.error ?? '上次退出时未完成'
+                      : job.error ? `失败：${job.error}` : job.step ?? (job.status === 'succeeded' ? '已完成' : '进行中…')}
                 </div>
                 {running && typeof job.progress === 'number' && (
                   <div className="h-1 overflow-hidden rounded-full bg-surface-hover">

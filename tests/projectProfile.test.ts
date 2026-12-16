@@ -4,15 +4,53 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   applyProfilePatch,
+  applySchemeSnapshot,
   emptyProfile,
   importPlanIntoProfile,
   loadProjectProfile,
+  planHeightInfo,
   projectProfilePath,
-  saveProjectProfile
+  resolveStoreyHeight,
+  saveProjectProfile,
+  snapshotProfileForScheme
 } from '../src/runtime/projectProfile'
-import { PROJECT_SCHEMA } from '@shared/projectProfile'
+import { PROJECT_SCHEMA, withStoreyHeight } from '@shared/projectProfile'
 
 const tmpRoot = () => mkdtempSync(join(tmpdir(), 'da-profile-'))
+
+describe('withStoreyHeight（保存不误清待核状态）', () => {
+  it('层高数值未变时保留待核状态、来源与平面冲突值', () => {
+    const pending = {
+      ...emptyProfile(),
+      storey_height_mm: 3300,
+      storey_height_source: 'user' as const,
+      storey_height_status: 'pending' as const,
+      storey_height_plan_mm: 2800
+    }
+    const saved = withStoreyHeight(pending, 3300)
+    expect(saved.storey_height_status).toBe('pending')
+    expect(saved.storey_height_source).toBe('user')
+    expect(saved.storey_height_plan_mm).toBe(2800)
+
+    const changed = withStoreyHeight(pending, 3000)
+    expect(changed.storey_height_status).toBe('confirmed')
+    expect(changed.storey_height_source).toBe('user')
+    expect(changed.storey_height_plan_mm).toBeUndefined()
+  })
+
+  it('档案只有平面默认层高待核记录时，空表单保存不清除待核标记', () => {
+    const defaultPending = {
+      ...emptyProfile(),
+      storey_height_source: 'default' as const,
+      storey_height_status: 'pending' as const,
+      storey_height_plan_mm: 2800
+    }
+    const saved = withStoreyHeight(defaultPending, undefined)
+    expect(saved.storey_height_status).toBe('pending')
+    expect(saved.storey_height_source).toBe('default')
+    expect(saved.storey_height_plan_mm).toBe(2800)
+  })
+})
 
 describe('projectProfilePath', () => {
   it('从 memory.md 路径推出同目录 project.json', () => {
@@ -171,6 +209,62 @@ describe('importPlanIntoProfile（plan.json 同步）', () => {
     expect(profile.storey_height_mm).toBe(3900)
     expect(profile.total_area_m2).toBe(80)
     expect(summary).toContain('2 个房间')
+  })
+
+  it('保存层高来源、确认状态与平面验收摘要；默认层高不覆盖档案并标记待核', () => {
+    const defaultPlan = join(root, 'default.plan.json')
+    writeFileSync(defaultPlan, JSON.stringify({
+      schema: 'design-agent/plan@1',
+      storey: { height: 2800, height_source: 'default', height_status: 'pending' },
+      rooms: [{ id: 'r1', name: '客厅', area_m2: 20 }],
+      summary: { room_area_m2: 20 }
+    }), 'utf8')
+    const empty = importPlanIntoProfile(emptyProfile(), defaultPlan)
+    expect(empty.profile.storey_height_mm).toBeUndefined()
+    expect(empty.profile.storey_height_status).toBe('pending')
+    expect(empty.profile.plan_sha256).toBeTruthy()
+    expect(empty.profile.plan_accepted_at).toBeTruthy()
+
+    const confirmedBase = { ...emptyProfile(), storey_height_mm: 3300, storey_height_source: 'user' as const, storey_height_status: 'confirmed' as const }
+    const conflict = importPlanIntoProfile(confirmedBase, defaultPlan)
+    expect(conflict.profile.storey_height_mm).toBe(3300)
+    expect(conflict.profile.storey_height_status).toBe('pending')
+    expect(conflict.profile.storey_height_plan_mm).toBe(2800)
+    expect(conflict.summary).toContain('未同步')
+
+    const resolved = resolveStoreyHeight(conflict.profile, { storey: { height: 2800, height_source: 'default', height_status: 'pending' } })
+    expect(resolved.height).toBe(3300)
+    expect(resolved.status).toBe('pending')
+    expect(resolved.conflict).toBe(true)
+
+    const explicitPlan = join(root, 'explicit.plan.json')
+    writeFileSync(explicitPlan, JSON.stringify({
+      schema: 'design-agent/plan@1',
+      storey: { height: 3300, height_source: 'explicit', height_status: 'confirmed' },
+      rooms: [{ id: 'r1', name: '客厅', area_m2: 20 }]
+    }), 'utf8')
+    const synced = importPlanIntoProfile(conflict.profile, explicitPlan)
+    expect(synced.profile.storey_height_mm).toBe(3300)
+    expect(synced.profile.storey_height_status).toBe('confirmed')
+    expect(planHeightInfo({ storey: { height: 3000, height_source: 'explicit' } }).status).toBe('confirmed')
+  })
+
+  it('方案快照与切换保留层高来源、状态和冲突提示', () => {
+    const base = {
+      ...emptyProfile(),
+      storey_height_mm: 3300,
+      storey_height_source: 'user' as const,
+      storey_height_status: 'pending' as const,
+      storey_height_plan_mm: 2800,
+      plan_sha256: 'abc'
+    }
+    const snap = snapshotProfileForScheme(base)
+    const switched = applySchemeSnapshot(emptyProfile(), snap)
+    expect(switched.storey_height_mm).toBe(3300)
+    expect(switched.storey_height_source).toBe('user')
+    expect(switched.storey_height_status).toBe('pending')
+    expect(switched.storey_height_plan_mm).toBe(2800)
+    expect(switched.plan_sha256).toBe('abc')
   })
 
   afterAll(() => rmSync(root, { recursive: true, force: true }))

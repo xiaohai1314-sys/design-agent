@@ -58,7 +58,12 @@ function writeVideoTaskLedger(rootDir: string, list: PersistedVideoTask[]): void
   const p = videoTaskLedgerPath(rootDir)
   mkdirSync(dirname(p), { recursive: true })
   const tmp = `${p}.${process.pid}.tmp`
-  writeFileSync(tmp, JSON.stringify(list.slice(0, VIDEO_TASK_LEDGER_MAX_ENTRIES), null, 2), 'utf8')
+  // 远端可能仍在处理的任务保留原任务号，历史容量仅限制已终结记录。
+  let finished = 0
+  const retained = list.filter(t =>
+    t.status === 'pending' || t.status === 'interrupted' || ++finished <= VIDEO_TASK_LEDGER_MAX_ENTRIES
+  )
+  writeFileSync(tmp, JSON.stringify(retained, null, 2), 'utf8')
   renameSync(tmp, p)
 }
 

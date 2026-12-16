@@ -49,7 +49,7 @@ import { registerBackupIpc } from './ipc/backup'
 import {
   registerFilesIpc
 } from './ipc/files'
-import { broadcastJobsToWindows, mirrorAsyncSubagentEvent, registerJobsIpc, syncCalibrationJobStep } from './ipc/jobs'
+import { broadcastJobsToWindows, mirrorAsyncSubagentEvent, registerJobsIpc } from './ipc/jobs'
 import { JobManager } from './jobManager'
 import {
   registerKnowledgeIpc
@@ -405,8 +405,6 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
       for (const win of BrowserWindow.getAllWindows()) {
         if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.CalibrationProgress, ev)
       }
-      // 同步到账本里进行中的校准构建任务，JobDock 也能看到当前阶段
-      syncCalibrationJobStep(jobManager, ev.label)
     }
   })
   jobManager = new JobManager(join(userData, 'jobs'), broadcastJobsToWindows)

@@ -13,14 +13,6 @@ export function broadcastJobsToWindows(jobs: JobRecord[]): void {
   }
 }
 
-/** 把校准服务的分步进度同步到账本里进行中的校准构建任务（JobDock 显示当前阶段） */
-export function syncCalibrationJobStep(jobManager: JobManager, label: string): void {
-  const active = jobManager
-    .list()
-    .find((job) => job.kind === 'calibration-build' && job.status === 'running')
-  if (active) jobManager.report(active.id, { step: label })
-}
-
 /**
  * 后台子代理生命周期镜像进账本：运行中可在 JobDock 取消（经 runtimeHost 发
  * cancel_async_task）；镜像逻辑本体在 JobManager（纯逻辑、可单测）。

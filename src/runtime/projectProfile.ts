@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
@@ -5,7 +6,9 @@ import {
   type ProjectDecision,
   type ProjectMaterial,
   type ProjectProfile,
-  type ProjectRoom
+  type ProjectRoom,
+  type StoreyHeightSource,
+  type StoreyHeightStatus
 } from '@shared/projectProfile'
 
 // 纯类型与纯函数（schema / 映射 / 摘要）在 @shared/projectProfile，这里只保留文件读写与合并逻辑
@@ -131,20 +134,130 @@ export function applyProfilePatch(base: ProjectProfile, patch: Record<string, un
   return { ...(next as unknown as ProjectProfile), schema: PROJECT_SCHEMA }
 }
 
+export interface PlanHeightInfo {
+  height?: number
+  source: StoreyHeightSource
+  status: StoreyHeightStatus
+}
+
+/** 从 plan.json 的 storey/review/assumptions 推导层高来源与确认状态（兼容旧版无 height_source 的平面） */
+export function planHeightInfo(plan: unknown): PlanHeightInfo {
+  const doc = (plan && typeof plan === 'object' ? plan : {}) as {
+    storey?: { height?: unknown; height_source?: unknown; height_status?: unknown }
+    review?: { status?: unknown }
+    assumptions?: unknown[]
+  }
+  const storey = doc.storey ?? {}
+  const height = typeof storey.height === 'number' && Number.isFinite(storey.height) ? storey.height : undefined
+  const legacyDefault = !storey.height_source && Array.isArray(doc.assumptions) &&
+    doc.assumptions.some(note => /^层高\s*[\d.]+.*为默认值/.test(String(note)))
+  const rawSource = typeof storey.height_source === 'string' ? storey.height_source : ''
+  const source: StoreyHeightSource =
+    rawSource === 'user' ? 'user'
+      : rawSource === 'calibrated' ? 'calibrated'
+        : rawSource === 'default' || legacyDefault ? 'default'
+          : 'plan'
+  const rawStatus = storey.height_status
+  const status: StoreyHeightStatus =
+    rawStatus === 'confirmed' || rawStatus === 'pending'
+      ? rawStatus
+      : doc.review?.status === 'confirmed' || source !== 'default' ? 'confirmed' : 'pending'
+  return { ...(height !== undefined ? { height } : {}), source, status }
+}
+
+export interface ResolvedStoreyHeight {
+  height?: number
+  source?: StoreyHeightSource
+  status: StoreyHeightStatus
+  planHeight?: number
+  planStatus: StoreyHeightStatus
+  conflict: boolean
+}
+
+/**
+ * 解析档案与平面共同使用的有效层高：用户确认的档案层高优先；
+ * 与平面层高不一致且冲突未解决时保留档案值并标记 pending，供算量/初查/汇报统一引用。
+ */
+export function resolveStoreyHeight(profile: ProjectProfile | null | undefined, plan: unknown): ResolvedStoreyHeight {
+  const p = planHeightInfo(plan)
+  const rawProfileHeight = profile?.storey_height_mm
+  const profileHeight = typeof rawProfileHeight === 'number' && Number.isFinite(rawProfileHeight) && rawProfileHeight > 0
+    ? rawProfileHeight : undefined
+  const profileSource = profile?.storey_height_source ?? (profileHeight !== undefined ? 'user' : undefined)
+  const profileStatus = profile?.storey_height_status ?? (profileHeight !== undefined ? 'confirmed' : 'pending')
+  if (profileHeight !== undefined && profileSource !== 'default') {
+    if (
+      profileSource === 'plan' && p.height !== undefined && p.status === 'confirmed' &&
+      p.height === profileHeight
+    ) {
+      return {
+        height: p.height, source: p.source, status: 'confirmed',
+        planHeight: p.height, planStatus: p.status, conflict: false
+      }
+    }
+    const conflict = p.height !== undefined && p.height !== profileHeight
+    return {
+      height: profileHeight,
+      source: profileSource,
+      status: conflict ? 'pending' : profileStatus,
+      ...(p.height !== undefined ? { planHeight: p.height } : {}),
+      planStatus: p.status,
+      conflict
+    }
+  }
+  if (p.height !== undefined) {
+    return {
+      height: p.height, source: p.source, status: p.status,
+      planHeight: p.height, planStatus: p.status, conflict: false
+    }
+  }
+  return { status: 'pending', planStatus: p.status, conflict: false }
+}
+
 /** 从 plan.json 同步房间清单、总面积与层高；房间的功能、备注等人工填写的字段按房间名保留 */
 export function importPlanIntoProfile(
   base: ProjectProfile,
   planPath: string
 ): { profile: ProjectProfile; summary: string } {
-  const plan = JSON.parse(readFileSync(planPath, 'utf8')) as {
+  const planRaw = readFileSync(planPath)
+  const plan = JSON.parse(planRaw.toString('utf8')) as {
     schema?: string
     building_type?: string
-    storey?: { height?: number }
+    storey?: { height?: number; height_source?: string; height_status?: string }
+    review?: { status?: string }
+    assumptions?: string[]
     rooms?: Array<{ id: string; name: string; area_m2: number }>
     summary?: { room_area_m2?: number }
   }
   if (!String(plan.schema ?? '').startsWith('design-agent/plan@')) {
     throw new Error(`${planPath} 不是 plan.json（schema=${plan.schema ?? '缺失'}）`)
+  }
+  const planHeight = planHeightInfo(plan)
+  const planHash = createHash('sha256').update(planRaw).digest('hex')
+  const baseHeight = typeof base.storey_height_mm === 'number' && base.storey_height_mm > 0
+    ? base.storey_height_mm : undefined
+  const baseSource = base.storey_height_source ?? (baseHeight !== undefined ? 'user' : undefined)
+  let heightFields: Pick<ProjectProfile, 'storey_height_mm' | 'storey_height_source' | 'storey_height_status' | 'storey_height_plan_mm'>
+  let conflict = false
+  if (baseHeight !== undefined && baseSource !== 'default') {
+    conflict = planHeight.height !== undefined && planHeight.height !== baseHeight
+    heightFields = {
+      storey_height_mm: baseHeight,
+      storey_height_source: baseSource,
+      storey_height_status: conflict ? 'pending' : 'confirmed',
+      ...(planHeight.height !== undefined ? { storey_height_plan_mm: planHeight.height } : {})
+    }
+  } else if (planHeight.height !== undefined && planHeight.source !== 'default') {
+    heightFields = {
+      storey_height_mm: planHeight.height,
+      storey_height_source: planHeight.source,
+      storey_height_status: planHeight.status,
+      storey_height_plan_mm: planHeight.height
+    }
+  } else {
+    heightFields = planHeight.height !== undefined
+      ? { storey_height_source: 'default', storey_height_status: 'pending', storey_height_plan_mm: planHeight.height }
+      : {}
   }
   const previous = new Map((base.rooms ?? []).map((r) => [r.name, r]))
   const rooms: ProjectRoom[] = (plan.rooms ?? []).map((r) => ({
@@ -163,11 +276,20 @@ export function importPlanIntoProfile(
     schema: PROJECT_SCHEMA,
     rooms,
     plan_file: planPath,
+    plan_sha256: planHash,
+    plan_accepted_at: new Date().toISOString(),
     total_area_m2: plan.summary?.room_area_m2 ?? base.total_area_m2,
-    storey_height_mm: plan.storey?.height ?? base.storey_height_mm,
+    ...heightFields,
     // 平面里带了建筑类型（plan_extract --building-type）就记下来；档案里已有的不覆盖，以用户设定为准
     building_type: base.building_type ?? plan.building_type
   }
-  const summary = `已从 plan.json 同步 ${plan.rooms?.length ?? 0} 个房间，套内合计 ${profile.total_area_m2 ?? '?'} ㎡，层高 ${profile.storey_height_mm ?? '?'} mm`
+  const pending = heightFields.storey_height_status === 'pending'
+  const summary = `已从 plan.json 同步 ${plan.rooms?.length ?? 0} 个房间，套内合计 ${profile.total_area_m2 ?? '?'} ㎡，层高 ${profile.storey_height_mm ?? '?'} mm${pending ? '（待核）' : ''}`
+  if (conflict) {
+    return { profile, summary: `${summary}。平面层高 ${planHeight.height} mm 与档案 ${baseHeight} mm 未同步（已优先保留档案确认值，冲突待核），请确认后重新提取再算量。` }
+  }
+  if (pending && planHeight.height !== undefined) {
+    return { profile, summary: `${summary}。平面层高 ${planHeight.height} mm 为默认值，尚未确认，算量前请先确认层高。` }
+  }
   return { profile, summary }
 }

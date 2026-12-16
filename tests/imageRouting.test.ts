@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { IMAGE_TASK_ROUTES, resolveImageTaskRoute } from '../src/runtime/imageRouting'
+import {
+  IMAGE_TASK_ROUTES,
+  preferredImageTool,
+  resolveImageTaskRoute
+} from '../src/runtime/imageRouting'
 
 describe('IMAGE_TASK_ROUTES 静态一致性', () => {
   it('featureCode 与标题都唯一', () => {
@@ -23,6 +27,17 @@ describe('IMAGE_TASK_ROUTES 静态一致性', () => {
     const structural = IMAGE_TASK_ROUTES.filter((r) => ['B2.4', 'B4.3', 'B4.8'].includes(r.featureCode))
     expect(structural).toHaveLength(3)
     for (const r of structural) expect(r.preferRole).toBe('structure')
+  })
+
+  it('需要用户底图的渲染/布局卡片走图生图路由，不误标为文生图', () => {
+    for (const code of ['B2.2', 'B2.5', 'B2.7']) {
+      const route = resolveImageTaskRoute({ featureCode: code })
+      expect(route?.tool, code).toBe('edit')
+      expect(route?.preferRole, code).toBe('edit')
+    }
+    const precise = resolveImageTaskRoute({ featureCode: 'B4.3' })
+    expect(precise?.tool).toBe('edit')
+    expect(precise?.preferRole).toBe('structure')
   })
 })
 
@@ -51,5 +66,16 @@ describe('resolveImageTaskRoute', () => {
   it('前后空白被 trim 后仍能命中', () => {
     expect(resolveImageTaskRoute({ featureCode: ' B4.1 ' })?.title).toBe('概念意象图制作')
     expect(resolveImageTaskRoute({ toolTitle: ' 更换氛围 ' })?.featureCode).toBe('B4.7')
+  })
+
+  it('preferredImageTool 按路由 tool 映射到具体工具名', () => {
+    expect(preferredImageTool(resolveImageTaskRoute({ featureCode: 'B2.7' }))).toBe(
+      'edit_image_with_ref'
+    )
+    expect(preferredImageTool(resolveImageTaskRoute({ featureCode: 'B4.1' }))).toBe(
+      'generate_image'
+    )
+    expect(preferredImageTool(resolveImageTaskRoute({ featureCode: 'B4.6' }))).toBeNull()
+    expect(preferredImageTool(undefined)).toBeNull()
   })
 })

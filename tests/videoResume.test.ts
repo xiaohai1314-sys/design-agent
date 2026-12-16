@@ -78,6 +78,14 @@ describe('videoTaskLedger · 台账读写与续查筛选', () => {
     expect(pendingVideoTasks(root).map((t) => t.taskId).sort()).toEqual(['i1', 'p1'])
   })
 
+  it('完成记录达到容量后仍可续查在途任务', () => {
+    const root = tempRoot()
+    upsertVideoTaskLedger(root, taskEntry({ taskId: 'pending' }))
+    for (let i = 0; i < 55; i++) upsertVideoTaskLedger(root, taskEntry({ taskId: String(i), status: 'succeeded' }))
+    expect(pendingVideoTasks(root).map(t => t.taskId)).toEqual(['pending'])
+    expect(readVideoTaskLedger(root)).toHaveLength(51)
+  })
+
   it('损坏/半写台账不抛错，按空台账处理', () => {
     const root = tempRoot()
     const p = videoTaskLedgerPath(root)
@@ -145,6 +153,18 @@ describe('pollVideoTaskOnce · 重启后续查远端任务', () => {
     })
     expect(res.state).toBe('failed')
     if (res.state === 'failed') expect(res.message).toContain('boom')
+  })
+
+  it('远端已完成但缺结果地址 → result_missing（保留任务待修正配置后续查）', async () => {
+    const fetchFn = (async () =>
+      new Response(JSON.stringify({ status: 'completed' }), { status: 200 })) as unknown as typeof fetch
+    const res = await pollVideoTaskOnce({
+      channel: channel(),
+      taskId: 't-1',
+      signal: new AbortController().signal,
+      deps: { fetchFn }
+    })
+    expect(res.state).toBe('result_missing')
   })
 
   it('台账轮询地址与当前渠道不同源 → 拒绝（防 API Key 被带出）', async () => {

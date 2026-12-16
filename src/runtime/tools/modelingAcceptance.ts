@@ -71,6 +71,62 @@ converged: openHigh === 0 && openMedium === 0
 }
 }
 
+const DIFF_KINDS: ReadonlySet<string> = new Set([
+  'missing',
+  'extra',
+  'misaligned',
+  'size',
+  'proportion',
+  'occlusion',
+  'material',
+  'other'
+])
+const DIFF_SEVERITIES: ReadonlySet<string> = new Set(['high', 'medium', 'low'])
+const DIFF_STATUSES: ReadonlySet<string> = new Set(['open', 'fixed', 'accepted'])
+
+/**
+ * 归一化宿主/模型写入的差异条目：缺少合法 status/severity/kind 的条目一律判非法，
+ * 不能让 [{}] 这类空对象被 summarizeAcceptance 统计成「无未处理高/中风险」。
+ */
+export function normalizeAcceptanceDiff(raw: unknown): AcceptanceDiff | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const d = raw as Record<string, unknown>
+  if (typeof d.id !== 'string' || !d.id.trim()) return null
+  if (typeof d.kind !== 'string' || !DIFF_KINDS.has(d.kind)) return null
+  if (typeof d.severity !== 'string' || !DIFF_SEVERITIES.has(d.severity)) return null
+  if (typeof d.status !== 'string' || !DIFF_STATUSES.has(d.status)) return null
+  if (d.part !== undefined && typeof d.part !== 'string') return null
+  if (d.note !== undefined && typeof d.note !== 'string') return null
+  const rawDeviation = d.deviationMm ?? d.deviation_mm
+  if (
+    rawDeviation !== undefined &&
+    (typeof rawDeviation !== 'number' || !Number.isFinite(rawDeviation))
+  ) {
+    return null
+  }
+  return {
+    id: d.id,
+    part: typeof d.part === 'string' ? d.part : '',
+    kind: d.kind as AcceptanceDiffKind,
+    severity: d.severity as AcceptanceDiffSeverity,
+    ...(typeof rawDeviation === 'number' ? { deviationMm: rawDeviation } : {}),
+    note: typeof d.note === 'string' ? d.note : '',
+    status: d.status as AcceptanceDiffStatus
+  }
+}
+
+/** 整份差异清单校验：非数组或任意条目非法时返回 null（闸门按缺清单阻断） */
+export function normalizeAcceptanceDiffs(raw: unknown): AcceptanceDiff[] | null {
+  if (!Array.isArray(raw)) return null
+  const out: AcceptanceDiff[] = []
+  for (const item of raw) {
+    const diff = normalizeAcceptanceDiff(item)
+    if (!diff) return null
+    out.push(diff)
+  }
+  return out
+}
+
 export type AcceptanceNextStep =
 | { action: 'fix'; reason: string}
 | { action: 'done'; reason: string}

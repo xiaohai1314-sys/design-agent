@@ -51,7 +51,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   onSendToStructureRender
 }) => {
   const [step, setStep] = useState<WizardStep>(1)
-  const { busyText, setBusyText, busyWithElapsed } = useCalibrationProgress()
+  const { buildRequest, busyText, setBusyText, busyWithElapsed } = useCalibrationProgress()
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
@@ -72,7 +72,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   const [hoveredLayer, setHoveredLayer] = useState<string | null>(null)
   const [pinnedLayer, setPinnedLayer] = useState<string | null>(null)
   const [newTplName, setNewTplName] = useState('')
-  const [defaultHeight, setDefaultHeight] = useState(2800)
+  const [defaultHeight, setDefaultHeight] = useState<number | undefined>()
   const [buildingType, setBuildingType] = useState('')
   const previewDragRef = useRef<{ sx: number; sy: number; vx: number; vy: number } | null>(null)
   const previewSvgRef = useRef<SVGSVGElement | null>(null)
@@ -315,7 +315,9 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
     setError(null)
     setBusyText(`正在提取 ${selectedPlans.length} 个楼层并执行平立剖联动校准…`)
     try {
+      buildRequest.current = crypto.randomUUID()
       const res = await window.designAgent.calibration.build({
+        requestId: buildRequest.current,
         rootDir,
         planEntries: selectedPlans.map((p) => ({
           file: p.file,
@@ -340,10 +342,11 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
         setReviewOverlayLevel(res.floorPlans.length > 1 ? res.floorPlans[1].level : 'none')
       }
       setStep(3)
-      flashToast(`提取完成：共 ${res.report.floors.length} 层，发现 ${res.report.conflicts.length} 条校准/冲突提示`)
+      flashToast(`已生成新版本，旧版修改保留在原文件，请复核新版。共 ${res.report.floors.length} 层，发现 ${res.report.conflicts.length} 条校准/冲突提示`)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
+      buildRequest.current = undefined
       setBusyText(null)
     }
   }
@@ -509,7 +512,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   // 头部按钮置灰并说明原因，避免静默消失让人以为功能不存在
   const missingBackdrop = Boolean(buildResult) && !activeReviewFloor?.backdropPath
   const cancelCalibration = (): void => {
-    void window.designAgent.calibration.cancel()
+    void window.designAgent.calibration.cancel(buildRequest.current)
     flashToast('已请求取消当前校准任务')
   }
   const stepCommon: CalibrationStepProps = {
@@ -588,7 +591,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
           previewHighlightMeta={previewHighlightMeta}
           newTplName={newTplName}
           setNewTplName={setNewTplName}
-          defaultHeight={defaultHeight}
+          defaultHeight={defaultHeight ?? 2800}
           setDefaultHeight={setDefaultHeight}
           buildingType={buildingType}
           setBuildingType={setBuildingType}

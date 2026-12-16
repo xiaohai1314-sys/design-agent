@@ -11,6 +11,7 @@ const python = existsSync(bundled) ? bundled : process.platform === 'win32' ? 'p
 const env = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
 
 const suites = [
+  ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'cad', 'scripts'), '-p', 'test_plan_model_pipeline.py'],
   [join(root, 'scripts', 'test_plan_scripts.py')],
   ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'rhino', 'scripts'), '-p', 'test_plan_to_rhino.py'],
   ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'blender', 'scripts'), '-p', 'test_plan_to_blender_measure.py'],

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname } from 'node:path'
 import { HumanMessage, SystemMessage } from '../modelAdapter'
@@ -133,7 +134,7 @@ export function createImageReviewTool(params: {
   signal: AbortSignal
   recordToolData: (toolCallId: string, data: ImageReviewToolData) => void
   /** 把本轮裁决登记给 deliver 做硬闸门：未通过的图片禁止交付 */
-  onReviewed?: (path: string, verdict: { pass: boolean; issues: string[] }) => void
+  onReviewed?: (path: string, verdict: { pass: boolean; issues: string[] }, sha256: string) => void
 }): DynamicStructuredTool {
   return new DynamicStructuredTool({
     name: TOOL_NAMES.REVIEW_IMAGE,
@@ -164,7 +165,8 @@ export function createImageReviewTool(params: {
       if (refPath && !refMime) throw new Error('参考图只支持 png / jpg / webp')
 
       const imagePath = target.replace(/\\/g, '/')
-      const prepared = prepareImageForReview(readFileSync(target), mime)
+      const original = readFileSync(target)
+      const prepared = prepareImageForReview(original, mime)
       if (!prepared) {
         const reason = `图片过大（${Math.round(imageStat.size / 1024 / 1024)}MB）且无法自动压缩，请先缩小尺寸再审查`
         params.recordToolData(callId, {
@@ -299,7 +301,8 @@ export function createImageReviewTool(params: {
           promptFix: verdict.promptFix
         }
         params.recordToolData(callId, data)
-        params.onReviewed?.(imagePath, { pass: data.pass === true, issues: data.issues })
+        params.onReviewed?.(imagePath, { pass: data.pass === true, issues: data.issues },
+          createHash('sha256').update(original).digest('hex'))
         return JSON.stringify(
           {
             reviewed: true,

@@ -9,6 +9,7 @@
 - 默认写到 plan.json 同目录的 <图名>.quote.xlsx；stdout 打印工程量汇总与报价合计。
 """
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -20,6 +21,8 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import plan_core  # noqa: E402
 import plan_geom as pg  # noqa: E402
+from plan_pricing import amount_sum, billed_quantity, fee_amount, line_amount  # noqa: E402
+
 
 BASIS_LABELS = {
     "floor_area_dry": ("干区地面面积", "㎡"),
@@ -43,13 +46,92 @@ BASIS_LABELS = {
 CONFIDENCE_LABELS = {"high": "高", "medium": "中", "low": "低"}
 
 
-def compute(plan, ceiling_height=None):
-    storey = float(plan.get("storey", {}).get("height", 2800))
+def height_info(plan):
+    """返回 (层高, 来源, 确认状态)；兼容旧版只在 assumptions 里说明默认层高的平面。"""
+    storey = plan.get("storey") or {}
+    height = storey.get("height")
+    source = storey.get("height_source")
+    status = storey.get("height_status")
+    if not source:
+        legacy_default = any(
+            str(note).startswith("层高 ") and "为默认值" in str(note)
+            for note in (plan.get("assumptions") or [])
+        )
+        source = "default" if legacy_default else "plan"
+    if status not in ("confirmed", "pending"):
+        confirmed = source != "default" or (plan.get("review") or {}).get("status") == "confirmed"
+        status = "confirmed" if confirmed else "pending"
+    return height, source, status
+
+
+def _boundary_spans(poly, frames):
+    """按墙端点切分房间边界，返回段长、所属墙、沿墙坐标范围和是否需要复核（单位 mm）。"""
+    for a, b in zip(poly, poly[1:] + poly[:1]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy)
+        if length == 0:
+            continue
+        ux, uy = dx / length, dy / length
+        breaks = {0.0, length}
+        spans = []
+        for wall, (origin, direction, _, wall_len) in frames:
+            # 房间边界可能沿墙中线，也可能沿内皮。仅投影近似平行的墙。
+            slope = ux * direction[0] + uy * direction[1]
+            if abs(slope) < 0.9999:
+                continue
+            x, y = origin[0] - a[0], origin[1] - a[1]
+            start = x * ux + y * uy
+            end = start + wall_len * slope
+            lo, hi = max(0.0, min(start, end)), min(length, max(start, end))
+            if hi <= lo:
+                continue
+            # 在实际覆盖范围内量距，长墙的起点可能远在房间之外。
+            mid = ((lo + hi) / 2 - start) / slope
+            distance = abs((x + mid * direction[0]) * uy - (y + mid * direction[1]) * ux)
+            if distance > float(wall.get("thickness") or 0) / 2 + 60:
+                continue
+            spans.append((lo, hi, distance, wall, start, slope))
+            breaks.update((lo, hi))
+
+        points = sorted(breaks)
+        for left, right in zip(points, points[1:]):
+            matches = [s for s in spans if s[0] <= left and s[1] >= right]
+            if not matches:
+                yield right - left, None, 0, 0, True
+                continue
+            # 重叠时只计最近的一面墙。反向墙的洞口仍以原墙起点为基准。
+            _, _, _, wall, start, slope = min(matches, key=lambda s: s[2])
+            lo, hi = sorted(((left - start) / slope, (right - start) / slope))
+            yield right - left, wall, lo, hi, len(matches) > 1
+
+
+def compute(plan, ceiling_height=None, storey_height=None, height_status=None, height_source=None):
+    plan_height, plan_source, plan_status = height_info(plan)
+    effective_height = storey_height if storey_height is not None else plan_height
+    source = height_source or ("profile" if storey_height is not None else plan_source)
+    status = height_status or plan_status
+    storey = float(effective_height if effective_height is not None else 2800)
     clear = float(ceiling_height) if ceiling_height else storey
     walls = {w["id"]: w for w in plan.get("walls", [])}
-    index = pg.opening_index(plan)
+    frames = [(w, pg.wall_frame(w)) for w in walls.values()]
+    openings = {}
+    for opening in plan.get("openings", []):
+        openings.setdefault(opening["wall"], []).append(opening)
+
+    # 墙面面积与墙体体积按有效层高（档案确认值 / 覆盖层高）计算；但平面里单独改过高度、
+    # 与平面层高不同的矮墙/高墙保留自身高度，不能被统一层高覆盖。
+    def wall_height(w):
+        wall_h = w.get("height")
+        if wall_h is None:
+            return storey
+        wall_h = float(wall_h)
+        if plan_height is not None and abs(wall_h - float(plan_height)) > 0.5:
+            return wall_h
+        return storey
 
     rooms = []
+    low_wall_rooms = []
+    uncertain_rooms = []
     for room in plan.get("rooms", []):
         if room.get("type") == "void":
             continue
@@ -57,17 +139,34 @@ def compute(plan, ceiling_height=None):
         cuts = room.get("column_cuts", [])
         # 扣掉柱子凸出墙面的部分：地面 / 顶棚减面积，露在房间里的柱边算进周长（墙面抹灰、踢脚线都要包柱）
         area = (pg.polygon_area(poly) - sum(pg.polygon_area(cut["polygon"]) for cut in cuts)) / 1e6
-        perim = (pg.polygon_perimeter(poly) + sum(float(cut.get("exposed_mm", 0)) for cut in cuts)) / 1000
-        hole_area, door_width = 0.0, 0.0
-        for item in index:
-            if room not in item["rooms"]:
+        exposed = sum(float(cut.get("exposed_mm", 0)) for cut in cuts)
+        perim = (pg.polygon_perimeter(poly) + exposed) / 1000
+        # 面积、开孔先按每个墙段分别限高，最后才合并为房间面积。柱边仍按净高。
+        gross_mm2 = exposed * min(clear, storey)
+        hole_mm2 = door_mm = 0.0
+        low_heights = set()
+        uncertain = False
+        for length, wall, lo, hi, needs_review in _boundary_spans(poly, frames):
+            uncertain |= needs_review and length > 0.5
+            height = min(clear, wall_height(wall) if wall else storey)
+            gross_mm2 += length * height
+            if wall is None:
                 continue
-            o = item["opening"]
-            h = min(float(o["height"]) + float(o.get("sill", 0)), clear) - float(o.get("sill", 0))
-            hole_area += max(0.0, float(o["width"]) * h) / 1e6
-            if o["type"] in ("door", "passage"):
-                door_width += float(o["width"]) / 1000
-        wall_area = max(0.0, perim * clear / 1000 - hole_area)
+            if height < clear - 0.5:
+                low_heights.add(round(height))
+            for o in openings.get(wall["id"], []):
+                start = float(o["offset"])
+                width = max(0.0, min(hi, start + float(o["width"])) - max(lo, start))
+                sill = float(o.get("sill", 0))
+                hole_mm2 += width * max(0.0, min(height, sill + float(o["height"])) - max(0.0, sill))
+                if o["type"] in ("door", "passage"):
+                    door_mm += width
+        if uncertain:
+            uncertain_rooms.append(room["name"])
+        if low_heights:
+            low_wall_rooms.append(room["name"] + " " + "/".join(map(str, sorted(low_heights))) + "mm")
+        door_width = door_mm / 1000
+        wall_area = max(0.0, gross_mm2 - hole_mm2) / 1e6
         wet = pg.is_wet(room["name"])
         rtype = pg.room_type(room["name"])
         rooms.append(
@@ -86,8 +185,11 @@ def compute(plan, ceiling_height=None):
             }
         )
 
-    # 扣门窗洞口和柱子占的区段（column_spans）：柱子的体积不算墙
-    wall_volume = sum(plan_core.wall_net_volume_mm3(w, plan.get("openings", [])) for w in walls.values()) / 1e9
+    # 扣门窗洞口和柱子占的区段（column_spans）：柱子的体积不算墙。
+    wall_volume = sum(
+        plan_core.wall_net_volume_mm3(w, plan.get("openings", []), height=wall_height(w))
+        for w in walls.values()
+    ) / 1e9
     windows = [o for o in plan.get("openings", []) if o["type"] == "window"]
     doors = [o for o in plan.get("openings", []) if o["type"] == "door"]
 
@@ -124,14 +226,32 @@ def compute(plan, ceiling_height=None):
         f"墙面与开孔按净高 {int(clear)} mm 计算" + ("（未指定吊顶后净高，取层高）" if not ceiling_height else ""),
         "湿区按房间名识别：厨房、卫生间、阳台等",
     ]
+    if low_wall_rooms:
+        assumptions.append("以下房间部分或全部墙段按实际墙高计算墙面与开孔：" + "、".join(low_wall_rooms))
+    if uncertain_rooms:
+        assumptions.append("以下房间存在缺失或重叠的边墙，缺失段按净高估算，重叠段取最近墙，请复核墙面与洞口："
+                           + "、".join(uncertain_rooms))
     low = [r for r in rooms if r["confidence"] == "low"]
     if low:
         assumptions.append(
             "以下房间的面积置信度低（轮廓没被墙完整围住，或与图上标注的面积差得多），这几行的工程量要人工核对："
             + "、".join(f"{r['name']} {r['floor_area']}㎡" for r in low)
         )
+    if status == "pending" and not ceiling_height:
+        if source == "default":
+            assumptions.append("墙面工程量按默认层高估算，实际层高待确认。")
+        else:
+            assumptions.append(
+                "墙面工程量按待确认层高 %d mm 估算，请核对层高来源与平面是否一致。" % int(round(storey))
+            )
     return {
         "assumptions": assumptions,
+        "parameters": {
+            "storey_height": int(round(storey)),
+            "storey_height_source": source,
+            "storey_height_status": status,
+            "plan_storey_height": plan_height,
+        },
         "rooms": rooms,
         "quantities": q,
         "door_schedule": door_sizes,
@@ -147,18 +267,18 @@ def price(result, prices):
         # 按项包干（设计费/垃圾清运/成品保护等）没有工程量，数量按 1 计——
         # 之前落到「未知依据」被整条丢弃，报价里会静默少项
         if basis == "lump_sum":
-            qty = float(item["qty"]) if "qty" in item else 1.0
+            qty = billed_quantity(item.get("qty", 1))
         elif basis not in q:
             missing.append(f"{item.get('name')}：未知的工程量依据 {basis}")
             continue
         else:
-            qty = float(item["qty"]) if "qty" in item else float(q[basis]) * float(item.get("factor", 1))
+            qty = billed_quantity(item["qty"]) if "qty" in item else billed_quantity(q[basis], item.get("factor", 1))
         waste = float(item.get("waste", 0))
-        unit_price = float(item.get("price", 0))
+        unit_price = float(item.get("price") or 0)
         # 缺口要说清楚：这一行到底是「没单价」「按项包干」还是「口径是猜的」
         gaps = []
         if unit_price <= 0:
-            gaps.append("无单价")
+            gaps.append("零价待确认" if item.get("price") == 0 else "无单价")
         if basis == "lump_sum":
             gaps.append("按项包干")
         elif item.get("basisSource") == "inferred":
@@ -172,10 +292,10 @@ def price(result, prices):
                 "unit": item.get("unit") or BASIS_LABELS.get(basis, ("", ""))[1],
                 "basis": basis,
                 "basisLabel": BASIS_LABELS.get(basis, (basis, ""))[0],
-                "qty": round(qty, 2),
+                "qty": qty,
                 "waste": waste,
                 "price": unit_price,
-                "amount": round(qty * (1 + waste) * unit_price, 2),
+                "amount": line_amount(qty, waste, unit_price),
                 "gap": "、".join(gaps),
             }
         )
@@ -187,17 +307,20 @@ def price(result, prices):
         "lumpSum": sum(1 for line in lines if line["basis"] == "lump_sum"),
         "inferredBasis": sum(1 for line in lines if "口径自动推断" in line["gap"]),
     }
-    subtotal = round(sum(line["amount"] for line in lines), 2)
+    complete = bool(lines) and not missing and not coverage["unpriced"]
+    subtotal = amount_sum(line["amount"] for line in lines)
     fees = []
     for fee in prices.get("fees", []):
-        fees.append({"name": fee["name"], "rate": float(fee["rate"]), "amount": round(subtotal * float(fee["rate"]), 2)})
+        fees.append({"name": fee["name"], "rate": float(fee["rate"]), "amount": fee_amount(subtotal, fee["rate"])})
     return {
+        "complete": complete,
+        "totalLabel": "合计" if complete else "已计价小计（报价不完整）",
         "currency": prices.get("currency", "CNY"),
         "note": prices.get("note", ""),
         "lines": lines,
         "subtotal": subtotal,
         "fees": fees,
-        "total": round(subtotal + sum(f["amount"] for f in fees), 2),
+        "total": amount_sum([subtotal, *(f["amount"] for f in fees)]),
         "missing": missing,
         "coverage": coverage,
     }
@@ -298,19 +421,21 @@ def write_xlsx(path, plan_path, result, quote):
                 ws3.cell(r, 11).font = Font(color="9A3412")
         first_data = head_row + 1
         last = ws3.max_row
-        ws3.append(["", "", "直接费小计", "", "", "", "", "", f"=SUM(I{first_data}:I{last})"])
+        ws3.append(["", "", "直接费小计", "", "", "", "", "", f"=SUM(I{first_data}:I{last})" if last >= first_data else 0])
         sub_row = ws3.max_row
         fee_rows = []
         for fee in quote["fees"]:
             ws3.append(["", "", fee["name"], "", "", "", fee["rate"], "", f"=ROUND(I{sub_row}*G{ws3.max_row + 1},2)"])
             fee_rows.append(ws3.max_row)
             ws3.cell(ws3.max_row, 7).number_format = "0.0%"
-        ws3.append(["", "", "合计", "", "", "", "", "", f"=I{sub_row}" + "".join(f"+I{r}" for r in fee_rows)])
+        ws3.append(["", "", quote["totalLabel"], "", "", "", "", "", f"=I{sub_row}" + "".join(f"+I{r}" for r in fee_rows)])
         for r in range(sub_row, ws3.max_row + 1):
             ws3.cell(r, 3).font = Font(bold=True)
             ws3.cell(r, 9).font = Font(bold=True)
             ws3.cell(r, 9).number_format = "#,##0.00"
         ws3.append([])
+        for reason in quote.get("missing", []):
+            ws3.append([f"未计入：{reason}"])
         cov = quote.get("coverage") or {}
         if cov:
             unpriced = "、".join(cov.get("unpriced", [])[:8])
@@ -324,6 +449,24 @@ def write_xlsx(path, plan_path, result, quote):
         ws3.append([f"币种：{quote['currency']}；工程量依据 {Path(plan_path).name}。单价、损耗率可直接修改，金额自动重算。"])
         if quote.get("note"):
             ws3.append([quote["note"]])
+    # 隐藏版本表：汇报阶段据此核验报价单确实由当前平面与当前层高口径生成，防止无关/跨项目 Excel 混入。
+    meta = wb.create_sheet("_version")
+    meta.append(["key", "value"])
+    try:
+        plan_sha = hashlib.sha256(Path(plan_path).read_bytes()).hexdigest()
+    except OSError:
+        plan_sha = None
+    params = result.get("parameters") or {}
+    for key, value in (
+        ("schema", "design-agent/quote-version@1"),
+        ("plan", str(Path(plan_path).resolve())),
+        ("planSha256", plan_sha),
+        ("storeyHeight", params.get("storey_height")),
+        ("heightStatus", params.get("storey_height_status")),
+        ("heightSource", params.get("storey_height_source")),
+    ):
+        meta.append([key, value])
+    meta.sheet_state = "hidden"
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     wb.save(path)
 
@@ -333,6 +476,9 @@ def main():
     parser.add_argument("--plan", required=True)
     parser.add_argument("--prices", help="单价表 JSON")
     parser.add_argument("--ceiling-height", type=float, help="吊顶后净高（mm），默认取层高")
+    parser.add_argument("--storey-height", type=float, help="覆盖层高（mm），通常来自已确认的项目档案层高")
+    parser.add_argument("--height-status", choices=["confirmed", "pending"], help="覆盖层高的确认状态")
+    parser.add_argument("--height-source", help="覆盖层高的来源标记（user / plan / calibrated）")
     parser.add_argument("--out", help="输出 .xlsx 或 .json")
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):
@@ -344,7 +490,13 @@ def main():
         plan = pg.load_plan(args.plan)
     except (OSError, ValueError) as error:
         sys.exit(f"ERROR: {error}")
-    result = compute(plan, args.ceiling_height)
+    result = compute(
+        plan,
+        args.ceiling_height,
+        storey_height=args.storey_height,
+        height_status=args.height_status,
+        height_source=args.height_source,
+    )
     quote = None
     if args.prices:
         quote = price(result, json.loads(Path(args.prices).read_text(encoding="utf-8")))
@@ -353,7 +505,23 @@ def main():
     stem = plan_path.name.replace(".plan.json", "").replace(".json", "")
     target = Path(args.out) if args.out else plan_path.with_name(f"{stem}.quote.xlsx")
     if target.suffix.lower() == ".json":
-        target.write_text(json.dumps({"quantities": result, "quote": quote}, ensure_ascii=False, indent=1), encoding="utf-8")
+        target.write_text(
+            json.dumps(
+                {
+                    "schema": "design-agent/quantity@1",
+                    "source": {
+                        "plan": str(plan_path.resolve()),
+                        "planSha256": hashlib.sha256(plan_path.read_bytes()).hexdigest(),
+                    },
+                    "parameters": result["parameters"],
+                    "quantities": result,
+                    "quote": quote,
+                },
+                ensure_ascii=False,
+                indent=1,
+            ),
+            encoding="utf-8",
+        )
     else:
         write_xlsx(target, plan_path, result, quote)
 
@@ -367,7 +535,7 @@ def main():
     for text in result["assumptions"]:
         lines.append(f"- 说明：{text}")
     if quote:
-        lines.append(f"- 报价：{len(quote['lines'])} 项，直接费 {quote['subtotal']:,.2f}，合计 {quote['total']:,.2f} {quote['currency']}")
+        lines.append(f"- 报价：{len(quote['lines'])} 项，直接费 {quote['subtotal']:,.2f}，{quote['totalLabel']} {quote['total']:,.2f} {quote['currency']}")
         for text in quote["missing"]:
             lines.append(f"- 警告：{text}")
         if quote.get("note"):

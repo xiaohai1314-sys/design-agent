@@ -27,6 +27,7 @@ import {
   type FeatureFormDraft,
   type FeatureSubmission
 } from '../features/taskForm/compose'
+import { loadFeatureDrafts, saveFeatureDrafts } from '../features/taskForm/draftStorage'
 import { FeatureCover } from './ui/FeatureCover'
 import { EmptyState } from './ui/EmptyState'
 import { Button } from './ui/Button'
@@ -147,9 +148,28 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedFeature, setSelectedFeature] = useState<FeatureCatalogItem | null>(null)
   const [openedDirectly, setOpenedDirectly] = useState(false)
-  const [draft, setDraft] = useState<FeatureFormDraft>({ fields: {} })
+  const [draftsByCode, setDraftsByCode] = useState<Record<string, FeatureFormDraft>>(() =>
+    loadFeatureDrafts()
+  )
   const [missingCodes, setMissingCodes] = useState<string[]>([])
   const [submitting, setSubmitting] = useState(false)
+
+  const draft: FeatureFormDraft = selectedFeature
+    ? (draftsByCode[selectedFeature.featureCode] ?? { fields: {} })
+    : { fields: {} }
+
+  useEffect(() => {
+    saveFeatureDrafts(draftsByCode)
+  }, [draftsByCode])
+
+  const updateDraft = (updater: (prev: FeatureFormDraft) => FeatureFormDraft): void => {
+    if (!selectedFeature) return
+    const code = selectedFeature.featureCode
+    setDraftsByCode((prev) => ({
+      ...prev,
+      [code]: updater(prev[code] ?? { fields: {} })
+    }))
+  }
 
   useEffect(() => {
     if (!initialFeatureCode) return
@@ -157,7 +177,6 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
     if (found) {
       setSelectedFeature(found)
       setOpenedDirectly(true)
-      setDraft({ fields: {} })
       setMissingCodes([])
     }
     onClearInitialFeature?.()
@@ -166,7 +185,6 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
   const openFeatureForm = (feature: FeatureCatalogItem): void => {
     setSelectedFeature(feature)
     setOpenedDirectly(false)
-    setDraft({ fields: {} })
     setMissingCodes([])
   }
 
@@ -192,7 +210,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
     const Icon = style.icon
 
     const updateFieldText = (code: string, text: string): void => {
-      setDraft((prev) => ({
+      updateDraft((prev) => ({
         fields: {
           ...prev.fields,
           [code]: {
@@ -207,7 +225,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
     const pickFieldFiles = async (code: string): Promise<void> => {
       const picked = await window.designAgent.agent.pickFiles()
       if (picked.length === 0) return
-      setDraft((prev) => {
+      updateDraft((prev) => {
         const curFiles = prev.fields[code]?.attachments ?? []
         const seen = new Set(curFiles.map((a) => a.path))
         const nextFiles: AgentAttachment[] = [...curFiles, ...picked.filter((p) => !seen.has(p.path))]
@@ -225,7 +243,7 @@ export const ToolboxPanel: React.FC<ToolboxPanelProps> = ({
     }
 
     const removeFieldFile = (code: string, path: string): void => {
-      setDraft((prev) => {
+      updateDraft((prev) => {
         const cur = prev.fields[code]
         if (!cur) return prev
         return {

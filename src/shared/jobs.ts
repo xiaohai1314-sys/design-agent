@@ -25,6 +25,7 @@ export interface JobRecord {
    * 启动时据此重放中断任务，没有输入的旧记录只如实展示为「上次未完成」。
    */
   input?: unknown
+  inputOmitted?: boolean
   createdAt: number
   updatedAt: number
   finishedAt?: number

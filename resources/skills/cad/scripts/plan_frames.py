@@ -3,6 +3,8 @@
 施工图通常把各层平面、剖面、立面画在同一个模型空间里，按图框分开排布。
 整张一起提取会把几个平面混成一张（墙、门窗、房间全串在一起），所以先列出图框再选一个。
 """
+import re
+
 import cad_core
 
 
@@ -15,6 +17,27 @@ def _record_in_frame(frame_box, record_box):
         return False
     cx, cy = _center(record_box)
     return frame_box[0] <= cx <= frame_box[2] and frame_box[1] <= cy <= frame_box[3]
+
+
+def frame_kind(label):
+    # 仅凭明确图名自动选择。未知图框、多个楼层、深化详图均不应被静默忽略。
+    title = re.sub(r'\s+', '', label or '')
+    if re.search(r'立面|剖面', title):
+        return 'unknown' if '平面' in title else 'elevation'
+    if re.search(r'总平面|屋顶|屋面|详图|大样|天花|吊顶|电气|照明|给排水|铺装|布置|消防|疏散|拆除', title):
+        return 'unknown'
+    if re.search(r'平面图', title):
+        return 'plan'
+    if re.search(r'目录|设计说明|门窗表|图例', title):
+        return 'note'
+    return 'unknown'
+
+
+def single_plan_frame(plans):
+    kinds = [frame_kind(p.get("label")) for p in plans]
+    if kinds.count("plan") == 1 and "unknown" not in kinds:
+        return plans[kinds.index("plan")]["frame"]
+    return None
 
 
 def describe_plans(collected, records=None):

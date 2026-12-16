@@ -158,8 +158,6 @@
     ],
     "recommendTab": true,
     "skills": [
-      "residential-2d-planlayout",
-      "residential-cad-planlayout",
       "image-prompt-rewrite",
       "cad"
     ],
@@ -246,7 +244,7 @@
       "image-prompt-rewrite"
     ],
     "templates": [
-      "image-prompt-rewrite/illustration_render.md"
+      "image-prompt-rewrite/realistic_precise_render.md"
     ]
   },
   {

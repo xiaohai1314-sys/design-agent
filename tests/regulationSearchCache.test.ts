@@ -2,7 +2,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { searchRegulationChunks } from '../src/runtime/tools/regulationTool'
+import {
+  filterRegulationChunks,
+  searchRegulationChunks
+} from '../src/runtime/tools/regulationTool'
+import type { RegulationChunk } from '@shared/protocol'
 
 /** 运行时语料缓存：同一目录重复查询复用解析结果，文件变化后重新加载 */
 
@@ -62,5 +66,58 @@ describe('searchRegulationChunks 语料缓存', () => {
     const fromB = await searchRegulationChunks({ folder: b, pythonExe: '', query: '疏散楼梯' })
     expect(fromA.chunks).toHaveLength(0)
     expect(fromB.chunks[0]?.cite).toBe('GB50000-2025-2.2.2')
+  })
+})
+
+describe('规范检索筛选条件（关键词与语义召回共用）', () => {
+  const chunk = (partial: Partial<RegulationChunk>): RegulationChunk => ({
+    cite: 'GB50000-2025-1.1.1',
+    standardName: '测试规范',
+    standardNo: 'GB50000-2025',
+    clauseId: '1.1.1',
+    text: '条文正文',
+    validityStatus: '现行',
+    isMandatory: true,
+    ...partial
+  })
+
+  it('standard / 现行 / 强制条件分别生效', () => {
+    const chunks = [
+      chunk({ cite: 'A-1', standardName: '住宅设计规范', standardNo: 'GB 50096-2011' }),
+      chunk({ cite: 'B-1', standardName: '建筑设计防火规范', standardNo: 'GB 50016-2014', validityStatus: '废止' }),
+      chunk({ cite: 'C-1', standardName: '测试规范', standardNo: 'GB50000-2025', isMandatory: false }),
+      chunk({ cite: 'D-1', standardName: '测试规范', standardNo: 'GB50000-2025', validityStatus: '旧版本' }),
+      chunk({ cite: 'E-1', standardName: '测试规范', standardNo: 'GB50000-2025', validityStatus: '版本冲突', versionConflict: true })
+    ]
+    expect(filterRegulationChunks(chunks, { standard: '50096' }).map((c) => c.cite)).toEqual(['A-1'])
+    expect(filterRegulationChunks(chunks, { currentOnly: true }).map((c) => c.cite)).toEqual([
+      'A-1',
+      'C-1'
+    ])
+    expect(filterRegulationChunks(chunks, { mandatoryOnly: true }).map((c) => c.cite)).toEqual([
+      'A-1',
+      'B-1',
+      'D-1',
+      'E-1'
+    ])
+    expect(
+      filterRegulationChunks(chunks, { standard: 'GB50000', currentOnly: true, mandatoryOnly: true })
+    ).toEqual([])
+  })
+
+  it('关键词检索同样按筛选条件排除不符条文', async () => {
+    const dir = makeDir()
+    writeBook(dir, [
+      { ...clause('1.1.1', '防火分区面积不应大于2500㎡。'), standardNo: 'GB50016-2014', standardName: '建筑设计防火规范', validityStatus: '废止', isMandatory: false },
+      { ...clause('2.2.2', '防火分区面积不应大于2000㎡。'), standardNo: 'GB50000-2025', standardName: '测试规范', validityStatus: '现行', isMandatory: true }
+    ])
+    const res = await searchRegulationChunks({
+      folder: dir,
+      pythonExe: '',
+      query: '防火分区面积',
+      currentOnly: true,
+      mandatoryOnly: true
+    })
+    expect(res.chunks.map((c) => c.cite)).toEqual(['GB50000-2025-2.2.2'])
   })
 })
