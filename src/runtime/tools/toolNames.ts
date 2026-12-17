@@ -23,6 +23,7 @@ export const TOOL_NAMES = {
   PLAN_SCHEMES: 'plan_schemes',
   PLAN_BUDGET: 'plan_budget',
   PLAN_CLASH: 'plan_clash',
+  PLAN_EVIDENCE: 'plan_evidence',
   CLIENT_FEEDBACK: 'client_feedback',
   PLAN_CHECK: 'plan_check',
   PLAN_QUANTITY: 'plan_quantity',

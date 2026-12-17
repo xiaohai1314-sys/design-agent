@@ -125,23 +125,27 @@ export function createP1PlanTools(params: P1PlanToolParams): DynamicStructuredTo
     description:
       '跨专业碰撞检查：检查梁与风管、管线与洞口等跨专业构件的空间冲突（输入 design-agent/clash-model@1 构件 JSON），' +
       '每条冲突带构件编号、楼层、重叠坐标中心/包围盒与可定位视图；传 previous 上次报告时区分新增 / 仍存在 / 已消除。' +
-      '默认检查 beam:duct 与 pipe:opening 两组，可用 rules 追加或调整。',
+      '默认检查 beam:duct 与 pipe:opening 两组，可用 rules 追加或调整；同时导出可在 3D 预览点击构件回查碰撞的 GLB 白模。',
     schema: z.object({
       model: z.string().describe('构件模型 JSON 路径（design-agent/clash-model@1）'),
       previous: z.string().optional().describe('上次检查报告 JSON，用于复检差异'),
       rules: z.string().optional().describe('碰撞配对，如 beam:duct,pipe:opening'),
       min_volume: z.number().optional().describe('最小重叠体积 mm³，默认 1'),
-      out: z.string().optional().describe('报告 JSON 输出路径，默认 .design-agent/report/clash-check.json')
+      out: z.string().optional().describe('报告 JSON 输出路径，默认 .design-agent/report/clash-check.json'),
+      glb: z.string().optional().describe('碰撞三维白模 GLB 输出路径，默认 .design-agent/report/clash-model.glb')
     }),
-    func: async ({ model, previous, rules, min_volume, out }) => {
+    func: async ({ model, previous, rules, min_volume, out, glb }) => {
       const modelPath = inside(model, 'model', true)
       const outPath = outPathOf(out, join(reportsDir, 'clash-check.json'), ['.json'])
-      const args = ['--model', modelPath, '--out', outPath]
+      const glbPath = glb?.trim()
+        ? outPathOf(glb, join(reportsDir, 'clash-model.glb'), ['.glb'])
+        : join(reportsDir, 'clash-model.glb')
+      const args = ['--model', modelPath, '--out', outPath, '--glb', glbPath]
       if (previous?.trim()) args.push('--previous', inside(previous, 'previous', true))
       if (rules?.trim()) args.push('--rules', rules.trim())
       if (min_volume !== undefined) args.push('--min-volume', String(min_volume))
       const text = await run('clash_check.py', args)
-      return [text, `- 检查报告：${outPath.replace(/\\/g, '/')}`].filter(Boolean).join('\n')
+      return [text, `- 检查报告：${outPath.replace(/\\/g, '/')}`, `- 三维白模：${glbPath.replace(/\\/g, '/')}`].filter(Boolean).join('\n')
     }
   })
 
@@ -168,32 +172,63 @@ export function createP1PlanTools(params: P1PlanToolParams): DynamicStructuredTo
         )
         .optional()
         .describe('意见列表；与 input 二选一'),
-      input: z.string().optional().describe('意见 JSON 或纯文本路径（每行一条）；与 items 二选一'),
+      input: z.string().optional().describe('意见 JSON 或纯文本路径（每行一条）；与 items / pdf_files 可组合'),
+      pdf_files: z.array(z.string()).optional().describe('PDF 批注文件路径列表；自动读取批注内容、页码、矩形与作者'),
       plan: z.string().optional().describe('plan.json 路径，用于把意见定位到房间与坐标'),
       out: z.string().optional().describe('台账 JSON 输出路径，默认 .design-agent/report/client-feedback.json'),
       report: z.string().optional().describe('Markdown 对照表输出路径，默认 .design-agent/report/客户意见整改对照表.md')
     }),
-    func: async ({ items, input, plan, out, report }) => {
-      if ((!items || items.length === 0) && !input?.trim()) throw new Error('需要提供 items 或 input')
+    func: async ({ items, input, plan, pdf_files, out, report }) => {
+      if ((!items || items.length === 0) && !input?.trim() && (!pdf_files || pdf_files.length === 0)) {
+        throw new Error('需要提供 items、input 或 pdf_files')
+      }
       const outPath = outPathOf(out, join(reportsDir, 'client-feedback.json'), ['.json'])
       const reportPath = report?.trim()
         ? resolveTarget(params.rootDir, report.trim(), [])
         : join(reportsDir, '客户意见整改对照表.md')
       if (!reportPath.toLowerCase().endsWith('.md')) throw new Error('report 必须是 .md 文件')
-      let inputPath: string
+      const args = ['--out', outPath, '--report', reportPath]
       if (items && items.length > 0) {
-        inputPath = join(reportsDir, 'client-feedback.input.json')
+        const inputPath = join(reportsDir, 'client-feedback.input.json')
         mkdirSync(reportsDir, { recursive: true })
         writeFileSync(inputPath, JSON.stringify({ items }, null, 2), 'utf8')
-      } else {
-        inputPath = inside(input, 'input', true)
+        args.push('--input', inputPath)
+      } else if (input?.trim()) {
+        args.push('--input', inside(input, 'input', true))
       }
-      const args = ['--input', inputPath, '--out', outPath, '--report', reportPath]
+      for (const pdf of pdf_files ?? []) {
+        args.push('--pdf', inside(pdf, 'pdf_files', true))
+      }
       if (plan?.trim()) args.push('--plan', inside(plan, 'plan'))
       const text = await run('client_feedback.py', args)
       return text
     }
   })
 
-  return [schemesTool, budgetTool, clashTool, feedbackTool]
+  const evidenceTool = new DynamicStructuredTool({
+    name: TOOL_NAMES.PLAN_EVIDENCE,
+    description:
+      '构件证据台账：为每个门窗洞口汇总平面、门窗表、立面校准的来源、楼层/所在墙/沿墙范围与宽高窗台取值，' +
+      '标出平面与门窗表尺寸冲突、漏项、数量不符与表外洞口；结果可回查模型中的窗来自哪份资料。' +
+      'plan.json 已内嵌 opening_evidence 时可直接使用；给 source 会重新解析图纸里的门窗表。',
+    schema: z.object({
+      plan: z.string().describe('plan.json 或 building.json 路径（工作区内）'),
+      source: z.string().optional().describe('含门窗表的 DWG/DXF 路径；不给时使用 plan 内嵌 opening_evidence'),
+      frame: z.string().optional().describe('门窗表图幅编号（如 frame-3）'),
+      tolerance: z.number().optional().describe('尺寸容差 mm，默认 20'),
+      out: z.string().optional().describe('证据 JSON 输出路径，默认 .design-agent/report/component-evidence.json')
+    }),
+    func: async ({ plan, source, frame, tolerance, out }) => {
+      const planPath = inside(plan, 'plan')
+      const outPath = outPathOf(out, join(reportsDir, 'component-evidence.json'), ['.json'])
+      const args = ['--plan', planPath, '--out', outPath]
+      if (source?.trim()) args.push('--source', inside(source, 'source', true))
+      if (frame?.trim()) args.push('--frame', frame.trim())
+      if (tolerance !== undefined) args.push('--tolerance', String(tolerance))
+      const text = await run('plan_evidence.py', args)
+      return [text, `- 证据台账：${outPath.replace(/\\/g, '/')}`].filter(Boolean).join('\n')
+    }
+  })
+
+  return [schemesTool, budgetTool, clashTool, feedbackTool, evidenceTool]
 }

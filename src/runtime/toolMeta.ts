@@ -45,6 +45,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   [TOOL_NAMES.PLAN_SCHEMES]: '多方案生成与评估',
   [TOOL_NAMES.PLAN_BUDGET]: '限额设计核对',
   [TOOL_NAMES.PLAN_CLASH]: '跨专业碰撞检查',
+  [TOOL_NAMES.PLAN_EVIDENCE]: '构件证据台账',
   [TOOL_NAMES.CLIENT_FEEDBACK]: '客户意见整改',
   [TOOL_NAMES.REVIEW_IMAGE]: '审查效果图',
   [TOOL_NAMES.TASK]: '子任务',

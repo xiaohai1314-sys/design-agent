@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -207,6 +208,19 @@ describe('P1 长期记忆、多方案、限额、碰撞、客户意见与交付�
     const report = JSON.parse(readFileSync(reportPath, 'utf8'))
     expect(report.schema).toBe('design-agent/clash-check@1')
     expect(report.issues[0].view.center).toHaveLength(3)
+    const glbPath = join(root, '.design-agent', 'report', 'clash-model.glb')
+    expect(existsSync(glbPath)).toBe(true)
+    expect(report.glb.replace(/\\/g, '/')).toBe(glbPath.replace(/\\/g, '/'))
+    const glbRaw = readFileSync(glbPath)
+    expect(glbRaw.subarray(0, 4).toString()).toBe('glTF')
+    const glbJsonLen = glbRaw.readUInt32LE(12)
+    const glbDoc = JSON.parse(glbRaw.subarray(20, 20 + glbJsonLen).toString('utf8'))
+    const mepObjects = glbDoc.extras.designAgent.objects as Array<Record<string, any>>
+    const beamObject = mepObjects.find((item) => item.id === 'B-101')
+    expect(beamObject?.kind).toBe('mep')
+    expect(beamObject?.mep_kind).toBe('beam')
+    expect(beamObject?.clashes?.[0]?.pair).toBe('beam/duct')
+    expect(beamObject?.clashes?.[0]?.other?.id).toBe('D-201')
 
     writeFileSync(join(root, 'model-moved.json'), JSON.stringify(model(2000)))
     const second = String(await tool.invoke({
@@ -251,6 +265,70 @@ describe('P1 长期记忆、多方案、限额、碰撞、客户意见与交付�
     expect(ledger.conflicts[0].target).toBe('衣柜')
     expect(ledger.items.find((item: any) => item.source === 'pdf_annotation').source_ref.page).toBe(4)
     expect(existsSync(join(root, '.design-agent', 'report', '客户意见整改对照表.md'))).toBe(true)
+
+    // PDF 批注直接提取：页码、矩形与定位
+    const pdfPath = join(root, '客户批注.pdf')
+    const makePdf = [
+      'import sys',
+      'from pypdf import PdfWriter',
+      'from pypdf.annotations import FreeText',
+      'w = PdfWriter()',
+      'w.add_blank_page(width=400, height=300)',
+      'w.add_annotation(page_number=0, annotation=FreeText(text="主卧：拆除衣柜", rect=(10, 20, 200, 60), font="Arial"))',
+      'w.write(sys.argv[1])'
+    ].join('\n')
+    execFileSync(pythonExe, ['-c', makePdf, pdfPath], { encoding: 'utf8' })
+    const pdfOutput = String(await tool.invoke({
+      plan: 'plan.json',
+      pdf_files: ['客户批注.pdf'],
+      out: '.design-agent/report/pdf-feedback.json',
+      report: '.design-agent/report/pdf-feedback.md'
+    }))
+    expect(pdfOutput).toContain('整改前后对照')
+    const pdfLedger = JSON.parse(readFileSync(join(root, '.design-agent', 'report', 'pdf-feedback.json'), 'utf8'))
+    expect(pdfLedger.items).toHaveLength(1)
+    expect(pdfLedger.items[0].source).toBe('pdf_annotation')
+    expect(pdfLedger.items[0].source_ref.page).toBe(1)
+    expect(pdfLedger.items[0].source_ref.rect).toEqual([10, 20, 200, 60])
+    expect(pdfLedger.items[0].location.room_name).toBe('主卧')
+    expect(pdfLedger.items[0].action).toBe('remove')
+  }, 60000)
+
+  it('plan_evidence 生成构件证据台账，回查楼层/墙/沿墙范围与来源冲突', async () => {
+    const plan = bedroomPlan()
+    plan.walls = [{ id: 'W1', start: [0, 0], end: [10000, 0], thickness: 200, height: 2800 }]
+    plan.openings = [
+      { id: 'O1', type: 'window', code: 'C1515', wall: 'W1', offset: 1000, width: 1500, height: 1500, sill: 900, sill_source: 'elevation', height_source: 'elevation' },
+      { id: 'O2', type: 'door', code: 'M0921', wall: 'W1', offset: 5000, width: 900, height: 2100, sill: 0 }
+    ]
+    plan.opening_evidence = {
+      schema: 'design-agent/opening-evidence@1',
+      evidence: [{
+        code: 'C1515', floor: '1', opening_id: 'O1',
+        sources: [
+          { kind: 'plan', width: 1500, height: 1500, sill: 900 },
+          { kind: 'schedule', code: 'C1515', width: 1800, height: 1500, count: 1 }
+        ]
+      }],
+      issues: [{ kind: 'size_mismatch', severity: 'error', code: 'C1515', floor: '1', opening_id: 'O1', wall: 'W1', message: '尺寸不符' }]
+    }
+    writeFileSync(join(root, 'evidence.plan.json'), JSON.stringify(plan))
+    const tool = createP1PlanTools({ rootDir: root, skillsRoot, pythonExe, projectProfileFile: join(root, 'project.json') })
+      .find((item) => item.name === TOOL_NAMES.PLAN_EVIDENCE)!
+    const output = String(await tool.invoke({ plan: 'evidence.plan.json' }))
+    expect(output).toContain('构件证据台账')
+    expect(output).toContain('1/O1')
+    expect(output).toContain('宽度冲突')
+    expect(output).toContain('来源明细')
+    expect(output).toContain('elevation')
+    const report = JSON.parse(readFileSync(join(root, '.design-agent', 'report', 'component-evidence.json'), 'utf8'))
+    expect(report.schema).toBe('design-agent/component-evidence@1')
+    expect(report.summary.components).toBe(2)
+    expect(report.summary.conflicts).toBe(1)
+    const windowComponent = report.components.find((item: any) => item.opening_id === 'O1')
+    expect(windowComponent.location.span_mm).toEqual([1000, 2500])
+    expect(windowComponent.sources.map((entry: any) => entry.kind)).toEqual(['plan', 'schedule', 'elevation'])
+    expect(report.components.find((item: any) => item.opening_id === 'O2').status).toBe('plan_only')
   }, 60000)
 
   it('project_delivery 空目录阻断并列出缺件，不写归档目录', async () => {

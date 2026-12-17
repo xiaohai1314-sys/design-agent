@@ -664,6 +664,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
           onClose={() => setGlbPreview(null)}
           flashToast={flashToast}
           rootDir={rootDir}
+          evidence={report?.evidence?.components}
           onSendToCanvas={onSendToCanvas}
           onSendToStructureRender={onSendToStructureRender}
         />

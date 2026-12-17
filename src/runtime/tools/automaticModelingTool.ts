@@ -14,6 +14,11 @@ const execFileAsync = promisify(execFile)
 export interface AutomaticModelReport {
   schema?: string
   readyToDeliver: boolean
+  /** 硬错误（几何/尺寸/原图核对）是否已通过；层高待确认时可为 true 但 readyToDeliver=false */
+  previewReady?: boolean
+  /** 仅可预览：模型已生成但关键尺寸待确认，禁止正式交付 */
+  previewOnly?: boolean
+  pendingConfirmations?: string[]
   blockers: string[]
   modelPath?: string
   inputPath?: string
@@ -87,9 +92,11 @@ export function createAutomaticModelingTool(params: AutomaticModelingParams): Dy
       return JSON.stringify({ ...report, jobDir,
         instruction: report.readyToDeliver
           ? '网格数值验收通过。立即调用 deliver 交付 modelPath，并如实说明 scope 和 assumptions。'
-          : report.nextStep === 'review_tangent_source'
-            ? '先核对图框、图层映射和现有附件，若有同一图纸的天正 T3 普通 DWG 副本，优先用它重新提取并复验。不得自动排除未核实的图层。仍缺源数据时列出具体图层和所需副本，禁止把当前模型当成成品。'
-            : '自动流程尚未通过。根据 blockers 修复源数据后重调本工具，或改用宿主建模验收，交付时用 replaces_plan_path 指明本次 plan_path。不得交付旧模型冒充完成。'
+          : report.previewOnly
+            ? `模型已生成但关键尺寸待确认，当前仅可预览，不得调用 deliver 正式交付：${(report.pendingConfirmations ?? []).join('；')}。请先确认层高并重跑 auto_model_plan。`
+            : report.nextStep === 'review_tangent_source'
+              ? '先核对图框、图层映射和现有附件，若有同一图纸的天正 T3 普通 DWG 副本，优先用它重新提取并复验。不得自动排除未核实的图层。仍缺源数据时列出具体图层和所需副本，禁止把当前模型当成成品。'
+              : '自动流程尚未通过。根据 blockers 修复源数据后重调本工具，或改用宿主建模验收，交付时用 replaces_plan_path 指明本次 plan_path。不得交付旧模型冒充完成。'
       })
     }
   })
@@ -110,6 +117,9 @@ export async function checkAutomaticModelDelivery(
     if (relative(previous.modelPath, modelPath) || relative(modelPath, join(dir, 'model.glb'))
       || !previous.sourcePath || relative(previous.sourcePath, join(dir, 'source.plan.json'))) {
       return ['待交付模型或源数据与自动验收模型不一致']
+    }
+    if (previous.previewOnly) {
+      return [`模型仅可预览：${(previous.pendingConfirmations ?? ['关键尺寸待确认']).join('；')}。确认后重新调用 auto_model_plan 再交付`]
     }
     if (previous.readyToDeliver !== true || previous.blockers?.length !== 0) return ['上次自动验收未通过，请重新构建']
     const input = resolveTarget(params.rootDir, previous.inputPath, params.allowedReadPaths)

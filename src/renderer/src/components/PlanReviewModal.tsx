@@ -18,7 +18,7 @@ import {
   type ReviewPrep,
   type Selection
 } from './planReviewModel'
-import type { CalibrationLayerTemplate } from '@shared/ipc'
+import type { CalibrationEvidenceComponent, CalibrationLayerTemplate } from '@shared/ipc'
 import { PlanReviewView } from './PlanReviewView'
 import { usePlanPointerHandlers } from './usePlanPointerHandlers'
 
@@ -39,6 +39,8 @@ interface PlanReviewModalProps {
   overlayLabel?: string
   layerTemplates?: CalibrationLayerTemplate[]
   onSaveLayerTemplate?: (name: string, roles: Record<string, string>) => Promise<void>
+  /** 本层构件证据：选中门窗时在侧栏回查定位、取值与来源 */
+  evidence?: CalibrationEvidenceComponent[]
 }
 
 export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
@@ -55,7 +57,8 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
   overlayWallSegments,
   overlayLabel,
   layerTemplates,
-  onSaveLayerTemplate
+  onSaveLayerTemplate,
+  evidence
 }) => {
   const [base, setBase] = useState<PlanDoc | null>(null)
   const [doc, setDoc] = useState<PlanDoc | null>(null)
@@ -482,6 +485,7 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
       overlayLabel={overlayLabel}
       layerTemplates={layerTemplates}
       onSaveLayerTemplate={onSaveLayerTemplate}
+      evidence={evidence}
       base={base}
       doc={doc}
       prep={prep}

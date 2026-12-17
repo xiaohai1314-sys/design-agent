@@ -27,7 +27,8 @@ module DesignAgentGeometryLint
   FORBIDDEN_PAIRS = [
     %w[stair wall], %w[stair floor], %w[stair column],
     %w[furniture wall], %w[furniture stair], %w[furniture column],
-    %w[column window], %w[column opening]
+    %w[column window], %w[column opening],
+    %w[beam duct], %w[opening pipe]
   ].map { |p| p.sort.join('/') }
 
   INCH_TO_MM = 25.4
@@ -51,10 +52,36 @@ module DesignAgentGeometryLint
       next if a['box'].nil? || b['box'].nil?
       volume = aabb_overlap_volume_mm3(a['box'], b['box'])
       next unless volume > min_volume_mm3
+      box_a = a['box']
+      box_b = b['box']
+      overlap_box = {
+        'min_x' => [box_a['min_x'], box_b['min_x']].max,
+        'min_y' => [box_a['min_y'], box_b['min_y']].max,
+        'min_z' => [box_a['min_z'], box_b['min_z']].max,
+        'max_x' => [box_a['max_x'], box_b['max_x']].min,
+        'max_y' => [box_a['max_y'], box_b['max_y']].min,
+        'max_z' => [box_a['max_z'], box_b['max_z']].min
+      }
+      cx = (overlap_box['min_x'] + overlap_box['max_x']) / 2.0
+      cy = (overlap_box['min_y'] + overlap_box['max_y']) / 2.0
+      cz = (overlap_box['min_z'] + overlap_box['max_z']) / 2.0
+      level = a['level'] || b['level'] || '未标注楼层'
+      level = "#{a['level']}/#{b['level']}" if a['level'] && b['level'] && a['level'] != b['level']
       issues << { 'kind' => 'clash', 'severity' => 'high',
                   'a' => a['id'], 'b' => b['id'], 'pair' => pair,
+                  'level' => level,
                   'overlap_mm3' => volume.round(1),
-                  'overlap_m3' => (volume / 1e9).round(4) }
+                  'overlap_m3' => (volume / 1e9).round(4),
+                  'location' => {
+                    'x' => cx.round(1), 'y' => cy.round(1), 'z' => cz.round(1),
+                    'bbox' => overlap_box.transform_values { |v| v.round(1) }
+                  },
+                  'view' => {
+                    'level' => level,
+                    'center' => [cx.round(1), cy.round(1), cz.round(1)],
+                    'bounds' => overlap_box.transform_values { |v| v.round(1) },
+                    'label' => "#{level} #{a['kind']} #{a['id']} × #{b['kind']} #{b['id']} @ (#{cx.round}, #{cy.round}, #{cz.round})"
+                  } }
     end
     issues
   end
@@ -213,8 +240,14 @@ module DesignAgentGeometryLint
     'wall' => 'wall', 'floor' => 'floor', 'ceiling' => 'floor',
     'column' => 'column', 'roof' => 'floor',
     'door' => 'door', 'window' => 'window', 'passage' => 'door',
-    'furniture' => 'furniture', 'site' => nil, 'stair' => 'stair'
+    'furniture' => 'furniture', 'site' => nil, 'stair' => 'stair',
+    'beam' => 'beam', 'duct' => 'duct', 'pipe' => 'pipe', 'opening' => 'opening'
   }.freeze
+
+  DISCIPLINE_BY_KIND = {
+    'beam' => 'structure', 'duct' => 'hvac', 'pipe' => 'plumbing', 'opening' => 'architecture'
+  }.freeze
+  MEP_KINDS = %w[beam duct pipe opening].freeze
 
   # Geom::BoundingBox 没有 #transform（官方 API）：对 8 个角点逐个变换再取世界 AABB。
   # Group 和 ComponentInstance 统一取 definition.bounds（局部系）——Group#bounds
@@ -250,6 +283,7 @@ module DesignAgentGeometryLint
       if lint_kind
         out << { 'id' => ent.name, 'kind' => lint_kind, 'level' => floor&.to_s,
                  'da_id' => ent.get_attribute(ATTR_DICT, 'id'),
+                 'discipline' => ent.get_attribute(ATTR_DICT, 'discipline') || DISCIPLINE_BY_KIND[lint_kind] || '',
                  'box' => box, 'min_z' => box['min_z'] }
       end
       # 窗底核对：'sill' 属性是毫米（plan_builder_floor.rb:292 sill = o['sill'].to_f，
@@ -317,6 +351,9 @@ module DesignAgentGeometryLint
     # 多层对齐：按 floor 键聚合柱位与外轮廓角点
     levels = build_levels(objects)
     report = lint(objects: objects, floors: floors, meshes: meshes, levels: levels)
+    if objects.any? { |o| MEP_KINDS.include?(o['kind']) }
+      report['components'] = objects
+    end
     report['issues'] += check_window_sills(windows)
     report['issue_count'] = report['issues'].length
     report['high_count'] = report['issues'].count { |i| i['severity'] == 'high' }

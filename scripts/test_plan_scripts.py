@@ -2568,6 +2568,7 @@ def test_package_b():
         line((ox_e, y0_e + 4500), (ox_e + 8000, y0_e + 4500), "分隔线"),
     ]
     view = pe.analyze_elevation_frame(elev_recs, elev_texts, title="1-2 立面图")
+    view.update(source_file="南立面.dxf", source_frame="frame-3", source_frame_label="南立面图")
     pe.apply_elevations_to_building(building, [view])
 
     check("立面校准：首层层高 4500", building["floors"][0]["height"], 4500)
@@ -2583,8 +2584,42 @@ def test_package_b():
     left_win = next(o for o in f1_opens if o["type"] == "window" and o["offset"] < 3000)
     span_win = next(o for o in f1_opens if o["type"] == "window" and o["offset"] > 3000)
     check("外窗窗台按立面校准为 1600、高 1200", (left_win["sill"], left_win["height"], left_win.get("mullions")), (1600, 1200, 3))
+    check(
+        "立面校准记录来源文件/图幅/图名",
+        (left_win.get("elevation_source"), left_win.get("elevation_frame"), left_win.get("elevation_frame_label"), left_win.get("elevation_title")),
+        ("南立面.dxf", "frame-3", "南立面图", "1-2 立面图"),
+    )
     check("楼梯半层窗识别为跨层 lower (full_height=2200)", (span_win.get("spanning"), span_win["sill"], span_win["height"], span_win.get("full_height")), ("lower", 3200, 1300, 2200))
+    check("跨层窗同样记录立面来源文件", span_win.get("elevation_source"), "南立面.dxf")
     check("二层对应墙底自动补切跨层上半洞口 (900mm)", any(o.get("spanning") == "upper" and o["height"] == 900 for o in building["floors"][1]["plan"]["openings"]), True)
+    upper_span = next(o for o in building["floors"][1]["plan"]["openings"] if o.get("spanning") == "upper")
+    check("跨层上半洞口记录立面来源图幅", upper_span.get("elevation_frame"), "frame-3")
+    check("matched_views 记录来源文件与图幅", any(m.get("source_file") == "南立面.dxf" and m.get("source_frame") == "frame-3" for m in building["elevation_info"].get("matched_views", [])), True)
+
+    # 2.1 文件级入口把来源文件/图幅写进立面视图，供后续洞口证据回查
+    try:
+        import ezdxf
+    except ImportError:
+        ezdxf = None
+    if ezdxf is not None:
+        with tempfile.TemporaryDirectory() as td:
+            dxf_path = Path(td) / "南立面.dxf"
+            dxf_doc = ezdxf.new("R2010")
+            dxf_doc.units = ezdxf.units.MM
+            msp = dxf_doc.modelspace()
+            for rec in elev_recs:
+                if rec["type"] == "LINE":
+                    msp.add_line(rec["points"][0], rec["points"][1], dxfattribs={"layer": rec["layer"]})
+                elif rec["type"] == "LWPOLYLINE":
+                    msp.add_lwpolyline(rec["points"], close=rec.get("closed", False), dxfattribs={"layer": rec["layer"]})
+            for txt in elev_texts:
+                msp.add_text(txt["text"], dxfattribs={"layer": txt["layer"], "height": txt["height"]}).set_placement(txt["anchor"])
+            dxf_doc.saveas(str(dxf_path))
+            collected_views = pe.collect_elevation_views_from_file(dxf_path)
+            check("collect_elevation_views_from_file 解析出立面视图", len(collected_views) >= 1, True)
+            collected_view = collected_views[0]
+            check("立面视图记录来源文件", Path(collected_view.get("source_file", "")).name, "南立面.dxf")
+            check("立面视图记录图幅 id", collected_view.get("source_frame"), "full")
 
     # 3. Ruby 桩件验证立面勒脚、腰线、基座分色饰面与跨层半层窗，且不破坏 plan_verify 体积闭环
     if shutil.which("ruby"):
@@ -2896,6 +2931,8 @@ def test_calibration_workbench():
         diag = json.loads(r_diag.stdout)
         check("diagnose 输出 2 层墙线供 2D 叠图", [len(f["wall_segments"]) > 0 for f in diag["floors"]], [True, True])
         check("diagnose 识别窗台与女儿墙校准项", {c["category"] for c in diag["conflicts"]} >= {"window_sill", "parapet"}, True)
+        check("diagnose 报告携带逐层构件证据", sorted(c["component_id"] for c in diag.get("evidence", {}).get("components", [])), ["1/W1", "2/W1"])
+        check("diagnose 构件证据含定位与窗台来源", diag["evidence"]["components"][0]["location"]["wall"], f1_data["walls"][0]["id"])
 
         dec_path = td_p / "decisions.json"
         dec_path.write_text(json.dumps({
@@ -3463,6 +3500,29 @@ def test_glb_and_web_report():
         magic, ver, total_len = struct.unpack("<4sII", raw[:12])
         check("GLB 文件头为合法 glTF 2.0", (magic, ver, total_len == len(raw)), (b"glTF", 2, True))
         check("GLB 包含墙/玻璃/场地/饰面等多材质网格且三角面 > 150", glb_meta["meshes"] >= 5 and glb_meta["triangles"] > 150, True)
+        json_len = struct.unpack_from("<I", raw, 12)[0]
+        glb_doc = json.loads(raw[20:20 + json_len])
+        glb_objects = glb_doc.get("extras", {}).get("designAgent", {}).get("objects", [])
+        opening_objects = [obj for obj in glb_objects if obj.get("kind") == "opening"]
+        check(
+            "GLB 导出为门窗写入 opening 构件记录（逐层）",
+            sorted(obj.get("component_id") for obj in opening_objects),
+            ["1/C1", "1/D1", "2/C1", "2/D1"],
+        )
+        check(
+            "opening 构件带定位与宽高窗台元数据",
+            any(
+                obj.get("component_id") == "1/C1"
+                and obj.get("wall") == "W1"
+                and obj.get("opening_type") == "window"
+                and obj.get("width") == 2000
+                and obj.get("height") == 1800
+                and obj.get("sill") == 500
+                for obj in opening_objects
+            ),
+            True,
+        )
+        check("opening 构件带可拾取的材质三角面范围", all(obj.get("ranges") for obj in opening_objects), True)
 
         # 单层 plan.json 也必须带平屋面与女儿墙（曾因 is_top 只看 roofs 而漏掉）
         single = json.loads(json.dumps(f1))
@@ -4787,6 +4847,62 @@ def test_clash_check():
     check("复检识别新增碰撞", sorted(issue["pair"] for issue in more["new"]), ["beam/duct", "opening/pipe"])
     check("复检保留仍存在碰撞", len(more["existing"]), 1)
 
+    # 宿主 geometry_lint 导出的 components 可直接作为碰撞模型复检（discipline 自动补齐）
+    lint_report = {
+        "schema": "design-agent/geometry-lint@1",
+        "components": [
+            {"id": "B-101", "kind": "beam", "level": "1F", "box": model()["components"][0]["box"]},
+            {"id": "D-201", "kind": "duct", "level": "1F", "box": model()["components"][1]["box"]},
+        ],
+    }
+    from_lint = clash_check.check_model(lint_report)
+    check("geometry_lint 构件可直接碰撞检查", from_lint["summary"]["total"], 1)
+    check("缺少 discipline 时自动补齐", from_lint["issues"][0]["component_details"][0]["discipline"], "structure")
+
+    # 机电碰撞三维白模：构件带碰撞记录与复检状态，供 3D 点击回查
+    import struct
+    import clash_export_glb
+
+    with tempfile.TemporaryDirectory() as td:
+        glb_path = Path(td) / "clash.glb"
+        glb_result = clash_export_glb.export_clash_model_to_glb(model(), report, glb_path)
+        raw = glb_path.read_bytes()
+        check("碰撞 GLB 文件头为合法 glTF 2.0", raw[:4], b"glTF")
+        json_len = struct.unpack_from("<I", raw, 12)[0]
+        doc = json.loads(raw[20:20 + json_len])
+        meta = doc.get("extras", {}).get("designAgent", {})
+        objects = meta.get("objects", [])
+        check("碰撞 GLB 导出全部 MEP 构件", sorted(obj["id"] for obj in objects), ["B-101", "D-201", "O-401", "P-301"])
+        check("碰撞 GLB 标记模型类型", meta.get("modelKind"), "mep-clash")
+        beam_obj = next(obj for obj in objects if obj["id"] == "B-101")
+        check("构件记录为 mep 类型", beam_obj["kind"], "mep")
+        check(
+            "构件带类别/专业/楼层",
+            (beam_obj.get("mep_kind"), beam_obj.get("discipline"), beam_obj.get("level")),
+            ("beam", "structure", "1F"),
+        )
+        check(
+            "梁构件碰撞记录含对方编号与视图",
+            any(item["other"]["id"] == "D-201" and item["view"]["level"] == "1F" for item in beam_obj["clashes"]),
+            True,
+        )
+        duct_obj = next(obj for obj in objects if obj["id"] == "D-201")
+        check("风管构件同样记录碰撞", len(duct_obj["clashes"]), 1)
+        mesh_names = {mesh["name"] for mesh in doc.get("meshes", [])}
+        check("碰撞 GLB 按机电类别使用独立材质", {"DA_Beam", "DA_Duct", "DA_Pipe", "DA_MepOpening"} <= mesh_names, True)
+        check("GLB 导出统计构件与碰撞数", (glb_result["component_count"], glb_result["clash_count"]), (4, 2))
+
+        moved_report = clash_check.recheck(moved, report)
+        moved_glb = Path(td) / "clash-moved.glb"
+        clash_export_glb.export_clash_model_to_glb(model(duct_y=2000), moved_report, moved_glb)
+        raw_moved = moved_glb.read_bytes()
+        moved_json_len = struct.unpack_from("<I", raw_moved, 12)[0]
+        moved_doc = json.loads(raw_moved[20:20 + moved_json_len])
+        moved_beam = next(obj for obj in moved_doc["extras"]["designAgent"]["objects"] if obj["id"] == "B-101")
+        check("复检已消除碰撞在 GLB 中标为 resolved", any(item.get("diff_status") == "resolved" for item in moved_beam["clashes"]), True)
+        moved_pipe = next(obj for obj in moved_doc["extras"]["designAgent"]["objects"] if obj["id"] == "P-301")
+        check("复检仍存在碰撞在 GLB 中标为 existing", any(item.get("diff_status") == "existing" for item in moved_pipe["clashes"]), True)
+
 
 def test_client_feedback():
     section("客户意见整改：来源解析、定位、重复合并、互斥要求与前后对照")
@@ -4828,6 +4944,29 @@ def test_client_feedback():
     check("对照表含前后对照", "整改前后对照" in report and "| 编号 |" in report, True)
     check("对照表单列互斥要求", "互斥要求" in report and "需客户确认" in report, True)
     check("对照表含合并说明", "已合并的重复意见" in report, True)
+
+    # PDF 批注直接提取：页码、矩形、类型与作者
+    from pypdf import PdfWriter
+    from pypdf.annotations import FreeText
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf_path = Path(tmp) / "批注.pdf"
+        writer = PdfWriter()
+        writer.add_blank_page(width=400, height=300)
+        writer.add_annotation(
+            page_number=0,
+            annotation=FreeText(text="主卧：拆除衣柜", rect=(10, 20, 200, 60), font="Arial"),
+        )
+        with open(pdf_path, "wb") as stream:
+            writer.write(stream)
+        annotations = client_feedback.extract_pdf_annotations(pdf_path)
+        check("PDF 批注条数", len(annotations), 1)
+        check("PDF 批注页码从 1 起", annotations[0]["page"], 1)
+        check("PDF 批注类型", annotations[0]["annotation_type"], "FreeText")
+        check("PDF 批注矩形", annotations[0]["rect"], [10.0, 20.0, 200.0, 60.0])
+        pdf_ledger = client_feedback.build_ledger(annotations, plan)
+        check("PDF 批注定位到房间", pdf_ledger["items"][0]["location"]["room_name"], "主卧")
+        check("PDF 批注动作解析", pdf_ledger["items"][0]["action"], "remove")
+        check("PDF 批注保留来源文件", pdf_ledger["items"][0]["source_ref"]["file"].endswith("批注.pdf"), True)
 
 
 def test_project_delivery():
@@ -4948,6 +5087,86 @@ def test_project_delivery():
         check("列出过期旧成果", any(item["path"].endswith("客厅.png") for item in stale_result["stale"]), True)
 
 
+def test_plan_evidence():
+    section("构件证据台账：平面/门窗表/立面来源、定位与冲突")
+    import plan_evidence
+
+    plan = {
+        "schema": "design-agent/plan@1",
+        "source": {"file": "测试.dxf"},
+        "storey": {"height": 2800, "height_source": "plan", "height_status": "confirmed"},
+        "walls": [{"id": "W1", "start": [0, 0], "end": [10000, 0], "thickness": 200, "height": 2800}],
+        "openings": [
+            {"id": "O1", "type": "window", "code": "C1515", "wall": "W1", "offset": 1000,
+             "width": 1500, "height": 1500, "sill": 900, "sill_source": "elevation", "height_source": "elevation",
+             "elevation_source": "南立面.dxf", "elevation_frame": "frame-3", "elevation_frame_label": "南立面图",
+             "elevation_title": "1-2 立面图"},
+            {"id": "O2", "type": "door", "code": "M0921", "wall": "W1", "offset": 5000,
+             "width": 900, "height": 2100, "sill": 0},
+        ],
+    }
+    schedule_entries = [
+        {"code": "C1515", "width": 1800, "height": 1500, "count": 1},
+        {"code": "M0921", "width": 900, "height": 2100, "count": 1},
+        {"code": "C1212", "width": 1200, "height": 1200, "count": 1},
+    ]
+    report = plan_evidence.build_evidence(plan, schedule_entries=schedule_entries, source="测试.dxf")
+    check("证据台账 schema", report["schema"], "design-agent/component-evidence@1")
+    check("构件数量", report["summary"]["components"], 2)
+    check("已匹配构件数", report["summary"]["matched"], 1)
+    check("冲突构件数", report["summary"]["conflicts"], 1)
+    window = next(item for item in report["components"] if item["opening_id"] == "O1")
+    check("构件编号含楼层", window["component_id"], "1/O1")
+    check("定位到所在墙", window["location"]["wall"], "W1")
+    check("定位沿墙范围", window["location"]["span_mm"], [1000, 2500])
+    check("宽度冲突被记录", window["conflicts"][0]["field"], "width")
+    check("冲突给出平面与门窗表值", (window["conflicts"][0]["plan"], window["conflicts"][0]["schedule"]), (1500, 1800))
+    check("窗台来源为立面", window["values"]["sill"]["source"], "elevation")
+    check("窗台来源列表含 elevation", window["values"]["sill"]["sources"], ["plan", "elevation"])
+    check("高度来源列表含 elevation", window["values"]["height"]["sources"], ["plan", "schedule", "elevation"])
+    kinds = [entry["kind"] for entry in window["sources"]]
+    check("构件来源含平面/门窗表/立面", kinds, ["plan", "schedule", "elevation"])
+    elev_source = next(entry for entry in window["sources"] if entry["kind"] == "elevation")
+    check("立面来源记录文件/图幅/图名", (elev_source["file"], elev_source["frame"], elev_source["frame_label"], elev_source["title"]), ("南立面.dxf", "frame-3", "南立面图", "1-2 立面图"))
+    check("漏项进入 issues", any(issue["kind"] == "missing_in_plan" and issue["code"] == "C1212" for issue in report["issues"]), True)
+    check("存在冲突时 ok=False", report["ok"], False)
+    check("尺寸冲突不重复计数", len([issue for issue in report["issues"] if issue["kind"] == "size_mismatch"]), 1)
+    text = plan_evidence.format_text(report)
+    check("文本含来源明细", "来源明细" in text and "窗台" in text, True)
+    check("文本含冲突信息", "宽度冲突" in text, True)
+    check("文本含立面来源文件与图幅", "立面来源：南立面.dxf" in text and "南立面图" in text, True)
+
+    # 使用 plan 内嵌 opening_evidence（plan_extract 写入）时不传 source 也能还原来源
+    embedded = json.loads(json.dumps(plan))
+    embedded["opening_evidence"] = {
+        "schema": "design-agent/opening-evidence@1",
+        "evidence": [
+            {"code": "C1515", "floor": "1", "opening_id": "O1", "sources": [
+                {"kind": "plan", "width": 1500, "height": 1500, "sill": 900},
+                {"kind": "schedule", "code": "C1515", "width": 1500, "height": 1500, "count": 1},
+            ]},
+        ],
+        "issues": [],
+    }
+    embedded_report = plan_evidence.build_evidence(embedded)
+    embedded_window = next(item for item in embedded_report["components"] if item["opening_id"] == "O1")
+    check("内嵌证据还原门窗表来源", any(entry["kind"] == "schedule" for entry in embedded_window["sources"]), True)
+    check("内嵌证据无冲突时 matched", embedded_window["status"], "matched")
+    check("无门窗表来源的构件为 plan_only", next(item for item in embedded_report["components"] if item["opening_id"] == "O2")["status"], "plan_only")
+
+    # 整楼：按楼层区分构件编号
+    building = {
+        "schema": "design-agent/building@1",
+        "floors": [
+            {"level": 1, "plan": plan},
+            {"level": 2, "plan": {**plan, "openings": [dict(plan["openings"][0], id="O1")]}},
+        ],
+    }
+    building_report = plan_evidence.build_evidence(building)
+    ids = [item["component_id"] for item in building_report["components"]]
+    check("整楼构件按楼层编号", ids, ["1/O1", "1/O2", "2/O1"])
+
+
 def main():
     test_mixed_wall_heights()
     test_quantity_bedroom()
@@ -4981,6 +5200,7 @@ def main():
     test_clash_check()
     test_client_feedback()
     test_project_delivery()
+    test_plan_evidence()
     test_extract_columns_and_codes()
     test_opening_width_from_code()
     test_room_confidence()

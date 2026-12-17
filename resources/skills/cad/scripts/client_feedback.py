@@ -3,6 +3,7 @@
 
 用法：
   python client_feedback.py --input 意见.json --plan plan.json --out ledger.json --report 对照表.md
+  python client_feedback.py --pdf 批注.pdf --plan plan.json --out ledger.json --report 对照表.md
 
 输入 JSON（design-agent/client-feedback-input@1）：
   {
@@ -13,6 +14,7 @@
     ]
   }
 也接受纯文本文件（每行一条意见，可用「[客厅]」「主卧：」指定位置）。
+--pdf 直接用 pypdf 读取 PDF 批注（FreeText / 高亮 / 便签等），保留页码、矩形、批注类型与作者。
 输出 schema 为 design-agent/client-feedback@1，report 为 Markdown 整改前后对照表。
 """
 import argparse
@@ -202,6 +204,8 @@ def build_ledger(items, plan=None, default_source="other"):
             "rect": raw_item.get("rect"),
             "file": raw_item.get("file"),
             "timestamp": raw_item.get("timestamp"),
+            "annotation_type": raw_item.get("annotation_type"),
+            "author": raw_item.get("author"),
         }
         normalized.append({
             "index": index,
@@ -366,6 +370,71 @@ def render_report(ledger, title="客户意见整改前后对照表"):
     return "\n".join(lines) + "\n"
 
 
+
+def extract_pdf_annotations(path):
+    """用 pypdf 读取 PDF 批注，转成 client_feedback 输入条目（页码 1 起，保留矩形与批注类型）。"""
+    try:
+        from pypdf import PdfReader
+    except ImportError as error:
+        raise RuntimeError("读取 PDF 批注需要 pypdf，请安装 pypdf 后重试") from error
+    reader = PdfReader(str(path))
+    items = []
+    source_file = str(Path(path).resolve())
+    for page_number, page in enumerate(reader.pages, start=1):
+        annotations = page.get("/Annots") or []
+        try:
+            annotations = annotations.get_object()
+        except Exception:
+            pass
+        for annotation in annotations or []:
+            try:
+                obj = annotation.get_object() if hasattr(annotation, "get_object") else annotation
+            except Exception:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            subtype = str(obj.get("/Subtype") or "").lstrip("/")
+            content = obj.get("/Contents")
+            try:
+                content = content.get_object() if hasattr(content, "get_object") else content
+            except Exception:
+                pass
+            text = str(content or "").strip()
+            if not text:
+                subject = obj.get("/Subj") or obj.get("/T") or ""
+                try:
+                    subject = subject.get_object() if hasattr(subject, "get_object") else subject
+                except Exception:
+                    pass
+                text = str(subject or "").strip()
+            if not text:
+                continue
+            rect = None
+            raw_rect = obj.get("/Rect")
+            if raw_rect is not None:
+                try:
+                    rect = [round(float(value), 2) for value in list(raw_rect)]
+                except (TypeError, ValueError):
+                    rect = None
+            author = obj.get("/T") or obj.get("/Author")
+            try:
+                author = author.get_object() if hasattr(author, "get_object") else author
+            except Exception:
+                pass
+            item = {
+                "source": "pdf_annotation",
+                "text": text,
+                "page": page_number,
+                "file": source_file,
+                "annotation_type": subtype,
+            }
+            if rect:
+                item["rect"] = rect
+            if author:
+                item["author"] = str(author)
+            items.append(item)
+    return items
+
 def load_input(path):
     raw = Path(path).read_text(encoding="utf-8-sig")
     try:
@@ -384,19 +453,30 @@ def load_input(path):
 
 def main():
     parser = argparse.ArgumentParser(description="客户意见自动整改台账与前后对照")
-    parser.add_argument("--input", required=True, help="意见 JSON 或纯文本（每行一条）")
+    parser.add_argument("--input", help="意见 JSON 或纯文本（每行一条）")
+    parser.add_argument("--pdf", action="append", default=[], help="PDF 批注文件路径（可重复）")
     parser.add_argument("--plan", help="plan.json，用于把意见定位到房间与坐标")
     parser.add_argument("--out", help="输出台账 JSON")
     parser.add_argument("--report", help="输出 Markdown 对照表")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     args = parser.parse_args()
+    if not args.input and not args.pdf:
+        print("ERROR: 需要提供 --input 或 --pdf", file=sys.stderr)
+        return 2
     try:
-        data = load_input(args.input)
+        items = []
+        default_source = "other"
+        if args.input:
+            data = load_input(args.input)
+            items.extend(data.get("items") or [])
+            default_source = data.get("default_source") or "other"
+        for pdf_path in args.pdf:
+            items.extend(extract_pdf_annotations(pdf_path))
         plan = json.loads(Path(args.plan).read_text(encoding="utf-8-sig")) if args.plan else None
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
-    ledger = build_ledger(data.get("items") or [], plan, data.get("default_source") or "other")
+    ledger = build_ledger(items, plan, default_source)
     if args.out:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)

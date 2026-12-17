@@ -37,6 +37,12 @@ from geometry_lint_core import aabb_overlap_volume  # noqa: E402
 SCHEMA = "design-agent/clash-check@1"
 MODEL_SCHEMA = "design-agent/clash-model@1"
 DEFAULT_PAIRS = ("beam:duct", "pipe:opening")
+DISCIPLINE_BY_KIND = {
+    "beam": "structure",
+    "duct": "hvac",
+    "pipe": "plumbing",
+    "opening": "architecture",
+}
 
 
 def _num(value, default=0.0):
@@ -63,7 +69,7 @@ def _point_box(start, end, radius):
 def normalize_component(raw, index):
     item = dict(raw or {})
     kind = str(item.get("kind") or item.get("type") or "").strip().lower()
-    discipline = str(item.get("discipline") or item.get("trade") or "").strip().lower()
+    discipline = str(item.get("discipline") or item.get("trade") or DISCIPLINE_BY_KIND.get(kind, "")).strip().lower()
     box = item.get("box")
     if not isinstance(box, dict) and item.get("start") is not None and item.get("end") is not None:
         radius = item.get("radius")
@@ -275,6 +281,7 @@ def main():
     parser.add_argument("--rules", help="碰撞配对，如 beam:duct,pipe:opening（默认两者）")
     parser.add_argument("--min-volume", type=float, default=1.0, help="最小重叠体积 mm³，默认 1")
     parser.add_argument("--out", help="输出报告 JSON")
+    parser.add_argument("--glb", help="可选：同时输出机电碰撞三维白模 GLB，供 3D 预览点击构件回查")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     args = parser.parse_args()
     try:
@@ -287,16 +294,25 @@ def main():
     report = check_model(model, rules, args.min_volume)
     if previous is not None:
         report = recheck(report, previous)
+    if args.glb:
+        report["glb"] = str(Path(args.glb).resolve())
     if args.out:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    glb_result = None
+    if args.glb:
+        from clash_export_glb import export_clash_model_to_glb
+
+        glb_result = export_clash_model_to_glb(model, report, args.glb, source_path=args.model)
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         print(format_text(report))
         if args.out:
             print(f"- 已写入 {Path(args.out).resolve()}")
+        if glb_result:
+            print(f"- 三维白模：{Path(glb_result['path']).resolve()}")
     return 0 if report.get("ok") else 1
 
 

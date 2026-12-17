@@ -58,6 +58,24 @@ class PipelineTests(unittest.TestCase):
     def write(self, plan=None):
         self.source.write_text(json.dumps(plan or self.plan), encoding='utf-8')
 
+    def test_pending_default_height_is_preview_only_until_confirmed(self):
+        self.plan['storey'] = {'height': 2800, 'height_source': 'default', 'height_status': 'pending'}
+        self.write()
+        result = run_pipeline(self.source, self.job)
+        self.assertFalse(result['readyToDeliver'])
+        self.assertTrue(result['previewReady'])
+        self.assertTrue(result['previewOnly'])
+        self.assertEqual(result['nextStep'], 'confirm_height')
+        self.assertTrue(any('层高' in item and '仅可预览' in item for item in result['pendingConfirmations']))
+        self.assertTrue((self.job / 'model.glb').exists())
+        confirmed = copy.deepcopy(self.plan)
+        confirmed['storey'] = {'height': 2800, 'height_source': 'user', 'height_status': 'confirmed'}
+        self.write(confirmed)
+        rebuilt = run_pipeline(self.source, self.root / 'confirmed')
+        self.assertTrue(rebuilt['readyToDeliver'], rebuilt['blockers'])
+        self.assertFalse(rebuilt['previewOnly'])
+        self.assertEqual(rebuilt['pendingConfirmations'], [])
+
     def test_build_actual_mesh_and_revalidate(self):
         self.write()
         result = run_pipeline(self.source, self.job)

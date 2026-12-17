@@ -24,6 +24,7 @@ if str(SCRIPT_DIR) not in sys.path:
 import cad_core  # noqa: E402
 import plan_building  # noqa: E402
 import plan_elevation  # noqa: E402
+import plan_evidence  # noqa: E402
 import plan_extract  # noqa: E402
 import plan_frames  # noqa: E402
 
@@ -624,7 +625,22 @@ def _build_diagnosis(building):
             "base_zone": facade.get("base_zone"),
         },
         "conflicts": conflicts,
+        "evidence": _build_component_evidence(building),
     }
+
+
+def _build_component_evidence(building):
+    """随体检报告返回构件证据台账，供校准台选中门窗时回查定位、取值与来源。"""
+    try:
+        return plan_evidence.build_evidence(building)
+    except Exception as error:
+        return {
+            "schema": plan_evidence.SCHEMA,
+            "ok": True,
+            "components": [],
+            "issues": [{"kind": "evidence_failed", "severity": "warning", "message": "构件证据生成失败：%s" % error}],
+            "summary": {"components": 0, "matched": 0, "conflicts": 0, "plan_only": 0, "issues": 1, "errors": 0, "warnings": 1},
+        }
 
 
 def cmd_diagnose_building(args):

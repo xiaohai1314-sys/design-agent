@@ -72,6 +72,7 @@ python <技能目录>/scripts/plan_catalog.py 项目图纸目录 [--out catalog.
 - 用户没有指定原生宿主格式、只需三维结构白模时，提取后调用 `auto_model_plan(plan_path)`：工具执行派生数据修复、GLB 导出、真实顶点回读、墙体位置/尺寸/体积、洞口空腔与柱/地面核对。源图纸不改，修复后的源快照、实测和报告随任务包保存。
 - **原图独立核对**：自动建模前会用原始 DWG/DXF 重新提取基线，与当前平面逐项比对，拦截从提取结果删掉/改动洞口、重叠洞口、无效房间轮廓和漏图层；人工审核确认（`review.status=confirmed`）或构件 `manual=true` 的改动记为提示，不当作错误。也可单独运行 `plan_original_check.py --plan <plan.json>`；核对结果写入 `acceptance/original-check.json`。
 - `readyToDeliver=true` 后立即 `deliver` 交付返回的 `modelPath`；交付工具会再次实测并检查源数据与模型是否变化。不要停在“脚本已写好”或询问是否继续。
+- **预览与正式交付**：层高仍为默认值或待确认时，自动建模仍会生成可查看的预览模型（`previewReady=true`、`previewOnly=true`），但 `readyToDeliver=false` 且 `deliver` 会拦截；确认层高后重跑 `auto_model_plan` 才能正式交付。
 - `readyToDeliver=false` 时按 blockers 修正提取结果后重调；不能改用户硬尺寸来消除偏差。水平或竖直墙扣柱、正交地面扣柱可直接建模并复验。若返回 `review_tangent_source`，先核对图框、图层映射和已有 T3 副本，不能直接忽略未核实图层。斜墙或弧墙扣柱、多层楼梯穿板等未覆盖能力需切换相应宿主，原生模型通过 `check_modeling_gate(job_dir, refresh=true, model_paths=[模型路径])` 登记，再在 deliver 模型项传 `modeling_job_dir`。
 - 这条路径验收的是图纸结构网格，不等于照片还原、施工深化或视觉验收。来源中的默认值与推断项随 assumptions 如实说明。
 - 天正图纸先按下文「注意」里的方法导出 T3 再提取。
@@ -267,7 +268,9 @@ python <技能目录>/scripts/clash_check.py --model 构件模型.json --previou
 
 - 输入 schema 为 `design-agent/clash-model@1`：`components` 支持 `box` 或管线 `start`/`end`/`diameter`；默认配对 `beam:duct` 与 `pipe:opening`，可用 `--rules` 调整。
 - 每条冲突带构件编号、楼层、重叠坐标中心/包围盒与视图（`view.level/center/bounds/label`）；复检传 `--previous`，输出 `diff.new / existing / resolved`。
-- 运行时工具 `plan_clash`。
+- 宿主接入：Blender / SketchUp 的 `geometry_lint` 已支持 `da_kind` 为 `beam` / `duct` / `pipe` / `opening` 的构件（`da_discipline` 可覆盖专业），报告含这些构件时自动附带 `components`，可直接作为 `clash_check.py --model` 的输入复检。
+- 三维回查：`--glb`（或 `clash_export_glb.py`）把 MEP 构件导出为 GLB 白模，每个构件带 `kind=mep`、类别/专业/楼层与 `clashes`（含复检 `diff_status`）；报告记录 `glb` 路径，在预览页打开 `clash-check.json` 可点「3D 查看碰撞」，再点击梁/风管/管线/洞口即显示碰撞卡。
+- 运行时工具 `plan_clash`（默认同时导出 `.design-agent/report/clash-model.glb`）。
 
 ## 客户意见自动整改：client_feedback.py
 
@@ -277,10 +280,25 @@ python <技能目录>/scripts/clash_check.py --model 构件模型.json --previou
 python <技能目录>/scripts/client_feedback.py --input 意见.json --plan plan.json --out .design-agent/report/client-feedback.json --report .design-agent/report/客户意见整改对照表.md
 ```
 
-- 输入支持 JSON（`design-agent/client-feedback-input@1`）或纯文本（每行一条）；位置按 `plan.json` 房间名匹配到房间编号与中心坐标；PDF 批注保留 `page` / `rect`。
+- 输入支持 JSON（`design-agent/client-feedback-input@1`）或纯文本（每行一条）；`--pdf 批注.pdf` 直接用 pypdf 读取 PDF 批注（FreeText / 高亮 / 便签等），保留页码、矩形、批注类型与作者；位置按 `plan.json` 房间名匹配到房间编号与中心坐标。
 - 自动合并重复意见；同一位置同一对象的互斥要求（保留/删除、放大/缩小、增加/取消、不同替换要求）单列并标记 `conflict_ids`，未确认前不得同时执行；输出整改前后对照表。
 - 运行时工具 `client_feedback`。
 
 ## 项目长期记忆规则库（运行时工具 project_rules）
 
 已确认的图层映射、材料、建模与排版规则用 `project_rules` 沉淀：支持项目 / 客户 / 个人三种作用域，先用 `action=preview` 预览是否生效、是否重复及风险，再 `add`；客户规则必须带 `client_id`，只在客户 id 匹配的项目加载，不跨项目误用；`disable` 停用、`enable` 启用、`revoke` 撤销。生效规则自动注入系统提示词。
+
+
+## 构件证据台账：plan_evidence.py
+
+为每个门窗洞口汇总平面、门窗表、立面校准的来源、定位与冲突，可回查模型里的窗来自哪份资料：
+
+```bash
+python <技能目录>/scripts/plan_evidence.py --plan plan.json [--source 图纸.dxf --frame 门窗表] --out .design-agent/report/component-evidence.json
+```
+
+- 输出 schema 为 `design-agent/component-evidence@1`：每个构件带 `component_id`（楼层/洞口编号）、楼层、所在墙、沿墙偏移与范围、宽/高/窗台取值、`sources`（plan / schedule / elevation）与 `conflicts`；立面校准过的洞口额外记录 `elevation_source` / `elevation_frame` / `elevation_frame_label` / `elevation_title`，证据台账据此回查具体立面文件与图幅。
+- `plan.json` 已内嵌 `opening_evidence` 时可直接使用；传 `--source` 会重新解析门窗表并与当前平面比对。
+- 校准台 `diagnose-building` 报告同步携带 `evidence`，第 4 步精修中选中门窗（或点选本层构件证据列表）即在侧栏显示定位、宽/高/窗台取值来源、立面来源文件与冲突。
+- GLB 白模导出为门窗单独写入 `kind=opening` 构件记录（`component_id`、楼层、所在墙、宽/高/窗台与材质三角面范围）；校准台 3D 预览点击门窗时按命中三角面回查并弹出同一张构件证据卡。
+- 运行时工具 `plan_evidence`。

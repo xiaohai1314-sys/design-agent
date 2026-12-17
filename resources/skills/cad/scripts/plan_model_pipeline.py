@@ -13,6 +13,7 @@ from plan_geom import bbox_of, clip_polygon_to_box
 from plan_mesh_cuts import floor_grid, validate_spans
 from plan_export_glb import export_plan_or_building_to_glb
 from plan_glb_verify import iter_plans, verify_model
+from plan_quantity import height_info
 import plan_original_check
 
 
@@ -171,6 +172,24 @@ def prepare_source(data):
     return data, repairs, list(dict.fromkeys(blockers)), assumptions
 
 
+
+def pending_height_confirmations(data):
+    """关键尺寸状态统一口径：层高仍为默认值/待确认时只允许预览，正式交付必须阻断。"""
+    confirmations = []
+    if not isinstance(data, dict) or data.get('schema') not in ('design-agent/plan@1', 'design-agent/building@1'):
+        return confirmations
+    for level, _elevation, plan in iter_plans(data):
+        height, source, status = height_info(plan)
+        if height is None:
+            confirmations.append('第 %s 层：缺少明确层高，仅可预览，不能正式交付' % level)
+        elif status != 'confirmed' or source == 'default':
+            confirmations.append(
+                '第 %s 层：层高 %s mm 待确认（来源 %s），仅可预览，确认层高后才能正式交付'
+                % (level, int(round(float(height))), source)
+            )
+    return confirmations
+
+
 def run_pipeline(source, job_dir, verify_only=False):
     source, job_dir = Path(source).resolve(), Path(job_dir).resolve()
     model = job_dir / 'model.glb'
@@ -181,6 +200,7 @@ def run_pipeline(source, job_dir, verify_only=False):
     raw = json.loads(contents.decode('utf-8-sig'),
                      parse_constant=lambda value: (_ for _ in ()).throw(ValueError('非法数值 ' + value)))
     data, repairs, blockers, assumptions = prepare_source(raw)
+    pending_confirmations = pending_height_confirmations(data)
     if isinstance(data, dict) and data.get('schema') == 'design-agent/building@1':
         assumptions.extend(str(note) for note in data.get('assumptions', []))
     # 原图独立核对：重新提取原始 DWG/DXF 的洞口基线，拦截从提取结果里删窗/改尺寸等模型与源数据自洽但原图不一致的情况
@@ -220,18 +240,29 @@ def run_pipeline(source, job_dir, verify_only=False):
                 blockers.append('没有实际尺寸实测结果')
         except (ValueError, KeyError, TypeError, IndexError, struct.error) as error:
             blockers.append('成品网格实测失败：' + str(error))
-    next_step = 'deliver' if not blockers else 'repair_source_or_use_host'
+    preview_ready = not blockers
+    if blockers:
+        next_step = 'repair_source_or_use_host'
+    elif pending_confirmations:
+        next_step = 'confirm_height'
+    else:
+        next_step = 'deliver'
     if blockers and any('COVERAGE_GAP:' in b or 'UNMAPPED_SUSPECT:' in b for b in blockers):
         # 仅对确实存在图层疑点的任务提示复核底图，不依据天正类名推断某个构件缺失。
         if any('天正（Tangent）自定义对象' in note for note in assumptions):
             next_step = 'review_tangent_source'
             blockers.append('图层覆盖未通过且源图有天正对象读取警告。先核对楼层与图层映射，检查是否有天正“图形导出”的 T3 普通 DWG 副本可重新提取。')
+    all_blockers = list(dict.fromkeys(blockers + pending_confirmations))
     report = {
         'schema': 'design-agent/automatic-model@1', 'inputPath': str(source),
         'inputSha256': input_hash, 'sourcePath': str(prepared),
         'sourceSha256': sha256(prepared) if prepared.exists() else None,
         'modelPath': str(model), 'modelSha256': sha256(model) if model.exists() else None,
-        'readyToDeliver': not blockers, 'blockers': list(dict.fromkeys(blockers)),
+        'readyToDeliver': preview_ready and not pending_confirmations,
+        'previewReady': preview_ready,
+        'previewOnly': preview_ready and bool(pending_confirmations),
+        'pendingConfirmations': pending_confirmations,
+        'blockers': all_blockers,
         'repairs': repairs, 'assumptions': assumptions,
         'scope': '图纸结构白模：按平面数据核对墙体、洞口、柱和房间地面网格；不等于原图识别准确、照片还原、施工深化或视觉验收',
         'nextStep': next_step,

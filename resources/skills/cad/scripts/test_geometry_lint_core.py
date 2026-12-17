@@ -44,6 +44,26 @@ class TestClash(unittest.TestCase):
         f2 = {'id': 'F2', 'kind': 'furniture', 'box': box(450, 350, 0, 700, 550, 700)}
         self.assertEqual(check_clash([w1, w2, f1, f2]), [])
 
+    def test_mep_beam_duct_and_pipe_opening(self):
+        """跨专业碰撞：梁与风管、管线与洞口，带楼层/坐标/视图。"""
+        beam = {'id': 'B-101', 'kind': 'beam', 'level': '1F',
+                'box': box(0, 0, 2400, 6000, 300, 2900)}
+        duct = {'id': 'D-201', 'kind': 'duct', 'level': '1F',
+                'box': box(1000, 100, 2500, 3000, 400, 2800)}
+        pipe = {'id': 'P-301', 'kind': 'pipe', 'level': '1F',
+                'box': box(3000, 950, 2550, 3800, 1050, 2650)}
+        opening = {'id': 'O-401', 'kind': 'opening', 'level': '1F',
+                   'box': box(3000, 900, 2500, 3800, 1200, 2800)}
+        issues = check_clash([beam, duct, pipe, opening])
+        pairs = sorted(i['pair'] for i in issues)
+        self.assertEqual(pairs, ['beam/duct', 'opening/pipe'])
+        bd = next(i for i in issues if i['pair'] == 'beam/duct')
+        self.assertEqual(bd['level'], '1F')
+        self.assertEqual(bd['location']['x'], 2000.0)
+        self.assertEqual(bd['view']['level'], '1F')
+        self.assertEqual(bd['view']['center'], [2000.0, 200.0, 2650.0])
+        self.assertIn('B-101', bd['view']['label'])
+
     def test_touching_faces_below_threshold_do_not_report(self):
         """布尔差集后公共面贴触（重叠体积≈0）不算穿插。"""
         wall = {'id': 'W1', 'kind': 'wall', 'box': box(0, 0, 0, 3000, 100, 2800)}

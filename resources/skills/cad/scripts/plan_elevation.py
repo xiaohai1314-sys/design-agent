@@ -532,6 +532,19 @@ def update_plan_storey_height(plan, new_height, warnings=None):
                 rm.pop("stair_cuts", None)
 
 
+def _stamp_elevation_source(opening, view):
+    """记录校准该洞口的立面/剖面来源文件、图幅与图名，供构件证据台账回查。"""
+    for key, source_key in (
+        ("elevation_source", "source_file"),
+        ("elevation_frame", "source_frame"),
+        ("elevation_frame_label", "source_frame_label"),
+        ("elevation_title", "title"),
+    ):
+        value = view.get(source_key)
+        if value:
+            opening[key] = value
+
+
 def _calibrate_facade_windows(floors, view, mapping):
     """按配准好的立面窗框 (u0, u1, z0, z1) 修正对应外墙上窗的真实窗台高、窗高、竖向分格，并识别跨层半层窗。"""
     coord_idx = 0 if mapping["axis_coord"] == "x" else 1
@@ -585,6 +598,7 @@ def _calibrate_facade_windows(floors, view, mapping):
                                 o["height"] = r(new_h)
                                 o["sill_source"] = "elevation"
                                 o["height_source"] = "elevation"
+                                _stamp_elevation_source(o, view)
                                 if wb.get("bays") and wb["bays"] >= 2:
                                     o["mullions"] = int(wb["bays"])
                                 calibrated += 1
@@ -608,6 +622,7 @@ def _calibrate_facade_windows(floors, view, mapping):
                         o["height"] = r(fh - sill_low)
                         o["sill_source"] = "elevation"
                         o["height_source"] = "elevation"
+                        _stamp_elevation_source(o, view)
                         o["full_height"] = r(wz1 - wz0)
                         o["spanning"] = "lower"
                         if wb.get("bays") and wb["bays"] >= 2:
@@ -629,18 +644,18 @@ def _calibrate_facade_windows(floors, view, mapping):
                                         for uo in (upper_plan.get("openings") or [])
                                         if not (uo.get("wall") == uw["id"] and abs(float(uo.get("offset", 0)) - off_u) < 200)
                                     ]
-                                    upper_plan.setdefault("openings", []).append(
-                                        {
-                                            "id": "P_SPAN_%s" % o["id"],
-                                            "type": "passage",
-                                            "wall": uw["id"],
-                                            "offset": r(max(0.0, off_u)),
-                                            "width": o["width"],
-                                            "sill": 0,
-                                            "height": r(top_cut),
-                                            "spanning": "upper",
-                                        }
-                                    )
+                                    upper_opening = {
+                                        "id": "P_SPAN_%s" % o["id"],
+                                        "type": "passage",
+                                        "wall": uw["id"],
+                                        "offset": r(max(0.0, off_u)),
+                                        "width": o["width"],
+                                        "sill": 0,
+                                        "height": r(top_cut),
+                                        "spanning": "upper",
+                                    }
+                                    _stamp_elevation_source(upper_opening, view)
+                                    upper_plan.setdefault("openings", []).append(upper_opening)
                                     spanning_count += 1
                                 break
     return calibrated, spanning_count
@@ -702,7 +717,16 @@ def apply_elevations_to_building(building, views):
                 cal, spn = _calibrate_facade_windows(floors, v, mp)
                 total_win_cal += cal
                 total_span += spn
-                matched_views.append({"title": v.get("title") or "立面", "side": mp["side"], "axes": mp["axes_pair"], "calibrated_windows": cal, "spanning_windows": spn})
+                matched_views.append({
+                    "title": v.get("title") or "立面",
+                    "side": mp["side"],
+                    "axes": mp["axes_pair"],
+                    "calibrated_windows": cal,
+                    "spanning_windows": spn,
+                    **({"source_file": v["source_file"]} if v.get("source_file") else {}),
+                    **({"source_frame": v["source_frame"]} if v.get("source_frame") else {}),
+                    **({"source_frame_label": v["source_frame_label"]} if v.get("source_frame_label") else {}),
+                })
 
     # 去重横向腰线/挑檐线脚（按标高合并）
     dedup_cornices = []
@@ -763,6 +787,9 @@ def collect_elevation_views_from_file(source, frame_ids=None):
             lbl = frame.get("label") or frame.get("largestText") or ""
             if ELEV_TITLE_RE.search(lbl):
                 selected_frames.append(frame)
+        if not selected_frames:
+            # 无图框的立面图里窗框/轮廓可能被误认成多个顶层图框，没匹配到图名时退回整图解析
+            selected_frames = [{"id": "full", "bbox": None, "label": source.stem}]
     else:
         selected_frames = [{"id": "full", "bbox": None, "label": source.stem}]
 
@@ -790,5 +817,8 @@ def collect_elevation_views_from_file(source, frame_ids=None):
         for sub_v in split_subdrawings(txts, recs, region):
             parsed = analyze_elevation_frame(sub_v["records"], sub_v["texts"], title=sub_v["title"] or frame.get("label") or "")
             if parsed:
+                parsed["source_file"] = str(source)
+                parsed["source_frame"] = frame.get("id") or "full"
+                parsed["source_frame_label"] = frame.get("label") or ""
                 views.append(parsed)
     return views

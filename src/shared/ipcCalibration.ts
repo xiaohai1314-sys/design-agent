@@ -126,6 +126,88 @@ export interface CalibrationConflictItem {
   current_choice: 'plan' | 'elev' | 'custom'
 }
 
+export interface CalibrationEvidenceSource {
+  kind: string
+  file?: string | null
+  frame?: string | null
+  frame_label?: string | null
+  title?: string | null
+  floor?: number | string
+  opening_id?: string | null
+  wall?: string | null
+  offset?: number | null
+  width?: number | null
+  height?: number | null
+  sill?: number | null
+  sill_source?: string | null
+  height_source?: string | null
+  code?: string | null
+  count?: number | null
+  note?: string | null
+  [key: string]: unknown
+}
+
+export interface CalibrationEvidenceValue {
+  value: number | null
+  unit: string
+  sources: string[]
+  consistent: boolean
+  source?: string
+}
+
+export interface CalibrationEvidenceConflict {
+  field: string
+  plan?: number | null
+  schedule?: number | null
+  delta?: number | null
+  message: string
+}
+
+export interface CalibrationEvidenceComponent {
+  component_id: string
+  opening_id: string | null
+  code?: string | null
+  floor: number | string
+  type?: string | null
+  location: {
+    floor: number | string
+    wall?: string | null
+    offset_mm?: number | null
+    span_mm?: [number, number] | null
+    wall_start?: number[] | null
+    wall_end?: number[] | null
+    [key: string]: unknown
+  }
+  width: number | null
+  height: number | null
+  sill: number | null
+  values: {
+    width: CalibrationEvidenceValue
+    height: CalibrationEvidenceValue
+    sill: CalibrationEvidenceValue
+  }
+  sources: CalibrationEvidenceSource[]
+  conflicts: CalibrationEvidenceConflict[]
+  status: 'matched' | 'conflict' | 'plan_only' | string
+}
+
+export interface CalibrationEvidenceReport {
+  schema: string
+  ok: boolean
+  components: CalibrationEvidenceComponent[]
+  issues: Array<Record<string, unknown>>
+  summary: {
+    components: number
+    matched: number
+    conflicts: number
+    plan_only: number
+    issues: number
+    errors: number
+    warnings: number
+    source_kinds?: Record<string, number>
+  }
+}
+
 export interface CalibrationBuildingReport {
   path: string
   schema: string
@@ -138,6 +220,8 @@ export interface CalibrationBuildingReport {
     base_zone?: Record<string, unknown> | null
   }
   conflicts: CalibrationConflictItem[]
+  /** 逐门窗构件证据台账：定位、宽高窗台取值与平面/门窗表/立面来源 */
+  evidence?: CalibrationEvidenceReport
   /** apply-decisions 时同步各层独立 plan.json 失败等需要人看一眼的问题 */
   warnings?: string[]
 }

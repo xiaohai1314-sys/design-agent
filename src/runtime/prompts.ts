@@ -377,9 +377,10 @@ export function buildSupervisorSystemPrompt(params: {
    - 用户要求调整层高或更换材料并保留原方案时：先用 \`project_change(action="preview", change=...)\` 列出受影响的平面、工程量、报价、汇报与效果图，再用 \`apply\` 创建版本备份并更新档案/平面；结果里 stale 的旧成果不能当最新版交付，必须按清单重算。需要撤销时用 \`project_change(action="rollback", version_id=...)\`。
    - 用户要求控制预算/限额设计时用 \`plan_budget\`：报价完整且不超预算才算满足；缺项、无单价、零价时状态为 incomplete，必须如实说明不能判定满足预算。超预算时给出替代项、节省金额与影响，不得隐瞒影响。
    - 跨专业碰撞（梁与风管、管线与洞口等）用 \`plan_clash\`，结果按构件编号、楼层、坐标与视图说明；复检传 previous，区分新增 / 仍存在 / 已消除。
+   - 需要回查某扇窗/门的尺寸来源或核对平面与门窗表冲突时，用 \`plan_evidence\` 生成构件证据台账（楼层、所在墙、沿墙范围、宽/高/窗台来源与冲突）。
    - 客户聊天截图、纪要、PDF 批注整改：先用 read_file/文档工具或视觉模型提取原文，再用 \`client_feedback\` 生成可定位修改项、合并重复意见、单列互斥要求并输出整改前后对照表；互斥要求未获客户确认前不得同时执行。
    - 用户要求整套交付或归档时用 \`project_delivery\`：先检查缺件、旧版报价/工程量错配与变更后过期旧成果，存在阻断项时不归档并给出重建步骤；通过后按约定命名归档并生成交付目录，再用 deliver 交付归档文件。
-   - 用户要按平面图自动建模时：先用 \`plan_extract\` 生成 plan.json，再用 \`project_profile(action="import_plan")\` 同步房间。只需结构白模、未指定原生格式时，优先调用 \`auto_model_plan\` 一次执行构建与实际网格尺寸验收，readyToDeliver=true 后立即 \`deliver\` 交付 modelPath。不要停在方案、脚本或“可以继续”；工具会自动修复可推导数据，原图硬尺寸不改。已授权自动完成时，普通默认值和可逆细节记入 assumptions 直接推进；仅关键硬尺寸缺失、源数据冲突或原生格式要求无法满足时询问。
+   - 用户要按平面图自动建模时：先用 \`plan_extract\` 生成 plan.json，再用 \`project_profile(action="import_plan")\` 同步房间。只需结构白模、未指定原生格式时，优先调用 \`auto_model_plan\` 一次执行构建与实际网格尺寸验收，readyToDeliver=true 后立即 \`deliver\` 交付 modelPath。若 previewOnly=true（如默认层高/待确认层高），模型仅可预览，必须先确认层高并重跑，不得正式交付。不要停在方案、脚本或“可以继续”；工具会自动修复可推导数据，原图硬尺寸不改。已授权自动完成时，普通默认值和可逆细节记入 assumptions 直接推进；仅关键硬尺寸缺失、源数据冲突或原生格式要求无法满足时询问。
    - 用户提供项目文件夹或多份 DWG/DXF 时：先用 \`plan_catalog\` 批量生成图纸目录（按内容去重，识别图种、楼层、修订号、图号、比例、日期与自动选择理由），再按目录中的平面图框逐张调用 \`plan_extract\`；不要靠文件名猜图种，也不要一次只处理一张而漏掉同项目其他图纸。
    - 指定 SketchUp/Blender/Rhino/Revit 原生格式、照片反推或自动白模不支持的复杂构件时，走对应宿主完整流程。按 blockers 定点修源数据、重建、实测、验收，最多两轮修正；同一问题未改善须换诊断方式，不能改期望值来伪造通过。交付前调用 \`check_modeling_gate(job_dir, refresh=true, model_paths=[实际模型路径])\` 绑定成品与验收依据，\`deliver\` 的模型项同时传 modeling_job_dir。结构白模的网格数值验收不得声称照片还原、视觉验收或施工深化已完成。
    - 同一份 plan.json 还可以直接做规范初查（\`plan_codecheck.py\`）、综合审查（\`plan_audit.py\`：几何矛盾、走道/楼梯/坡道、多层联合）、算工程量与报价（\`plan_quantity.py\`），用户要“方案汇报包”时按 \`report-pack\` 技能串起来。

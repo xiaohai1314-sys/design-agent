@@ -38,6 +38,9 @@ DEFAULT_FORBIDDEN_PAIRS = frozenset({
     frozenset(('furniture', 'column')),
     frozenset(('column', 'opening')),
     frozenset(('column', 'window')),
+    # 跨专业碰撞（P1-04）：梁与风管、管线与洞口
+    frozenset(('beam', 'duct')),
+    frozenset(('opening', 'pipe')),
 })
 
 # 必须落在楼层地坪上的构件类别
@@ -66,13 +69,43 @@ def check_clash(objects: list, forbidden_pairs=DEFAULT_FORBIDDEN_PAIRS,
             continue
         volume = aabb_overlap_volume(box_a, box_b)
         if volume > min_volume_mm3:
+            overlap_box = {
+                'min_x': max(box_a['min_x'], box_b['min_x']),
+                'min_y': max(box_a['min_y'], box_b['min_y']),
+                'min_z': max(box_a['min_z'], box_b['min_z']),
+                'max_x': min(box_a['max_x'], box_b['max_x']),
+                'max_y': min(box_a['max_y'], box_b['max_y']),
+                'max_z': min(box_a['max_z'], box_b['max_z']),
+            }
+            center = (
+                (overlap_box['min_x'] + overlap_box['max_x']) / 2.0,
+                (overlap_box['min_y'] + overlap_box['max_y']) / 2.0,
+                (overlap_box['min_z'] + overlap_box['max_z']) / 2.0,
+            )
+            level = a.get('level') or b.get('level') or '未标注楼层'
+            if a.get('level') and b.get('level') and a.get('level') != b.get('level'):
+                level = f"{a.get('level')}/{b.get('level')}"
+            pair = '/'.join(sorted((a.get('kind'), b.get('kind'))))
             issues.append({
                 'kind': 'clash',
                 'severity': 'high',
                 'a': a.get('id'), 'b': b.get('id'),
-                'pair': '/'.join(sorted((a.get('kind'), b.get('kind')))),
+                'pair': pair,
+                'level': level,
                 'overlap_mm3': round(volume, 1),
                 'overlap_m3': round(volume / 1e9, 4),
+                'location': {
+                    'x': round(center[0], 1),
+                    'y': round(center[1], 1),
+                    'z': round(center[2], 1),
+                    'bbox': {key: round(value, 1) for key, value in overlap_box.items()},
+                },
+                'view': {
+                    'level': level,
+                    'center': [round(center[0], 1), round(center[1], 1), round(center[2], 1)],
+                    'bounds': {key: round(value, 1) for key, value in overlap_box.items()},
+                    'label': f"{level} {a.get('kind')} {a.get('id')} × {b.get('kind')} {b.get('id')} @ ({center[0]:.0f}, {center[1]:.0f}, {center[2]:.0f})",
+                },
             })
     return issues
 

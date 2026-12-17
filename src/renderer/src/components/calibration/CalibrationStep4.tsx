@@ -1,7 +1,12 @@
 import clsx from 'clsx'
 import { Building2, FolderOpen, XCircle } from 'lucide-react'
 import React from 'react'
-import type { CalibrationBuildResult, CalibrationBuildingReport, CalibrationLayerTemplate } from '@shared/ipc'
+import type {
+  CalibrationBuildResult,
+  CalibrationBuildingReport,
+  CalibrationEvidenceComponent,
+  CalibrationLayerTemplate
+} from '@shared/ipc'
 import { PlanReviewModal } from '../PlanReviewModal'
 import { ModelViewerPanel } from '../ModelViewerPanel'
 import type { GlbPreviewState } from './calibrationShared'
@@ -116,6 +121,7 @@ export const CalibrationStep4: React.FC<{
         overlayLabel={reviewOverlayLabel}
         layerTemplates={templates}
         onSaveLayerTemplate={handleSaveTemplate}
+        evidence={report?.evidence?.components.filter((item) => String(item.floor) === String(activeReviewFloor.level))}
         confirmLabel="保存本层精修并同步标准包"
         onConfirm={async (editedPlan) => {
           busySetter(`正在合入「${activeReviewFloor.name}」精修并重算关联构件…`)
@@ -193,6 +199,8 @@ export const CalibrationGlbPreviewModal: React.FC<{
   onClose: () => void
   flashToast: (msg: string) => void
   rootDir?: string
+  /** 构件证据台账：点击 GLB 门窗构件时显示来源卡 */
+  evidence?: CalibrationEvidenceComponent[]
   /** 白模视口截图送 AI 画布 / 结构出图（与 2D 底图共用 App 层回调） */
   onSendToCanvas?: (p: { path: string; name: string }) => void
   onSendToStructureRender?: (p: { imagePath: string; name: string; summary: string }) => void
@@ -206,11 +214,12 @@ const CalibrationGlbPreviewModalInner: React.FC<{
   onClose: () => void
   flashToast: (msg: string) => void
   rootDir?: string
+  evidence?: CalibrationEvidenceComponent[]
   onSendToCanvas?: (p: { path: string; name: string }) => void
   onSendToStructureRender?: (p: { imagePath: string; name: string; summary: string }) => void
   shot: { path: string; name: string } | null
   setShot: (s: { path: string; name: string } | null) => void
-}> = ({ glbPreview, onClose, flashToast, rootDir, onSendToCanvas, onSendToStructureRender, shot, setShot }) => (
+}> = ({ glbPreview, onClose, flashToast, rootDir, evidence, onSendToCanvas, onSendToStructureRender, shot, setShot }) => (
   <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-6">
     <div className="w-full h-full max-w-[1280px] max-h-[860px] bg-surface rounded-modal shadow-modal border border-line flex flex-col overflow-hidden">
       <div className="h-12 shrink-0 px-4 border-b border-line flex items-center justify-between gap-3 bg-surface">
@@ -220,6 +229,11 @@ const CalibrationGlbPreviewModalInner: React.FC<{
           <span className="text-xs text-subtle-ink shrink-0">
             {glbPreview.triangles.toLocaleString()} 三角面 · {(glbPreview.bytes / 1024).toFixed(0)} KB
           </span>
+          {evidence && evidence.length > 0 && (
+            <span className="text-[11px] text-brand-deep bg-brand-soft px-1.5 py-0.5 rounded shrink-0">
+              点击门窗回查构件证据
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {shot && onSendToStructureRender && (
@@ -273,6 +287,7 @@ const CalibrationGlbPreviewModalInner: React.FC<{
           filePath={glbPreview.path}
           title={glbPreview.name}
           rootDir={rootDir}
+          evidence={evidence}
           onAttachAnnotations={() => {
             flashToast('已保存标注，如需继续精修请点击右上角「发送到 AI 建模」')
           }}

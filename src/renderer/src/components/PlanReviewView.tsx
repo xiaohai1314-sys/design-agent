@@ -14,7 +14,7 @@ import {
   type Selection
 } from './planReviewModel'
 import type { RoofDraw, SideTab, SiteDraw, Tool, View } from './planReviewShared'
-import type { CalibrationLayerTemplate } from '@shared/ipc'
+import type { CalibrationEvidenceComponent, CalibrationLayerTemplate } from '@shared/ipc'
 import { PlanSidePanel } from './PlanSidePanel'
 import { PlanCanvas } from './PlanCanvas'
 import { TOOLS } from './planReviewTools'
@@ -31,6 +31,7 @@ interface PlanReviewViewProps {
   overlayLabel?: string
   layerTemplates?: CalibrationLayerTemplate[]
   onSaveLayerTemplate?: (name: string, roles: Record<string, string>) => Promise<void>
+  evidence?: CalibrationEvidenceComponent[]
   base: PlanDoc | null
   doc: PlanDoc
   prep: ReviewPrep
@@ -117,6 +118,7 @@ export const PlanReviewView: React.FC<PlanReviewViewProps> = ({
   overlayLabel,
   layerTemplates,
   onSaveLayerTemplate,
+  evidence,
   base,
   doc,
   prep,
@@ -485,6 +487,7 @@ export const PlanReviewView: React.FC<PlanReviewViewProps> = ({
                 siteDraw={siteDraw}
                 layerRoles={layerRoles}
                 layerTemplates={layerTemplates}
+                evidence={evidence}
                 tplNameDraft={tplNameDraft}
                 updateDoc={updateDoc}
                 commit={commit}

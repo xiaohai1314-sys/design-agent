@@ -35,6 +35,14 @@ check('配对口径', issues[0]['pair'], 'stair/wall')
 check('重叠体积 mm³', issues[0]['overlap_mm3'], 120000000.0)
 check('重叠体积 m³', issues[0]['overlap_m3'], 0.12)
 
+# 跨专业碰撞：梁与风管、管线与洞口
+beam = { 'id' => 'B-101', 'kind' => 'beam', 'level' => '1F', 'box' => box(0, 0, 2400, 6000, 300, 2900) }
+duct = { 'id' => 'D-201', 'kind' => 'duct', 'level' => '1F', 'box' => box(1000, 100, 2500, 3000, 400, 2800) }
+mep = DesignAgentGeometryLint.check_clash([beam, duct])
+check('梁与风管碰撞被检出', mep.length, 1)
+check('跨专业配对口径', mep[0]['pair'], 'beam/duct')
+check('跨专业碰撞带楼层', mep[0]['level'], '1F')
+
 # 墙角搭接与家具互撞不在非法配对表
 w1 = { 'id' => 'W1', 'kind' => 'wall', 'box' => box(0, 0, 0, 3000, 200, 2800) }
 w2 = { 'id' => 'W2', 'kind' => 'wall', 'box' => box(2800, 0, 0, 3000, 3000, 2800) }
