@@ -118,6 +118,118 @@ def frame_revision(label):
     return None
 
 
+DRAWING_NO_LABEL = re.compile(r"(?:图号|图纸编号|图档编号|图幅号)\s*[:：]?\s*")
+SCALE_LABEL = re.compile(r"比例\s*[:：]?\s*")
+DATE_LABEL = re.compile(r"(?:日期|出图日期)\s*[:：]?\s*")
+SCALE_VALUE = re.compile(r"1\s*[:：]\s*\d+(?:\.\d+)?")
+DATE_VALUE = re.compile(r"(20\d{2})\s*[-./年]\s*(\d{1,2})(?:\s*[-./月]\s*(\d{1,2})\s*日?)?")
+
+
+def _clean_text(value):
+    return re.sub(r"\s+", " ", str(value or "")).strip(" :：")
+
+
+def _near_title_value(label_text, texts):
+    """在图签标签右侧同一行或下方同一列找最近的非空文字。"""
+    lx, ly = label_text.get("anchor") or (None, None)
+    if lx is None:
+        return None
+    height = float(label_text.get("height") or 0) or 1.0
+    best = None
+    for text in texts:
+        if text is label_text:
+            continue
+        x, y = text.get("anchor") or (None, None)
+        if x is None:
+            continue
+        dx, dy = x - lx, y - ly
+        if dx > 0 and abs(dy) <= max(height * 1.5, 1e-6):
+            score = dx / max(height, 1e-6)
+        elif dy < 0 and abs(dx) <= max(height * 2.0, 1e-6):
+            score = abs(dy) / max(height, 1e-6) + 100
+        else:
+            continue
+        value = _clean_text(text.get("text"))
+        if not value:
+            continue
+        if best is None or score < best[0]:
+            best = (score, value)
+    return best[1] if best else None
+
+
+def _normalize_scale(value):
+    text = value.group(0) if hasattr(value, "group") else str(value)
+    match = SCALE_VALUE.search(text)
+    if not match:
+        return None
+    return match.group(0).replace("：", ":").replace(" ", "")
+
+
+def _normalize_date(value):
+    text = value.group(0) if hasattr(value, "group") else str(value)
+    match = DATE_VALUE.search(text)
+    if not match:
+        return None
+    year, month, day = match.group(1), int(match.group(2)), match.group(3)
+    result = f"{year}-{month:02d}"
+    if day:
+        result += f"-{int(day):02d}"
+    return result
+
+
+def _labelled_title_value(texts, label_pattern, value_pattern, normalize):
+    for text in texts:
+        raw = _clean_text(text.get("text"))
+        if not raw:
+            continue
+        match = label_pattern.search(raw)
+        if not match:
+            continue
+        tail = _clean_text(raw[match.end():])
+        candidate = tail or _near_title_value(text, texts)
+        if not candidate:
+            continue
+        if value_pattern is None:
+            return candidate.split()[0] if " " in candidate else candidate
+        found = value_pattern.search(candidate)
+        if found:
+            normalized = normalize(found)
+            if normalized:
+                return normalized
+    return None
+
+
+def frame_title_meta(frame_box, texts):
+    """从图框内的图签文字提取图号、比例、日期；没有明确标注时尽量保守地留空。"""
+    inside = [
+        text
+        for text in (texts or [])
+        if text.get("anchor") and cad_core.point_in_bbox(text["anchor"], frame_box)
+    ]
+    drawing_no = _labelled_title_value(inside, DRAWING_NO_LABEL, None, None)
+    scale = _labelled_title_value(inside, SCALE_LABEL, SCALE_VALUE, _normalize_scale)
+    date = _labelled_title_value(inside, DATE_LABEL, DATE_VALUE, _normalize_date)
+    if scale is None:
+        values = {
+            _normalize_scale(match)
+            for text in inside
+            for match in SCALE_VALUE.finditer(_clean_text(text.get("text")))
+        }
+        values.discard(None)
+        if len(values) == 1:
+            scale = next(iter(values))
+    if date is None:
+        values = {
+            _normalize_date(match)
+            for text in inside
+            for match in DATE_VALUE.finditer(_clean_text(text.get("text")))
+        }
+        values.discard(None)
+        if len(values) == 1:
+            date = next(iter(values))
+    return {"drawing_no": drawing_no, "scale": scale, "date": date}
+
+
 def select_plan_frame(plans):
     """从候选图框里挑唯一明确的建筑平面，返回 (frame_id, 理由)。
 
@@ -173,6 +285,8 @@ def describe_plans(collected, records=None, source=None):
     for index, frame in enumerate(frames, start=1):
         box = frame["bbox"]
         label = frame.get("label") or frame.get("largestText") or ""
+        inside_texts = [text for text in texts if cad_core.point_in_bbox(text["anchor"], box)]
+        title_meta = frame_title_meta(box, texts)
         plan = {
             "index": index,
             "frame": frame["id"],
@@ -180,9 +294,12 @@ def describe_plans(collected, records=None, source=None):
             "kind": frame_kind(label),
             "floor": frame_level(label),
             "revision": frame_revision(label),
+            "drawing_no": title_meta["drawing_no"],
+            "scale": title_meta["scale"],
+            "date": title_meta["date"],
             "bbox": [round(value, 1) for value in box],
             "size": [round(box[2] - box[0], 1), round(box[3] - box[1], 1)],
-            "texts": sum(1 for text in texts if cad_core.point_in_bbox(text["anchor"], box)),
+            "texts": len(inside_texts),
         }
         if source is not None:
             plan["source"] = str(source)
@@ -225,6 +342,12 @@ def format_plan_list(plans, *, with_layers=True):
             parts.append(f"楼层 {plan['floor']}")
         if plan.get("revision"):
             parts.append(f"修订 {plan['revision']}")
+        if plan.get("drawing_no"):
+            parts.append(f"图号 {plan['drawing_no']}")
+        if plan.get("scale"):
+            parts.append(f"比例 {plan['scale']}")
+        if plan.get("date"):
+            parts.append(f"日期 {plan['date']}")
         if "entities" in plan:
             parts.append(f"图元 {plan['entities']} 个")
         lines.append("  " + "  ".join(parts))

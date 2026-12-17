@@ -205,6 +205,12 @@ def format_catalog(catalog):
                 parts.append("楼层 %s" % frame["floor"])
             if frame.get("revision"):
                 parts.append("修订 %s" % frame["revision"])
+            if frame.get("drawing_no"):
+                parts.append("图号 %s" % frame["drawing_no"])
+            if frame.get("scale"):
+                parts.append("比例 %s" % frame["scale"])
+            if frame.get("date"):
+                parts.append("日期 %s" % frame["date"])
             if "entities" in frame:
                 parts.append("图元 %d 个" % int(frame["entities"]))
             lines.append("  " + "  ".join(parts))

@@ -660,6 +660,33 @@ def test_frame_metadata():
     check("修订号：V1.2", plan_frames.frame_revision("一层平面图 V1.2"), "V1.2")
     check("无修订号返回空", plan_frames.frame_revision("一层平面图"), None)
 
+    inline_meta = plan_frames.frame_title_meta([0, 0, 4000, 2000], [
+        {"text": "图号：建施-01", "anchor": (100, 1800), "height": 100},
+        {"text": "比例 1：100", "anchor": (100, 1600), "height": 100},
+        {"text": "出图日期 2026-12-17", "anchor": (100, 1400), "height": 100},
+    ])
+    check("图签图号", inline_meta["drawing_no"], "建施-01")
+    check("图签比例", inline_meta["scale"], "1:100")
+    check("图签日期", inline_meta["date"], "2026-12-17")
+    adjacent_meta = plan_frames.frame_title_meta([0, 0, 4000, 2000], [
+        {"text": "图号", "anchor": (100, 1800), "height": 100},
+        {"text": "建施-02", "anchor": (400, 1800), "height": 100},
+        {"text": "比例", "anchor": (100, 1600), "height": 100},
+        {"text": "1:50", "anchor": (400, 1600), "height": 100},
+        {"text": "日期", "anchor": (100, 1400), "height": 100},
+        {"text": "2026年1月5日", "anchor": (400, 1400), "height": 100},
+    ])
+    check("相邻单元格图号", adjacent_meta["drawing_no"], "建施-02")
+    check("相邻单元格比例", adjacent_meta["scale"], "1:50")
+    check("相邻单元格日期", adjacent_meta["date"], "2026-01-05")
+    fallback_meta = plan_frames.frame_title_meta([0, 0, 4000, 2000], [
+        {"text": "1:200", "anchor": (100, 1800), "height": 100},
+        {"text": "2026.3", "anchor": (100, 1600), "height": 100},
+    ])
+    check("无标签时比例回退", fallback_meta["scale"], "1:200")
+    check("无标签时日期回退", fallback_meta["date"], "2026-03")
+    check("无图号时留空", fallback_meta["drawing_no"], None)
+
     plans = [
         {"frame": "frame-1", "label": "一层平面图 修订A", "floor": "1F", "revision": "A"},
         {"frame": "frame-2", "label": "南立面图"},
@@ -711,7 +738,7 @@ def test_drawing_catalog():
         return
     import plan_catalog
 
-    def make_sheet(path, titles):
+    def make_sheet(path, titles, metas=None):
         doc = ezdxf.new("R2010")
         doc.units = ezdxf.units.MM
         msp = doc.modelspace()
@@ -723,15 +750,33 @@ def test_drawing_catalog():
                 dxfattribs={"layer": "0"},
             )
             msp.add_text(title, height=400, dxfattribs={"layer": "TITLE"}).set_placement((offset + 3000, 7000))
+            if metas and index < len(metas) and metas[index]:
+                y = 6000
+                for line in metas[index]:
+                    msp.add_text(line, height=200, dxfattribs={"layer": "TITLE"}).set_placement((offset + 500, y))
+                    y -= 300
         doc.saveas(str(path))
 
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "项目图纸"
         folder.mkdir()
         multi = folder / "multi.dxf"
-        make_sheet(multi, ["一层平面图", "二层平面图", "南立面图", "门窗表"])
+        make_sheet(
+            multi,
+            ["一层平面图", "二层平面图", "南立面图", "门窗表"],
+            metas=[
+                ["图号：建施-01", "比例 1:100", "日期 2026-12-17"],
+                ["图号：建施-02", "比例 1:100", "日期 2026-12-17"],
+                None,
+                None,
+            ],
+        )
         single = folder / "single.dxf"
-        make_sheet(single, ["一层平面图 修订A", "南立面图"])
+        make_sheet(
+            single,
+            ["一层平面图 修订A", "南立面图"],
+            metas=[["图号：建施-03", "比例 1:50", "日期 2026-12-17"], None],
+        )
         (folder / "zz_copy_of_single.dxf").write_bytes(single.read_bytes())
         bad = folder / "bad.dxf"
         bad.write_text("not a dxf", encoding="utf-8")
@@ -753,10 +798,20 @@ def test_drawing_catalog():
             [(frame["kind"], frame["floor"]) for frame in multi_frames],
             [("plan", "1F"), ("plan", "2F"), ("elevation", None), ("note", None)],
         )
+        check(
+            "图框带图号比例日期",
+            (multi_frames[0]["drawing_no"], multi_frames[0]["scale"], multi_frames[0]["date"]),
+            ("建施-01", "1:100", "2026-12-17"),
+        )
         check("多平面不自动选择", by_name["multi.dxf"]["selection"]["frame"], None)
         check("多平面给出原因", "2 个平面图框" in by_name["multi.dxf"]["selection"]["reason"], True)
         single_frames = by_name["single.dxf"]["frames"]
         check("单平面图框带修订号", single_frames[0]["revision"], "A")
+        check(
+            "单平面图框带图号与比例",
+            (single_frames[0]["drawing_no"], single_frames[0]["scale"]),
+            ("建施-03", "1:50"),
+        )
         check("单平面自动选择", by_name["single.dxf"]["selection"]["frame"], single_frames[0]["frame"])
         check("自动选择理由含修订", "修订 A" in by_name["single.dxf"]["selection"]["reason"], True)
         check(
@@ -767,6 +822,7 @@ def test_drawing_catalog():
         text = plan_catalog.format_catalog(catalog)
         check("文本目录含标题", "图纸目录" in text, True)
         check("文本目录含楼层与修订", "楼层 1F" in text and "修订 A" in text, True)
+        check("文本目录含图号比例日期", "图号 建施-01" in text and "比例 1:100" in text and "日期 2026-12-17" in text, True)
         check("文本目录含去重与失败说明", "重复文件" in text and "读取失败" in text, True)
 
         out_path = Path(tmp) / "catalog.json"
