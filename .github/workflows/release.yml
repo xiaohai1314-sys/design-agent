@@ -98,6 +98,8 @@ jobs:
         run: npm run build
 
       - name: 验证待发布提交
+        env:
+          UI_SMOKE_REQUIRE_SANDBOX: '1'
         run: |
           npm run typecheck
           npm run check:structure

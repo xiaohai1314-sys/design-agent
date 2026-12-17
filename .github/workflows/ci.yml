@@ -74,8 +74,11 @@ jobs:
       - name: 运行时回放基线
         run: npm run test:replay
 
-      # 独立 userData + CDP 驱动真实 Electron 界面，不打扰用户正在使用的实例
+      # 独立 userData + CDP 驱动真实 Electron 界面，不打扰用户正在使用的实例；
+      # 严格验证正常启动（Chromium 沙箱开启），禁止自动回退 --no-sandbox。
       - name: UI 冒烟（CDP）
+        env:
+          UI_SMOKE_REQUIRE_SANDBOX: '1'
         run: npm run test:ui
 
       - name: 逐项附加检查
