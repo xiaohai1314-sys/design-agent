@@ -583,6 +583,8 @@ def _calibrate_facade_windows(floors, view, mapping):
                             if new_h >= 250.0:
                                 o["sill"] = r(new_sill)
                                 o["height"] = r(new_h)
+                                o["sill_source"] = "elevation"
+                                o["height_source"] = "elevation"
                                 if wb.get("bays") and wb["bays"] >= 2:
                                     o["mullions"] = int(wb["bays"])
                                 calibrated += 1
@@ -604,6 +606,8 @@ def _calibrate_facade_windows(floors, view, mapping):
                         sill_low = round(wz0 - fz, 1)
                         o["sill"] = r(sill_low)
                         o["height"] = r(fh - sill_low)
+                        o["sill_source"] = "elevation"
+                        o["height_source"] = "elevation"
                         o["full_height"] = r(wz1 - wz0)
                         o["spanning"] = "lower"
                         if wb.get("bays") and wb["bays"] >= 2:

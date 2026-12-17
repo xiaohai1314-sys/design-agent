@@ -13,6 +13,7 @@ from plan_geom import bbox_of, clip_polygon_to_box
 from plan_mesh_cuts import floor_grid, validate_spans
 from plan_export_glb import export_plan_or_building_to_glb
 from plan_glb_verify import iter_plans, verify_model
+import plan_original_check
 
 
 def sha256(path):
@@ -182,6 +183,18 @@ def run_pipeline(source, job_dir, verify_only=False):
     data, repairs, blockers, assumptions = prepare_source(raw)
     if isinstance(data, dict) and data.get('schema') == 'design-agent/building@1':
         assumptions.extend(str(note) for note in data.get('assumptions', []))
+    # 原图独立核对：重新提取原始 DWG/DXF 的洞口基线，拦截从提取结果里删窗/改尺寸等模型与源数据自洽但原图不一致的情况
+    original_check = None
+    if not blockers:
+        try:
+            original_check = plan_original_check.check_data(data)
+            for issue in original_check.get('issues') or []:
+                if issue.get('severity') == 'error':
+                    blockers.append('原图独立核对：' + str(issue.get('message') or issue.get('kind')))
+            for skipped in original_check.get('skipped') or []:
+                assumptions.append('原图独立核对未执行：' + str(skipped.get('reason')))
+        except Exception as error:
+            assumptions.append('原图独立核对未执行：' + str(error))
     if verify_only:
         previous = json.loads(report_path.read_text(encoding='utf-8'))
         if previous.get('readyToDeliver') is not True or previous.get('blockers') != []:
@@ -224,8 +237,15 @@ def run_pipeline(source, job_dir, verify_only=False):
         'nextStep': next_step,
         'checks': len(verified['results']) if verified else 0,
         'triangles': verified['triangles'] if verified else 0,
+        **({'originalCheck': {
+            'ok': original_check['ok'],
+            'summary': original_check.get('summary'),
+            'issues': original_check.get('issues') or [],
+        }} if original_check else {}),
     }
     if not verify_only:
+        if original_check:
+            write_json(job_dir / 'acceptance' / 'original-check.json', original_check)
         if verified:
             if assumptions:
                 for entry in verified['expectations']:

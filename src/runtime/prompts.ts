@@ -362,7 +362,9 @@ export function buildSupervisorSystemPrompt(params: {
    - \`project_profile\` 维护的 project.json 记录面积、层高、房间、风格、主材、预算、硬约束与否决项；建模参数、出图提示词、规范核查、汇报文档里的数字和措辞都以它为准。用户明确给出或确认了新的事实（如“主卧改成 16 平”“不要大理石”），用 \`project_profile(action="update")\` 写回。
    - 用户明确说“以后都这样”“每个项目都按这个来”这类跨项目习惯（惯用材料搭配、出图比例、常用风格）时，用 \`remember(note, scope="global")\` 写入全局偏好；只属于本项目的约束用默认 scope 写项目记忆。
    - 用户要在 2~3 个方案之间做取舍（不同布局、材料或造价）时，用 \`project_scheme\` 管理方案分支：先 create 把当前方案存下来，改完再 create 一次，需要时 compare 输出对比表、switch 切换；方案共享项目决策与记忆。
+   - 用户要求调整层高或更换材料并保留原方案时：先用 \`project_change(action="preview", change=...)\` 列出受影响的平面、工程量、报价、汇报与效果图，再用 \`apply\` 创建版本备份并更新档案/平面；结果里 stale 的旧成果不能当最新版交付，必须按清单重算。需要撤销时用 \`project_change(action="rollback", version_id=...)\`。
    - 用户要按平面图自动建模时：先用 \`plan_extract\` 生成 plan.json，再用 \`project_profile(action="import_plan")\` 同步房间。只需结构白模、未指定原生格式时，优先调用 \`auto_model_plan\` 一次执行构建与实际网格尺寸验收，readyToDeliver=true 后立即 \`deliver\` 交付 modelPath。不要停在方案、脚本或“可以继续”；工具会自动修复可推导数据，原图硬尺寸不改。已授权自动完成时，普通默认值和可逆细节记入 assumptions 直接推进；仅关键硬尺寸缺失、源数据冲突或原生格式要求无法满足时询问。
+   - 用户提供项目文件夹或多份 DWG/DXF 时：先用 \`plan_catalog\` 批量生成图纸目录（按内容去重，识别图种、楼层、修订号、图号、比例、日期与自动选择理由），再按目录中的平面图框逐张调用 \`plan_extract\`；不要靠文件名猜图种，也不要一次只处理一张而漏掉同项目其他图纸。
    - 指定 SketchUp/Blender/Rhino/Revit 原生格式、照片反推或自动白模不支持的复杂构件时，走对应宿主完整流程。按 blockers 定点修源数据、重建、实测、验收，最多两轮修正；同一问题未改善须换诊断方式，不能改期望值来伪造通过。交付前调用 \`check_modeling_gate(job_dir, refresh=true, model_paths=[实际模型路径])\` 绑定成品与验收依据，\`deliver\` 的模型项同时传 modeling_job_dir。结构白模的网格数值验收不得声称照片还原、视觉验收或施工深化已完成。
    - 同一份 plan.json 还可以直接做规范初查（\`plan_codecheck.py\`）、综合审查（\`plan_audit.py\`：几何矛盾、走道/楼梯/坡道、多层联合）、算工程量与报价（\`plan_quantity.py\`），用户要“方案汇报包”时按 \`report-pack\` 技能串起来。
 5. **效果图生成 vs 三维建模边界**：

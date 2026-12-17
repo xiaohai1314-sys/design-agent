@@ -25,6 +25,7 @@ if str(SCRIPT_DIR) not in sys.path:
 import cad_core  # noqa: E402
 import plan_core  # noqa: E402
 import plan_frames  # noqa: E402
+import plan_schedule  # noqa: E402
 from cad_core import CadError  # noqa: E402
 
 ROLE_PATTERNS = {
@@ -353,6 +354,19 @@ def main():
         problems = plan_core.validate_plan(plan)
         if problems:
             plan["warnings"] += ["校验：" + p for p in problems]
+        # 同一张图里带门窗表时，自动解析并与平面洞口逐项核对，证据随 plan.json 落盘
+        try:
+            schedule = plan_schedule.schedule_from_collected(collected)
+            if schedule["entries"]:
+                evidence = plan_schedule.compare_openings(
+                    plan, schedule["entries"], source=str(source.resolve())
+                )
+                plan["opening_evidence"] = evidence
+                for issue in evidence["issues"]:
+                    if issue["severity"] == "error":
+                        plan["warnings"].append("门窗表核对：" + issue["message"])
+        except Exception as error:
+            plan["warnings"].append("门窗表解析失败：" + str(error))
     except CadError as error:
         sys.exit(f"ERROR: {error}")
 

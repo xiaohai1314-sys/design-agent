@@ -34,7 +34,7 @@ DWG 首次使用时自动转换并缓存。遍历整张图的结果（文字、�
 
 用户要**按自己的户型平面图建三维模型**时，不要手工读线再现写建模脚本，先把平面图转成结构化的 plan.json：
 
-> 优先用 `plan_extract` / `plan_building` / `plan_check` / `plan_quantity` / `plan_furnish` 五个工具（参数类型化、路径限定在工作区内、直接返回 JSON 摘要），下面命令行里写的参数与工具一一对应。只有工具没覆盖的用法才退回 `execute` 跑脚本。
+> 优先用 `plan_extract` / `plan_building` / `plan_catalog` / `plan_check` / `plan_quantity` / `plan_furnish` 六个工具（参数类型化、路径限定在工作区内、直接返回 JSON 摘要），下面命令行里写的参数与工具一一对应。只有工具没覆盖的用法才退回 `execute` 跑脚本。
 
 ```bash
 python <技能目录>/scripts/plan_extract.py 平面图.dwg [--frame N | --bbox x0,y0,x1,y1] [--height 2800] [--building-type residential] [--ground-layer 图层] [--canopy-layer 图层] [--trim-layer 图层]
@@ -46,6 +46,8 @@ python <技能目录>/scripts/plan_extract.py 平面图.dwg [--frame N | --bbox 
 ```bash
 python <技能目录>/scripts/plan_catalog.py 项目图纸目录 [--out catalog.json] [--with-entities]
 ```
+
+- **门窗表核对**：图纸里带门窗表时，`plan_extract.py` 会自动解析门窗表图框并与平面洞口逐项核对，把证据与冲突写入 `plan.json` 的 `opening_evidence`（漏项、数量不符、尺寸不符、表外洞口），错误同时进入 `warnings`。也可单独运行 `plan_schedule.py <图纸> --plan <plan.json>`；立面校准后的窗台/窗高会带 `sill_source=height_source=elevation` 标记，随证据一并保留。
 - 天正常把几十个图幅平铺在同一张图纸边框里。这种图按「带图名的闭合矩形」分幅（图名如「一层平面图」「南立面图」），不是按包含关系——它们全被外面那张图纸边框包着，按嵌套图框的规则会被当成内边框丢掉。所以一份施工图能列出几十个图幅，选平面图那个再提取。
 - 没有图框的图纸按整张处理，行为和以前一样。
 - 输出 `<当前目录>/.design-agent/plans/<图名>.plan.json`：墙体中心线与厚度、挂在墙上的门窗洞口（偏移、宽、窗台、高、平开 / 推拉）、柱（中心、截面、高）、房间轮廓与面积，坐标单位统一为毫米、以外包框左下角为原点。柱是单独输出的——不给的话模型里就没有柱。
@@ -68,6 +70,7 @@ python <技能目录>/scripts/plan_catalog.py 项目图纸目录 [--out catalog.
 ### 自动图纸结构白模
 
 - 用户没有指定原生宿主格式、只需三维结构白模时，提取后调用 `auto_model_plan(plan_path)`：工具执行派生数据修复、GLB 导出、真实顶点回读、墙体位置/尺寸/体积、洞口空腔与柱/地面核对。源图纸不改，修复后的源快照、实测和报告随任务包保存。
+- **原图独立核对**：自动建模前会用原始 DWG/DXF 重新提取基线，与当前平面逐项比对，拦截从提取结果删掉/改动洞口、重叠洞口、无效房间轮廓和漏图层；人工审核确认（`review.status=confirmed`）或构件 `manual=true` 的改动记为提示，不当作错误。也可单独运行 `plan_original_check.py --plan <plan.json>`；核对结果写入 `acceptance/original-check.json`。
 - `readyToDeliver=true` 后立即 `deliver` 交付返回的 `modelPath`；交付工具会再次实测并检查源数据与模型是否变化。不要停在“脚本已写好”或询问是否继续。
 - `readyToDeliver=false` 时按 blockers 修正提取结果后重调；不能改用户硬尺寸来消除偏差。水平或竖直墙扣柱、正交地面扣柱可直接建模并复验。若返回 `review_tangent_source`，先核对图框、图层映射和已有 T3 副本，不能直接忽略未核实图层。斜墙或弧墙扣柱、多层楼梯穿板等未覆盖能力需切换相应宿主，原生模型通过 `check_modeling_gate(job_dir, refresh=true, model_paths=[模型路径])` 登记，再在 deliver 模型项传 `modeling_job_dir`。
 - 这条路径验收的是图纸结构网格，不等于照片还原、施工深化或视觉验收。来源中的默认值与推断项随 assumptions 如实说明。
@@ -214,3 +217,17 @@ python cad.py export 施工图.dwg --frame 5 --layer 墙,WALL --origin bbox --ou
 - 按图层或类型查几何时尽量带上 `--layer`、`--type`：它们在离散曲线之前就过滤，范围里不要的图元不会被白白展开。
 - `render` 出现"字高偏小"时，要缩小范围（`--frame`/`--bbox`），不要加大像素；出图空白且 `info` 提示多数实体在关闭的图层上时，加 `--all-layers`。
 - 出现 `CAD_RENDER_DEGRADED` 说明有较多实体没画出来，不能单凭图片判断某样东西"不存在"。
+
+## 设计变更联动：project_change.py
+
+修改层高或材料并保留原方案时，用 `project_change.py`（或运行时工具 `project_change`）先预览再应用：
+
+```bash
+python <技能目录>/scripts/project_change.py --root <项目根目录> --action preview --change '{"storey_height_mm":3900,"level":3}'
+python <技能目录>/scripts/project_change.py --root <项目根目录> --action apply --change '{"material_change":{"from":"石材","to":"铝板"}}'
+python <技能目录>/scripts/project_change.py --root <项目根目录> --action rollback --version-id <版本号>
+```
+
+- 影响范围覆盖项目档案、平面/整楼、工程量、报价、汇报与效果图；应用时在 `.design-agent/versions/<version_id>/` 备份被修改的源文件并写入变更清单。
+- 被影响但尚未重算的旧成果列入 `stale`，不能当作最新版交付；层高变更只调整与旧层高一致的墙高，保留人工矮墙等非统一层高墙体。
+- 回滚会恢复该版本修改过的档案与平面文件，并保留回滚记录。

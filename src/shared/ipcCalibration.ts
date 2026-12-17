@@ -12,6 +12,20 @@ export interface CalibrationFrameInfo {
   label: string
   kind: 'plan' | 'elevation' | 'section' | 'ignore'
   level: number | 'roof' | null
+  /** 图名推断的楼层标签（如 1F / B1 / 屋顶层），用于展示与核对 */
+  floor_label?: string | null
+  /** 图签修订号（如 A / B / 2） */
+  revision?: string | null
+  /** 图签图号（如 建施-01） */
+  drawing_no?: string | null
+  /** 图签比例（如 1:100） */
+  scale?: string | null
+  /** 图签日期（YYYY-MM-DD 或 YYYY-MM） */
+  date?: string | null
+  /** 是否为图框规则自动选中的平面 */
+  auto_selected?: boolean
+  /** 自动选择理由 */
+  selection_reason?: string | null
   bbox: [number, number, number, number]
   size_mm: [number, number]
   entities: number

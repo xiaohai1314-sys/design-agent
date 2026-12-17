@@ -837,6 +837,219 @@ def test_drawing_catalog():
             check("命令行结果与函数一致", saved["summary"]["frames"], catalog["summary"]["frames"])
 
 
+def test_opening_schedule():
+    section("门窗表：解析与平面洞口逐项核对")
+    import plan_schedule
+
+    texts = [
+        {"text": "门窗表", "anchor": (0, 1000), "height": 400},
+        {"text": "编号", "anchor": (0, 800), "height": 200},
+        {"text": "洞口尺寸", "anchor": (1000, 800), "height": 200},
+        {"text": "数量", "anchor": (2000, 800), "height": 200},
+        {"text": "M0921", "anchor": (0, 600), "height": 200},
+        {"text": "900×2100", "anchor": (1000, 600), "height": 200},
+        {"text": "1", "anchor": (2000, 600), "height": 200},
+        {"text": "C1515", "anchor": (0, 400), "height": 200},
+        {"text": "1500×1500", "anchor": (1000, 400), "height": 200},
+        {"text": "2", "anchor": (2000, 400), "height": 200},
+        {"text": "C1212", "anchor": (0, 200), "height": 200},
+        {"text": "1200×1200", "anchor": (1000, 200), "height": 200},
+        {"text": "1", "anchor": (2000, 200), "height": 200},
+    ]
+    entries = plan_schedule.parse_schedule_texts(texts)
+    check("解析门窗表条目数", len(entries), 3)
+    check(
+        "解析门编号与尺寸",
+        (entries[0]["code"], entries[0]["width"], entries[0]["height"], entries[0]["count"]),
+        ("M0921", 900, 2100, 1),
+    )
+    check("解析窗数量", (entries[1]["code"], entries[1]["count"]), ("C1515", 2))
+    cells = plan_schedule.parse_schedule_texts([
+        {"text": "PC1815", "anchor": (0, 200), "height": 200},
+        {"text": "1800", "anchor": (1000, 200), "height": 200},
+        {"text": "1500", "anchor": (1400, 200), "height": 200},
+        {"text": "2", "anchor": (2000, 200), "height": 200},
+    ])
+    check(
+        "解析分列尺寸",
+        (cells[0]["code"], cells[0]["width"], cells[0]["height"], cells[0]["count"]),
+        ("PC1815", 1800, 1500, 2),
+    )
+
+    plan = {
+        "schema": "design-agent/plan@1",
+        "level": 1,
+        "walls": [{"id": "W1", "start": [0, 0], "end": [10000, 0], "thickness": 200, "height": 2800}],
+        "openings": [
+            {"id": "D1", "type": "door", "code": "M0921", "wall": "W1", "offset": 1000, "width": 900, "height": 2100, "sill": 0},
+            {"id": "O1", "type": "window", "code": "C1515", "wall": "W1", "offset": 3000, "width": 1500, "height": 1500, "sill": 900},
+            {"id": "O2", "type": "window", "code": "C1815", "wall": "W1", "offset": 6000, "width": 1800, "height": 1500, "sill": 900},
+        ],
+        "rooms": [],
+    }
+    report = plan_schedule.compare_openings(plan, entries, source="x.dxf")
+    kinds = {issue["kind"] for issue in report["issues"]}
+    check("门窗表核对不通过", report["ok"], False)
+    check("检出数量不符", "count_mismatch" in kinds, True)
+    check("检出表外洞口", "not_in_schedule" in kinds, True)
+    check(
+        "检出漏项",
+        any(issue["kind"] == "missing_in_plan" and issue["code"] == "C1212" for issue in report["issues"]),
+        True,
+    )
+    check("证据带平面与门窗表来源", all(any(s["kind"] == "plan" for s in item["sources"]) for item in report["evidence"]), True)
+
+    size_plan = {
+        "schema": "design-agent/plan@1",
+        "level": 1,
+        "walls": [{"id": "W1", "start": [0, 0], "end": [10000, 0], "thickness": 200, "height": 2800}],
+        "openings": [
+            {"id": "O1", "type": "window", "code": "C1515", "wall": "W1", "offset": 3000, "width": 1500, "height": 1500, "sill": 900},
+        ],
+        "rooms": [],
+    }
+    size_report = plan_schedule.compare_openings(
+        size_plan, [{"code": "C1515", "width": 1800, "height": 1500, "count": 1}], source="x.dxf"
+    )
+    check("检出尺寸不符", any(issue["kind"] == "size_mismatch" for issue in size_report["issues"]), True)
+
+
+def test_original_check():
+    section("原图独立核对：漏窗、重叠洞口与人工修改")
+    from unittest import mock
+    import plan_original_check
+
+    baseline = {
+        "openings": [
+            {"id": "O1", "type": "window", "code": "C1515", "wall": "W1", "offset": 1000, "width": 1500, "height": 1500, "sill": 900},
+            {"id": "O2", "type": "door", "code": "M0921", "wall": "W1", "offset": 4000, "width": 900, "height": 2100, "sill": 0},
+        ]
+    }
+    base_plan = {
+        "schema": "design-agent/plan@1",
+        "source": {"file": str(Path(__file__).resolve()), "frame": "frame-1"},
+        "walls": [{"id": "W1", "start": [0, 0], "end": [10000, 0], "thickness": 200, "height": 2800}],
+        "openings": [
+            {"id": "O1", "type": "window", "code": "C1515", "wall": "W1", "offset": 1000, "width": 1500, "height": 1500, "sill": 900},
+            {"id": "O2", "type": "door", "code": "M0921", "wall": "W1", "offset": 4000, "width": 900, "height": 2100, "sill": 0},
+        ],
+        "rooms": [],
+    }
+    with mock.patch.object(plan_original_check, "_extract_baseline", return_value=baseline):
+        ok_report = plan_original_check.check_plan(base_plan)
+        check("原图一致时通过", ok_report["ok"], True)
+
+        deleted = json.loads(json.dumps(base_plan))
+        deleted["openings"] = [opening for opening in deleted["openings"] if opening["id"] != "O1"]
+        missing_report = plan_original_check.check_plan(deleted)
+        check("删掉一扇窗被检出", missing_report["ok"], False)
+        missing_issue = next((issue for issue in missing_report["issues"] if issue["kind"] == "missing_opening"), None)
+        check("漏窗定位到墙段与编号", (missing_issue or {}).get("wall"), "W1")
+        check("漏窗编号", (missing_issue or {}).get("code"), "C1515")
+
+        overlap = json.loads(json.dumps(base_plan))
+        overlap["openings"].append(
+            {"id": "O3", "type": "window", "code": "C1815", "wall": "W1", "offset": 4200, "width": 1800, "height": 1500, "sill": 900}
+        )
+        overlap_report = plan_original_check.check_plan(overlap)
+        check("重叠洞口被检出", any(issue["kind"] == "overlapping_openings" for issue in overlap_report["issues"]), True)
+
+        manual = json.loads(json.dumps(base_plan))
+        manual["review"] = {"status": "confirmed", "count": 1}
+        manual["openings"].append(
+            {"id": "O4", "type": "window", "code": "C1212", "wall": "W1", "offset": 7000, "width": 1200, "height": 1200, "sill": 900, "manual": True}
+        )
+        manual_report = plan_original_check.check_plan(manual)
+        check("已确认的人工新增不算错误", manual_report["ok"], True)
+        check("人工新增记为 info", any(issue["kind"] == "manual_opening_addition" and issue["severity"] == "info" for issue in manual_report["issues"]), True)
+
+    no_source = dict(base_plan)
+    no_source.pop("source")
+    skipped = plan_original_check.check_plan(no_source)
+    check("无原图来源时跳过", (skipped["ok"], bool(skipped.get("skipped"))), (True, True))
+
+
+def test_project_change():
+    section("设计变更联动：影响分析、版本备份与回滚")
+    import project_change
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plans_dir = root / ".design-agent" / "plans"
+        report_dir = root / ".design-agent" / "report"
+        plans_dir.mkdir(parents=True)
+        report_dir.mkdir(parents=True)
+        profile_path = root / ".design-agent" / "project.json"
+        profile_path.write_text(
+            json.dumps(
+                {
+                    "schema": "design-agent/project@1",
+                    "storey_height_mm": 3000,
+                    "storey_height_source": "user",
+                    "storey_height_status": "confirmed",
+                    "materials": [{"item": "外墙", "spec": "石材"}],
+                    "schemes": [{"id": "S1", "name": "方案一", "render_images": ["render.png"]}],
+                    "decisions": [],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (root / "render.png").write_bytes(b"png")
+        plan = {
+            "schema": "design-agent/plan@1",
+            "storey": {"height": 3000},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [6000, 0], "thickness": 200, "height": 3000},
+                {"id": "W2", "start": [0, 0], "end": [0, 4000], "thickness": 200, "height": 1200},
+            ],
+            "openings": [],
+            "rooms": [],
+        }
+        plan_path = plans_dir / "plan.plan.json"
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        (report_dir / "quantity.json").write_text(json.dumps({"storey_height": 3000}), encoding="utf-8")
+        (report_dir / "deck.json").write_text(json.dumps({"project_profile": str(profile_path)}), encoding="utf-8")
+        (report_dir / "方案汇报.html").write_text("<html></html>", encoding="utf-8")
+
+        preview = project_change.compute_impact(root, profile_path, {"storey_height_mm": 3900})
+        kinds = {entry["kind"] for entry in preview["affected"]}
+        check("预览不修改档案", json.loads(profile_path.read_text(encoding="utf-8"))["storey_height_mm"], 3000)
+        check(
+            "影响包含档案/平面/工程量/汇报/效果图",
+            {"profile", "plan", "quantity", "report", "render"} <= kinds,
+            True,
+        )
+        applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_test")
+        check("应用成功", applied["ok"], True)
+        updated_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        check("档案层高已更新", updated_profile["storey_height_mm"], 3900)
+        check("记录变更决策", any("3900" in decision["text"] for decision in updated_profile["decisions"]), True)
+        updated_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        check("平面层高已更新", updated_plan["storey"]["height"], 3900)
+        check("统一层高墙随层高更新", updated_plan["walls"][0]["height"], 3900)
+        check("矮墙高度保留", updated_plan["walls"][1]["height"], 1200)
+        check("旧成果标记过期", any("deck.json" in item for item in applied["stale"]), True)
+
+        rolled = project_change.rollback_change(root, "v_test")
+        check("回滚成功", rolled["ok"], True)
+        check("回滚恢复档案层高", json.loads(profile_path.read_text(encoding="utf-8"))["storey_height_mm"], 3000)
+        check("回滚恢复平面层高", json.loads(plan_path.read_text(encoding="utf-8"))["storey"]["height"], 3000)
+        check("回滚恢复矮墙", json.loads(plan_path.read_text(encoding="utf-8"))["walls"][1]["height"], 1200)
+
+        material = project_change.apply_change(
+            root, profile_path, {"material_change": {"from": "石材", "to": "铝板"}}, version_id="v_mat"
+        )
+        check("材料变更应用成功", material["ok"], True)
+        updated_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        check(
+            "材料变更写入档案",
+            any("铝板" in str(item.get("spec")) for item in updated_profile["materials"]),
+            True,
+        )
+        check("材料变更标记效果图过期", any("render.png" in item for item in material["stale"]), True)
+
+
 def test_opening_width_from_code():
     section("门窗宽度：实测比编号小 2.5% 时以编号为准")
     import plan_core
@@ -2582,6 +2795,7 @@ def test_calibration_workbench():
         # Frame 1：一层平面图（使用缩写图层 QT 测试未自动命中墙层提示 + 悬停高亮矢量）
         msp.add_lwpolyline([(0, 0), (12000, 0), (12000, 9000), (0, 9000)], close=True, dxfattribs={"layer": "FRAME"})
         msp.add_text("一层平面图", dxfattribs={"layer": "TITLE", "height": 500}).set_placement((4500, 500))
+        msp.add_text("图号：建施-01 比例 1:100 日期 2026-12-17", dxfattribs={"layer": "TITLE", "height": 200}).set_placement((500, 800))
         # 外墙双线（x=2000..8000, y=2000..6000, 墙厚 200，画在 QT 层）
         for pts in (
             [(1900, 1900), (8100, 1900)], [(2100, 2100), (7900, 2100)],
@@ -2607,6 +2821,16 @@ def test_calibration_workbench():
         ins = json.loads(r_ins.stdout)
         check("inspect 分出 2 个图幅", len(ins["frames"]), 2)
         check("图幅角色自动识别为 plan + elevation", [f["kind"] for f in ins["frames"]], ["plan", "elevation"])
+        check(
+            "inspect 输出图框元数据",
+            (
+                ins["frames"][0].get("floor_label"),
+                ins["frames"][0].get("drawing_no"),
+                ins["frames"][0].get("scale"),
+                ins["frames"][0].get("date"),
+            ),
+            ("1F", "建施-01", "1:100", "2026-12-17"),
+        )
         check("图幅缩略图文件已生成", all(f["thumb"] and Path(f["thumb"]).exists() for f in ins["frames"]), True)
         check("未命中常规 WALL 层时体检给出映射提示", any(c["code"] == "no_auto_wall" for c in ins["checks"]), True)
 
@@ -4444,6 +4668,9 @@ def main():
     test_extract_multi_frame()
     test_frame_metadata()
     test_drawing_catalog()
+    test_opening_schedule()
+    test_original_check()
+    test_project_change()
     test_extract_columns_and_codes()
     test_opening_width_from_code()
     test_room_confidence()

@@ -18,6 +18,7 @@ export const TOOL_NAMES = {
   // 平面图解析与校核（planTools.ts）
   PLAN_EXTRACT: 'plan_extract',
   PLAN_BUILDING: 'plan_building',
+  PLAN_CATALOG: 'plan_catalog',
   PLAN_CHECK: 'plan_check',
   PLAN_QUANTITY: 'plan_quantity',
   PLAN_FURNISH: 'plan_furnish',
@@ -65,6 +66,7 @@ export const TOOL_NAMES = {
   PPT_WORKBENCH: 'ppt_workbench',
   PROJECT_PROFILE: 'project_profile',
   PROJECT_SCHEME: 'project_scheme',
+  PROJECT_CHANGE: 'project_change',
   SAVE_SKILL: 'save_skill'
 } as const
 

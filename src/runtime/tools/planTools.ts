@@ -441,7 +441,67 @@ export function createPlanTools(params: {
     func: async ({ plan, edited }) => revisePlan(inside(plan, 'plan'), inside(edited, 'edited'))
   })
 
-  const tools: DynamicStructuredTool[] = [extractTool, buildingTool, checkTool, quantityTool, furnishTool, reviseTool]
+  const catalogTool = new DynamicStructuredTool({
+    name: TOOL_NAMES.PLAN_CATALOG,
+    description:
+      '扫描一个或多个图纸文件/项目目录，按文件内容去重并生成项目图纸目录：列出每个图框的来源、图名、图种（平面/立面剖面/目录说明/未知）、楼层、修订号、图号、比例、日期与自动选择理由。' +
+      '用户提供项目文件夹或多份 DWG/DXF 时，先调用它建立目录，再按目录中的平面图框逐张 plan_extract；单张损坏图纸只记入目录错误，不中断整批扫描。',
+    schema: z.object({
+      paths: z.array(z.string()).min(1).describe('图纸文件或目录路径（工作区内，或用户附件文件；支持 DWG/DXF）'),
+      with_entities: z.boolean().optional().describe('统计每个图框的图元数与主要图层（大图较慢）'),
+      recursive: z.boolean().optional().describe('目录是否递归扫描，默认 true'),
+      out: z.string().optional().describe('目录 JSON 输出路径，默认 .design-agent/plans/drawing-catalog.json；必须以 .json 结尾')
+    }),
+    func: async ({ paths, with_entities, recursive, out }) => {
+      const inputs = paths.map((path) => inside(path, 'paths', true))
+      const outPath = out ? outPathOf(out, ['.json']) : join(plansDir, 'drawing-catalog.json')
+      const args = [...inputs, '--out', outPath]
+      if (with_entities) args.push('--with-entities')
+      if (recursive === false) args.push('--no-recursive')
+      const result = await run('plan_catalog.py', args)
+      const catalog = loadJsonForDigest(outPath)
+      if (result.code === 0 && catalog && (catalog.summary as Record<string, any> | undefined)?.files_found === 0) {
+        return `未在指定路径找到 DWG/DXF 图纸：${inputs.join('、')}`
+      }
+      const data = catalog
+        ? {
+            schema: catalog.schema,
+            summary: catalog.summary,
+            files: (catalog.files as any[] | undefined)?.map((file) => ({
+              path: file.path,
+              name: file.name,
+              duplicate_of: file.duplicate_of,
+              error: file.error,
+              units: file.units,
+              selection: file.selection,
+              frames: (file.frames as any[] | undefined)?.map((frame) => ({
+                index: frame.index,
+                frame: frame.frame,
+                label: frame.label,
+                kind: frame.kind,
+                floor: frame.floor,
+                revision: frame.revision,
+                drawing_no: frame.drawing_no,
+                scale: frame.scale,
+                date: frame.date,
+                auto_selected: frame.auto_selected
+              }))
+            }))
+          }
+        : null
+      return render(result, outPath, data)
+    }
+  })
+
+  const tools: DynamicStructuredTool[] = [
+    extractTool,
+    buildingTool,
+    catalogTool,
+    checkTool,
+    quantityTool,
+    furnishTool,
+    reviseTool
+  ]
 
   const waitForPlanReview = params.waitForPlanReview
   if (waitForPlanReview) {
