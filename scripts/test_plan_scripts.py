@@ -702,6 +702,85 @@ def test_frame_metadata():
     check("清单显示自动选择理由", "自动选择：唯一图种为平面且无未知图框" in listing, True)
 
 
+def test_drawing_catalog():
+    section("图纸目录：多文件扫描、内容去重、图框元数据与选择理由")
+    try:
+        import ezdxf
+    except ImportError:
+        print("  ⚠️ 没有 ezdxf，跳过")
+        return
+    import plan_catalog
+
+    def make_sheet(path, titles):
+        doc = ezdxf.new("R2010")
+        doc.units = ezdxf.units.MM
+        msp = doc.modelspace()
+        for index, title in enumerate(titles):
+            offset = index * 20000
+            msp.add_lwpolyline(
+                [(offset, 0), (offset + 10000, 0), (offset + 10000, 8000), (offset, 8000)],
+                close=True,
+                dxfattribs={"layer": "0"},
+            )
+            msp.add_text(title, height=400, dxfattribs={"layer": "TITLE"}).set_placement((offset + 3000, 7000))
+        doc.saveas(str(path))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "项目图纸"
+        folder.mkdir()
+        multi = folder / "multi.dxf"
+        make_sheet(multi, ["一层平面图", "二层平面图", "南立面图", "门窗表"])
+        single = folder / "single.dxf"
+        make_sheet(single, ["一层平面图 修订A", "南立面图"])
+        (folder / "zz_copy_of_single.dxf").write_bytes(single.read_bytes())
+        bad = folder / "bad.dxf"
+        bad.write_text("not a dxf", encoding="utf-8")
+
+        catalog = plan_catalog.collect_catalog([folder])
+        check("目录 schema", catalog["schema"], "design-agent/drawing-catalog@1")
+        check("发现 4 个图纸文件", catalog["summary"]["files_found"], 4)
+        check("按内容去重后 3 个文件", catalog["summary"]["files_unique"], 3)
+        check("重复文件被记录", len(catalog["summary"]["duplicates"]), 1)
+        check("重复文件指向原件", catalog["summary"]["duplicates"][0]["duplicate_of"], str(single.resolve()))
+        check("读取失败被记录", len(catalog["summary"]["errors"]), 1)
+        by_name = {entry["name"]: entry for entry in catalog["files"]}
+        check("重复文件不再列图框", by_name["zz_copy_of_single.dxf"]["frames"], [])
+        check("读取失败文件带错误", bool(by_name["bad.dxf"]["error"]), True)
+        multi_frames = by_name["multi.dxf"]["frames"]
+        check("多图框文件列出 4 个图框", len(multi_frames), 4)
+        check(
+            "图框图种与楼层",
+            [(frame["kind"], frame["floor"]) for frame in multi_frames],
+            [("plan", "1F"), ("plan", "2F"), ("elevation", None), ("note", None)],
+        )
+        check("多平面不自动选择", by_name["multi.dxf"]["selection"]["frame"], None)
+        check("多平面给出原因", "2 个平面图框" in by_name["multi.dxf"]["selection"]["reason"], True)
+        single_frames = by_name["single.dxf"]["frames"]
+        check("单平面图框带修订号", single_frames[0]["revision"], "A")
+        check("单平面自动选择", by_name["single.dxf"]["selection"]["frame"], single_frames[0]["frame"])
+        check("自动选择理由含修订", "修订 A" in by_name["single.dxf"]["selection"]["reason"], True)
+        check(
+            "图种汇总",
+            catalog["summary"]["by_kind"],
+            {"plan": 3, "elevation": 2, "note": 1, "unknown": 0},
+        )
+        text = plan_catalog.format_catalog(catalog)
+        check("文本目录含标题", "图纸目录" in text, True)
+        check("文本目录含楼层与修订", "楼层 1F" in text and "修订 A" in text, True)
+        check("文本目录含去重与失败说明", "重复文件" in text and "读取失败" in text, True)
+
+        out_path = Path(tmp) / "catalog.json"
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "plan_catalog.py"), str(folder), "--out", str(out_path), "--json"],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        check("目录命令行退出码", proc.returncode, 0)
+        if proc.returncode == 0:
+            saved = json.loads(out_path.read_text(encoding="utf-8"))
+            check("命令行输出 JSON 目录", saved["schema"], "design-agent/drawing-catalog@1")
+            check("命令行结果与函数一致", saved["summary"]["frames"], catalog["summary"]["frames"])
+
+
 def test_opening_width_from_code():
     section("门窗宽度：实测比编号小 2.5% 时以编号为准")
     import plan_core
@@ -4308,6 +4387,7 @@ def main():
     test_extract_roundtrip()
     test_extract_multi_frame()
     test_frame_metadata()
+    test_drawing_catalog()
     test_extract_columns_and_codes()
     test_opening_width_from_code()
     test_room_confidence()
