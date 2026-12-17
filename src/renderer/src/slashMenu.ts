@@ -20,6 +20,8 @@ export interface SlashItem {
   /** 分组标题（根级菜单用） */
   group: string
   label: string
+  /** Claude Code 式命令名：菜单行显示为 /btw、/compact…（模型子列表没有） */
+  command?: string
   /** 右侧/次行说明（如当前模型名） */
   hint?: string
   /** 过滤匹配池：标题、别名、编号等都放进来 */
@@ -50,7 +52,7 @@ export function filterSlashItems(items: SlashItem[], query: string): SlashItem[]
   const q = query.trim().toLowerCase()
   if (!q) return items
   return items.filter((it) =>
-    `${it.label} ${it.hint ?? ''} ${it.keywords}`.toLowerCase().includes(q)
+    `${it.command ?? ''} ${it.label} ${it.hint ?? ''} ${it.keywords}`.toLowerCase().includes(q)
   )
 }
 
@@ -91,34 +93,36 @@ export interface SlashRootData {
   contextUsageText: string | null
 }
 
-const AGENT = '智能体'
+const AGENT = 'Commands'
 
 export function buildRootItems(d: SlashRootData): SlashItem[] {
   const items: SlashItem[] = [
     {
       id: 'side-ask',
       group: AGENT,
-      label: '旁问',
-      hint: '在侧边窗口基于近期上下文与待办进度提问，不打断主任务；只有点面板按钮才会追加进主会话',
-      keywords: '旁问 侧边 提问 顺便问 side ask',
+      label: 'btw',
+      command: 'btw',
+      hint: 'Ask a side question without interrupting the main task; add it to the main conversation when ready',
+      keywords: 'btw side ask 旁问 侧支 侧边 提问 顺便问',
       kind: 'action',
       action: 'side-ask',
-      disabledReason: d.hasApiKey ? undefined : '请先配置可用模型'
+      disabledReason: d.hasApiKey ? undefined : 'Configure an available model first'
     },
     {
       id: 'compact-context',
       group: AGENT,
-      label: '压缩上下文',
-      hint: '归档并摘要早期对话以释放上下文（强制执行运行时压缩器）',
-      keywords: '压缩 上下文 摘要 归档 compact context',
+      label: 'Compact context',
+      command: 'compact',
+      hint: 'Archive and summarize early conversation to free context',
+      keywords: 'compact context 压缩 上下文 摘要 归档',
       kind: 'action',
       action: 'compact-context',
       disabledReason: !d.hasActiveTask
-        ? '当前没有打开的会话'
+        ? 'No conversation is open'
         : d.running
-          ? '回合正在运行，结束后再压缩'
+          ? 'A turn is running; compact after it finishes'
           : !d.hasApiKey
-            ? '请先配置可用模型'
+            ? 'Configure an available model first'
             : undefined
     }
   ]
@@ -126,9 +130,10 @@ export function buildRootItems(d: SlashRootData): SlashItem[] {
     items.push({
       id: 'context-usage',
       group: AGENT,
-      label: '上下文用量',
-      hint: '最近一次模型调用实际吃进的输入 token',
-      keywords: '上下文 用量 token 占用 usage',
+      label: 'Context usage',
+      command: 'context',
+      hint: 'Input tokens actually consumed by the most recent model call',
+      keywords: 'context usage token 上下文 用量 占用',
       kind: 'info',
       detail: d.contextUsageText
     })
@@ -137,27 +142,29 @@ export function buildRootItems(d: SlashRootData): SlashItem[] {
     {
       id: 'branch-fork',
       group: AGENT,
-      label: '从上一回答分叉',
-      hint: '把截至最后一条回答的历史复制到新会话（源会话不变）',
-      keywords: '分叉 分支 新会话 fork branch',
+      label: 'Fork from last answer',
+      command: 'fork',
+      hint: 'Copy history up to the last answer into a new conversation',
+      keywords: 'fork branch 分叉 分支 新会话',
       kind: 'action',
       action: 'branch-fork',
       disabledReason: !d.hasActiveTask
-        ? '当前没有打开的会话'
+        ? 'No conversation is open'
         : !d.hasAssistantTurn
-          ? '还没有可据以分叉的回答'
+          ? 'No answer to fork from yet'
           : undefined
     },
     {
       id: 'switch-model',
       group: AGENT,
-      label: '切换模型',
-      hint: '切换当前生效的模型渠道（与右下角模型菜单同一设置）',
-      keywords: '模型 渠道 切换 model profile',
+      label: 'Switch model',
+      command: 'model',
+      hint: 'Switch the active model channel',
+      keywords: 'model profile switch 模型 渠道 切换',
       kind: 'drill',
       drill: 'models',
       detail: d.currentModelLabel,
-      disabledReason: d.profileCount === 0 ? '尚未配置模型渠道' : undefined
+      disabledReason: d.profileCount === 0 ? 'No model channel configured' : undefined
     }
   )
   return items
@@ -172,7 +179,7 @@ export interface SlashProfileLike {
 export function buildModelItems(profiles: SlashProfileLike[], activeId?: string): SlashItem[] {
   return profiles.map((p) => ({
     id: `model:${p.id}`,
-    group: '切换模型',
+    group: 'Switch model',
     label: p.model || p.label,
     hint: p.label,
     keywords: `${p.model} ${p.label}`,

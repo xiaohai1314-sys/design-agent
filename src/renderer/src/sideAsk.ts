@@ -45,9 +45,9 @@ return t.length > limit? `${t.slice(0, limit)}…`: t
 }
 
 const TODO_STATUS_LABEL: Record<SideAskTodoLike['status'], string> = {
-pending: '待办',
-in_progress: '进行中',
-completed: '已完成'
+pending: 'Pending',
+in_progress: 'In progress',
+completed: 'Completed'
 }
 
 export function buildSideAskContext(
@@ -57,25 +57,25 @@ running: boolean
 ): { digest: string; meta: SideAskContextMeta} {
 const recent = turns.slice(-MAX_TURNS)
 const lines: string[] = []
-lines.push(`主任务运行状态：${running? '正在运行中（智能体干活期间的旁问）': '当前空闲（没有回合在运行）'}`)
+lines.push(`Main task status: ${running? 'running (side question while the agent is working)': 'idle (no turn is running)'}`)
 if (todos.length > 0) {
-lines.push('主任务待办进度：')
+lines.push('Main task todos:')
 for (const t of todos) lines.push(`- [${TODO_STATUS_LABEL[t.status]}] ${t.content}`)
 }
 if (recent.length > 0) {
-lines.push('主会话近期回合：')
+lines.push('Recent main-session turns:')
 for (const t of recent) {
 if (t.role === 'user') {
-lines.push(`用户：${trunc(t.text?? '', USER_TEXT_LIMIT)}`)
+lines.push(`User: ${trunc(t.text?? '', USER_TEXT_LIMIT)}`)
 } else {
 const parts: string[] = []
-if (t.reasoning) parts.push(`思考：${trunc(t.reasoning, REASONING_LIMIT)}`)
+if (t.reasoning) parts.push(`Reasoning: ${trunc(t.reasoning, REASONING_LIMIT)}`)
 if (t.toolCalls && t.toolCalls.length > 0) {
-parts.push(`调用过的工具：${t.toolCalls.map((c) => c.name).join('、')}`)
+parts.push(`Tools called: ${t.toolCalls.map((c) => c.name).join(', ')}`)
 }
-if (t.content) parts.push(`回复：${trunc(t.content, ASSISTANT_TEXT_LIMIT)}`)
-if (t.status === 'streaming') parts.push('（这条回复仍在生成中）')
-lines.push(`智能体：${parts.join('；') || '（无内容）'}`)
+if (t.content) parts.push(`Reply: ${trunc(t.content, ASSISTANT_TEXT_LIMIT)}`)
+if (t.status === 'streaming') parts.push('(this reply is still streaming)')
+lines.push(`Assistant: ${parts.join('; ') || '(no content)'}`)
 }
 }
 }
@@ -91,4 +91,9 @@ id: string
 role: 'user' | 'assistant'
 text: string
 appended?: boolean
+}
+
+/** 只带入已完成的旁问历史。当前输入由请求的 question 字段单独追加。 */
+export function buildSideAskHistory(entries: readonly SideAskEntry[]) {
+  return entries.slice(-12).map(({ role, text }) => ({ role, text }))
 }

@@ -88,14 +88,16 @@ async function runResumedJob(deps: MainIpcDeps, job: JobRecord): Promise<void> {
         break
       }
       case 'calibration-build': {
+        const controller = new AbortController()
         jm.registerCanceller(job.id, () => {
           cancelled = true
-          deps.calibrationService.cancelAll()
+          controller.abort()
         })
         report({ step: '正在续跑校准构建…' })
         const result = await deps.calibrationService.build(
           input.payload as CalibrationBuildPayload,
-          String(input.workRoot ?? '')
+          String(input.workRoot ?? ''),
+          { signal: controller.signal, report }
         )
         jm.finish(job.id, 'succeeded', { artifactPath: result.outputPath })
         return

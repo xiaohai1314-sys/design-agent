@@ -18,6 +18,7 @@
 """
 import argparse
 import copy
+import hashlib
 import json
 import re
 import sys
@@ -104,7 +105,25 @@ def apply_region(rules, region):
     return merged
 
 
-def check(plan, rules, ceiling_height=None, mandatory_only=False):
+def height_info(plan):
+    """返回 (层高, 来源, 确认状态)；兼容旧版只在 assumptions 里说明默认层高的平面。"""
+    storey = plan.get("storey") or {}
+    height = storey.get("height")
+    source = storey.get("height_source")
+    status = storey.get("height_status")
+    if not source:
+        legacy_default = any(
+            str(note).startswith("层高 ") and "为默认值" in str(note)
+            for note in (plan.get("assumptions") or [])
+        )
+        source = "default" if legacy_default else "plan"
+    if status not in ("confirmed", "pending"):
+        confirmed = source != "default" or (plan.get("review") or {}).get("status") == "confirmed"
+        status = "confirmed" if confirmed else "pending"
+    return height, source, status
+
+
+def check(plan, rules, ceiling_height=None, mandatory_only=False, storey_height=None, height_status=None, height_source=None):
     findings = []
 
     def add(status, item, location, xy, detail, rule, target=None):
@@ -173,18 +192,26 @@ def check(plan, rules, ceiling_height=None, mandatory_only=False):
             ok_h = height >= rule["min_height_mm"]
             add("pass" if ok_h else "fail", "门洞高度", where, xy, f"{height:.0f}mm / 要求 ≥{rule['min_height_mm']}mm", rule, ("opening", o["id"]))
 
-    storey = float(plan.get("storey", {}).get("height") or 0)
+    plan_height, plan_source, plan_status = height_info(plan)
+    storey = float(storey_height if storey_height is not None else plan_height or 0)
+    source = height_source or ("profile" if storey_height is not None else plan_source)
+    status = height_status or plan_status
+    assumed = status == "pending" or source == "default"
     clear = float(ceiling_height) if ceiling_height else storey
     height_rules = {r["type"]: r for r in rules.get("height", [])}
     if "storey" in height_rules and storey:
         rule = height_rules["storey"]
-        add("pass" if storey >= rule["min_mm"] else "fail", "层高", "全套", None, f"{storey:.0f}mm / 要求 ≥{rule['min_mm']}mm", rule)
+        status = "warn" if assumed else ("pass" if storey >= rule["min_mm"] else "fail")
+        note = "（默认层高，待确认）" if assumed else ""
+        add(status, "层高", "全套", None, f"{storey:.0f}mm / 要求 ≥{rule['min_mm']}mm{note}", rule)
     for key, types, label in (("clear_main", ("bedroom", "living"), "卧室 / 起居室净高"), ("clear_wet", ("kitchen", "bathroom"), "厨房 / 卫生间净高")):
         rule = height_rules.get(key)
         if not rule or not any(pg.room_type(r["name"]) in types for r in plan.get("rooms", [])):
             continue
         # 层高只是净高的上限：低于限值可以判「不满足」；没给吊顶后净高时不能判「满足」，只能提示复核
-        if clear < rule["min_mm"]:
+        if assumed and not ceiling_height:
+            status = "warn"
+        elif clear < rule["min_mm"]:
             status = "fail"
         else:
             status = "pass" if ceiling_height else "warn"
@@ -356,6 +383,9 @@ def main():
         help="建筑类型，默认按房间名识别；规则库不覆盖这个类型时不做判定",
     )
     parser.add_argument("--ceiling-height", type=float, help="吊顶后净高（mm），默认按层高计")
+    parser.add_argument("--storey-height", type=float, help="覆盖层高（mm），通常来自已确认的项目档案层高")
+    parser.add_argument("--height-status", choices=["confirmed", "pending"], help="覆盖层高的确认状态")
+    parser.add_argument("--height-source", help="覆盖层高的来源标记（user / plan / calibrated）")
     parser.add_argument("--region", help="地区名，套用规则 JSON regions 里的地方覆盖；未声明该地区时报错")
     parser.add_argument("--mandatory-only", action="store_true", help="只判强条口径（level=must）的规则")
     parser.add_argument("--out", help="报告 .md 路径，默认与 plan.json 同目录")
@@ -376,6 +406,20 @@ def main():
     plan_path = Path(args.plan)
     stem = plan_path.name.replace(".plan.json", "").replace(".json", "")
     md_path = Path(args.out) if args.out else plan_path.with_name(f"{stem}.codecheck.md")
+    plan_height, plan_source, plan_status = height_info(plan)
+    effective_height = args.storey_height if args.storey_height is not None else plan_height
+    effective_source = args.height_source or ("profile" if args.storey_height is not None else plan_source)
+    effective_status = args.height_status or plan_status
+    try:
+        plan_sha = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+    except OSError:
+        plan_sha = None
+    plan_meta = {
+        "planSha256": plan_sha,
+        "storeyHeight": effective_height,
+        "heightStatus": effective_status,
+        "heightSource": effective_source,
+    }
 
     # 建筑类型是项目级设置：优先用命令指定的，其次用 plan.json 里记的（项目档案定的），最后才按房间名猜。
     # 按房间名逐层猜会出现「三层有会议室就判成办公」这种事，同一栋楼各层结论不一致。
@@ -393,7 +437,7 @@ def main():
         json_path = md_path.with_suffix(".json")
         review = previous_review(json_path)
         json_path.write_text(
-            json.dumps({"rules": rules.get("name"), "rulesVersion": rules.get("version"), "building_type": building_type, "building_type_source": type_source, "covered": False, "plan": str(plan_path.resolve()), "image": None, "findings": [], **({"review": review} if review else {})}, ensure_ascii=False, indent=1),
+            json.dumps({"rules": rules.get("name"), "rulesVersion": rules.get("version"), "building_type": building_type, "building_type_source": type_source, "covered": False, "plan": str(plan_path.resolve()), **plan_meta, "image": None, "findings": [], **({"review": review} if review else {})}, ensure_ascii=False, indent=1),
             encoding="utf-8",
         )
         print(f"# 规范初查：{plan_path.name}")
@@ -410,7 +454,7 @@ def main():
         json_path = md_path.with_suffix(".json")
         review = previous_review(json_path)
         json_path.write_text(
-            json.dumps({"rules": rules.get("name"), "rulesVersion": rules.get("version"), "building_type": building_type, "covered": True, "room_coverage": round(coverage, 3), "plan": str(plan_path.resolve()), "image": None, "findings": [], **({"review": review} if review else {})}, ensure_ascii=False, indent=1),
+            json.dumps({"rules": rules.get("name"), "rulesVersion": rules.get("version"), "building_type": building_type, "covered": True, "room_coverage": round(coverage, 3), "plan": str(plan_path.resolve()), **plan_meta, "image": None, "findings": [], **({"review": review} if review else {})}, ensure_ascii=False, indent=1),
             encoding="utf-8",
         )
         print(f"# 规范初查：{plan_path.name}")
@@ -419,7 +463,15 @@ def main():
         print("- 先核对房间（plan_extract 的「需确认 / 警告」），有房间轮廓线时用 --room-layer 指定后重提。")
         sys.exit(2)
 
-    findings = check(plan, rules, args.ceiling_height, mandatory_only=args.mandatory_only)
+    findings = check(
+        plan,
+        rules,
+        args.ceiling_height,
+        mandatory_only=args.mandatory_only,
+        storey_height=args.storey_height,
+        height_status=args.height_status,
+        height_source=args.height_source,
+    )
 
     image_path = md_path.with_suffix(".png")
     image_name = None
@@ -437,7 +489,7 @@ def main():
     json_path = md_path.with_suffix(".json")
     review = previous_review(json_path)
     json_path.write_text(
-        json.dumps({"rules": rules.get("name"), "rulesVersion": rules.get("version"), "building_type": building_type, "covered": True, "region": rules.get("region"), "mandatory_only": args.mandatory_only, "plan": str(plan_path.resolve()), "image": str(image_path.resolve()) if image_name else None, "findings": findings, **({"review": review} if review else {})}, ensure_ascii=False, indent=1),
+        json.dumps({"rules": rules.get("name"), "rulesVersion": rules.get("version"), "building_type": building_type, "covered": True, "region": rules.get("region"), "mandatory_only": args.mandatory_only, "plan": str(plan_path.resolve()), **plan_meta, "image": str(image_path.resolve()) if image_name else None, "findings": findings, **({"review": review} if review else {})}, ensure_ascii=False, indent=1),
         encoding="utf-8",
     )
 

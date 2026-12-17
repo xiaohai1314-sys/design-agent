@@ -5,6 +5,8 @@ import { z } from 'zod'
 import { fileCategoryOf } from '@shared/fileCategory'
 import type { Deliverable } from '@shared/protocol'
 import { TOOL_NAMES } from './toolNames'
+import { deliveryContentError } from './deliveryContent'
+import { isModelArtifact } from '../modelingRoute'
 
 function normalizeWinDrivePath(raw: string): string {
   // 修正类似 "/D:/foo/bar" 的路径写法 —— 对齐原版 Jue(t)
@@ -17,10 +19,11 @@ function normalizeWinDrivePath(raw: string): string {
 export function createDeliverTool(params: {
   rootDir: string
   onDeliver: (items: Deliverable[]) => void
-  /** 本轮 review_image 的裁决：未通过的图片禁止交付（硬闸门），未审图的图片只做提醒 */
+  /** 本轮 review_image 的裁决：未通过的图片禁止交付（硬闸门），显式 hard 还要求图片已审 */
   getReviewVerdict?: (path: string) => { pass: boolean; issues: string[] } | undefined
-  /** 闸门强度：hard（默认）拦截未通过审图的图；soft 只提示不拦截 */
+  /** 闸门强度：显式 hard 要求通过，soft 仅提示，未配置时兼容无审图模型的工作区 */
   reviewGate?: 'hard' | 'soft'
+  validateModel?: (path: string, jobDir?: string) => Promise<string[]>
 }): DynamicStructuredTool {
   return new DynamicStructuredTool({
     name: TOOL_NAMES.DELIVER,
@@ -30,7 +33,9 @@ export function createDeliverTool(params: {
       items: z
         .array(
           z.object({
-            path: z.string().describe('已生成成品文件的路径（相对工作区根目录或本机绝对路径）')
+            path: z.string().describe('已生成成品文件的路径（相对工作区根目录或本机绝对路径）'),
+            modeling_job_dir: z.string().optional().describe('宿主模型的建模任务包目录；自动建模模型自动识别'),
+            replaces_plan_path: z.string().optional().describe('改用宿主完成失败的自动建模任务时，填该任务原始 plan_path')
           })
         )
         .describe('要交付给用户的正式成品列表')
@@ -54,7 +59,19 @@ export function createDeliverTool(params: {
             problems.push(`- ${item.path}：是目录而非文件，请交付具体文件`)
             continue
           }
+          const contentError = await deliveryContentError(resolved, st.size)
+          if (contentError) {
+            problems.push(`- ${item.path}：${contentError}`)
+            continue
+          }
           const title = basename(resolved)
+          if (isModelArtifact(title) && params.validateModel) {
+            const blockers = await params.validateModel(resolved, item.modeling_job_dir)
+            if (blockers.length) {
+              problems.push(`- ${item.path}：建模验收未通过（${blockers.join('；')}）。请自动修复并重测后再交付。`)
+              continue
+            }
+          }
           const kind = fileCategoryOf(title, resolved)
           const verdict = kind === 'image' ? params.getReviewVerdict?.(resolved) : undefined
           if (verdict && !verdict.pass) {
@@ -69,7 +86,13 @@ export function createDeliverTool(params: {
               continue
             }
           }
-          if (kind === 'image' && !verdict) unreviewedImages.push(title)
+          if (kind === 'image' && !verdict) {
+            if (params.reviewGate === 'hard') {
+              problems.push(`- ${title}：尚未审图，请对当前图片执行 review_image 并通过后再交付`)
+              continue
+            }
+            unreviewedImages.push(title)
+          }
           valid.push({
             path: resolved,
             title,
@@ -86,7 +109,7 @@ export function createDeliverTool(params: {
           [
             '不能交付以下路径：',
             ...problems,
-            '如果文件已经生成，多半是路径写法不对：改用相对工作区根的路径或文件的真实绝对路径，再重新交付。若本轮只输出文字建议或大纲、没有成品文件，不要调用 deliver。'
+            '请逐项处理上述问题后重新交付，本批次尚未交付。'
           ].join('\n')
         )
       }

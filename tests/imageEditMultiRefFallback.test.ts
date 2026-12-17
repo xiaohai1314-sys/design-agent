@@ -91,4 +91,29 @@ describe('图生图多参考图降级', () => {
     expect(urls.filter((u) => u.endsWith('/images/edits'))).toHaveLength(1)
     vi.unstubAllGlobals()
   })
+
+  it('gpt-image 类模型 images 失败后不再请求注定 400 的 /chat/completions', async () => {
+    const urls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        urls.push(url)
+        return new Response(
+          JSON.stringify({ error: { message: 'This model is not supported on the Chat Completions endpoint' } }),
+          { status: 400 }
+        )
+      })
+    )
+
+    await expect(
+      runImageOnChannel({
+        channel: channel({ model: 'gpt-image-2.6', protocol: 'auto' }),
+        req: { kind: 'edit', prompt: 'p', refPaths: [refFiles[0]] },
+        signal: new AbortController().signal
+      })
+    ).rejects.toThrow(/gpt-image-2\.6/)
+
+    expect(urls.some((u) => u.endsWith('/chat/completions'))).toBe(false)
+    vi.unstubAllGlobals()
+  })
 })

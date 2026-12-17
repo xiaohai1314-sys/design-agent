@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { ImageGenChannel, ImageGenConfig } from '@shared/protocol'
-import { resolveImageChannels } from '@shared/imageChannels'
+import { resolveVideoChannels } from '@shared/imageChannels'
 import { resolveVideoProtocol } from './videoChannelExec'
 
 /**
@@ -58,7 +58,12 @@ function writeVideoTaskLedger(rootDir: string, list: PersistedVideoTask[]): void
   const p = videoTaskLedgerPath(rootDir)
   mkdirSync(dirname(p), { recursive: true })
   const tmp = `${p}.${process.pid}.tmp`
-  writeFileSync(tmp, JSON.stringify(list.slice(0, VIDEO_TASK_LEDGER_MAX_ENTRIES), null, 2), 'utf8')
+  // 远端可能仍在处理的任务保留原任务号，历史容量仅限制已终结记录。
+  let finished = 0
+  const retained = list.filter(t =>
+    t.status === 'pending' || t.status === 'interrupted' || ++finished <= VIDEO_TASK_LEDGER_MAX_ENTRIES
+  )
+  writeFileSync(tmp, JSON.stringify(retained, null, 2), 'utf8')
   renameSync(tmp, p)
 }
 
@@ -99,9 +104,9 @@ export function resolveResumeChannel(
   return channels.find((c) => c.name === task.channelName)
 }
 
-/** 当前配置里可用的视频渠道（与 createVideoTools 的注册判定同一口径） */
-export function videoCapableChannels(config?: ImageGenConfig): ReturnType<typeof resolveImageChannels> {
-  return resolveImageChannels(config).filter((c) => c.enabled && resolveVideoProtocol(c) !== null)
+/** 当前配置里可用的视频渠道（与 createVideoTools 的注册判定同一口径，与生图总开关解耦） */
+export function videoCapableChannels(config?: ImageGenConfig): ReturnType<typeof resolveVideoChannels> {
+  return resolveVideoChannels(config).filter((c) => resolveVideoProtocol(c) !== null)
 }
 
 /**

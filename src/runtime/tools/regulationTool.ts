@@ -70,6 +70,8 @@ interface RetrievedClause {
   validityStatus: string
   isMandatory: boolean
   supersededBy?: string
+  warningText?: string
+  versionConflict?: boolean
 }
 
 /** 子问缺证时的原因（闭集，避免模型用「资料不足」这种含糊说法糊过去） */
@@ -111,6 +113,31 @@ export interface RegulationSearchOutcome {
 
 /** 语料缓存：文件大小与修改时间都没变就复用，避免每次检索重读重解析整个语料库 */
 let corpusCache: { folder: string; stamp: string; chunks: RegulationChunk[] } | null = null
+
+/** 规范检索筛选条件（standard / 现行 / 强制）统一判定：关键词结果与语义召回共用 */
+export function filterRegulationChunks(
+  chunks: readonly RegulationChunk[],
+  options: Pick<RegulationSearchOptions, 'standard' | 'currentOnly' | 'mandatoryOnly'>
+): RegulationChunk[] {
+  const standard = options.standard?.trim().toLowerCase()
+  return chunks.filter((c) => {
+    if (
+      standard &&
+      !`${c.standardName} ${c.standardNo} ${c.cite}`.toLowerCase().includes(standard)
+    ) {
+      return false
+    }
+    const validity = c.validityStatus ?? ''
+    if (
+      options.currentOnly &&
+      (validity.includes('废止') || validity.includes('旧版本') || validity.includes('版本冲突') || c.versionConflict)
+    ) {
+      return false
+    }
+    if (options.mandatoryOnly && !c.isMandatory) return false
+    return true
+  })
+}
 
 /** 加载规范库目录里的全部整理语料条文 */
 async function loadCorpusChunks(folder: string): Promise<RegulationChunk[]> {
@@ -165,18 +192,7 @@ export async function searchRegulationChunks(
   const allChunks = await loadCorpusChunks(folder)
 
   const tokens = tokenizeQuery(query)
-  const ranked = allChunks
-    .filter((c) => {
-      if (
-        options.standard &&
-        !`${c.standardName} ${c.standardNo} ${c.cite}`.toLowerCase().includes(options.standard.toLowerCase())
-      ) {
-        return false
-      }
-      if (options.currentOnly && (c.validityStatus.includes('废止') || c.validityStatus.includes('旧版本'))) return false
-      if (options.mandatoryOnly && !c.isMandatory) return false
-      return true
-    })
+  const ranked = filterRegulationChunks(allChunks, options)
     .map((chunk) => ({
       chunk,
       score: scoreText(
@@ -199,10 +215,12 @@ export async function searchRegulationChunks(
     query,
     signal: options.signal
   })
-  if (semantic && semantic.length > 0) {
+  // 语义召回同样必须服从 standard / 现行 / 强制筛选，不能借向量兜底绕过条件
+  const filteredSemantic = semantic ? filterRegulationChunks(semantic, options) : []
+  if (filteredSemantic.length > 0) {
     if (ranked.length > 0) {
       chunks = fuseRrf(
-        [ranked.slice(0, 30), semantic],
+        [ranked.slice(0, 30), filteredSemantic],
         (chunk) =>
           regSemanticKey({
             sourceFile: chunk.sourceFile ?? '',
@@ -214,9 +232,37 @@ export async function searchRegulationChunks(
       engineLabel = 'hybrid-keyword-vector'
     } else {
       // 关键词零命中时向量召回兜底（换说法提问靠它），与旧索引路径的行为一致
-      chunks = semantic.slice(0, 8)
+      chunks = filteredSemantic.slice(0, 8)
       engineLabel = 'vector'
     }
+  }
+
+  // 语义召回命中可能绕过了语料去重结果，按 cite 或标准号+条号回填版本冲突标记与提示，
+  // 避免同条号不同 cite 写法的冲突条文被当成普通现行条文。
+  const normId = (value: string | undefined): string =>
+    (value ?? '').replace(/[—–]/g, '-').replace(/\s+/g, '').toLowerCase()
+  const normClause = (value: string | undefined): string => normId(value).replace(/[第条]/g, '')
+  chunks = chunks.map((chunk) => {
+    const known =
+      allChunks.find((c) => c.cite === chunk.cite) ??
+      allChunks.find(
+        (c) =>
+          normId(c.standardNo) &&
+          normClause(c.clauseId) &&
+          normId(c.standardNo) === normId(chunk.standardNo) &&
+          normClause(c.clauseId) === normClause(chunk.clauseId)
+      )
+    if (!known) return chunk
+    return {
+      ...chunk,
+      ...(known.warningText ? { warningText: known.warningText } : {}),
+      ...(known.versionConflict ? { versionConflict: true } : {})
+    }
+  })
+  if (options.currentOnly) {
+    chunks = chunks.filter(
+      (chunk) => !chunk.versionConflict && !(chunk.validityStatus ?? '').includes('版本冲突')
+    )
   }
 
   const data: RegulationToolData = {
@@ -247,6 +293,7 @@ export async function searchRegulationChunks(
           validityStatus: c.validityStatus,
           ...(c.supersededBy ? { supersededBy: c.supersededBy } : {}),
           ...(c.warningText ? { warningText: c.warningText } : {}),
+          ...(c.versionConflict ? { versionConflict: true } : {}),
           isMandatory: Boolean(c.isMandatory),
           text: c.text,
           ...(c.explanation ? { explanation: c.explanation } : {})
@@ -332,7 +379,7 @@ export function createLocalRegulationTools(params: {
   const retrieved = new Map<string, RetrievedClause>()
   /** 本轮二次核验过的条文（fetch_standard_clauses）：证据登记据此给「未核验」提醒 */
   const verifiedCites = new Set<string>()
-  /** 本轮提交次数：第一次有问题回 review_evidence，第二次起放行并带 warnings —— 只给一轮补证 */
+  /** 本轮提交次数：第一次有问题回 review_evidence，再次失败标记为未核实 —— 只给一轮补证 */
   let submissions = 0
   /** 本轮检索次数：区分「没检索」和「检索了但没查到」，后者可以直接空数组登记 */
   let searches = 0
@@ -347,7 +394,9 @@ export function createLocalRegulationTools(params: {
         clauseId: c.clauseId,
         validityStatus: c.validityStatus,
         isMandatory: Boolean(c.isMandatory),
-        ...(c.supersededBy ? { supersededBy: c.supersededBy } : {})
+        ...(c.supersededBy ? { supersededBy: c.supersededBy } : {}),
+        ...(c.warningText ? { warningText: c.warningText } : {}),
+        ...(c.versionConflict ? { versionConflict: true } : {})
       })
     }
   }
@@ -465,7 +514,7 @@ export function createLocalRegulationTools(params: {
     description:
       '规范问答的证据登记：把本轮实际检索到、并真正用于作答的条文登记给系统，逐个子问说明用了哪几条、缺证的原因是什么。' +
       '回答任何规范问题之前必须先调用本工具；只能登记本轮 retrieve_regulation_chunks 返回过的条文（用它的 cite）。' +
-      '返回 status=review_evidence 时按 issues 修正后重新提交（本轮只允许补证一次）；status=accepted 之后才能作答。',
+      '返回 status=review_evidence 时按 issues 修正后重新提交（本轮只允许补证一次）；status=accepted 后按证据作答，unverified 只能说明缺证。',
     schema: z.object({
       question_type: z.enum(['条文精准检索', '宽泛检索', '设计检索推荐', '综合咨询']).describe('本轮问题的类型'),
       // 不设 min(1)：所有子问都查不到条文时也要能登记（每个子问写 gap_reason），
@@ -487,7 +536,7 @@ export function createLocalRegulationTools(params: {
     }),
     func: async ({ question_type, selected_clause_keys, coverage }, runManager, config) => {
       submissions += 1
-      if (params.tracker) params.tracker.submitted = true
+      if (params.tracker) params.tracker.submitted = false
       const callId = resolveToolCallId(runManager, config)
       const available = [...retrieved.keys()]
       const used = [...new Set([...selected_clause_keys, ...coverage.flatMap((entry) => entry.clause_keys)])]
@@ -496,6 +545,16 @@ export function createLocalRegulationTools(params: {
       const unverified = used.filter((key) => !verifiedCites.has(key))
       const covered = new Set(coverage.flatMap((entry) => entry.clause_keys))
       const uncovered = selected_clause_keys.filter((key) => !covered.has(key))
+      const conflicting = used.filter((key) => {
+        const clause = retrieved.get(key)
+        if (!clause) return false
+        return (
+          Boolean(clause.versionConflict) ||
+          clause.validityStatus.includes('版本冲突') ||
+          clause.cite.includes('~conflict-') ||
+          /同条号存在.*不一致/.test(clause.warningText ?? '')
+        )
+      })
       const issues: string[] = []
 
       if (searches === 0) {
@@ -503,6 +562,11 @@ export function createLocalRegulationTools(params: {
       }
       if (unknown.length > 0) {
         issues.push(`这些条号本轮没有检索到，不能引用：${unknown.join('、')}。可用的是：${available.join('、') || '（无）'}`)
+      }
+      if (conflicting.length > 0) {
+        issues.push(
+          `这些条文存在同条号版本冲突（正文不一致且缺少版本区分），不能登记为已核准证据：${conflicting.join('、')}。请核对原文后只引用确认无误的版本，或如实说明冲突。`
+        )
       }
       if (uncovered.length > 0) {
         issues.push(`这些条没有写进任何子问的 coverage：${uncovered.join('、')}`)
@@ -514,7 +578,7 @@ export function createLocalRegulationTools(params: {
       })
 
       const evidenceData = (
-        status: 'accepted' | 'review_evidence',
+        status: RegulationEvidenceData['status'],
         warns: string[]
       ): RegulationEvidenceData => ({
         kind: 'regulation_evidence',
@@ -532,7 +596,7 @@ export function createLocalRegulationTools(params: {
         issues
       })
 
-      // 只给一轮补证：第二次提交起放行，问题降级成 warnings，避免模型卡在登记这一步出不来
+      // 只给一轮补证：再次失败时只能说明缺证，避免模型卡在登记这一步出不来
       if (issues.length > 0 && submissions === 1) {
         params.recordToolData(callId, evidenceData('review_evidence', []))
         return JSON.stringify(
@@ -540,7 +604,7 @@ export function createLocalRegulationTools(params: {
             status: 'review_evidence',
             issues,
             available_clause_keys: available,
-            instruction: '按 issues 修正后重新提交；本轮只剩这一次补证机会，再次提交会直接放行。'
+            instruction: '按 issues 修正后重新提交；本轮只剩这一次补证机会，再次失败时只能说明未核实的原因。'
           },
           null,
           2
@@ -555,10 +619,12 @@ export function createLocalRegulationTools(params: {
             ]
           : [])
       ]
-      params.recordToolData(callId, evidenceData('accepted', warnings))
+      const status = issues.length === 0 && used.length > 0 ? 'accepted' : 'unverified'
+      if (params.tracker) params.tracker.submitted = status === 'accepted'
+      params.recordToolData(callId, evidenceData(status, warnings))
       return JSON.stringify(
         {
-          status: 'accepted',
+          status,
           question_type,
           evidence: coverage.map((entry) => ({
             question: entry.question,
@@ -569,8 +635,9 @@ export function createLocalRegulationTools(params: {
               .map((clause) => ({ ...clause }))
           })),
           ...(warnings.length > 0 ? { warnings } : {}),
-          instruction:
-            '按上述证据作答：每条结论句末用 <source>cite</source> 标注；有 gap_reason 的子问要如实说明没查到什么、缺什么条件，不要用记忆补限值。'
+          instruction: status === 'unverified'
+            ? '证据未核实。只说明缺少的条件或证据，不得据此作出规范结论或标注未核实条号。'
+            : '按上述证据作答：每条结论句末用 <source>cite</source> 标注；有 gap_reason 的子问要如实说明没查到什么、缺什么条件，不要用记忆补限值。'
         },
         null,
         2

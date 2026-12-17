@@ -11,6 +11,8 @@ import type {
 import type { SelectedMcpConnector } from '@shared/mcp'
 import { buildModelingPresetDirective, matchModelingPreset } from './presets'
 import { sanitizeHistoryForResume } from './checkpoint'
+import { preferredImageTool, resolveImageTaskRoute } from './imageRouting'
+import { canUseAutomaticPlanRoute } from './modelingRoute'
 
 type ChatMsg = Extract<RuntimeInbound, { type: 'chat' }>
 type ResumeMsg = Extract<RuntimeInbound, { type: 'resume_suspended_turn' }>
@@ -121,8 +123,12 @@ export function formatUserMessageWithContext(params: {
       .join('\n')
     const skills = resolveSceneSkills(scene, params.mcp)
     const templates = scene?.templates ?? []
+    const imageTool = preferredImageTool(
+      resolveImageTaskRoute({ featureCode: scene?.featureCode, toolTitle: scene?.toolTitle })
+    )
     const attrs = [
       `tool="${escapeAttr(scene?.toolTitle ?? '')}"`,
+      imageTool ? `image-tool="${escapeAttr(imageTool)}"` : '',
       skills.length > 0 ? `skills="${escapeAttr(skills.join(', '))}"` : '',
       templates.length > 0 ? `templates="${escapeAttr(templates.join(', '))}"` : ''
     ]
@@ -254,7 +260,9 @@ export async function prepareTurnContext(
     })
 
     // 对齐原版 host-readiness 引导：若已选的连接器尚未打开/握手失败，弹窗引导打开后一键重连
-    if (mcpBundle && mcpBundle.failedServers.length > 0) {
+    if (mcpBundle && mcpBundle.failedServers.length > 0 && !canUseAutomaticPlanRoute({
+      mode: (msg as ChatMsg).composerMode, text, sceneParam, filelist
+    })) {
       const namesList = mcpBundle.failedServers
         .map((s) => s.hostState?.reason || s.label)
         .join('、')

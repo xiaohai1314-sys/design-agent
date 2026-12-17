@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react'
-import type { SceneParam } from '@shared/protocol'
 import type { CalibrationLayerTemplate, ProjectSummary } from '@shared/ipc'
 import {
   filterActiveRecognizedCandidates,
@@ -12,7 +11,7 @@ import { ChatView } from './components/chat/ChatView'
 import { HomeView } from './components/home/HomeView'
 import { PageTabs } from './components/layout/PageTabs'
 import { usePageTabs } from './hooks/usePageTabs'
-import { useSidebarCollapsed } from './hooks/useSidebarCollapsed'
+import { SIDEBAR_EXPAND_EVENT } from './hooks/useSidebarCollapsed'
 import { useDirectImageEditPath } from './hooks/useDirectImageEditPath'
 import { useQuickChip } from './hooks/useQuickChip'
 import { WindowTitleBar } from './components/layout/WindowTitleBar'
@@ -37,10 +36,9 @@ import { MODE_HEADLINE } from './components/WorkspaceModeHome'
 import { LocalLibraryView } from './components/LocalLibraryView'
 import { RegulationLibraryView } from './components/RegulationLibraryView'
 import { ProjectListView } from './components/ProjectListView'
-import { useQueuedSend } from './hooks/useQueuedSend'
-import { pushRegulationHistory } from './regulationHistory'
 import { useAttachmentHandlers } from './hooks/useAttachmentHandlers'
 import { useFeatureActions } from './hooks/useFeatureActions'
+import { useAppSend } from './hooks/useAppSend'
 // 重型面板按需加载：首屏只保留聊天壳，画布/校准台/平面审核进入时再拉取对应 chunk
 const PlanReviewModal = React.lazy(() => import('./components/PlanReviewModal').then((m) => ({ default: m.PlanReviewModal })))
 const CalibrationWorkbench = React.lazy(() => import('./components/CalibrationWorkbench').then((m) => ({ default: m.CalibrationWorkbench })))
@@ -131,7 +129,9 @@ export const App: React.FC = () => {
     deliverables
   } = useAppBindings()
 
-  const [inputText, setInputText] = useState('')
+  // 草稿放 store：按键只重渲染 ComposerCard，不牵动 App 与整段聊天记录
+  const setInputText = useWorkspaceStore((s) => s.setComposerText)
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('llm')
   const openSettingsAt = (tab: SettingsTabId = 'llm'): void => {
     setSettingsInitialTab(tab)
@@ -148,13 +148,26 @@ export const App: React.FC = () => {
   const [charterOpen, setCharterOpen] = useState(false)
   const [charterDraft, setCharterDraft] = useState('')
   const [isMaximized, setIsMaximized] = useState(false)
+  // 编辑已发送提问：ChatView 只负责把文本回填，聚焦交给持有 textarea 的这里
+  useEffect(() => {
+    const onFocusComposer = (): void => {
+      requestAnimationFrame(() => {
+        const el = composerTextareaRef.current
+        if (!el) return
+        el.focus()
+        const end = el.value.length
+        el.setSelectionRange(end, end)
+      })
+    }
+    window.addEventListener('design-agent:focus-composer', onFocusComposer)
+    return () => window.removeEventListener('design-agent:focus-composer', onFocusComposer)
+  }, [])
   const [activeScenePreset, setActiveScenePreset] = useState<SceneToolboxPreset | null>(null)
   const [sceneParamValues, setSceneParamValues] = useState<Record<string, string>>({})
   const [initialToolboxCode, setInitialToolboxCode] = useState<string | null>(null)
   const { openPages, openPage, closePage } = usePageTabs(activeView, setActiveView)
   const [sendError, setSendError] = useState<string | null>(null)
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
-  const [sidebarCollapsed, toggleSidebarCollapsed, expandSidebar] = useSidebarCollapsed()
   const [layerTemplates, setLayerTemplates] = useState<CalibrationLayerTemplate[]>([])
   const taskSearchInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -249,95 +262,28 @@ export const App: React.FC = () => {
     setCharterOpen(true)
   }
 
-  const buildSendPayload = (
-    overrideText?: string
-  ): (Parameters<typeof sendMessage>[0] & { restore: () => void }) | null => {
-    const content = (overrideText ?? inputText).trim()
-    const filesToSend = [...attachments]
-    const annotationsToSend = [...draftAnnotations]
-    const convRefsToSend = [...draftConversationRefs]
-    if (
-      !content &&
-      filesToSend.length === 0 &&
-      annotationsToSend.length === 0 &&
-      convRefsToSend.length === 0 &&
-      !pptSelection
-    )
-      return null
-    const sceneParam: SceneParam | undefined = activeScenePreset
-      ? {
-          ...(activeScenePreset.sceneParam ?? {}),
-          toolTitle: activeScenePreset.sceneParam?.toolTitle ?? activeScenePreset.title,
-          paramValues: sceneParamValues
-        }
-      : composerMode === 'regulation'
-        ? {
-            toolTitle:
-              regScope === 'retrieve'
-                ? '规范检索'
-                : regScope === 'qa'
-                  ? 'AI规范问答'
-                  : '建筑规范检索与合规核查'
-          }
-        : undefined
-    return {
-      text:
-        content ||
-        (annotationsToSend.length > 0
-          ? '请按照我附带的图纸/模型批注进行修改与分析。'
-          : '请分析我附带的资料与历史上下文。'),
-      attachments: filesToSend.length > 0 ? filesToSend : undefined,
-      annotations: annotationsToSend.length > 0 ? annotationsToSend : undefined,
-      conversationRefs: convRefsToSend.length > 0 ? convRefsToSend : undefined,
-      sceneParam,
-      regulationScope: composerMode === 'regulation' ? regScope : undefined,
-      restore: () => {
-        if (overrideText) return
-        setInputText(content)
-        setAttachments(filesToSend)
-        annotationsToSend.forEach(attachAnnotationRef)
-        convRefsToSend.forEach(attachConversationRef)
-        setActiveScenePreset(activeScenePreset); setSceneParamValues(sceneParamValues)
-      }
-    }
-  }
-
-  const queued = useQueuedSend<Parameters<typeof sendMessage>[0] & { restore: () => void }>({
+  const { handleSend, appendSideRequest, dispatchSend, queuedCount, clearQueued } = useAppSend({
     activeTaskId,
     running,
     sendMessage,
-    setSendError
+    setSendError,
+    setInputText,
+    attachments,
+    setAttachments,
+    draftAnnotations,
+    draftConversationRefs,
+    attachAnnotationRef,
+    attachConversationRef,
+    clearDraftAnnotations,
+    clearDraftConversationRefs,
+    activeScenePreset,
+    setActiveScenePreset,
+    sceneParamValues,
+    setSceneParamValues,
+    pptSelection,
+    composerMode,
+    regScope
   })
-  const { dispatchSend, queuedCount, queuedFor, clearQueued, bumpQueueVersion } = queued
-  const queuedSendRef = queued.queuedSendRef
-  const queuePausedRef = queued.queuePausedRef
-
-  const handleSend = async (overrideText?: string): Promise<void> => {
-    const payload = buildSendPayload(overrideText)
-    const hasQueued = queuedFor(activeTaskId) > 0
-    // 空输入也允许按回车：用来恢复暂停的排队消息
-    if (!payload && !(hasQueued && !running)) return
-    if (payload && !overrideText) {
-      setInputText('')
-      setAttachments([])
-      clearDraftAnnotations()
-      clearDraftConversationRefs()
-      setActiveScenePreset(null); setSceneParamValues({})
-    }
-    // 查规范入口：记录问题与入口，供首页「最近查询」快速回填
-    if (payload && composerMode === 'regulation' && (overrideText ?? inputText).trim()) {
-      pushRegulationHistory((overrideText ?? inputText).trim(), regScope)
-    }
-    // 任务进行中不能并发发送：排到队尾，本轮结束后自动发出，不再静默丢弃。
-    // 本任务还有没发完的排队消息时也排到后面，保证先按先发
-    if (running || hasQueued) {
-      if (payload) queuedSendRef.current.push({ taskId: activeTaskId, payload })
-      queuePausedRef.current.delete(activeTaskId)
-      bumpQueueVersion()
-      return
-    }
-    if (payload) await dispatchSend(payload)
-  }
 
   const refableTasks = tasks.filter((t) => t.id !== activeTaskId && t.transcriptPath)
   if (!initialized) {
@@ -363,6 +309,7 @@ export const App: React.FC = () => {
 
   const composerCard = !replacesComposer ? (
     <ComposerCard
+      textareaRef={composerTextareaRef}
       isHomeEmpty={isHomeEmpty}
       showTodoBar={showTodoBar}
       headline={headline}
@@ -374,7 +321,6 @@ export const App: React.FC = () => {
       enabledConnectors={enabledConnectors}
       refableTasks={refableTasks}
       attachments={attachments}
-      inputText={inputText}
       dragOver={dragOver}
       running={running}
       queuedCount={queuedCount}
@@ -388,7 +334,6 @@ export const App: React.FC = () => {
       plusSubmenu={plusSubmenu}
       permMenuOpen={permMenuOpen}
       modelMenuOpen={modelMenuOpen}
-      setInputText={setInputText}
       setAttachments={setAttachments}
       setDragOver={setDragOver}
       setActiveScenePreset={setActiveScenePreset}
@@ -403,6 +348,7 @@ export const App: React.FC = () => {
       handlePaste={handlePaste}
       handlePickFiles={handlePickFiles}
       handleSend={handleSend}
+      appendSideRequest={appendSideRequest}
       onQuickChip={handleQuickChip}
       onOpenSettings={() => openSettingsAt('llm')}
     />
@@ -434,7 +380,7 @@ export const App: React.FC = () => {
         }}
         onFocusSearch={() => {
           if (activeView === 'calibration') setActiveView('chat')
-          if (sidebarCollapsed) expandSidebar()
+          window.dispatchEvent(new Event(SIDEBAR_EXPAND_EVENT))
           requestAnimationFrame(() => taskSearchInputRef.current?.focus())
         }}
         themeMode={generalSettings?.themeMode ?? 'light'}
@@ -473,8 +419,6 @@ export const App: React.FC = () => {
       <WorkspaceSidebar
         activeView={activeView}
         composerMode={composerMode}
-        collapsed={sidebarCollapsed}
-        onToggleCollapsed={toggleSidebarCollapsed}
         onNewTask={() => {
           setComposerMode('general')
           setActiveView('chat')

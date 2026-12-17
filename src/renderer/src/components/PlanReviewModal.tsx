@@ -1,80 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import clsx from 'clsx'
+import type { Drag, RoofDraw, SideTab, SiteDraw, Tool, View } from './planReviewShared'
+import { TOOLS } from './planReviewTools'
 import {
-  AppWindow,
-  Box,
-  Check,
-  DoorOpen,
-  Home,
-  Layers,
-  ListChecks,
-  Maximize,
-  MousePointer2,
-  PenLine,
-  Plus,
-  Redo2,
-  RotateCcw,
-  SlidersHorizontal,
-  Trash2,
-  Type,
-  Undo2,
-  X
-} from 'lucide-react'
-import { PropBlock, NumRow, TextRow, mutWall, mutOpening, mutColumn, mutRoom, mutStair, mutRailing, mutRoof } from './planReviewWidgets'
-import { OPENING_LABELS, type Drag, type RoofDraw, type SideTab, type SiteDraw, type Tool, type View } from './planReviewShared'
-import { PlanSidePanel } from './PlanSidePanel'
-import { PlanCanvas } from './PlanCanvas'
-import {
-  LAYER_ROLES,
-  ROOF_FORMS,
-  type OpeningType,
-  type PlanDoc,
-  type POpening,
-  type PRoof,
-  type Pt,
-  type ReviewIssue,
-  type ReviewIssueMark,
-  type ReviewIssueState,
-  type ReviewPrep,
-  type RoofForm,
-  type Selection,
-  addColumn,
-  addOpening,
   addRoofBlock,
-  addRoom,
-  addWall,
-  clearRoofDerived,
   clone,
   countChanges,
   deleteSelection,
-  dist,
   exists,
-  isOrtho,
   mostCommon,
-  moveRoofRidgeEnd,
-  moveRoofVertex,
-  moveWallEnd,
-  polygonArea,
-  polygonCentroid,
-  projectOnWall,
-  roomLabelPoint,
-  reviewIssueKey,
   reviewIssueMarksFromPlan,
-  reviewIssueStatus,
   roundPt,
-  setOpeningType,
   setRoofOutline,
-  setRoofRidge,
-  snapPoint,
-  sub,
   tempId,
-  translateSiteItem,
-  translateWall,
-  wallLength,
-  wallPolyline
+  type PlanDoc,
+  type Pt,
+  type ReviewIssueMark,
+  type ReviewPrep,
+  type Selection
 } from './planReviewModel'
-
 import type { CalibrationLayerTemplate } from '@shared/ipc'
+import { PlanReviewView } from './PlanReviewView'
+import { usePlanPointerHandlers } from './usePlanPointerHandlers'
 
 interface PlanReviewModalProps {
   hint: string
@@ -94,21 +40,6 @@ interface PlanReviewModalProps {
   layerTemplates?: CalibrationLayerTemplate[]
   onSaveLayerTemplate?: (name: string, roles: Record<string, string>) => Promise<void>
 }
-
-
-
-
-const TOOLS: Array<{ id: Tool; label: string; key: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'select', label: '选择 / 拖动', key: 'V', icon: MousePointer2 },
-  { id: 'wall', label: '画墙', key: 'W', icon: PenLine },
-  { id: 'door', label: '加门', key: 'D', icon: DoorOpen },
-  { id: 'window', label: '加窗', key: 'N', icon: AppWindow },
-  { id: 'column', label: '加柱', key: 'C', icon: Box },
-  { id: 'room', label: '房间名', key: 'R', icon: Type }
-]
-
-
-const S = (p: Pt): Pt => [p[0], -p[1]]
 
 export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
   hint,
@@ -316,18 +247,6 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
     return () => svg.removeEventListener('wheel', onWheel)
   }, [doc !== null])
 
-  // ---------------------------------------------------------------- 选中对象
-  const selWall = doc && sel?.kind === 'wall' ? doc.walls.find((w) => w.id === sel.id) ?? null : null
-  const selOpening = doc && sel?.kind === 'opening' ? doc.openings.find((o) => o.id === sel.id) ?? null : null
-  const selColumn = doc && sel?.kind === 'column' ? (doc.columns ?? []).find((c) => c.id === sel.id) ?? null : null
-  const selRoom = doc && sel?.kind === 'room' ? doc.rooms.find((r) => r.id === sel.id) ?? null : null
-  const selStair = doc && sel?.kind === 'stair' ? (doc.stairs ?? []).find((s) => s.id === sel.id) ?? null : null
-  const selRailing = doc && sel?.kind === 'railing' ? (doc.railings ?? []).find((r) => r.id === sel.id) ?? null : null
-  const selRoof = doc && sel?.kind === 'roof' ? (doc.roofs ?? []).find((r) => r.id === sel.id) ?? null : null
-  const selSiteStep = doc && sel?.kind === 'site-step' ? (doc.site?.steps ?? []).find((x) => x.id === sel.id) ?? null : null
-  const selSiteRamp = doc && sel?.kind === 'site-ramp' ? (doc.site?.ramps ?? []).find((x) => x.id === sel.id) ?? null : null
-  const selSiteCanopy = doc && sel?.kind === 'site-canopy' ? (doc.site?.canopies ?? []).find((x) => x.id === sel.id) ?? null : null
-  const selSiteTrim = doc && sel?.kind === 'site-trim' ? (doc.site?.trims ?? []).find((x) => x.id === sel.id) ?? null : null
 
   const updateDoc = (mutate: (draft: PlanDoc) => void): void => {
     if (!doc) return
@@ -400,307 +319,33 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
   }, [undo, redo, removeSelected, wallStart, tool, roofDraw, siteDraw, doc])
 
   // ---------------------------------------------------------------- 指针
-  const beginDrag = (e: React.PointerEvent, drag: Drag): void => {
-    dragRef.current = drag
-    dragStartRef.current = { client: [e.clientX, e.clientY], moved: drag.kind === 'pan' }
-    svgRef.current?.setPointerCapture(e.pointerId)
-  }
-
-  const onBackgroundDown = (e: React.PointerEvent<SVGSVGElement>): void => {
-    if (!doc) return
-    const p = toPlan(e.clientX, e.clientY)
-    const tol = 10 * px
-    // 室外场地绘制（对角两点画矩形台阶/雨篷/壁柱，折线画坡道）
-    if (siteDraw && e.button === 0) {
-      const anchor = siteDraw.points[siteDraw.points.length - 1]
-      const snapped = snapPoint(p, doc, { anchor, ortho: siteDraw.kind === 'ramp', tol }).point
-      if (siteDraw.kind === 'ramp') {
-        if (siteDraw.points.length > 0 && dist(snapped, anchor) < 150) return
-        setSiteDraw({ ...siteDraw, points: [...siteDraw.points, snapped] })
-        return
-      }
-      if (siteDraw.points.length === 0) {
-        setSiteDraw({ ...siteDraw, points: [snapped] })
-        return
-      }
-      const p0 = siteDraw.points[0]
-      if (Math.abs(snapped[0] - p0[0]) < 150 || Math.abs(snapped[1] - p0[1]) < 150) return
-      const [x0, x1] = [Math.min(p0[0], snapped[0]), Math.max(p0[0], snapped[0])]
-      const [y0, y1] = [Math.min(p0[1], snapped[1]), Math.max(p0[1], snapped[1])]
-      const box: Pt[] = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-      const gz = doc.site?.ground_elevation && doc.site.ground_elevation < -20 ? doc.site.ground_elevation : -450
-      if (siteDraw.kind === 'step') {
-        const id = tempId('ST')
-        const dvec: [number, number] = Math.abs(snapped[1] - p0[1]) >= Math.abs(snapped[0] - p0[0]) ? [0, snapped[1] >= p0[1] ? 1 : -1] : [snapped[0] >= p0[0] ? 1 : -1, 0]
-        updateDoc((d) => {
-          d.site = d.site ?? {}
-          d.site.steps = [...(d.site.steps ?? []), { id, kind: 'straight', box, direction: dvec, count: 3, z_top: -20, z_bottom: gz, manual: true }]
-        })
-        setSel({ kind: 'site-step', id })
-      } else if (siteDraw.kind === 'canopy') {
-        const id = tempId('CP')
-        updateDoc((d) => {
-          d.site = d.site ?? {}
-          d.site.canopies = [...(d.site.canopies ?? []), { id, polygon: box, z: 2700, thickness: 150, fascia: 220, manual: true }]
-        })
-        setSel({ kind: 'site-canopy', id })
-      } else {
-        const id = tempId('TR')
-        updateDoc((d) => {
-          d.site = d.site ?? {}
-          d.site.trims = [...(d.site.trims ?? []), { id, kind: 'pilaster', polygon: box, z0: gz, z1: doc.storey?.height ?? 2800, manual: true }]
-        })
-        setSel({ kind: 'site-trim', id })
-      }
-      setSiteDraw(null)
-      setTab('props')
-      return
-    }
-    // 屋顶绘制要排在平移前面：画屋顶时工具是「选择」，左键不然会被当成拖动画布
-    if (roofDraw && e.button === 0) {
-      // 屋顶绘制不强制横平竖直（坡屋顶常有斜翼），但吸墙端点和墙线，方便照着建筑外轮廓描
-      const anchor = roofDraw.points[roofDraw.points.length - 1]
-      const snapped = snapPoint(p, doc, { anchor, ortho: false, tol }).point
-      if (roofDraw.kind === 'ridge') {
-        if (roofDraw.points.length === 0) {
-          setRoofDraw({ ...roofDraw, points: [snapped] })
-          return
-        }
-        if (dist(snapped, roofDraw.points[0]) < 100) return
-        commit(setRoofRidge(doc, roofDraw.id, [roofDraw.points[0], snapped]))
-        setRoofDraw(null)
-        setToast('屋脊画好了')
-        return
-      }
-      if (roofDraw.points.length >= 3 && dist(snapped, roofDraw.points[0]) <= Math.max(tol * 2, 200)) {
-        commit(setRoofOutline(doc, roofDraw.id, roofDraw.points))
-        setRoofDraw(null)
-        setToast(`檐口轮廓 ${roofDraw.points.length} 点`)
-        return
-      }
-      if (roofDraw.points.length > 0 && dist(snapped, anchor) < 100) return
-      setRoofDraw({ ...roofDraw, points: [...roofDraw.points, snapped] })
-      return
-    }
-    if (e.button === 1 || e.button === 2 || (tool === 'select' && e.button === 0)) {
-      if (tool === 'select' && e.button === 0) setSel(null)
-      beginDrag(e, { kind: 'pan', startClient: [e.clientX, e.clientY], startView: view })
-      return
-    }
-    if (e.button !== 0) return
-    if (tool === 'wall') {
-      const snapped = snapPoint(p, doc, { anchor: wallStart ?? undefined, ortho: true, tol }).point
-      if (!wallStart) {
-        setWallStart(snapped)
-        return
-      }
-      if (dist(snapped, wallStart) < 100) return
-      const res = addWall(doc, wallStart, snapped, newWallThickness)
-      commit(res.doc)
-      setSel({ kind: 'wall', id: res.id })
-      setWallStart(snapped) // 连续画：上一段终点是下一段起点，Esc 结束
-      return
-    }
-    if (tool === 'column') {
-      const c = (doc.columns ?? [])[0]
-      const snapped = snapPoint(p, doc, { tol }).point
-      const res = addColumn(doc, snapped, c?.width ?? 600, c?.depth ?? 600)
-      commit(res.doc)
-      setSel({ kind: 'column', id: res.id })
-      setTab('props')
-      return
-    }
-    if (tool === 'room') {
-      const res = addRoom(doc, roundPt(p), '新房间')
-      commit(res.doc)
-      setSel({ kind: 'room', id: res.id })
-      setTab('props')
-      setTool('select')
-      return
-    }
-    if (tool === 'door' || tool === 'window') {
-      setToast('点在墙上加门窗')
-    }
-  }
-
-  const onMove = (e: React.PointerEvent<SVGSVGElement>): void => {
-    if (!doc) return
-    const p = toPlan(e.clientX, e.clientY)
-    const tol = 10 * px
-    const drag = dragRef.current
-    if (!drag) {
-      if (roofDraw) {
-        const anchor = roofDraw.points[roofDraw.points.length - 1]
-        const s = snapPoint(p, doc, { anchor, ortho: false, tol })
-        setCursor(s.point)
-        setSnapHint(s.hint)
-      } else if (tool === 'wall') {
-        const s = snapPoint(p, doc, { anchor: wallStart ?? undefined, ortho: true, tol })
-        setCursor(s.point)
-        setSnapHint(s.hint)
-      } else {
-        setCursor(p)
-      }
-      return
-    }
-    const start = dragStartRef.current
-    if (start && !start.moved) {
-      if (Math.hypot(e.clientX - start.client[0], e.clientY - start.client[1]) < 4) return
-      start.moved = true
-    }
-    switch (drag.kind) {
-      case 'pan': {
-        const k = px
-        setView({
-          ...drag.startView,
-          x: drag.startView.x - (e.clientX - drag.startClient[0]) * k,
-          y: drag.startView.y - (e.clientY - drag.startClient[1]) * k
-        })
-        break
-      }
-      case 'wall-end': {
-        const w = drag.base.walls.find((x) => x.id === drag.id)
-        if (!w) break
-        const anchor = drag.end === 'start' ? w.end : w.start
-        const s = snapPoint(p, drag.base, { anchor, ortho: isOrtho(w), tol, excludeWall: w.id, excludeEnd: drag.end })
-        setSnapHint(s.hint)
-        if (dist(s.point, anchor) >= 100) setDoc(moveWallEnd(drag.base, drag.id, drag.end, s.point))
-        break
-      }
-      case 'wall-move': {
-        const delta = sub(p, drag.grab)
-        setDoc(translateWall(drag.base, drag.id, [Math.round(delta[0] / 10) * 10, Math.round(delta[1] / 10) * 10]))
-        break
-      }
-      case 'opening': {
-        const o = drag.base.openings.find((x) => x.id === drag.id)
-        const w = o && drag.base.walls.find((x) => x.id === o.wall)
-        if (!o || !w) break
-        const t = projectOnWall(p, w).t - drag.grabT
-        const offset = Math.round(Math.min(Math.max(0, t), wallLength(w) - o.width) / 10) * 10
-        const next = clone(drag.base)
-        const target = next.openings.find((x) => x.id === drag.id)
-        if (target) {
-          target.offset = Math.max(0, offset)
-          target.manual = true
-        }
-        setDoc(next)
-        break
-      }
-      case 'column': {
-        const next = clone(drag.base)
-        const c = (next.columns ?? []).find((x) => x.id === drag.id)
-        const orig = (drag.base.columns ?? []).find((x) => x.id === drag.id)
-        if (c && orig) {
-          const d = sub(p, drag.grab)
-          c.center = [Math.round((orig.center[0] + d[0]) / 10) * 10, Math.round((orig.center[1] + d[1]) / 10) * 10]
-          c.manual = true
-        }
-        setDoc(next)
-        break
-      }
-      case 'room-seed': {
-        const next = clone(drag.base)
-        const r = next.rooms.find((x) => x.id === drag.id)
-        if (r) {
-          r.seed = roundPt(p)
-          r.manual = true
-        }
-        setDoc(next)
-        break
-      }
-      case 'room-vertex': {
-        const next = clone(drag.base)
-        const r = next.rooms.find((x) => x.id === drag.id)
-        if (r) {
-          const poly = r.polygon
-          const prev = poly[(drag.index - 1 + poly.length) % poly.length]
-          const nxt = poly[(drag.index + 1) % poly.length]
-          // 顶点吸到相邻顶点的横 / 纵坐标，保持轮廓横平竖直
-          let q: Pt = [Math.round(p[0] / 10) * 10, Math.round(p[1] / 10) * 10]
-          for (const n of [prev, nxt]) {
-            if (Math.abs(q[0] - n[0]) <= tol) q = [n[0], q[1]]
-            if (Math.abs(q[1] - n[1]) <= tol) q = [q[0], n[1]]
-          }
-          poly[drag.index] = q
-          r.manual_polygon = true
-          r.manual = true
-        }
-        setDoc(next)
-        break
-      }
-      case 'roof-vertex': {
-        const s = snapPoint(p, drag.base, { tol })
-        setSnapHint(s.hint)
-        setDoc(moveRoofVertex(drag.base, drag.id, drag.index, s.point))
-        break
-      }
-      case 'roof-ridge': {
-        const s = snapPoint(p, drag.base, { tol })
-        setSnapHint(s.hint)
-        setDoc(moveRoofRidgeEnd(drag.base, drag.id, drag.end, s.point))
-        break
-      }
-      case 'site-step':
-      case 'site-ramp':
-      case 'site-canopy':
-      case 'site-trim': {
-        setDoc(translateSiteItem(drag.base, drag.kind, drag.id, sub(p, drag.grab)))
-        break
-      }
-    }
-  }
-
-  const onUp = (e: React.PointerEvent<SVGSVGElement>): void => {
-    const drag = dragRef.current
-    dragRef.current = null
-    dragStartRef.current = null
-    setSnapHint(undefined)
-    try {
-      svgRef.current?.releasePointerCapture(e.pointerId)
-    } catch {
-      // 指针没被捕获
-    }
-    if (!drag || drag.kind === 'pan' || !doc) return
-    if (JSON.stringify(drag.base) !== JSON.stringify(doc)) commit(doc, drag.base)
-  }
-
-  const onWallDown = (e: React.PointerEvent, wallId: string): void => {
-    if (!doc || e.button !== 0) return
-    if (tool === 'wall' || roofDraw) return // 画墙 / 画屋顶时点在墙上也当作画图的点，交给背景处理
-    e.stopPropagation()
-    const p = toPlan(e.clientX, e.clientY)
-    if (tool === 'door' || tool === 'window') {
-      const w = doc.walls.find((x) => x.id === wallId)
-      if (!w) return
-      const res = addOpening(doc, wallId, projectOnWall(p, w).t, tool)
-      if (res.error) {
-        setToast(res.error)
-        return
-      }
-      commit(res.doc)
-      if (res.id) setSel({ kind: 'opening', id: res.id })
-      setTab('props')
-      return
-    }
-    if (tool !== 'select') return
-    setSel({ kind: 'wall', id: wallId })
-    setTab('props')
-    beginDrag(e, { kind: 'wall-move', id: wallId, grab: p, base: doc })
-  }
-
-  const onPick = (e: React.PointerEvent, next: Selection, drag?: Drag): void => {
-    if (!doc || e.button !== 0) return
-    if (tool === 'wall' || roofDraw) return
-    if (tool !== 'select') {
-      if (next.kind === 'opening' && (tool === 'door' || tool === 'window')) setToast('这里已经有洞口了')
-      return
-    }
-    e.stopPropagation()
-    setSel(next)
-    setTab('props')
-    if (drag) beginDrag(e, drag)
-  }
+  const handlers = usePlanPointerHandlers({
+    doc,
+    setDoc,
+    px,
+    toPlan,
+    siteDraw,
+    setSiteDraw,
+    roofDraw,
+    setRoofDraw,
+    tool,
+    wallStart,
+    setWallStart,
+    newWallThickness,
+    commit,
+    updateDoc,
+    setToast,
+    setSel,
+    setTab,
+    setTool,
+    view,
+    setView,
+    dragRef,
+    dragStartRef,
+    svgRef,
+    setCursor,
+    setSnapHint
+  })
 
   // ---------------------------------------------------------------- 提交
   const changes = base && doc ? countChanges(base, doc) : 0
@@ -787,28 +432,6 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
     setRoofDraw({ id, kind, points: [] })
   }
 
-  const activeHighlightLayer = hoveredLayer ?? pinnedLayer
-  const highlightLayerPath = useMemo(() => {
-    if (!activeHighlightLayer || !prep?.layer_vectors) return ''
-    const segs = prep.layer_vectors[activeHighlightLayer]
-    if (!segs || segs.length === 0) return ''
-    const parts: string[] = []
-    for (let i = 0; i < segs.length; i++) {
-      const [x0, y0, x1, y1] = segs[i]
-      parts.push(`M${x0} ${-y0}L${x1} ${-y1}`)
-    }
-    return parts.join('')
-  }, [activeHighlightLayer, prep])
-
-  const overlayWallPath = useMemo(() => {
-    if (!showOverlay || !overlayWallSegments?.length) return ''
-    const parts: string[] = []
-    for (let i = 0; i < overlayWallSegments.length; i++) {
-      const [x0, y0, x1, y1] = overlayWallSegments[i]
-      parts.push(`M${x0} ${-y0}L${x1} ${-y1}`)
-    }
-    return parts.join('')
-  }, [showOverlay, overlayWallSegments])
 
   // ---------------------------------------------------------------- 渲染
   if (error && !doc) {
@@ -847,327 +470,81 @@ export const PlanReviewModal: React.FC<PlanReviewModalProps> = ({
     )
   }
 
-  const wallsById = new Map(doc.walls.map((w) => [w.id, w]))
-  const issueAll = prep.issues.filter((i) => !i.target || exists(doc, i.target))
-  const issueMeta: Record<string, { state: ReviewIssueState; reason?: string }> = {}
-  for (const i of issueAll) {
-    const state = reviewIssueStatus(i, base, doc, issueMarks)
-    const mark = issueMarks[reviewIssueKey(i)]
-    issueMeta[i.id] = { state, ...(mark?.reason ? { reason: mark.reason } : {}) }
-  }
-  // 待核只剩真正没处理的：删掉的构件、改过的构件、人工标记的已处理 / 忽略都不再算待核
-  const issueOpen = issueAll.filter((i) => issueMeta[i.id].state === 'open')
-  const issueHandled = issueAll.filter((i) => issueMeta[i.id].state !== 'open')
-  const activeIssue = activeIssueIdx >= 0 && activeIssueIdx < issueOpen.length ? issueOpen[activeIssueIdx] : null
-  const handle = 5 * px
-  const fontSize = 12 * px
-  const [ex0, ey0, ex1, ey1] = prep.extent
-
-  const jumpToIssue = (idx: number): void => {
-    if (issueOpen.length === 0) return
-    const next = ((idx % issueOpen.length) + issueOpen.length) % issueOpen.length
-    setActiveIssueIdx(next)
-    const item = issueOpen[next]
-    if (item.point) focusPoint(item.point)
-    if (item.target) setSel(item.target)
-  }
-
-  const markIssue = (issue: ReviewIssue, status: 'fixed' | 'ignored' | null, reason?: string): void => {
-    const key = reviewIssueKey(issue)
-    setIssueMarks((prev) => {
-      const next = { ...prev }
-      if (!status) {
-        delete next[key]
-        return next
-      }
-      const trimmed = (reason ?? '').trim()
-      next[key] = { key, status, ...(trimmed ? { reason: trimmed } : {}) }
-      return next
-    })
-  }
-
   return (
-    <div className={embedded ? 'w-full h-full flex flex-col bg-surface overflow-hidden' : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3'}>
-      <div className={embedded ? 'w-full h-full flex flex-col overflow-hidden bg-surface' : 'rounded-modal bg-surface border border-line shadow-modal overflow-hidden flex flex-col w-[96vw] h-[94vh]'}>
-        {/* 标题 */}
-        {!embedded && (
-          <div className="flex items-center justify-between px-5 py-3 border-b border-line bg-surface-muted">
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-brand">平面识别结果人工审核</div>
-              <div className="text-sm font-semibold text-ink mt-0.5 truncate">{hint}</div>
-            </div>
-            <button type="button" disabled={submitting} onClick={() => void handleCancel()} className="p-1.5 rounded-lg text-subtle-ink hover:text-secondary-ink hover:bg-line/60 disabled:opacity-40 cursor-pointer">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
-        {/* 工具栏 */}
-        <div className="flex items-center gap-1.5 px-4 py-2 border-b border-line text-xs flex-wrap">
-          {TOOLS.map((t) => {
-            const Icon = t.icon
-            return (
-              <button
-                key={t.id}
-                type="button"
-                title={`${t.label}（${t.key}）`}
-                onClick={() => {
-                  setTool(t.id)
-                  setWallStart(null)
-                }}
-                className={clsx(
-                  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium cursor-pointer',
-                  tool === t.id ? 'bg-shade-strong text-white' : 'bg-surface-hover text-secondary-ink hover:bg-line'
-                )}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{t.label}</span>
-              </button>
-            )
-          })}
-          {tool === 'wall' && (
-            <label className="flex items-center gap-1.5 ml-1 text-muted-ink">
-              <span>墙厚</span>
-              <input
-                type="number"
-                min={50}
-                max={800}
-                step={10}
-                value={newWallThickness}
-                onChange={(e) => setNewWallThickness(Math.max(50, Number(e.target.value) || 200))}
-                className="w-16 px-1.5 py-0.5 rounded border border-line-strong"
-              />
-            </label>
-          )}
-          <div className="w-px h-5 bg-line mx-1" />
-          <button type="button" title="撤销（Ctrl+Z）" disabled={historyRef.current.length === 0} onClick={undo} className="p-1.5 rounded-lg text-muted-ink hover:bg-surface-hover disabled:opacity-30 cursor-pointer">
-            <Undo2 className="w-3.5 h-3.5" />
-          </button>
-          <button type="button" title="重做（Ctrl+Y）" disabled={futureRef.current.length === 0} onClick={redo} className="p-1.5 rounded-lg text-muted-ink hover:bg-surface-hover disabled:opacity-30 cursor-pointer">
-            <Redo2 className="w-3.5 h-3.5" />
-          </button>
-          <button type="button" title="删除选中（Delete）" disabled={!sel} onClick={removeSelected} className="p-1.5 rounded-lg text-muted-ink hover:bg-surface-hover disabled:opacity-30 cursor-pointer">
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-          <button type="button" title="全图" onClick={fitAll} className="p-1.5 rounded-lg text-muted-ink hover:bg-surface-hover cursor-pointer">
-            <Maximize className="w-3.5 h-3.5" />
-          </button>
-          <div className="ml-auto flex items-center gap-3 text-muted-ink">
-            {backdrop && (
-              <label className="flex items-center gap-1.5">
-                <span>底图</span>
-                <input type="range" min={0} max={1} step={0.05} value={backdropOpacity} onChange={(e) => setBackdropOpacity(Number(e.target.value))} className="w-20" />
-              </label>
-            )}
-            {(
-              [
-                ['rooms', '房间'],
-                ['openings', '门窗'],
-                ['columns', '柱'],
-                ['stairs', '楼梯'],
-                ['railings', '栏杆'],
-                ['site', '场地/外装'],
-                ['axes', '轴网'],
-                ['roof', '屋面'],
-                ['roofs', '坡屋顶']
-              ] as const
-            ).map(([key, label]) => (
-              <label key={key} className="flex items-center gap-1 cursor-pointer select-none">
-                <input type="checkbox" checked={show[key]} onChange={(e) => setShow((s) => ({ ...s, [key]: e.target.checked }))} />
-                <span>{label}</span>
-              </label>
-            ))}
-            {overlayWallSegments && overlayWallSegments.length > 0 && (
-              <label className="flex items-center gap-1 cursor-pointer select-none text-orange-700 font-medium">
-                <input type="checkbox" checked={showOverlay} onChange={(e) => setShowOverlay(e.target.checked)} />
-                <span>{overlayLabel || '叠看相邻层'}</span>
-              </label>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-1 min-h-0">
-          {/* 画布 */}
-          <div ref={wrapRef} className="relative flex-1 min-w-0 bg-surface-hover">
-            {activeHighlightLayer && prep.layer_vectors?.[activeHighlightLayer] && (() => {
-              const shown = prep.layer_vectors[activeHighlightLayer].length
-              const total = prep.layer_vector_totals?.[activeHighlightLayer] ?? shown
-              const isSampled = total > shown
-              return (
-                <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface/95 border border-rose-200 text-[11px] text-rose-700 shadow-xs">
-                  <span className="w-2 h-2 rounded-full bg-rose-600" />
-                  <span className="font-semibold">
-                    {isSampled ? '高亮（示意）' : '高亮'}：{activeHighlightLayer}
-                  </span>
-                  <span className="text-rose-500">
-                    {isSampled ? `${shown} / 共 ${total} 段` : `${shown} 段`}
-                  </span>
-                </div>
-              )
-            })()}
-            <PlanCanvas
-              doc={doc}
-              prep={prep}
-              tab={tab}
-              tool={tool}
-              sel={sel}
-              selWall={selWall}
-              selRoom={selRoom}
-              selRoof={selRoof}
-              show={show}
-              view={view}
-              px={px}
-              fontSize={fontSize}
-              handle={handle}
-              ex0={ex0}
-              ey0={ey0}
-              ex1={ex1}
-              ey1={ey1}
-              backdrop={backdrop}
-              backdropOpacity={backdropOpacity}
-              overlayWallPath={overlayWallPath}
-              highlightLayerPath={highlightLayerPath}
-              activeHighlightLayer={activeHighlightLayer}
-              layerVectorTotals={prep.layer_vector_totals}
-              activeIssue={activeIssue}
-              issueOpen={issueOpen}
-              roofDraw={roofDraw}
-              siteDraw={siteDraw}
-              wallStart={wallStart}
-              newWallThickness={newWallThickness}
-              cursor={cursor}
-              snapHint={snapHint}
-              toast={toast}
-              wallsById={wallsById}
-              svgRef={svgRef}
-              onBackgroundDown={onBackgroundDown}
-              onMove={onMove}
-              onUp={onUp}
-              onPick={onPick}
-              onWallDown={onWallDown}
-              beginDrag={beginDrag}
-              toPlan={toPlan}
-              setCursor={setCursor}
-              setSel={setSel}
-            />
-            {/* 状态条 */}
-            <div className="absolute left-3 bottom-3 flex items-center gap-3 rounded-lg bg-surface/90 px-2.5 py-1 text-[11px] text-muted-ink shadow">
-              <span>{TOOLS.find((t) => t.id === tool)?.label}</span>
-              {cursor && <span>{`x ${Math.round(cursor[0])}  y ${Math.round(cursor[1])}`}</span>}
-              {snapHint && <span className="text-violet-600">{snapHint}</span>}
-              {tool === 'wall' && <span>{wallStart ? '点下一点继续画，Esc 结束' : '点起点'}</span>}
-              {roofDraw && (
-                <span className="text-cyan-700">
-                  {roofDraw.kind === 'ridge' ? '点屋脊两端' : roofDraw.points.length >= 3 ? '点第一个点闭合轮廓，Esc 取消' : '点檐口轮廓，至少 3 点'}
-                </span>
-              )}
-              {(tool === 'door' || tool === 'window') && <span>点在墙上</span>}
-              <span className="text-subtle-ink">滚轮缩放 · 拖空白处平移</span>
-            </div>
-            {toast && <div className="absolute left-1/2 top-3 -translate-x-1/2 rounded-lg bg-shade-strong/90 px-3 py-1.5 text-xs text-white shadow">{toast}</div>}
-          </div>
-
-          {/* 侧栏 */}
-          <div className="w-[320px] shrink-0 border-l border-line flex flex-col min-h-0">
-            <div className="flex border-b border-line text-xs">
-              {(
-                [
-                  ['props', '属性', SlidersHorizontal],
-                  ['roof', '屋顶', Home],
-                  ['site', '场地', Box],
-                  ['issues', `待核 ${issueOpen.length}`, ListChecks],
-                  ['layers', '图层', Layers]
-                ] as const
-              ).map(([key, label, Icon]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setTab(key)}
-                  className={clsx('flex-1 inline-flex items-center justify-center gap-1 py-2 cursor-pointer', tab === key ? 'text-ink font-semibold border-b-2 border-shade-strong' : 'text-subtle-ink')}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="flex-1 min-h-0 overflow-auto p-3 text-xs text-secondary-ink space-y-3">
-              <PlanSidePanel
-                tab={tab}
-                setTab={setTab}
-                doc={doc}
-                prep={prep}
-                sel={sel}
-                selWall={selWall}
-                selOpening={selOpening}
-                selColumn={selColumn}
-                selRoom={selRoom}
-                selStair={selStair}
-                selRailing={selRailing}
-                selSiteStep={selSiteStep}
-                selSiteRamp={selSiteRamp}
-                selSiteCanopy={selSiteCanopy}
-                selSiteTrim={selSiteTrim}
-                issueOpen={issueOpen}
-                issueHandled={issueHandled}
-                issueMeta={issueMeta}
-                markIssue={markIssue}
-                activeIssueIdx={activeIssueIdx}
-                changes={changes}
-                submitting={submitting}
-                roofDraw={roofDraw}
-                siteDraw={siteDraw}
-                layerRoles={layerRoles}
-                layerTemplates={layerTemplates}
-                tplNameDraft={tplNameDraft}
-                updateDoc={updateDoc}
-                commit={commit}
-                removeSelected={removeSelected}
-                jumpToIssue={jumpToIssue}
-                handleReextract={handleReextract}
-                handleAddRoof={handleAddRoof}
-                useBuildingOutline={useBuildingOutline}
-                startRoofDraw={startRoofDraw}
-                setSel={setSel}
-                setTool={setTool}
-                setToast={setToast}
-                setRoofDraw={setRoofDraw}
-                setSiteDraw={setSiteDraw}
-                setWallStart={setWallStart}
-                setActiveIssueIdx={setActiveIssueIdx}
-                setHoveredLayer={setHoveredLayer}
-                setPinnedLayer={setPinnedLayer}
-                setLayerRoles={setLayerRoles}
-                setTplNameDraft={setTplNameDraft}
-                activeHighlightLayer={activeHighlightLayer}
-                pinnedLayer={pinnedLayer}
-                focusPoint={focusPoint}
-                onSaveLayerTemplate={onSaveLayerTemplate}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* 底栏 */}
-        <div className="flex items-center justify-between gap-2.5 px-5 py-3 border-t border-line bg-surface-muted text-xs">
-          <div className="text-muted-ink">
-            墙 {doc.walls.length} · 门 {doc.openings.filter((o) => o.type === 'door').length} · 窗 {doc.openings.filter((o) => o.type === 'window').length} · 柱 {(doc.columns ?? []).length} · 房间 {doc.rooms.length}
-            {(doc.roofs ?? []).length > 0 && ` · 屋顶 ${(doc.roofs ?? []).length}`}
-            {changes > 0 && <span className="ml-3 font-semibold text-violet-700">已改 {changes} 处</span>}
-            {error && <span className="ml-3 text-rose-600">{error}</span>}
-          </div>
-          <div className="flex items-center gap-2.5">
-            {!embedded && (
-              <button type="button" disabled={submitting} onClick={() => void handleCancel()} className="px-3.5 py-1.5 rounded-lg border border-line-strong text-secondary-ink hover:bg-surface-hover disabled:opacity-40 cursor-pointer">
-                {cancelLabel ?? '取消（不改）'}
-              </button>
-            )}
-            <button type="button" disabled={submitting} onClick={() => void handleConfirm()} className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-brand text-white hover:bg-brand-hover disabled:opacity-40 cursor-pointer">
-              <Check className="w-3.5 h-3.5" />
-              {confirmLabel ?? (changes > 0 ? `确认 ${changes} 处修改，继续` : '没有问题，继续')}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    <PlanReviewView
+      hint={hint}
+      embedded={embedded}
+      submitting={submitting}
+      error={error}
+      confirmLabel={confirmLabel}
+      cancelLabel={cancelLabel}
+      overlayWallSegments={overlayWallSegments}
+      overlayLabel={overlayLabel}
+      layerTemplates={layerTemplates}
+      onSaveLayerTemplate={onSaveLayerTemplate}
+      base={base}
+      doc={doc}
+      prep={prep}
+      issueMarks={issueMarks}
+      setIssueMarks={setIssueMarks}
+      handleCancel={handleCancel}
+      handleConfirm={handleConfirm}
+      tool={tool}
+      setTool={setTool}
+      setWallStart={setWallStart}
+      newWallThickness={newWallThickness}
+      setNewWallThickness={setNewWallThickness}
+      historyRef={historyRef}
+      undo={undo}
+      futureRef={futureRef}
+      redo={redo}
+      sel={sel}
+      setSel={setSel}
+      removeSelected={removeSelected}
+      fitAll={fitAll}
+      backdrop={backdrop}
+      backdropOpacity={backdropOpacity}
+      setBackdropOpacity={setBackdropOpacity}
+      show={show}
+      setShow={setShow}
+      showOverlay={showOverlay}
+      setShowOverlay={setShowOverlay}
+      wrapRef={wrapRef}
+      tab={tab}
+      setTab={setTab}
+      view={view}
+      px={px}
+      roofDraw={roofDraw}
+      siteDraw={siteDraw}
+      wallStart={wallStart}
+      cursor={cursor}
+      snapHint={snapHint}
+      toast={toast}
+      svgRef={svgRef}
+      handlers={handlers}
+      toPlan={toPlan}
+      setCursor={setCursor}
+      activeIssueIdx={activeIssueIdx}
+      setActiveIssueIdx={setActiveIssueIdx}
+      changes={changes}
+      layerRoles={layerRoles}
+      setLayerRoles={setLayerRoles}
+      tplNameDraft={tplNameDraft}
+      setTplNameDraft={setTplNameDraft}
+      hoveredLayer={hoveredLayer}
+      setHoveredLayer={setHoveredLayer}
+      pinnedLayer={pinnedLayer}
+      setPinnedLayer={setPinnedLayer}
+      updateDoc={updateDoc}
+      commit={commit}
+      focusPoint={focusPoint}
+      handleReextract={handleReextract}
+      handleAddRoof={handleAddRoof}
+      useBuildingOutline={useBuildingOutline}
+      startRoofDraw={startRoofDraw}
+      setToast={setToast}
+      setRoofDraw={setRoofDraw}
+      setSiteDraw={setSiteDraw}
+    />
   )
 }

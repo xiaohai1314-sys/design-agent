@@ -44,7 +44,7 @@ export function resolveLocalFile(
 
 /** 能看图的模型。「能生图」和「能看图」是两件事，别用上面那个判断代替。 */
 const VISION_CAPABLE_MODEL_RE =
-  /(claude-|gpt-4o|gpt-4\.1|gpt-5|\bo3\b|\bo4\b|gemini|qwen[\w.-]*vl|glm-4(\.\d)?v|internvl|llava|pixtral|step-1v|yi-vision|doubao[\w.-]*vision|grok[\w.-]*vision|moonshot[\w.-]*vision|kimi[\w.-]*vision)/i
+  /(claude-|gpt-4o|gpt-4\.1|gpt-5|gpt-6|\bo3\b|\bo4\b|gemini|qwen[\w.-]*vl|glm-4(\.\d)?v|internvl|llava|pixtral|step-1v|yi-vision|doubao[\w.-]*vision|grok[\w.-]*vision|moonshot[\w.-]*vision|kimi[\w.-]*vision)/i
 
 export function isVisionCapableModel(modelName?: string): boolean {
   const m = (modelName || '').trim()
@@ -180,6 +180,7 @@ export function createImageTools(params: {
     featureCode: params.sceneParam?.featureCode,
     toolTitle: params.sceneParam?.toolTitle
   })
+  const routeTool = taskRoute?.tool
 
   const configuredChannels = resolveImageGenChannels(params.imageGenConfig)
   // 非主渠道要求字段完整，残缺备用渠道跳过；本地 ComfyUI（controlnet）允许空 baseUrl（默认 127.0.0.1:8188），
@@ -238,7 +239,7 @@ export function createImageTools(params: {
         channels: pool,
         req,
         signal: params.signal,
-        role: role ?? taskRoute?.preferRole ?? req.kind,
+        role: role ?? (taskRoute?.preferRole === 'structure' ? 'structure' : req.kind),
         preferredChannelId: params.preferredImageChannelId,
         fallbackDefaultSize: params.imageGenConfig?.defaultSize
       })
@@ -246,7 +247,7 @@ export function createImageTools(params: {
     const generateImageTool = new DynamicStructuredTool({
       name: TOOL_NAMES.GENERATE_IMAGE,
       description:
-        '文生图工具：直接通过生图渠道（多渠道自动降级）生成空间效果图、概念意向图或彩平图并保存到工作区。生成前请先阅读 image-prompt-rewrite 技能优化提示词。若返回全部渠道不支持生图，请直接如实告知用户检查或切换生图渠道，严禁改用 Python 编写三维模型或渲染脚本代替。',
+        `${routeTool === 'generate' ? '【本任务首选工具】' : ''}文生图工具：直接通过生图渠道（多渠道自动降级）生成空间效果图、概念意向图或彩平图并保存到工作区。生成前请先阅读 image-prompt-rewrite 技能优化提示词。若返回全部渠道不支持生图，请直接如实告知用户检查或切换生图渠道，严禁改用 Python 编写三维模型或渲染脚本代替。`,
       schema: z.object({
         prompt: z.string().min(1).describe('精细完整的图像生成提示词（详细描述空间尺度、材质、光影、视角与风格）'),
         image_name: z.string().optional().describe('输出图片文件名（不含扩展名，如“茶室概念意向图_01”）'),
@@ -323,12 +324,13 @@ export function createImageTools(params: {
         return `图片已生成并保存至：${pathText}（共 ${finalPaths.length} 张，出图渠道：${channel.name} / ${model}）。如需作为最终成果展示给用户，请调用 deliver 工具交付这些路径。`
       }
     })
-    tools.push(generateImageTool)
+    // 路由明确要求以底图出图的任务只挂图生图工具，避免模型误选文生图丢掉底图机位与结构
+    if (routeTool !== 'edit') tools.push(generateImageTool)
 
     const editImageWithRefTool = new DynamicStructuredTool({
       name: TOOL_NAMES.EDIT_IMAGE_WITH_REF,
       description:
-        '图生图 / 垫图出效果图工具：以本地参考底图（如 CAD 导出 PNG、白模截图、现场照或局部标注图）为基础，按提示词直接生成效果图。若全部生图渠道报错，请直接如实告知用户检查或切换生图渠道，严禁私自编写 Python 三维建模或渲染脚本代替。',
+        `${routeTool === 'edit' ? '【本任务指定工具：必须把用户上传的底图作为 reference_image_path 传入】' : ''}图生图 / 垫图出效果图工具：以本地参考底图（如 CAD 导出 PNG、白模截图、现场照或局部标注图）为基础，按提示词直接生成效果图。若全部生图渠道报错，请直接如实告知用户检查或切换生图渠道，严禁私自编写 Python 三维建模或渲染脚本代替。`,
       schema: z.object({
         reference_image_path: z.string().min(1).describe('参考底图/标注图的本机路径'),
         prompt: z.string().min(1).describe('改图或效果图渲染提示词（说明保留结构与材质/光影/环境/视角细节）'),

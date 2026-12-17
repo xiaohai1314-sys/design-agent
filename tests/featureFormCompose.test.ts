@@ -59,6 +59,35 @@ describe('任务卡目录静态一致性', () => {
       expect(FEATURE_CATEGORIES).toContain(c)
     }
   })
+
+  it('B2.7 室内毛坯设计允许只上传照片，空间类型可留空由 AI 推断', () => {
+    const fields = FEATURE_FORMS['B2.7'].fields
+    const spaceType = fields.find((f) => f.code === 'B2.7.r1')
+    expect(spaceType?.label).toBe('空间类型')
+    expect(spaceType?.required).toBe(false)
+    const photoOnly = {
+      fields: {
+        'B2.7.r0': {
+          text: '',
+          attachments: [{ path: 'C:/tmp/room.png', name: 'room.png', kind: 'image' }]
+        }
+      }
+    } as unknown as FeatureFormDraft
+    expect(validateFeatureDraft(fields, photoOnly)).toEqual([])
+  })
+
+  it('B2.5 创意快速渲染指向写实渲染模板，而非插画风模板', () => {
+    const feature = FEATURE_CATALOG.find((f) => f.featureCode === 'B2.5')
+    expect(feature?.templates).toEqual(['image-prompt-rewrite/realistic_precise_render.md'])
+    expect(feature?.templates).not.toContain('image-prompt-rewrite/illustration_render.md')
+  })
+
+  it('B2.2 平面布局不再把住宅专用技能放进候选池', () => {
+    const feature = FEATURE_CATALOG.find((f) => f.featureCode === 'B2.2')
+    expect(feature?.skills).not.toContain('residential-2d-planlayout')
+    expect(feature?.skills).not.toContain('residential-cad-planlayout')
+    expect(feature?.skills).toEqual(expect.arrayContaining(['image-prompt-rewrite', 'cad']))
+  })
 })
 
 describe('filterFeatures', () => {

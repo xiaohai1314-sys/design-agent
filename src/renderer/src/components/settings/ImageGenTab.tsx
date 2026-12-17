@@ -436,15 +436,16 @@ export function ImageGenTab({
         <div>
           <label className="block font-medium text-secondary-ink mb-1">出图自动审图闸门</label>
           <select
-            value={draft.imageGen.reviewGate ?? 'hard'}
-            onChange={(e) => onUpdateImageGen({ reviewGate: e.target.value as 'hard' | 'soft' })}
+            value={draft.imageGen.reviewGate ?? ''}
+            onChange={(e) => onUpdateImageGen({ reviewGate: (e.target.value || undefined) as 'hard' | 'soft' | undefined })}
             className="w-full px-3 py-2 rounded-lg border border-line bg-surface outline-none focus:border-brand"
           >
-            <option value="hard">硬闸门：审图未通过的图禁止交付（推荐）</option>
+            <option value="">默认：拦截明确未通过的图片，未审时提醒</option>
+            <option value="hard">严格：仅交付审图通过的图片</option>
             <option value="soft">软闸门：仅提示不拦截，由用户自行判断</option>
           </select>
           <div className="text-[11px] text-subtle-ink mt-1">
-            仅在已配置独立视觉模型、智能体调用 review_image 后生效；未审图的成品始终只提示不拦截。
+            严格模式需要可用的视觉模型。图片更新后请重新运行 review_image。
           </div>
         </div>
 
@@ -545,7 +546,7 @@ export function ImageGenTab({
         if (!primary) return null
         return (
           <>
-            <VideoProtocolFields key={`video-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} />
+            <VideoProtocolFields key={`video-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} isPrimary />
             <label className="flex items-start gap-2 rounded-xl border border-line p-3 text-xs cursor-pointer">
               <input
                 type="checkbox"
@@ -560,8 +561,8 @@ export function ImageGenTab({
                 </span>
               </span>
             </label>
-            <DepthProtocolFields key={`depth-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} />
-            <MeshGenProtocolFields key={`mesh-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} />
+            <DepthProtocolFields key={`depth-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} isPrimary />
+            <MeshGenProtocolFields key={`mesh-${primary.id}`} channel={primary} onUpdateChannel={onUpdateChannel} isPrimary />
           </>
         )
       })()}

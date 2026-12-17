@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname } from 'node:path'
 import { HumanMessage, SystemMessage } from '../modelAdapter'
@@ -8,7 +9,7 @@ import type { ImageReviewToolData } from '@shared/imageReviewTypes'
 import { createChatModel } from '../modelFactory'
 import { loadProjectProfile, summarizeProfile } from '../projectProfile'
 import { resolveToolCallId } from './callId'
-import { compressImageUnderLimit } from './imageResize'
+import { compressImageUnderLimit, forceJpegUnderLimit } from './imageResize'
 import { withRequestTimeout } from './imageChannelExec'
 import { resolveLocalFile } from './imageTools'
 import { TOOL_NAMES } from './toolNames'
@@ -35,6 +36,16 @@ const MAX_REVIEW_DIM = 2048
 
 function prepareImageForReview(buf: Buffer, mime: string): { buf: Buffer; mime: string } | null {
   return compressImageUnderLimit(buf, mime, MAX_REVIEW_BYTES, MAX_REVIEW_DIM)
+}
+
+/**
+ * 部分视觉模型/中转（如 GLM 报 11135）只认 JPEG，PNG 会直接回「图片无法识别」。
+ * 命中这些特征时值得把图转成 JPEG 重试一次；网络超时、鉴权失败等不要重试。
+ */
+export function isImageNotRecognizedError(message: string): boolean {
+  return /image not recognized|图片无法识别|圖片無法辨識|unsupported image|invalid image|image format|11135/i.test(
+    message
+  )
 }
 
 /**
@@ -123,7 +134,7 @@ export function createImageReviewTool(params: {
   signal: AbortSignal
   recordToolData: (toolCallId: string, data: ImageReviewToolData) => void
   /** 把本轮裁决登记给 deliver 做硬闸门：未通过的图片禁止交付 */
-  onReviewed?: (path: string, verdict: { pass: boolean; issues: string[] }) => void
+  onReviewed?: (path: string, verdict: { pass: boolean; issues: string[] }, sha256: string) => void
 }): DynamicStructuredTool {
   return new DynamicStructuredTool({
     name: TOOL_NAMES.REVIEW_IMAGE,
@@ -154,7 +165,8 @@ export function createImageReviewTool(params: {
       if (refPath && !refMime) throw new Error('参考图只支持 png / jpg / webp')
 
       const imagePath = target.replace(/\\/g, '/')
-      const prepared = prepareImageForReview(readFileSync(target), mime)
+      const original = readFileSync(target)
+      const prepared = prepareImageForReview(original, mime)
       if (!prepared) {
         const reason = `图片过大（${Math.round(imageStat.size / 1024 / 1024)}MB）且无法自动压缩，请先缩小尺寸再审查`
         params.recordToolData(callId, {
@@ -205,35 +217,69 @@ export function createImageReviewTool(params: {
           '本次附带两张图：第一张是待审成图，第二张是参考底图/上一版成图。请重点对比两张图的空间结构、墙体与门窗位置、视角是否发生漂移。'
         )
       }
-      const content: unknown[] = [
-        { type: 'text', text: contextParts.join('\n\n') },
-        {
-          type: 'image_url',
-          image_url: { url: `data:${prepared.mime};base64,${prepared.buf.toString('base64')}` }
+      const buildContent = (
+        image: { buf: Buffer; mime: string },
+        ref: { buf: Buffer; mime: string } | null
+      ): unknown[] => {
+        const content: unknown[] = [
+          { type: 'text', text: contextParts.join('\n\n') },
+          {
+            type: 'image_url',
+            image_url: { url: `data:${image.mime};base64,${image.buf.toString('base64')}` }
+          }
+        ]
+        if (ref) {
+          content.push({
+            type: 'image_url',
+            image_url: { url: `data:${ref.mime};base64,${ref.buf.toString('base64')}` }
+          })
         }
-      ]
-      if (refPrepared) {
-        content.push({
-          type: 'image_url',
-          image_url: { url: `data:${refPrepared.mime};base64,${refPrepared.buf.toString('base64')}` }
-        })
+        return content
       }
 
-      let timer: ReturnType<typeof setTimeout> | undefined
+      // 每次调用单独计时：超时要真正取消底层请求，否则 60 秒后报超时、请求仍在后台占连接计费
+      const invokeReview = async (content: unknown[]): Promise<string> => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          const model = createChatModel(params.modelProfile, { thinking: false })
+          const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('审查超时（60 秒）')), 60000)
+          })
+          const res = await Promise.race([
+            model.invoke(
+              [new SystemMessage(REVIEW_PROMPT), new HumanMessage({ content } as never)],
+              { signal: withRequestTimeout(params.signal, 60000) }
+            ),
+            timeout
+          ])
+          return plainText(res.content).trim()
+        } finally {
+          if (timer) clearTimeout(timer)
+        }
+      }
+
+      let jpegRetried = false
       try {
-        const model = createChatModel(params.modelProfile, { thinking: false })
-        const timeout = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('审查超时（60 秒）')), 60000)
-        })
-        const res = await Promise.race([
-          model.invoke(
-            [new SystemMessage(REVIEW_PROMPT), new HumanMessage({ content } as never)],
-            // 超时要真正取消底层请求，否则 60 秒后报超时、请求仍在后台占连接计费
-            { signal: withRequestTimeout(params.signal, 60000) }
-          ),
-          timeout
-        ])
-        const text = plainText(res.content).trim()
+        let text: string
+        try {
+          text = await invokeReview(buildContent(prepared, refPrepared))
+        } catch (err) {
+          if (params.signal.aborted) throw err
+          const message = err instanceof Error ? err.message : String(err)
+          const needsJpeg =
+            prepared.mime !== 'image/jpeg' ||
+            (refPrepared !== null && refPrepared.mime !== 'image/jpeg')
+          if (!isImageNotRecognizedError(message) || !needsJpeg) throw err
+          // 模型不认这张图的格式：整组转 JPEG 重试一次。imagePath 仍指向原图，
+          // 审图结论要挂回交付的那张 PNG，而不是转换出来的临时文件。
+          const jpeg = forceJpegUnderLimit(prepared.buf, prepared.mime, MAX_REVIEW_BYTES, MAX_REVIEW_DIM)
+          const refJpeg = refPrepared
+            ? forceJpegUnderLimit(refPrepared.buf, refPrepared.mime, MAX_REVIEW_BYTES, MAX_REVIEW_DIM)
+            : null
+          if (!jpeg || (refPrepared && !refJpeg)) throw err
+          jpegRetried = true
+          text = await invokeReview(buildContent(jpeg, refJpeg))
+        }
         const obj = extractJsonObject(text)
         if (!obj) {
           const reason = '审查模型没有返回可解析的结构化结果'
@@ -255,7 +301,8 @@ export function createImageReviewTool(params: {
           promptFix: verdict.promptFix
         }
         params.recordToolData(callId, data)
-        params.onReviewed?.(imagePath, { pass: data.pass === true, issues: data.issues })
+        params.onReviewed?.(imagePath, { pass: data.pass === true, issues: data.issues },
+          createHash('sha256').update(original).digest('hex'))
         return JSON.stringify(
           {
             reviewed: true,
@@ -272,11 +319,10 @@ export function createImageReviewTool(params: {
       } catch (err) {
         if (params.signal.aborted) throw err
         const message = err instanceof Error ? err.message : String(err)
-        const reason = `无法自动审查（当前模型可能不支持看图，或调用失败：${message}）。请用 read_file 自行查看图片，对照要求检查后再决定是否交付。`
+        const hint = jpegRetried ? '已尝试把图片转成 JPEG 重试，仍失败' : '当前模型可能不支持看图，或调用失败'
+        const reason = `无法自动审查（${hint}：${message}）。请用 read_file 自行查看图片，对照要求检查后再决定是否交付。`
         params.recordToolData(callId, { ...base, reviewed: false, pass: null, issues: [], reason })
         return JSON.stringify({ pass: null, reviewed: false, reason })
-      } finally {
-        if (timer) clearTimeout(timer)
       }
     }
   })

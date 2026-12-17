@@ -103,6 +103,18 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
     return { ok: true }
   },
 
+  appendSteerTurn: (threadId, turn) => {
+    set((state) => {
+      const slice = state.slices[threadId] ?? emptySlice()
+      return {
+        slices: {
+          ...state.slices,
+          [threadId]: { ...slice, turns: [...slice.turns, turn] }
+        }
+      }
+    })
+  },
+
   resolveInterrupt: async (threadId, decision) => {
     // 「全部允许」只对当前这一轮生效（运行时按轮处理），不改写全局权限设置，
     // 否则徽章会显示「完全访问」而下一轮仍然逐条拦截
@@ -416,7 +428,11 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
           nextImageEdit = null
           nextPlanReview = null
           break
-        case 'error':
+        case 'error': {
+          // 运行时仍有该会话的回合：说明界面状态落后了（典型是渲染层刚重载），
+          // 这不是本轮结束——恢复运行态，后续发送回到排队，而不是继续被拒。
+          const alreadyRunning =
+            event.kind === 'preflight' && event.message === 'Turn already in flight'
           if (asst) {
             asst.status = 'error'
             asst.errorMessage = event.userMessage || event.message
@@ -424,20 +440,31 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
             if (event.deliverables) asst.deliverables = event.deliverables
             if (event.usage) asst.usage = event.usage
           }
-          nextRunning = false
+          nextRunning = alreadyRunning
           nextInterrupt = null
           nextAskUser = null
           nextImageEdit = null
           nextPlanReview = null
           break
+        }
       }
 
       // 终态事件：就地更新任务快照缓存（主进程同时落盘 snapshot.json，此处保持 renderer 一致）
       const isTerminal = event.type === 'done' || event.type === 'aborted' || event.type === 'error'
-      const nextSnapshots = isTerminal
+      // 「Turn already in flight」不是本轮结束，而是界面状态落后：保留/补回主进程的 live 标记
+      const busyRejection =
+        event.type === 'error' && event.kind === 'preflight' && event.message === 'Turn already in flight'
+      const nextLiveThreadIds = busyRejection
+        ? state.liveThreadIds.includes(threadId)
+          ? state.liveThreadIds
+          : [...state.liveThreadIds, threadId]
+        : isTerminal
+          ? state.liveThreadIds.filter((id) => id !== threadId)
+          : state.liveThreadIds
+      const nextSnapshots = isTerminal && !busyRejection
         ? { ...state.taskSnapshots }
         : state.taskSnapshots
-      if (isTerminal && asst) {
+      if (isTerminal && !busyRejection && asst) {
         const task = state.tasks.find((t) => t.id === threadId)
         nextSnapshots[threadId] = {
           version: 1,
@@ -461,6 +488,7 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
 
       return {
         ...(isTerminal ? { taskSnapshots: nextSnapshots } : {}),
+        liveThreadIds: nextLiveThreadIds,
         slices: {
           ...state.slices,
           [threadId]: {

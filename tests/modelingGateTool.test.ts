@@ -142,6 +142,31 @@ describe('geometry_lint 工具层集成', () => {
     }))
   }
 
+  it('按源文件核对每项尺寸，漏测、更改期望或放宽容差均不能通过', async () => {
+    seedReadyJob()
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const dimensions = [
+      { id: 'h', label: '层高', expectedMm: 3000, provenance: 'given' },
+      { id: 'w', label: '墙厚', expectedMm: 200, toleranceMm: 2, provenance: 'given' }
+    ]
+    writeFileSync(join(jobDir, 'dimension_source.json'), JSON.stringify({
+      schema: 'design-agent/dimension-source@1', dimensions
+    }))
+    const check = async () => String(await tool.invoke({ job_dir: jobDir, refresh: true }))
+    expect(await check()).toContain('缺测：w')
+    const save = (expected_mm: number, measured_mm: number) =>
+      writeFileSync(join(jobDir, 'acceptance/dimensions.json'), JSON.stringify({ results: [
+        { id: 'h', expected_mm: 3000, measured_mm: 3000 },
+        { id: 'w', expected_mm, measured_mm, tolerance_mm: 100, status: 'pass' }
+      ] }))
+    save(250, 250)
+    expect(await check()).toContain('期望值不符')
+    save(200, 203)
+    expect(await check()).toContain('超过源数据容差')
+    save(200, 202)
+    expect(await check()).toContain('通过，可交付')
+  })
+
   it('干净 geometry_lint.json 时不阻断，路径登记进 gate.json', async () => {
     seedReadyJob()
     mkdirSync(join(jobDir, LINT_DIR), { recursive: true })
@@ -166,7 +191,7 @@ describe('geometry_lint 工具层集成', () => {
     expect(gateState().readyToDeliver).toBe(false)
   })
 
-  it('refresh 清掉登记的 geometryLintPath：文件删除后如实报 blocker', async () => {
+  it('refresh 后仍要求已登记的几何体检，删除报告不能绕过验收', async () => {
     seedReadyJob()
     mkdirSync(join(jobDir, LINT_DIR), { recursive: true })
     writeFileSync(lintPath(), JSON.stringify({ passed: true, issues: [] }))
@@ -175,8 +200,8 @@ describe('geometry_lint 工具层集成', () => {
     expect(gateState().geometryLintPath).toBe(lintPath())
     rmSync(lintPath())
     await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never)
-    // refresh 清理后文件又不存在：不应残留旧登记路径蒙混
-    expect(gateState().geometryLintPath).toBeUndefined()
+    expect(gateState().readyToDeliver).toBe(false)
+    expect(gateState().blockers.join()).toContain('geometry_lint')
   })
 
   it('损坏 JSON 不崩工具，转成 blocker', async () => {
@@ -254,6 +279,71 @@ describe('geometry_lint 工具层集成', () => {
     const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
     const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
     expect(text).toContain('缺视觉验收差异清单')
+    expect(gateState().readyToDeliver).toBe(false)
+  })
+
+  it('diffs.json 数组内条目缺少字段（如 [{}]）不得判为已收敛', async () => {
+    seedReadyJob()
+    writeFileSync(join(jobDir, 'acceptance/diffs.json'), JSON.stringify([{}]))
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const text = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
+    expect(text).toContain('缺视觉验收差异清单')
+    expect(gateState().readyToDeliver).toBe(false)
+
+    // 合法条目与空对象混写同样整体判非法
+    writeFileSync(
+      join(jobDir, 'acceptance/diffs.json'),
+      JSON.stringify([
+        { id: 'D1', part: '南立面', kind: 'misaligned', severity: 'high', note: '已修正', status: 'fixed' },
+        {}
+      ])
+    )
+    const text2 = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
+    expect(text2).toContain('缺视觉验收差异清单')
+    expect(gateState().readyToDeliver).toBe(false)
+  })
+
+  it('普通检查（非 refresh）在 diffs.json 刷新后被改坏时不得沿用旧收敛结果', async () => {
+    seedReadyJob()
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    const first = String(await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never))
+    expect(first).toContain('建模闸门：通过')
+    expect(gateState().readyToDeliver).toBe(true)
+
+    // 刷新后把 diffs.json 改坏，再走普通检查
+    writeFileSync(join(jobDir, 'acceptance/diffs.json'), JSON.stringify([{}]))
+    const text = String(await tool.func({ job_dir: jobDir }, {} as never, {} as never))
+    expect(text).toContain('缺视觉验收差异清单')
+    expect(gateState().readyToDeliver).toBe(false)
+
+    // 文件被删除同样必须立即报缺，不能残留旧收敛状态
+    seedReadyJob()
+    await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never)
+    rmSync(join(jobDir, 'acceptance/diffs.json'))
+    const deletedText = String(await tool.func({ job_dir: jobDir }, {} as never, {} as never))
+    expect(deletedText).toContain('缺视觉验收差异清单')
+    expect(gateState().readyToDeliver).toBe(false)
+  })
+
+  it('普通检查在 dimensions.json / dimension_source.json 刷新后被改坏时同样阻断', async () => {
+    seedReadyJob()
+    const tool = createModelingGateTool({ rootDir: root, recordToolData: () => {} })
+    await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never)
+    expect(gateState().readyToDeliver).toBe(true)
+
+    writeFileSync(
+      join(jobDir, 'acceptance/dimensions.json'),
+      JSON.stringify({ results: [{ foo: 'bar' }] })
+    )
+    const dimText = String(await tool.func({ job_dir: jobDir }, {} as never, {} as never))
+    expect(dimText).toMatch(/尺寸断言(未通过|结果)/)
+    expect(gateState().readyToDeliver).toBe(false)
+
+    seedReadyJob()
+    await tool.func({ job_dir: jobDir, refresh: true }, {} as never, {} as never)
+    writeFileSync(join(jobDir, 'dimension_source.json'), '{ broken json')
+    const sourceText = String(await tool.func({ job_dir: jobDir }, {} as never, {} as never))
+    expect(sourceText).toContain('缺 dimension_source.json')
     expect(gateState().readyToDeliver).toBe(false)
   })
 })

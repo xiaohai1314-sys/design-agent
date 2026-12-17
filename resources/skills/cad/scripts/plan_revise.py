@@ -797,6 +797,12 @@ def revise(base, edited, options=None):
     mark_manual(revised, revisions)
     effects = side_effects(base, revised)
     issue_marks = review_issue_marks(edited)
+    revised["storey"] = dict(
+        revised.get("storey") or {},
+        height_status="confirmed",
+        height_source="explicit" if (revised.get("storey") or {}).get("height_source") in (None, "", "default")
+        else (revised.get("storey") or {}).get("height_source"),
+    )
     revised["review"] = {
         "status": "confirmed",
         "revisions": describe(revisions),

@@ -153,7 +153,17 @@ def build(manifest_path):
         if p.get("total_area_m2") is not None:
             facts.append(f"套内面积：{p['total_area_m2']} ㎡")
         if p.get("storey_height_mm") is not None:
-            facts.append(f"层高：{p['storey_height_mm']} mm")
+            pending = p.get("storey_height_status") == "pending"
+            conflict = pending and p.get("storey_height_plan_mm") not in (None, p.get("storey_height_mm"))
+            note = "（待核）" if pending else ""
+            if conflict:
+                note += f"（与平面 {p['storey_height_plan_mm']} mm 不一致）"
+            facts.append(f"层高：{p['storey_height_mm']} mm{note}")
+        elif p.get("storey_height_status") == "pending":
+            plan_mm = p.get("storey_height_plan_mm")
+            facts.append(
+                f"层高：待核（平面默认 {plan_mm} mm）" if plan_mm is not None else "层高：待核（未确认层高）"
+            )
         style = p.get("style") or {}
         if style.get("direction") or style.get("keywords"):
             facts.append("风格：" + "、".join([style.get("direction", "")] + style.get("keywords", [])).strip("、"))
@@ -262,7 +272,7 @@ def build(manifest_path):
         table(slide, Inches(0.7), Inches(1.4), Inches(5.6), rows, [3, 2])
         if quote:
             lines = [f"直接费：{quote['subtotal']:,.2f} {quote['currency']}"] + [f"{f['name']}（{f['rate']:.0%}）：{f['amount']:,.2f}" for f in quote.get("fees", [])]
-            lines.append(f"合计：{quote['total']:,.2f} {quote['currency']}")
+            lines.append(f"{quote.get('totalLabel', '合计')}：{quote['total']:,.2f} {quote['currency']}")
             textbox(slide, Inches(6.9), Inches(1.4), Inches(5.8), Inches(3.0), lines, size=20, bold=True, color=PRIMARY)
             if quote.get("note"):
                 textbox(slide, Inches(6.9), Inches(4.6), Inches(5.8), Inches(2.0), quote["note"], size=12, color=MUTED)

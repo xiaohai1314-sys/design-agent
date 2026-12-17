@@ -10,11 +10,16 @@ import {
   evaluateModelingGate,
   type ModelingGateState
 } from './modelingGate'
-import { parseDimensionSource } from './dimensionSource'
-import { normalizeDimensionResults, summarizeAcceptance, type AcceptanceDiff } from './modelingAcceptance'
+import { expectationsFromSource, parseDimensionSource } from './dimensionSource'
+import {
+  normalizeAcceptanceDiffs,
+  normalizeDimensionResults,
+  summarizeAcceptance
+} from './modelingAcceptance'
 import { normalizeGeometryLintReport } from './modelingGate'
 import { resolveToolCallId } from './callId'
 import { TOOL_NAMES } from './toolNames'
+import { registerModelingArtifacts } from './modelingArtifacts'
 
 const GATE_PATH = 'modeling/gate.json'
 const SOURCE_PATH = 'dimension_source.json'
@@ -62,13 +67,14 @@ export function createModelingGateTool(params: {
       job_dir: z.string().min(1).describe('建模任务包目录（工作区内相对路径或绝对路径）'),
       init: z.boolean().optional().describe('不存在时是否创建空 gate.json'),
       refresh: z.boolean().optional().describe('是否从任务包文件重新计算闸门状态'),
+      model_paths: z.array(z.string().min(1)).min(1).optional().describe('验收通过后绑定的实际模型路径（相对工作区根目录或绝对路径）；交付前必须登记，改模型后需重新实测登记'),
       visual_round: z.boolean().optional().describe('记一次视觉比对轮次（compose_image_compare 后调用）'),
       correction_round: z
         .boolean()
         .optional()
         .describe('记一次尺寸修正轮次（回写修正参数后调用）')
     }),
-    func: async ({ job_dir, init, refresh, visual_round, correction_round }, runManager, config) => {
+    func: async ({ job_dir, init, refresh, visual_round, correction_round, model_paths }, runManager, config) => {
       const callId = resolveToolCallId(runManager, config)
       const jobDir = resolveInside(params.rootDir, params.rootDir, job_dir)
       const gatePath = join(jobDir, GATE_PATH)
@@ -92,19 +98,8 @@ export function createModelingGateTool(params: {
           state = {
             ...state,
             dimensionSourcePath: undefined,
-            evidencePackPath: undefined,
             visualSummary: undefined,
-            dimensionResults: [],
-            geometryLintPath: undefined
-          }
-        }
-        if (existsSync(sourcePath)) {
-          const source = readJsonIfExists(sourcePath)
-          if (source === FAILED_JSON) {
-            state = { ...state, dimensionSourcePath: undefined }
-          } else {
-            parseDimensionSource(source)
-            state = { ...state, dimensionSourcePath: sourcePath }
+            dimensionResults: []
           }
         }
         if (existsSync(evidencePath)) {
@@ -117,19 +112,6 @@ export function createModelingGateTool(params: {
             evidencePack = pack as EvidencePack
             state = { ...state, evidencePackPath: evidencePath }
           }
-        }
-        if (existsSync(diffsPath)) {
-          const rawDiffs = readJsonIfExists(diffsPath)
-          // 损坏 JSON / 非数组同样不能喂 summarizeAcceptance（会 TypeError）：
-          // 清空旧状态让闸门按「缺视觉验收差异清单」如实报 blocker
-          const diffs = rawDiffs === FAILED_JSON ? null : (rawDiffs as AcceptanceDiff[])
-          state = { ...state, visualSummary: Array.isArray(diffs) ? summarizeAcceptance(diffs) : undefined }
-        }
-        if (existsSync(dimensionsPath)) {
-          const report = readJsonIfExists(dimensionsPath) as { results?: unknown }
-          // 存在报告但内容非法/空时也应清空旧结果，让闸门如实报缺测而非残留上一轮 pass
-          const results = normalizeDimensionResults(report?.results)
-          state = { ...state, dimensionResults: results }
         }
         if (existsSync(lintPath)) {
           // P3-2：宿主跑了 geometry_lint 就登记路径；内容在 evaluateModelingGate 里校验
@@ -144,6 +126,48 @@ export function createModelingGateTool(params: {
         } else {
           evidencePack = pack as EvidencePack
         }
+      }
+
+      // 尺寸数据源 / 差异清单 / 尺寸断言报告每次都从磁盘重读：
+      // 刷新后这些文件再被改坏、清空或删除，普通检查也必须立即报 blocker，
+      // 不能沿用 gate.json 里上一轮的收敛/pass 状态。
+      let expectations: ReturnType<typeof expectationsFromSource> = []
+      if (existsSync(sourcePath)) {
+        const source = readJsonIfExists(sourcePath)
+        if (source === FAILED_JSON) {
+          state = { ...state, dimensionSourcePath: undefined }
+        } else {
+          try {
+            expectations = expectationsFromSource(parseDimensionSource(source))
+            state = { ...state, dimensionSourcePath: sourcePath }
+          } catch {
+            state = { ...state, dimensionSourcePath: undefined }
+          }
+        }
+      } else {
+        state = { ...state, dimensionSourcePath: undefined }
+      }
+
+      if (existsSync(diffsPath)) {
+        const rawDiffs = readJsonIfExists(diffsPath)
+        // 损坏 JSON / 非数组 / 任一条目缺字段同样不能喂 summarizeAcceptance：
+        // 逐条校验，任一非法就清空 visualSummary，让闸门按「缺视觉验收差异清单」如实报 blocker
+        const diffs = rawDiffs === FAILED_JSON ? null : normalizeAcceptanceDiffs(rawDiffs)
+        state = { ...state, visualSummary: diffs ? summarizeAcceptance(diffs) : undefined }
+      } else {
+        state = { ...state, visualSummary: undefined }
+      }
+
+      if (existsSync(dimensionsPath)) {
+        const report = readJsonIfExists(dimensionsPath)
+        // 存在报告但内容非法/空时也应清空旧结果，让闸门如实报缺测而非残留上一轮 pass
+        const results =
+          report === FAILED_JSON
+            ? []
+            : normalizeDimensionResults((report as { results?: unknown } | null)?.results)
+        state = { ...state, dimensionResults: results }
+      } else {
+        state = { ...state, dimensionResults: [] }
       }
 
       // geometry_lint 内容每次都从登记路径重读：文件被删/损坏都必须如实报 blocker
@@ -161,6 +185,8 @@ export function createModelingGateTool(params: {
 
       const next = evaluateModelingGate({
         state,
+        expectations,
+        requireExpectations: !!model_paths || existsSync(join(jobDir, 'modeling', 'artifacts.json')),
         dimensionSourcePath: state.dimensionSourcePath,
         evidencePack,
         evidencePackPath: state.evidencePackPath,
@@ -174,7 +200,15 @@ export function createModelingGateTool(params: {
       })
 
       mkdirSync(dirname(gatePath), { recursive: true })
-      if (init || refresh || visual_round || correction_round || existsSync(gatePath)) {
+      if (model_paths && next.readyToDeliver) {
+        try {
+          registerModelingArtifacts(jobDir, model_paths.map((path: string) => resolveInside(params.rootDir, jobDir, path)))
+        } catch (error) {
+          next.readyToDeliver = false
+          next.blockers.push(error instanceof Error ? error.message : String(error))
+        }
+      }
+      if (init || refresh || visual_round || correction_round || model_paths || existsSync(gatePath)) {
         writeFileSync(gatePath, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
       }
       params.recordToolData(callId, { ...next, kind: 'modeling_gate' })

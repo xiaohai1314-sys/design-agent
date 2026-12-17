@@ -9,6 +9,9 @@ import type { ProjectMeta } from './ipc'
  */
 export const PROJECT_SCHEMA = 'design-agent/project@1'
 
+export type StoreyHeightSource = 'user' | 'plan' | 'calibrated' | 'default'
+export type StoreyHeightStatus = 'confirmed' | 'pending'
+
 export interface ProjectRoom {
   id?: string
   name: string
@@ -41,6 +44,9 @@ export type ProjectSchemeSnapshot = Partial<
     | 'total_area_m2'
     | 'area_text'
     | 'storey_height_mm'
+    | 'storey_height_source'
+    | 'storey_height_status'
+    | 'storey_height_plan_mm'
     | 'style'
     | 'materials'
     | 'budget'
@@ -48,6 +54,8 @@ export type ProjectSchemeSnapshot = Partial<
     | 'constraints'
     | 'rejected'
     | 'plan_file'
+    | 'plan_sha256'
+    | 'plan_accepted_at'
   >
 >
 
@@ -78,6 +86,15 @@ export interface ProjectProfile {
   /** 无法解析成数字的面积原文（如「约 280㎡ 含阳台」），与 total_area_m2 二选一 */
   area_text?: string
   storey_height_mm?: number
+  /** 层高数值来源：user=用户填写，plan=平面提取，calibrated=立面校准，default=平面默认值 */
+  storey_height_source?: StoreyHeightSource
+  /** 层高确认状态：confirmed=已确认，pending=待核（默认值或与平面冲突未解决） */
+  storey_height_status?: StoreyHeightStatus
+  /** 最近一次同步时平面里的层高，用于在汇报中提示与档案层高的冲突 */
+  storey_height_plan_mm?: number
+  /** 已验收的平面文件及内容摘要：产物必须与这一版平面绑定 */
+  plan_sha256?: string
+  plan_accepted_at?: string
   style?: { direction?: string; keywords?: string[]; reference_images?: string[] }
   materials?: ProjectMaterial[]
   budget?: { total?: number; currency?: string; note?: string }
@@ -95,6 +112,30 @@ export interface ProjectProfile {
 
 export function emptyProfile(): ProjectProfile {
   return { schema: PROJECT_SCHEMA }
+}
+
+/** 用户明确填写/清空层高时同步来源与确认状态（界面弹窗与档案工具共用同一口径） */
+export function withStoreyHeight(profile: ProjectProfile, heightMm?: number): ProjectProfile {
+  const next = { ...profile }
+  if (heightMm !== undefined && Number.isFinite(heightMm) && heightMm > 0) {
+    const unchanged = profile.storey_height_mm === heightMm
+    // 仅保存其它字段、层高数值没变时保留来源/确认状态，不能把冲突待核悄悄清成已确认
+    if (!unchanged || (!profile.storey_height_source && !profile.storey_height_status)) {
+      next.storey_height_mm = heightMm
+      next.storey_height_source = 'user'
+      next.storey_height_status = 'confirmed'
+      delete next.storey_height_plan_mm
+    }
+  } else if (profile.storey_height_mm === undefined && profile.storey_height_status === 'pending') {
+    // 档案本来就没有确认层高（例如平面默认值待核），空表单保存不应清掉待核记录
+    return next
+  } else {
+    delete next.storey_height_mm
+    delete next.storey_height_source
+    delete next.storey_height_status
+    delete next.storey_height_plan_mm
+  }
+  return next
 }
 
 /** 生成不冲突的递增方案 ID（取现有 S<n> 最大值 + 1，删除旧方案后新建不会重号） */
@@ -116,13 +157,18 @@ const SCHEME_FIELDS = [
   'total_area_m2',
   'area_text',
   'storey_height_mm',
+  'storey_height_source',
+  'storey_height_status',
+  'storey_height_plan_mm',
   'style',
   'materials',
   'budget',
   'rooms',
   'constraints',
   'rejected',
-  'plan_file'
+  'plan_file',
+  'plan_sha256',
+  'plan_accepted_at'
 ] as const
 
 /** 把当前档案里与设计取舍相关的字段拷成方案快照 */
@@ -246,7 +292,13 @@ export function summarizeProfile(profile: ProjectProfile, maxChars = 3000): stri
       : profile.area_text
         ? `面积：${profile.area_text}`
         : false,
-    profile.storey_height_mm !== undefined && `层高：${profile.storey_height_mm}mm`
+    profile.storey_height_mm !== undefined &&
+      `层高：${profile.storey_height_mm}mm${profile.storey_height_status === 'pending' ? '（待核）' : ''}${
+        profile.storey_height_status === 'pending' && profile.storey_height_plan_mm !== undefined &&
+        profile.storey_height_plan_mm !== profile.storey_height_mm
+          ? `，与平面 ${profile.storey_height_plan_mm}mm 不一致`
+          : ''
+      }`
   ].filter(Boolean)
   if (head.length) lines.push(head.join('｜'))
   if (profile.brief) lines.push(`简介：${profile.brief}`)

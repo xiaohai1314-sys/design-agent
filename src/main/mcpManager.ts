@@ -1,9 +1,19 @@
 import { execFile } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { MCP_CONNECTOR_LABELS, MCP_CONNECTOR_REQUIREMENTS } from '@shared/mcp'
 import type { McpConnectorInfo, McpUpdateCheckResult, McpUpdateEntry } from '@shared/ipc'
 import type { RuntimeMcpServerSpec } from '@shared/protocol'
+import {
+  decodeWinOutput,
+  findExeInSubdirs,
+  findRhinoRouterExe,
+  findRhinoYakExe,
+  get3dsMaxPluginTarget,
+  getBlenderAddonDirs,
+  getSketchUpPluginDirs
+} from './mcpHostPaths'
+import { installMcpPlugin } from './mcpPluginInstall'
 
 const HOST_PROCESS_NAMES: Record<string, string[]> = {
   sketchup: ['SketchUp.exe'],
@@ -173,29 +183,6 @@ export class McpConnectorManager {
     return set
   }
 
-  /** 对齐原版 agent-runtime npt()：探测本机 Rhino Yak 包里的 rhino-mcp-router.exe */
-  private findRhinoRouterExe(): string | null {
-    const appData = process.env.APPDATA ?? ''
-    if (!appData) return null
-    const pkgRoot = join(appData, 'McNeel', 'Rhinoceros', 'packages')
-    const arch = process.arch === 'arm64' ? 'win-arm64' : 'win-x64'
-    for (const ver of ['9.0', '8.0']) {
-      const platformDir = join(pkgRoot, ver, 'Rhino-MCP-Platform')
-      if (!existsSync(platformDir)) continue
-      try {
-        const versions = readdirSync(platformDir).sort((a, b) =>
-          b.localeCompare(a, undefined, { numeric: true })
-        )
-        for (const pv of versions) {
-          const exe = join(platformDir, pv, 'router', arch, 'rhino-mcp-router.exe')
-          if (existsSync(exe)) return exe
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return null
-  }
 
   /** 对齐原版 agent-runtime QAr()：探测本机 computer-use/cua-driver.exe */
   private findComputerUseExe(): string | null {
@@ -211,7 +198,7 @@ export class McpConnectorManager {
     const description = raw?.description ?? `${label} 本地建模与设计软件连接器`
 
     if (name === 'rhino') {
-      const routerExe = this.findRhinoRouterExe()
+      const routerExe = findRhinoRouterExe()
       if (!routerExe) return null
       return {
         name,
@@ -281,55 +268,9 @@ export class McpConnectorManager {
     }
   }
 
-  private getBlenderAddonDirs(): string[] {
-    const appData = process.env.APPDATA ?? ''
-    const base = join(appData, 'Blender Foundation', 'Blender')
-    if (!existsSync(base)) return []
-    try {
-      return readdirSync(base, { withFileTypes: true })
-        .filter((d) => d.isDirectory())
-        .map((d) => ({ name: d.name, ver: parseFloat(d.name) }))
-        .filter((x) => Number.isFinite(x.ver) && x.ver >= 3.0)
-        .sort((a, b) => b.ver - a.ver)
-        .map((x) => join(base, x.name, 'scripts', 'addons'))
-    } catch {
-      return []
-    }
-  }
 
-  private get3dsMaxPluginTarget(): string | null {
-    const appData = process.env.APPDATA ?? ''
-    if (!appData) return null
-    return join(appData, 'Autodesk', 'ApplicationPlugins', '3dsmax-mcp')
-  }
 
-  private findRhinoYakExe(): string | null {
-    const candidates = [
-      join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Rhino 8', 'System', 'yak.exe'),
-      join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Rhino 9 WIP', 'System', 'yak.exe')
-    ]
-    return candidates.find((p) => existsSync(p)) ?? null
-  }
 
-  /** SketchUp 各年份版本的插件目录（%APPDATA%\SketchUp\SketchUp 20xx\SketchUp\Plugins），按版本号降序 */
-  private getSketchUpPluginDirs(): string[] {
-    const appData = process.env.APPDATA ?? ''
-    const base = join(appData, 'SketchUp')
-    const dirs: string[] = []
-    if (!existsSync(base)) return dirs
-    try {
-      const entries = readdirSync(base)
-        .filter((d) => /^SketchUp \d{4}$/i.test(d))
-        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
-      for (const d of entries) {
-        const plugins = join(base, d, 'SketchUp', 'Plugins')
-        if (existsSync(plugins)) dirs.push(plugins)
-      }
-    } catch {
-      // ignore
-    }
-    return dirs
-  }
 
   /**
    * 仅放行本管理器明确识别出的宿主软件插件目录供 ShellOpenPath 在资源管理器中打开；
@@ -339,9 +280,9 @@ export class McpConnectorManager {
     if (!targetPath?.trim()) return null
     const candidate = resolve(targetPath).toLowerCase()
     const allowed = [
-      ...this.getSketchUpPluginDirs(),
-      ...this.getBlenderAddonDirs(),
-      this.get3dsMaxPluginTarget()
+      ...getSketchUpPluginDirs(),
+      ...getBlenderAddonDirs(),
+      get3dsMaxPluginTarget()
     ].filter((d): d is string => Boolean(d))
 
     const matched = allowed.find((dir) => resolve(dir).toLowerCase() === candidate)
@@ -366,7 +307,7 @@ export class McpConnectorManager {
 
   private checkPluginInstalled(name: string): { canInstall: boolean; installed: boolean } {
     if (name === 'blender') {
-      const dirs = this.getBlenderAddonDirs()
+      const dirs = getBlenderAddonDirs()
       const hasSource = Boolean(
         this.localMcpRoot &&
           existsSync(join(this.localMcpRoot, 'blender', 'lib', 'blender_mcp', 'bundled', 'addon.py'))
@@ -377,7 +318,7 @@ export class McpConnectorManager {
       }
     }
     if (name === '3dsmax') {
-      const target = this.get3dsMaxPluginTarget()
+      const target = get3dsMaxPluginTarget()
       const hasSource = Boolean(
         this.localMcpRoot &&
           existsSync(join(this.localMcpRoot, '3dsmax', 'lib', 'maxmcp', 'bundle'))
@@ -389,12 +330,12 @@ export class McpConnectorManager {
     }
     if (name === 'rhino') {
       return {
-        canInstall: Boolean(this.findRhinoYakExe()),
-        installed: Boolean(this.findRhinoRouterExe())
+        canInstall: Boolean(findRhinoYakExe()),
+        installed: Boolean(findRhinoRouterExe())
       }
     }
     if (name === 'sketchup') {
-      const dirs = this.getSketchUpPluginDirs()
+      const dirs = getSketchUpPluginDirs()
       const hasSource = Boolean(
         this.localMcpRoot && existsSync(join(this.localMcpRoot, 'sketchup', 'extension', 'su_mcp.rb'))
       )
@@ -408,132 +349,7 @@ export class McpConnectorManager {
 
   /** 对齐原版 main/index.js 宿主插件铺设逻辑：一键将 Blender / 3dsMax / Rhino 插件装入宿主目录 */
   async installPlugin(name: string): Promise<{ ok: boolean; message: string }> {
-    try {
-      if (name === 'blender') {
-        if (!this.localMcpRoot) return { ok: false, message: '缺少内置 blender 连接器文件' }
-        const src = join(this.localMcpRoot, 'blender', 'lib', 'blender_mcp', 'bundled', 'addon.py')
-        if (!existsSync(src)) return { ok: false, message: '未找到 blender_mcp 插件源码 addon.py' }
-        const dirs = this.getBlenderAddonDirs()
-        if (dirs.length === 0) {
-          return {
-            ok: false,
-            message: '未检测到 Blender 3.0+ 配置目录（请先安装并至少启动过一次 Blender）'
-          }
-        }
-        for (const d of dirs) {
-          mkdirSync(d, { recursive: true })
-          cpSync(src, join(d, 'blender_mcp.py'), { force: true })
-        }
-        return {
-          ok: true,
-          message: `已将 blender_mcp.py 安装到 ${dirs.length} 个 Blender 插件目录。请在 Blender「编辑 → 偏好设置 → 插件」搜索并勾选启用。`
-        }
-      }
-
-      if (name === '3dsmax') {
-        if (!this.localMcpRoot) return { ok: false, message: '缺少内置 3dsmax 连接器文件' }
-        const srcDir = join(this.localMcpRoot, '3dsmax', 'lib', 'maxmcp', 'bundle')
-        if (!existsSync(srcDir)) return { ok: false, message: '未找到 3dsmax 插件 bundle 目录' }
-        const targetDir = this.get3dsMaxPluginTarget()
-        if (!targetDir) return { ok: false, message: '无法确定 Autodesk ApplicationPlugins 目录' }
-        // M5：只清理确实是本插件包的目录，避免误删用户放在同名目录里的其他文件
-        if (existsSync(targetDir)) {
-          const isOurBundle =
-            existsSync(join(targetDir, 'PackageContents.xml')) ||
-            existsSync(join(targetDir, 'PackageContents.xml.in')) ||
-            readdirSync(targetDir).length === 0
-          if (!isOurBundle) {
-            return { ok: false, message: `目标目录 ${targetDir} 已存在且不是 3dsmax-mcp 插件包，为避免误删已停止安装，请手动检查。` }
-          }
-          rmSync(targetDir, { recursive: true, force: true })
-        }
-        mkdirSync(targetDir, { recursive: true })
-        cpSync(srcDir, targetDir, { recursive: true, force: true })
-        const xmlIn = join(targetDir, 'PackageContents.xml.in')
-        const xmlOut = join(targetDir, 'PackageContents.xml')
-        if (existsSync(xmlIn) && !existsSync(xmlOut)) {
-          const tpl = readFileSync(xmlIn, 'utf8').replace(/@VERSION@/g, '1.7.6')
-          writeFileSync(xmlOut, tpl, 'utf8')
-        }
-        return {
-          ok: true,
-          message: `已将 3dsmax-mcp 插件包铺设至 ${targetDir}，重启 3ds Max 后自动生效。`
-        }
-      }
-
-      if (name === 'rhino') {
-        const yak = this.findRhinoYakExe()
-        if (!yak) {
-          return {
-            ok: false,
-            message: '未在默认路径找到 Rhino 8+ 的 yak.exe，请手动在 Rhino 内运行 PackageManager 安装 Rhino-MCP-Platform。'
-          }
-        }
-        await new Promise<void>((res, rej) => {
-          execFile(
-            yak,
-            ['install', 'Rhino-MCP-Platform'],
-            { cwd: dirname(yak), timeout: 120000, windowsHide: true },
-            (err, _out, stderr) => {
-              if (err) rej(new Error(String(stderr || err.message)))
-              else res()
-            }
-          )
-        })
-        return { ok: true, message: '已通过 Rhino Yak 安装 Rhino-MCP-Platform 插件。' }
-      }
-
-      if (name === 'sketchup') {
-        if (!this.localMcpRoot) return { ok: false, message: '缺少内置 sketchup 连接器文件' }
-        const srcDir = join(this.localMcpRoot, 'sketchup', 'extension')
-        const srcMain = join(srcDir, 'su_mcp.rb')
-        if (!existsSync(srcMain)) {
-          const targets = this.getSketchUpPluginDirs()
-          const hint = targets[0] ? `目标目录：${targets[0]}` : '尚未检测到 SketchUp 插件目录'
-          return {
-            ok: false,
-            message: `内置 SketchUp 扩展包缺失。请把上游 su_mcp.rb（及 su_mcp/ 目录）放入 ${srcDir}，或在 SketchUp「扩展程序管理器」中手动安装 .rbz。${hint}`
-          }
-        }
-        const dirs = this.getSketchUpPluginDirs()
-        if (dirs.length === 0) {
-          return { ok: false, message: '未检测到 SketchUp 插件目录（请先安装并至少启动过一次 SketchUp）' }
-        }
-        for (const d of dirs) {
-          cpSync(srcMain, join(d, 'su_mcp.rb'), { force: true })
-          const sub = join(srcDir, 'su_mcp')
-          if (existsSync(sub)) cpSync(sub, join(d, 'su_mcp'), { recursive: true, force: true })
-          // 端口对齐：内置 Python 服务连 9877，上游扩展默认 9876，复制后统一改写
-          const copied = [join(d, 'su_mcp.rb')]
-          const subDest = join(d, 'su_mcp')
-          if (existsSync(subDest)) {
-            try {
-              for (const f of readdirSync(subDest)) {
-                if (f.toLowerCase().endsWith('.rb')) copied.push(join(subDest, f))
-              }
-            } catch {
-              // ignore
-            }
-          }
-          for (const f of copied) {
-            try {
-              const text = readFileSync(f, 'utf8')
-              if (text.includes('9876')) writeFileSync(f, text.split('9876').join('9877'), 'utf8')
-            } catch {
-              // ignore
-            }
-          }
-        }
-        return {
-          ok: true,
-          message: `已将 su_mcp 扩展复制到 ${dirs.length} 个 SketchUp 插件目录（端口对齐 9877），重启 SketchUp 后生效。`
-        }
-      }
-
-      return { ok: false, message: `${MCP_CONNECTOR_LABELS[name] ?? name} 当前无需自动安装或需在宿主内手动启用扩展` }
-    } catch (err) {
-      return { ok: false, message: err instanceof Error ? err.message : String(err) }
-    }
+    return installMcpPlugin(name, this.localMcpRoot)
   }
 
   /** 版本号比较：按数字段比较，缺段按 0 处理；返回 >0 表示 a 比 b 新 */
@@ -605,17 +421,6 @@ export class McpConnectorManager {
     }
   }
 
-  private decodeWinOutput(buf: Buffer | string): string[] {
-    if (typeof buf === 'string') return [buf]
-    const out = [buf.toString('utf8')]
-    try {
-      const gbk = new TextDecoder('gb18030').decode(buf)
-      if (gbk !== out[0]) out.push(gbk)
-    } catch {
-      // ignore if ICU lacks gb18030
-    }
-    return out
-  }
 
   private async queryUninstallInstallLocations(force = false): Promise<string[]> {
     if (process.platform !== 'win32') return []
@@ -646,7 +451,7 @@ export class McpConnectorManager {
                   return
                 }
                 const found: string[] = []
-                for (const text of this.decodeWinOutput(stdout)) {
+                for (const text of decodeWinOutput(stdout)) {
                   for (const line of text.split(/\r?\n/)) {
                     const m = /InstallLocation\s+REG_(?:SZ|EXPAND_SZ)\s+(.+)$/i.exec(line.trim())
                     if (!m) continue
@@ -683,7 +488,7 @@ export class McpConnectorManager {
               resolvePath(null)
               return
             }
-            for (const text of this.decodeWinOutput(stdout)) {
+            for (const text of decodeWinOutput(stdout)) {
               const m = /REG_(?:SZ|EXPAND_SZ)\s+(.+)$/im.exec(text)
               if (!m) continue
               const raw = m[1].trim().replace(/^"|"$/g, '')
@@ -701,22 +506,6 @@ export class McpConnectorManager {
     return null
   }
 
-  private findExeInSubdirs(baseDir: string, prefix: string, relativeExe: string): string | null {
-    if (!existsSync(baseDir)) return null
-    try {
-      const entries = readdirSync(baseDir, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && d.name.toLowerCase().startsWith(prefix.toLowerCase()))
-        .map((d) => d.name)
-        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
-      for (const dir of entries) {
-        const exe = join(baseDir, dir, relativeExe)
-        if (existsSync(exe)) return exe
-      }
-    } catch {
-      // ignore
-    }
-    return null
-  }
 
   /** 探测本机是否安装了对应宿主软件（运行进程 → 常见安装目录 → 注册表 Uninstall InstallLocation → App Paths） */
   private async detectHostInstalled(
@@ -752,53 +541,53 @@ export class McpConnectorManager {
     const hitOnDisk = (): string | null => {
       if (name === 'sketchup') {
         return (
-          this.findExeInSubdirs(join(pf, 'SketchUp'), 'SketchUp', 'SketchUp.exe') ??
-          this.findExeInSubdirs(join(pf, 'Trimble'), 'SketchUp', 'SketchUp.exe') ??
-          this.findExeInSubdirs(join(pf86, 'SketchUp'), 'SketchUp', 'SketchUp.exe')
+          findExeInSubdirs(join(pf, 'SketchUp'), 'SketchUp', 'SketchUp.exe') ??
+          findExeInSubdirs(join(pf, 'Trimble'), 'SketchUp', 'SketchUp.exe') ??
+          findExeInSubdirs(join(pf86, 'SketchUp'), 'SketchUp', 'SketchUp.exe')
         )
       }
       if (name === 'multicad') {
         return (
-          this.findExeInSubdirs(join(pf, 'Autodesk'), 'AutoCAD', 'acad.exe') ??
-          this.findExeInSubdirs(join(pf, 'ZWSOFT'), 'ZWCAD', 'ZWCAD.exe') ??
-          this.findExeInSubdirs(join(pf, 'Gstarsoft'), 'GstarCAD', 'gcad.exe') ??
-          this.findExeInSubdirs(join(pf, 'Bricsys'), 'BricsCAD', 'bricscad.exe')
+          findExeInSubdirs(join(pf, 'Autodesk'), 'AutoCAD', 'acad.exe') ??
+          findExeInSubdirs(join(pf, 'ZWSOFT'), 'ZWCAD', 'ZWCAD.exe') ??
+          findExeInSubdirs(join(pf, 'Gstarsoft'), 'GstarCAD', 'gcad.exe') ??
+          findExeInSubdirs(join(pf, 'Bricsys'), 'BricsCAD', 'bricscad.exe')
         )
       }
       if (name === 'revit') {
         return (
-          this.findExeInSubdirs(join(pf, 'Autodesk'), 'Revit', 'Revit.exe') ??
-          this.findExeInSubdirs(join(pf86, 'Autodesk'), 'Revit', 'Revit.exe')
+          findExeInSubdirs(join(pf, 'Autodesk'), 'Revit', 'Revit.exe') ??
+          findExeInSubdirs(join(pf86, 'Autodesk'), 'Revit', 'Revit.exe')
         )
       }
       if (name === 'blender') {
         return (
-          this.findExeInSubdirs(join(pf, 'Blender Foundation'), 'Blender', 'blender.exe') ??
-          this.findExeInSubdirs(join(localAppData, 'Programs', 'Blender Foundation'), 'Blender', 'blender.exe')
+          findExeInSubdirs(join(pf, 'Blender Foundation'), 'Blender', 'blender.exe') ??
+          findExeInSubdirs(join(localAppData, 'Programs', 'Blender Foundation'), 'Blender', 'blender.exe')
         )
       }
       if (name === '3dsmax') {
-        return this.findExeInSubdirs(join(pf, 'Autodesk'), '3ds Max', '3dsmax.exe')
+        return findExeInSubdirs(join(pf, 'Autodesk'), '3ds Max', '3dsmax.exe')
       }
       if (name === 'rhino') {
         return (
-          this.findExeInSubdirs(pf, 'Rhino', join('System', 'Rhino.exe')) ??
-          this.findRhinoYakExe()
+          findExeInSubdirs(pf, 'Rhino', join('System', 'Rhino.exe')) ??
+          findRhinoYakExe()
         )
       }
       if (name === 'photoshop') {
-        return this.findExeInSubdirs(join(pf, 'Adobe'), 'Adobe Photoshop', 'Photoshop.exe')
+        return findExeInSubdirs(join(pf, 'Adobe'), 'Adobe Photoshop', 'Photoshop.exe')
       }
       if (name === 'indesign') {
-        return this.findExeInSubdirs(join(pf, 'Adobe'), 'Adobe InDesign', 'InDesign.exe')
+        return findExeInSubdirs(join(pf, 'Adobe'), 'Adobe InDesign', 'InDesign.exe')
       }
       if (name === 'illustrator') {
         return (
-          this.findExeInSubdirs(
+          findExeInSubdirs(
             join(pf, 'Adobe'),
             'Adobe Illustrator',
             join('Support Files', 'Contents', 'Windows', 'Illustrator.exe')
-          ) ?? this.findExeInSubdirs(join(pf, 'Adobe'), 'Adobe Illustrator', 'Illustrator.exe')
+          ) ?? findExeInSubdirs(join(pf, 'Adobe'), 'Adobe Illustrator', 'Illustrator.exe')
         )
       }
       return null
@@ -829,7 +618,7 @@ export class McpConnectorManager {
     }
 
     // 兜底：部分绿色版/非标准安装目录可能只在 %APPDATA% 留有插件目录（如 SketchUp/Blender）
-    if (name === 'blender' && this.getBlenderAddonDirs().length > 0) {
+    if (name === 'blender' && getBlenderAddonDirs().length > 0) {
       return { installed: true, hostPath: join(appData, 'Blender Foundation', 'Blender') }
     }
     return { installed: false }
@@ -912,11 +701,11 @@ export class McpConnectorManager {
           canInstallPlugin: hostInstalled && !hostOutdated && pluginState.canInstall,
           pluginInstalled: pluginState.installed,
           ...(name === 'sketchup'
-            ? { pluginTargetDir: this.getSketchUpPluginDirs()[0] }
+            ? { pluginTargetDir: getSketchUpPluginDirs()[0] }
             : name === 'blender'
-              ? { pluginTargetDir: this.getBlenderAddonDirs()[0] }
+              ? { pluginTargetDir: getBlenderAddonDirs()[0] }
               : name === '3dsmax'
-                ? { pluginTargetDir: this.get3dsMaxPluginTarget() ?? undefined }
+                ? { pluginTargetDir: get3dsMaxPluginTarget() ?? undefined }
                 : {}),
           packageVersion: this.readPackageVersion(name),
           statusText

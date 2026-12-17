@@ -51,12 +51,14 @@ const api: DesignAgentBridgeApi = {
     cancelAsyncTask: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentCancelAsyncTask, payload),
     forceCompact: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.AgentForceCompact, threadId),
     sideAsk: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentSideAsk, payload),
+    steer: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentSteer, payload),
     directImage: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentDirectImage, payload),
     cancelDirectImage: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentCancelDirectImage, payload),
     getPermissionMode: () => ipcRenderer.invoke(IPC_CHANNELS.AgentGetPermissionMode),
     setPermissionMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.AgentSetPermissionMode, mode),
     pickFiles: () => ipcRenderer.invoke(IPC_CHANNELS.AgentPickFiles),
     pickFolder: (purpose) => ipcRenderer.invoke(IPC_CHANNELS.AgentPickFolder, purpose),
+    liveThreads: () => ipcRenderer.invoke(IPC_CHANNELS.AgentLiveThreads),
     onEvent: (listener) => {
       const wrapped = (_event: Electron.IpcRendererEvent, data: RuntimeOutbound): void => {
         listener(data)
@@ -196,7 +198,7 @@ const api: DesignAgentBridgeApi = {
     reextractFloor: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationReextractFloor, payload),
     exportDxf: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationExportDxf, payload),
     exportGlb: (payload) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationExportGlb, payload),
-    cancel: () => ipcRenderer.invoke(IPC_CHANNELS.CalibrationCancel),
+    cancel: (requestId) => ipcRenderer.invoke(IPC_CHANNELS.CalibrationCancel, requestId),
     onProgress: (listener) => {
       const wrapped = (_e: Electron.IpcRendererEvent, ev: Parameters<typeof listener>[0]): void =>
         listener(ev)

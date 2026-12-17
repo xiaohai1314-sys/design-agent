@@ -1,5 +1,5 @@
 import { execFile, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type {
@@ -101,7 +101,7 @@ export class CalibrationService {
   private readonly pythonExe: string
   private readonly scriptsDir: string
   private readonly templatesFile: string
-  private readonly running = new Set<ChildProcess>()
+  private readonly running = new Map<ChildProcess, AbortSignal | undefined>()
   /** 仅标记用户/退出触发的显式取消，避免 300s 超时杀进程被误判为「已取消」 */
   private readonly cancelledProcs = new WeakSet<ChildProcess>()
   private cancelEpoch = 0
@@ -130,10 +130,11 @@ export class CalibrationService {
   }
 
   /** 取消所有正在运行的校准 Python 子进程树（长任务常需数分钟，Windows 上需杀整棵进程树） */
-  cancelAll(): number {
-    this.cancelEpoch += 1
+  cancelAll(includeBuilds = true): number {
+    if (includeBuilds) this.cancelEpoch += 1
     let n = 0
-    for (const child of this.running) {
+    for (const [child, signal] of this.running) {
+      if (!includeBuilds && signal) continue
       if (child.killed || child.exitCode !== null) continue
       this.cancelledProcs.add(child)
       this.killProcessTree(child)
@@ -168,7 +169,7 @@ export class CalibrationService {
     return null
   }
 
-  private async runPy(script: string, args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+  private async runPy(script: string, args: string[], cwd: string, signal?: AbortSignal): Promise<{ code: number; stdout: string; stderr: string }> {
     let childRef: ChildProcess | null = null
     let timedOut = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -186,13 +187,20 @@ export class CalibrationService {
           },
           (err, out, errOut) => {
             if (timer) clearTimeout(timer)
+            signal?.removeEventListener('abort', abort)
             this.running.delete(child)
-            if (err) reject(err)
+            if (err) reject(Object.assign(err, { stdout: out, stderr: errOut }))
             else resolve({ stdout: out ?? '', stderr: errOut ?? '' })
           }
         )
         childRef = child
-        this.running.add(child)
+        this.running.set(child, signal)
+        const abort = (): void => {
+          this.cancelledProcs.add(child)
+          this.killProcessTree(child)
+        }
+        signal?.addEventListener('abort', abort, { once: true })
+        if (signal?.aborted) abort()
         // execFile 自带 timeout 只杀直接子进程；手动计时并杀整棵进程树，
         // 避免 Python 卡死时其派生的转换子进程成为孤儿
         timer = setTimeout(() => {
@@ -345,23 +353,41 @@ export class CalibrationService {
     return args
   }
 
-  async build(payload: CalibrationBuildPayload, workRoot: string): Promise<CalibrationBuildResult> {
+  async build(
+    payload: CalibrationBuildPayload,
+    workRoot: string,
+    task?: { signal: AbortSignal; report: (p: { step: string }) => void }
+  ): Promise<CalibrationBuildResult> {
     if (!payload.planEntries?.length) {
       throw new Error('请至少勾选 1 个平面图幅后再开始提取')
     }
     const epoch = this.cancelEpoch
-    const plansDir = this.plansDir(workRoot)
-    const reviewDir = join(plansDir, 'review')
-    mkdirSync(reviewDir, { recursive: true })
-
-    const layerArgs = this.layerFlagsFromMap(payload.layerRoles)
-    const logs: string[] = []
-
+    const check = (): void => {
+      this.assertNotCancelled(epoch)
+      if (task?.signal.aborted) throw new Error('校准任务已取消')
+    }
+    const progress = (ev: Omit<CalibrationProgressEvent, 'at'>): void => {
+      check()
+      task?.report({ step: ev.label })
+      this.progress({ ...ev, requestId: payload.requestId })
+    }
+    check()
     // 给 roof 分配紧接最高楼层的数字层号，便于 plan_building --use-plan 精确匹配
     const numericLevels = payload.planEntries
       .map((e) => (typeof e.level === 'number' ? e.level : null))
       .filter((n): n is number => n !== null)
+    if (new Set(numericLevels).size !== numericLevels.length) {
+      throw new Error('楼层编号重复，请为每个平面分配独立楼层')
+    }
     let nextRoofLevel = (numericLevels.length ? Math.max(...numericLevels) : 0) + 1
+
+    // 构建只创建新版本。历史审核、整楼、底图和导出文件均留在原目录。
+    const plansDir = mkdtempSync(join(this.plansDir(workRoot), 'build-'))
+    const reviewDir = join(plansDir, 'review')
+    mkdirSync(reviewDir, { recursive: true })
+
+    const layerArgs = this.layerFlagsFromMap(payload.layerRoles)
+    const logs = [`新版本目录：${plansDir}。旧版审核结果保留在原路径，新版需重新确认。`]
 
     const resolvedPlans: Array<{
       entry: CalibrationBuildPayload['planEntries'][number]
@@ -373,8 +399,8 @@ export class CalibrationService {
     }> = []
 
     for (const [planIdx, entry] of payload.planEntries.entries()) {
-      this.assertNotCancelled(epoch)
-      this.progress({
+      check()
+      progress({
         action: 'build',
         stage: 'extract',
         label: `正在提取第 ${planIdx + 1}/${payload.planEntries.length} 层：${entry.label || '未命名图幅'}`,
@@ -384,30 +410,30 @@ export class CalibrationService {
       const isRoof = entry.level === 'roof'
       const levelNum = isRoof ? nextRoofLevel++ : Number(entry.level)
       const stem = basename(entry.file, extname(entry.file)).replace(/[^\w\u4e00-\u9fa5-]+/g, '_')
-      const frameTag = entry.frame && entry.frame !== '__full__' ? `.${entry.frame}` : `.L${levelNum}`
-      const planPath = join(plansDir, `${stem}${frameTag}.plan.json`)
+      const frameTag = entry.frame && entry.frame !== '__full__' ? `.${entry.frame.replace(/[^\w-]/g, '_')}` : ''
+      const planPath = join(plansDir, `${stem}.L${levelNum}${frameTag}.plan.json`)
 
-      const extArgs = [entry.file, '--out', planPath, '--force', ...layerArgs]
+      const extArgs = [entry.file, '--out', planPath, ...layerArgs]
       if (entry.frame && entry.frame !== '__full__') extArgs.push('--frame', entry.frame)
       if (payload.defaultHeight) extArgs.push('--height', String(payload.defaultHeight))
       if (payload.buildingType) extArgs.push('--building-type', payload.buildingType)
 
-      const extRes = await this.runPy('plan_extract.py', extArgs, workRoot)
-      this.assertNotCancelled(epoch)
+      const extRes = await this.runPy('plan_extract.py', extArgs, workRoot, task?.signal)
+      check()
       logs.push(`[提取 ${entry.label || `L${levelNum}`}] ${extRes.stdout.trim() || extRes.stderr.trim()}`)
       if (extRes.code !== 0 || !existsSync(planPath)) {
         throw new Error(`提取「${entry.label || entry.frame}」失败：${(extRes.stderr || extRes.stdout).trim()}`)
       }
 
-      this.progress({
+      progress({
         action: 'build',
         stage: 'review-prep',
         label: `正在生成「${entry.label || '图幅'}」审核底图…`,
         index: planIdx + 1,
         total: payload.planEntries.length
       })
-      const prepRes = await this.runPy('plan_review_prep.py', ['--plan', planPath, '--out-dir', reviewDir], workRoot)
-      this.assertNotCancelled(epoch)
+      const prepRes = await this.runPy('plan_review_prep.py', ['--plan', planPath, '--out-dir', reviewDir], workRoot, task?.signal)
+      check()
       const planStem = basename(planPath).replace(/\.plan\.json$/i, '').replace(/\.json$/i, '')
       const prepPath = join(reviewDir, `${planStem}.review.json`)
       if (prepRes.code !== 0 || !existsSync(prepPath)) {
@@ -456,9 +482,9 @@ export class CalibrationService {
       }
       for (const ef of externalElevFiles) bArgs.push('--elev-file', ef)
 
-      this.progress({ action: 'build', stage: 'building-merge', label: '正在合并整楼并做立面校准…' })
-      const bRes = await this.runPy('plan_building.py', bArgs, workRoot)
-      this.assertNotCancelled(epoch)
+      progress({ action: 'build', stage: 'building-merge', label: '正在合并整楼并做立面校准…' })
+      const bRes = await this.runPy('plan_building.py', bArgs, workRoot, task?.signal)
+      check()
       logs.push(`[整楼校准] ${bRes.stdout.trim() || bRes.stderr.trim()}`)
       if (bRes.code !== 0 || !existsSync(outputPath)) {
         throw new Error(`整楼合并与立面校准失败：${(bRes.stderr || bRes.stdout).trim()}`)
@@ -479,9 +505,10 @@ export class CalibrationService {
       writeFileSync(outputPath, JSON.stringify(bJson, null, 1) + '\n', 'utf8')
     }
 
-    this.assertNotCancelled(epoch)
-    this.progress({ action: 'build', stage: 'diagnose', label: '正在做平立剖体检…' })
-    const diagRes = await this.runPy('plan_calibrate.py', ['diagnose-building', '--building', outputPath], workRoot)
+    check()
+    progress({ action: 'build', stage: 'diagnose', label: '正在做平立剖体检…' })
+    const diagRes = await this.runPy('plan_calibrate.py', ['diagnose-building', '--building', outputPath], workRoot, task?.signal)
+    check()
     const report = this.parseJsonStdout<CalibrationBuildingReport>(diagRes, '平立剖体检')
 
     return {
@@ -613,16 +640,20 @@ export class CalibrationService {
     const epoch = this.cancelEpoch
     const curPlan = JSON.parse(readFileSync(payload.planPath, 'utf8')) as {
       source?: { file?: string; frame?: string }
-      storey?: { height?: number }
+      storey?: { height?: number; height_source?: string }
+      review?: { status?: string }
       building_type?: string
+    }
+    if (curPlan.review?.status === 'confirmed') {
+      throw new Error('这层已经人工审核。请返回图层选择重新构建，新版本会保留在独立目录。')
     }
     const srcFile = curPlan.source?.file
     if (!srcFile || !existsSync(srcFile)) {
       throw new Error('原 CAD 图纸文件不存在，无法重新提取')
     }
-    const args: string[] = [srcFile, '--out', payload.planPath, '--force']
+    const args: string[] = [srcFile, '--out', payload.planPath]
     if (curPlan.source?.frame && curPlan.source.frame !== '__full__') args.push('--frame', curPlan.source.frame)
-    if (curPlan.storey?.height) args.push('--height', String(curPlan.storey.height))
+    if (curPlan.storey?.height && curPlan.storey.height_source !== 'default') args.push('--height', String(curPlan.storey.height))
     if (curPlan.building_type) args.push('--building-type', curPlan.building_type)
     for (const [role, names] of Object.entries(payload.layers ?? {})) {
       if (ROLE_TO_FLAG[role] && Array.isArray(names) && names.length > 0) {

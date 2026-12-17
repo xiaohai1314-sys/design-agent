@@ -164,11 +164,24 @@ def build_html(manifest_path: Path, out_override=None, mode_override=None):
 
     # 2. 项目概况（有 profile 时）
     if profile:
+        height_text = "—"
+        if profile.get("storey_height_mm") is not None:
+            height_text = f"{profile['storey_height_mm']} mm"
+            if profile.get("storey_height_status") == "pending":
+                height_text += "（待核）"
+                if profile.get("storey_height_plan_mm") not in (None, profile.get("storey_height_mm")):
+                    height_text += f"，与平面 {profile['storey_height_plan_mm']} mm 不一致"
+        elif profile.get("storey_height_status") == "pending":
+            plan_mm = profile.get("storey_height_plan_mm")
+            height_text = (
+                f"待核（平面默认 {plan_mm} mm）" if plan_mm is not None else "待核（未确认层高）"
+            )
         kv_pairs = [
             ("项目名称", profile.get("name") or title),
             ("建筑类型", profile.get("building_type") or "—"),
             ("设计风格", profile.get("style") or "—"),
             ("建筑面积", f"{profile['area_m2']} ㎡" if profile.get("area_m2") else "—"),
+            ("层高", height_text),
             ("投资预算", str(profile.get("budget") or "—")),
             ("核心主材", "、".join(profile.get("materials") or []) if isinstance(profile.get("materials"), list) else str(profile.get("materials") or "—")),
         ]
@@ -264,7 +277,7 @@ def build_html(manifest_path: Path, out_override=None, mode_override=None):
         if summary.get("room_count") is not None:
             q_cards.append(("计入房间数", f"{summary['room_count']} 间"))
         if quote.get("total") is not None:
-            q_cards.append(("估算总造价", f"¥ {quote['total']:,.0f}"))
+            q_cards.append(("已计价小计（报价不完整）" if quote.get("complete") is False else "估算总造价", f"¥ {quote['total']:,.0f}"))
         kpis = "".join(f'<div class="kpi-card"><div class="kpi-label">{_esc(k)}</div><div class="kpi-val">{_esc(v)}</div></div>' for k, v in q_cards)
         notes = "".join(f"<li>{_esc(n)}</li>" for n in (quantity.get("notes") or []))
         add_chapter(

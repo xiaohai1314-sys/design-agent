@@ -109,6 +109,8 @@ export function useAppBindings() {
   const runningTaskIds = useWorkspaceStore(
     useShallow((s) => Object.keys(s.slices).filter((id) => s.slices[id]?.running))
   )
+  // 渲染层重载后 slices 里的 running 会丢，主进程回读的 liveThreadIds 仍准确
+  const liveThreadIds = useWorkspaceStore((s) => s.liveThreadIds)
 
   // 每个助手轮的交付物数组引用在 token 流式更新时保持不变，因此可 shallow 比较、不随 token 重渲染
   const assistantDeliverables = useWorkspaceStore(
@@ -138,5 +140,10 @@ export function useAppBindings() {
       })
   }, [assistantDeliverables])
 
-  return { ...bindings, ...activeMeta, runningTaskIds, deliverables }
+  return {
+    ...bindings,
+    ...activeMeta,
+    runningTaskIds: [...new Set([...runningTaskIds, ...liveThreadIds])],
+    deliverables
+  }
 }

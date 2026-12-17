@@ -121,13 +121,15 @@ def merge_collinear(pieces, openings, cfg):
         for o in line_openings:
             # 洞口归到与它重叠最多的墙段；超出墙段的部分截掉（不再为洞口去延长墙）
             target = max(line_walls, key=lambda w: min(w["t1"], o["t1"]) - max(w["t0"], o["t0"]))
-            if min(target["t1"], o["t1"]) - max(target["t0"], o["t0"]) <= 0:
+            overlap = min(target["t1"], o["t1"]) - max(target["t0"], o["t0"])
+            # 端点坐标可能有亚毫米舍入差。和刚好相接走同一分支，避免把整扇门窗裁成 0.1 mm。
+            if overlap <= 0 or (overlap <= min(tol, 1.0) and o["t1"] - o["t0"] > tol):
                 # 门洞开在墙尽端与另一面墙之间（墙线到洞口就停了）：把这段墙延长到盖住洞口，洞口上方补过梁
                 adjacent = [w for w in line_walls if abs(w["t1"] - o["t0"]) <= tol or abs(w["t0"] - o["t1"]) <= tol]
                 if not adjacent:
                     dropped.append(o)
                     continue
-                target = adjacent[0]
+                target = min(adjacent, key=lambda w: min(abs(w["t1"] - o["t0"]), abs(w["t0"] - o["t1"])))
                 target["t0"], target["t1"] = min(target["t0"], o["t0"]), max(target["t1"], o["t1"])
             clipped = dict(o, t0=max(o["t0"], target["t0"]), t1=min(o["t1"], target["t1"]))
             target["openings"].append(clipped)
@@ -207,16 +209,18 @@ def wall_column_spans(wall, columns, cfg):
     return [tuple(s) for s in merged]
 
 
-def wall_net_volume_mm3(wall, openings):
+def wall_net_volume_mm3(wall, openings, height=None):
     """墙体净体积（mm³）：长 × 厚 × 高，扣门窗洞口和柱子占的区段。plan_quantity / plan_verify 共用。
 
     弧形墙的 length 是弧长，start / end 只是弦（半圆弧时弦长比弧长少 36%），有 curve 时按弧长算。
+    height 可传入有效层高（如项目档案确认层高），不传时沿用墙自身的 height，保证与墙面面积口径一致。
     """
     if isinstance(wall.get("curve"), dict) and wall.get("length") is not None:
         length = float(wall["length"])
     else:
         length = math.dist(wall["start"], wall["end"])
-    thickness, height = float(wall["thickness"]), float(wall["height"])
+    thickness = float(wall["thickness"])
+    height = float(height if height is not None else wall["height"])
     solid = length - sum(float(b) - float(a) for a, b in wall.get("column_spans", []))
     volume = solid * thickness * height
     for o in openings:

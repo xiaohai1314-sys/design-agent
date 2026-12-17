@@ -31,9 +31,9 @@ describe('parseSlashQuery', () => {
 
 describe('filterSlashItems', () => {
   const items: SlashItem[] = [
-    { id: 'a', group: 'g', label: '压缩上下文', keywords: 'compact context', kind: 'action', action: 'compact-context' },
-    { id: 'b', group: 'g', label: '旁问', keywords: 'side ask', kind: 'action', action: 'side-ask' },
-    { id: 'c', group: 'g', label: '切换模型', hint: '渠道', keywords: 'model profile', kind: 'drill', drill: 'models' }
+    { id: 'a', group: 'g', label: 'Compact context', keywords: 'compact context 压缩 上下文', kind: 'action', action: 'compact-context' },
+    { id: 'b', group: 'g', label: 'btw', keywords: 'btw side ask 旁问', kind: 'action', action: 'side-ask' },
+    { id: 'c', group: 'g', label: 'Switch model', hint: 'channel', keywords: 'model profile 切换 模型', kind: 'drill', drill: 'models' }
   ]
   test('空过滤词返回全量', () => {
     expect(filterSlashItems(items, '')).toHaveLength(3)
@@ -85,6 +85,10 @@ describe('buildRootItems（裁减后范围）', () => {
     const ids = buildRootItems(base).map((i) => i.id)
     expect(ids).toEqual(['side-ask', 'compact-context', 'context-usage', 'branch-fork', 'switch-model'])
   })
+  test('根级菜单是 Claude Code 式命令：/btw /compact /context /fork /model', () => {
+    const commands = buildRootItems(base).map((i) => i.command)
+    expect(commands).toEqual(['btw', 'compact', 'context', 'fork', 'model'])
+  })
   test('被裁项不进菜单：历史查询/任务卡片/生图配方/模式切换/技能/灵感案例', () => {
     const items = buildRootItems(base)
     const labels = items.map((i) => i.label).join(' ')
@@ -102,14 +106,14 @@ describe('buildRootItems（裁减后范围）', () => {
   })
   test('运行中压缩置灰；无模型时旁问/压缩置灰', () => {
     const running = buildRootItems({ ...base, running: true })
-    expect(running.find((i) => i.id === 'compact-context')?.disabledReason).toContain('运行')
+    expect(running.find((i) => i.id === 'compact-context')?.disabledReason).toContain('running')
     const noKey = buildRootItems({ ...base, hasApiKey: false })
     expect(noKey.find((i) => i.id === 'side-ask')?.disabledReason).toBeTruthy()
     expect(noKey.find((i) => i.id === 'compact-context')?.disabledReason).toBeTruthy()
   })
   test('无可分叉回答时分叉置灰；无实测用量时不出现信息行', () => {
     const items = buildRootItems({ ...base, hasAssistantTurn: false, contextUsageText: null })
-    expect(items.find((i) => i.id === 'branch-fork')?.disabledReason).toContain('没有可据以分叉')
+    expect(items.find((i) => i.id === 'branch-fork')?.disabledReason).toContain('fork')
     expect(items.find((i) => i.id === 'context-usage')).toBeUndefined()
   })
 })

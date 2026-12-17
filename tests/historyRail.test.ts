@@ -102,13 +102,13 @@ describe('layoutRailBars', () => {
     expect(one.groups).toHaveLength(1)
     expect(one.groups[0].top).toBe(0.5)
   })
-  it('间距充足时不聚合、均匀排布、热区不超过间距', () => {
+  it('记录较少时按目标间距紧凑排布、不聚合', () => {
     const marks = Array.from({ length: 11 }, (_, i) => mark(`m${i}`))
     const { groups, hitHeightPx } = layoutRailBars(marks, 600)
     expect(groups).toHaveLength(11)
-    expect(groups[0].top).toBeCloseTo(0.03)
-    expect(groups[10].top).toBeCloseTo(0.97)
-    // 间距 = 0.94*600/10 = 56.4px > 7 → 热区取上限 7
+    expect(groups[0].top).toBeCloseTo(5 / 12)
+    expect(groups[10].top).toBeCloseTo(7 / 12)
+    // 相邻刻度中心间隔 10px，热区高度取上限 7px
     expect(hitHeightPx).toBe(7)
   })
   it('间距小于 7px 但大于 5px 时热区取间距（永不重叠）', () => {

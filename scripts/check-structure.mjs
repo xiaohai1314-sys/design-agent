@@ -11,30 +11,15 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 // ---------------- 1. 冻结线：点名文件 + 通用兜底 ----------------
 const EXACT_BUDGETS = [
   // fn: 'executeTurn' 表示测的是该函数体行数（ADR #13 冻结的是函数不是文件）
-  { path: 'src/runtime/index.ts', maxLines: 500, fn: 'executeTurn', note: 'executeTurn 冻结线：只减不增，新逻辑进 turn* 模块' },
+  { path: 'src/runtime/index.ts', maxLines: 500, fn: 'executeTurn', fileMaxLines: 664, note: 'executeTurn 与整文件双冻结：只减不增，新逻辑进 turn* / agentLoop 等模块' },
   { path: 'src/main/index.ts', maxLines: 600, note: '新 IPC handler 进 src/main/ipc/ 域模块' },
   { path: 'src/renderer/src/store/useWorkspaceStore.ts', maxLines: 450, note: '新方法进 slices/ 对应切片' },
-  { path: 'src/renderer/src/components/PlanReviewModal.tsx', maxLines: 1200, note: '新 UI 进 PlanCanvas / PlanSidePanel / planReviewWidgets' },
-  { path: 'src/renderer/src/components/canvas/CanvasBoard.tsx', maxLines: 1700, note: '新交互进 useCanvasDrag / canvasModel，新渲染进 CanvasNodeView / CanvasParts' },
-  { path: 'src/renderer/src/components/CalibrationWorkbench.tsx', maxLines: 750, note: '存量巨石已按向导步骤拆入 calibration/（2026-12-04）；新视图进 calibration/ 对应步骤组件' },
-  { path: 'src/renderer/src/App.tsx', maxLines: 900, note: '已拆出 ChatView/HomeView/useQueuedSend（2026-12-04）；新视图分支进独立组件，新状态进对应 hook' }
+  { path: 'src/renderer/src/components/CalibrationWorkbench.tsx', maxLines: 750, note: '存量巨石已按向导步骤拆入 calibration/（2026-12-04）；新视图进 calibration/ 对应步骤组件' }
 ]
 const DEFAULT_MAX_LINES = 800
-// 既有超限文件登记（整改前遗留，逐步消化；新文件不得进入此表，超限即报错）
-// 消化时把该文件行数降到 800 以下后从此表移除
-const LEGACY_OVERSIZED = new Set([
-  // src/main/cadParse.ts 已拆出 HATCH 解析到 cadHatch.ts，降至 800 行以内
-  'src/main/ccSwitchService.ts',          // 934
-  'src/main/mcpManager.ts',               // 985
-  'src/renderer/src/components/AssistantTurnView.tsx',   // 962
-  'src/renderer/src/components/CadViewerPanel.tsx',      // 983
-  'src/renderer/src/components/chat/ComposerCard.tsx',   // 832
-  'src/renderer/src/components/layout/WorkspaceSidebar.tsx', // 852
-  'src/renderer/src/components/ModelViewerPanel.tsx',    // 821（three.js 场景装配+树/批注/测距/剖切 UI，拆分见后续重构）
-  'src/renderer/src/components/PlanSidePanel.tsx',       // 822
-  'src/renderer/src/components/PptWorkbenchPanel.tsx',   // 879
-  'src/renderer/src/components/RightWorkbench.tsx',      // 875
-  'src/shared/ipc.ts'                                    // 1018（类型声明文件，121 通道）
+// 历史超限文件冻结表（整改前遗留，只减不增）：value 是冻结上限（登记时的实际行数）。
+// 新文件不得进入此表；超限即报错；降到 800 行以下后必须从此表移除（不能再退回豁免）。
+const LEGACY_FROZEN = new Map([
 ])
 const SCAN_DIRS = ['src/runtime', 'src/main', 'src/renderer/src', 'src/preload', 'src/shared']
 const EXTS = new Set(['.ts', '.tsx'])
@@ -77,6 +62,11 @@ for (const b of EXACT_BUDGETS) {
   }
   const ok = n <= b.maxLines
   report(ok, label, `${n} / ${b.maxLines} 行${ok ? '' : ` —— ${b.note}`}`)
+  if (b.fn && b.fileMaxLines !== undefined) {
+    const fileLines = lineCount(abs)
+    const fileOk = fileLines <= b.fileMaxLines
+    report(fileOk, `${b.path} 整文件`, `${fileLines} / ${b.fileMaxLines} 行${fileOk ? '' : ' —— 新逻辑进 turn* / agentLoop 等模块'}`)
+  }
 }
 
 console.log(`\n—— 通用兜底（所有源文件 ≤ ${DEFAULT_MAX_LINES} 行）——`)
@@ -92,18 +82,35 @@ const walk = (dir) => {
       if (n > DEFAULT_MAX_LINES) {
         const rel = relative(root, full).replace(/\\/g, '/')
         // 点名文件已在上面按自己的预算检查过，这里跳过
-        if (!EXACT_BUDGETS.some((b) => b.path === rel) && !LEGACY_OVERSIZED.has(rel)) oversized.push({ rel, n })
+        if (!EXACT_BUDGETS.some((b) => b.path === rel) && !LEGACY_FROZEN.has(rel)) oversized.push({ rel, n })
       }
     }
   }
 }
 for (const d of SCAN_DIRS) walk(join(root, d))
-console.log(`（既有超限豁免 ${LEGACY_OVERSIZED.size} 个历史文件，逐步消化中）`)
+console.log(`（历史超限文件冻结上限 ${LEGACY_FROZEN.size} 个，只减不增；降到 ${DEFAULT_MAX_LINES} 行以下须从表中移除）`)
 if (oversized.length === 0) {
   report(true, `新文件全部 ≤ ${DEFAULT_MAX_LINES} 行`)
 } else {
   report(false, `${oversized.length} 个文件超出 ${DEFAULT_MAX_LINES} 行：`)
   for (const f of oversized) console.log(`    ${f.rel}（${f.n} 行）—— 请拆分或在此登记点名预算并说明理由`)
+}
+const frozenProblems = []
+for (const [rel, cap] of LEGACY_FROZEN) {
+  const abs = join(root, rel)
+  if (!existsSync(abs)) {
+    frozenProblems.push(`${rel}（文件不存在，请从冻结表移除）`)
+    continue
+  }
+  const n = lineCount(abs)
+  if (n > cap) frozenProblems.push(`${rel}（${n} 行，超出冻结上限 ${cap} —— 新逻辑请进新模块）`)
+  else if (n <= DEFAULT_MAX_LINES) frozenProblems.push(`${rel}（已降至 ${n} 行，请从冻结表移除）`)
+}
+if (frozenProblems.length === 0) {
+  report(true, '历史超限文件均未超过冻结上限')
+} else {
+  report(false, `${frozenProblems.length} 个历史文件冻结状态需处理：`)
+  for (const p of frozenProblems) console.log(`    ${p}`)
 }
 
 // ---------------- 2. 类型单一来源（防 WorkspaceState 副本类残留） ----------------

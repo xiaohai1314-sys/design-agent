@@ -182,7 +182,7 @@ export async function restoreWorkspaceBackup(opts: {
       if (!allowed.has(root)) warnings.push(`${ws.rootDir} 不在当前工作区列表，已恢复到 restored-workspaces/${ws.key}`)
     }
 
-    let restored = 0
+    const restored = new Set<string>()
     let appData = false
     const touched = new Set<string>()
     for (const name of names) {
@@ -221,6 +221,7 @@ export async function restoreWorkspaceBackup(opts: {
           }
           mkdirSync(root, { recursive: true })
           writeFileSync(target, await file.async('nodebuffer'))
+          restored.add(key)
           continue
         }
         if (!inner.startsWith('.design-agent/')) continue
@@ -232,10 +233,13 @@ export async function restoreWorkspaceBackup(opts: {
         }
         mkdirSync(join(target, '..'), { recursive: true })
         writeFileSync(target, await file.async('nodebuffer'))
+        restored.add(key)
       }
     }
-    restored = manifest.workspaces.length
-    return { ok: true, workspaces: restored, appData, warnings }
+    for (const ws of manifest.workspaces) {
+      if (!restored.has(ws.key)) warnings.push(`${ws.rootDir} 没有可恢复的工作区元数据`)
+    }
+    return { ok: true, workspaces: restored.size, appData, warnings }
   } catch (err) {
     return {
       ok: false,

@@ -1,12 +1,8 @@
 import {
   ArrowUp,
-  AtSign,
   Brain,
   ChevronDown,
-  ChevronRight,
-  Compass,
   Eye,
-  History,
   MapPin,
   MessageSquare,
   Plug,
@@ -14,7 +10,6 @@ import {
   Presentation,
   ShieldCheck,
   Square,
-  Upload,
   X
 } from 'lucide-react'
 import clsx from 'clsx'
@@ -27,6 +22,7 @@ import type {
 import type { AgentAttachment, ModelProviderProfile } from '@shared/protocol'
 import { FunctionToolChips, type SceneToolboxPreset } from '../SceneToolboxBar'
 import { QuickChipsRow } from './QuickChipsRow'
+import { ComposerPlusMenu } from './ComposerPlusMenu'
 import { useSlashMenuController } from './SlashMenu'
 import {
   MODE_PLACEHOLDER,
@@ -44,6 +40,8 @@ import { useShallow } from 'zustand/react/shallow'
 export type RegulationScope = 'comprehensive' | 'retrieve' | 'qa'
 
 export interface ComposerCardProps {
+  /** 输入框 ref：编辑已发送提问后由 App 聚焦并定位到文末 */
+  textareaRef?: React.RefObject<HTMLTextAreaElement | null>
   isHomeEmpty: boolean
   showTodoBar: boolean
   headline: { title: string; subtitle: string }
@@ -55,7 +53,6 @@ export interface ComposerCardProps {
   enabledConnectors: McpConnectorInfo[]
   refableTasks: TaskSummary[]
   attachments: AgentAttachment[]
-  inputText: string
   dragOver: boolean
   running: boolean
   queuedCount: number
@@ -70,7 +67,6 @@ export interface ComposerCardProps {
   plusSubmenu: 'none' | 'recent' | 'conv' | 'mcp'
   permMenuOpen: boolean
   modelMenuOpen: boolean
-  setInputText: React.Dispatch<React.SetStateAction<string>>
   setAttachments: React.Dispatch<React.SetStateAction<AgentAttachment[]>>
   setDragOver: React.Dispatch<React.SetStateAction<boolean>>
   setActiveScenePreset: React.Dispatch<React.SetStateAction<SceneToolboxPreset | null>>
@@ -85,6 +81,7 @@ export interface ComposerCardProps {
   handlePaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void
   handlePickFiles: (role?: 'project_material' | 'ppt_template') => Promise<void>
   handleSend: () => void | Promise<void>
+  appendSideRequest: (text: string) => Promise<string>
   /** 快速工具芯片被点击：激活对应场景预设（参数在 FunctionToolChips 里就地下拉） */
   onQuickChip: (chipId: string) => void
   /** 打开设置弹窗（固定落在模型渠道页签） */
@@ -100,6 +97,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     attachConversationRef,
     ccSwitchLoading,
     composerMode,
+    composerText,
     draftAnnotations,
     draftConversationRefs,
     importAndActivateCandidate,
@@ -118,6 +116,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     setActiveProfileId,
     setAiSchemeMode,
     setComposerMode,
+    setComposerText,
     setPendingImageChannelId,
     setPermissionMode,
     setPptSelection,
@@ -132,6 +131,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
       attachConversationRef: s.attachConversationRef,
       ccSwitchLoading: s.ccSwitchLoading,
       composerMode: s.composerMode,
+      composerText: s.composerText,
       draftAnnotations: s.draftAnnotations,
       draftConversationRefs: s.draftConversationRefs,
       importAndActivateCandidate: s.importAndActivateCandidate,
@@ -150,6 +150,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
       setActiveProfileId: s.setActiveProfileId,
       setAiSchemeMode: s.setAiSchemeMode,
       setComposerMode: s.setComposerMode,
+      setComposerText: s.setComposerText,
       setPendingImageChannelId: s.setPendingImageChannelId,
       setPermissionMode: s.setPermissionMode,
       setPptSelection: s.setPptSelection,
@@ -159,6 +160,10 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
       toggleMcpConnector: s.toggleMcpConnector
     }))
   )
+
+  // 输入框草稿由 store 驱动：按键只重渲染本组件，不再牵动 App 与整段聊天记录
+  const inputText = composerText
+  const setInputText = setComposerText
 
   const pendingChannel =
     pendingImageChannelId && modelSettings?.imageGen?.enabled
@@ -179,7 +184,6 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     enabledConnectors,
     refableTasks,
     attachments,
-    inputText,
     dragOver,
     running,
     queuedCount,
@@ -193,7 +197,6 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     plusSubmenu,
     permMenuOpen,
     modelMenuOpen,
-    setInputText,
     setAttachments,
     setDragOver,
     setActiveScenePreset,
@@ -208,6 +211,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     handlePaste,
     handlePickFiles,
     handleSend,
+    appendSideRequest,
     onQuickChip,
     onOpenSettings
   } = props
@@ -219,7 +223,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
     hasApiKey,
     activeProfile,
     configuredProfiles,
-    handleSend
+    appendSideRequest
   })
 
   return (
@@ -434,6 +438,7 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
               onPick={onQuickChip}
             />
             <textarea
+              ref={props.textareaRef}
               rows={isHomeEmpty ? 3 : 2}
               value={inputText}
               disabled={Boolean(pendingInterrupt)}
@@ -500,206 +505,24 @@ export function ComposerCard(props: ComposerCardProps): React.JSX.Element {
                   </button>
 
                   {plusMenuOpen && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-30"
-                        onClick={() => {
-                          setPlusMenuOpen(false)
-                          setPlusSubmenu('none')
-                        }}
-                      />
-                      <div className="absolute left-0 bottom-10 z-40 w-64 rounded-2xl border border-line bg-surface shadow-xl p-1.5 space-y-0.5 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPlusMenuOpen(false)
-                            void handlePickFiles('project_material')
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-secondary-ink hover:bg-surface-hover cursor-pointer"
-                        >
-                          <Upload className="w-3.5 h-3.5 text-subtle-ink" />
-                          <span>上传文件 / 图纸 / 图片</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPlusMenuOpen(false)
-                            void handlePickFiles('ppt_template')
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-secondary-ink hover:bg-surface-hover cursor-pointer"
-                        >
-                          <Presentation className="w-3.5 h-3.5 text-orange-500" />
-                          <span>上传 PPT 版式模板</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPlusSubmenu((s) => (s === 'recent' ? 'none' : 'recent'))
-                          }
-                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-secondary-ink hover:bg-surface-hover cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <History className="w-3.5 h-3.5 text-subtle-ink" />
-                            <span>最近使用的文件</span>
-                          </span>
-                          <ChevronDown
-                            className={clsx(
-                              'w-3.5 h-3.5 text-subtle-ink transition-transform',
-                              plusSubmenu === 'recent' && 'rotate-180'
-                            )}
-                          />
-                        </button>
-                        {plusSubmenu === 'recent' && (
-                          <div className="mx-1.5 my-1 p-1 rounded-xl bg-surface-muted border border-line max-h-36 overflow-y-auto space-y-0.5">
-                            {recentFiles.length === 0 ? (
-                              <div className="px-2 py-1.5 text-xs text-subtle-ink">
-                                暂无近期文件记录
-                              </div>
-                            ) : (
-                              recentFiles.slice(0, 8).map((rf) => (
-                                <button
-                                  key={rf.path}
-                                  type="button"
-                                  onClick={() => {
-                                    appendAttachedFiles([
-                                      {
-                                        path: rf.path,
-                                        name: rf.name,
-                                        kind: rf.kind,
-                                        size: rf.size
-                                      }
-                                    ])
-                                    setPlusMenuOpen(false)
-                                  }}
-                                  title={rf.path}
-                                  className="w-full px-2 py-1 rounded-lg text-left text-xs text-secondary-ink hover:bg-line/60 truncate cursor-pointer"
-                                >
-                                  📎 {rf.name}
-                                </button>
-                              ))
-                            )}
-                          </div>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPlusSubmenu((s) => (s === 'conv' ? 'none' : 'conv'))
-                          }
-                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-secondary-ink hover:bg-surface-hover cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <AtSign className="w-3.5 h-3.5 text-subtle-ink" />
-                            <span>引用历史对话</span>
-                          </span>
-                          <ChevronDown
-                            className={clsx(
-                              'w-3.5 h-3.5 text-subtle-ink transition-transform',
-                              plusSubmenu === 'conv' && 'rotate-180'
-                            )}
-                          />
-                        </button>
-                        {plusSubmenu === 'conv' && (
-                          <div className="mx-1.5 my-1 p-1 rounded-xl bg-surface-muted border border-line max-h-36 overflow-y-auto space-y-0.5">
-                            {refableTasks.length === 0 ? (
-                              <div className="px-2 py-1.5 text-xs text-subtle-ink">
-                                暂无其他历史对话
-                              </div>
-                            ) : (
-                              refableTasks.map((t) => (
-                                <button
-                                  key={t.id}
-                                  type="button"
-                                  onClick={() => {
-                                    if (t.transcriptPath) {
-                                      attachConversationRef({
-                                        title: t.title,
-                                        path: t.transcriptPath
-                                      })
-                                    }
-                                    setPlusMenuOpen(false)
-                                  }}
-                                  className="w-full px-2 py-1 rounded-lg text-left text-xs text-secondary-ink hover:bg-line/60 truncate cursor-pointer"
-                                >
-                                  💬 {t.title}
-                                </button>
-                              ))
-                            )}
-                          </div>
-                        )}
-
-                        <div
-                          className="relative"
-                          onMouseEnter={() => setPlusSubmenu('mcp')}
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPlusSubmenu((s) => (s === 'mcp' ? 'none' : 'mcp'))
-                            }
-                            className={clsx(
-                              'w-full flex items-center justify-between px-3 py-2 rounded-xl text-secondary-ink hover:bg-surface-hover cursor-pointer transition-colors',
-                              plusSubmenu === 'mcp' && 'bg-surface-hover text-ink'
-                            )}
-                          >
-                            <span className="flex items-center gap-2.5">
-                              <Plug className="w-3.5 h-3.5 text-brand" />
-                              <span>
-                                连接器{enabledConnectors.length > 0 ? ` (${enabledConnectors.length})` : ''}
-                              </span>
-                            </span>
-                            <ChevronRight className="w-3.5 h-3.5 text-subtle-ink" />
-                          </button>
-                          {plusSubmenu === 'mcp' && (
-                            <div className="absolute left-full bottom-[-44px] pl-2 z-50">
-                              <McpConnectorTogglePanel
-                                connectors={mcpConnectors}
-                                onToggle={(name, en) => toggleMcpConnector(name, en)}
-                                onRefresh={refreshMcpConnectors}
-                              />
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="my-1 border-t border-line" />
-                        <button
-                          type="button"
-                          onClick={() => setThinkingEnabled(!thinkingEnabled)}
-                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-secondary-ink hover:bg-surface-hover cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <Brain className="w-3.5 h-3.5 text-purple-600" />
-                            <span>深度思考</span>
-                          </span>
-                          <span
-                            className={clsx(
-                              'text-xs font-medium',
-                              thinkingEnabled ? 'text-purple-600' : 'text-subtle-ink'
-                            )}
-                          >
-                            {thinkingEnabled ? '开' : '关'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAiSchemeMode(!aiSchemeMode)}
-                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-ink hover:bg-surface-hover cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <Compass className="w-3.5 h-3.5 text-brand" />
-                            <span>AI 方案策略</span>
-                          </span>
-                          <span
-                            className={clsx(
-                              'text-xs font-medium',
-                              aiSchemeMode ? 'text-brand' : 'text-muted-ink'
-                            )}
-                          >
-                            {aiSchemeMode ? '开' : '关'}
-                          </span>
-                        </button>
-                      </div>
-                    </>
+                    <ComposerPlusMenu
+                      setPlusMenuOpen={setPlusMenuOpen}
+                      plusSubmenu={plusSubmenu}
+                      setPlusSubmenu={setPlusSubmenu}
+                      handlePickFiles={handlePickFiles}
+                      recentFiles={recentFiles}
+                      appendAttachedFiles={appendAttachedFiles}
+                      refableTasks={refableTasks}
+                      attachConversationRef={attachConversationRef}
+                      enabledConnectors={enabledConnectors}
+                      mcpConnectors={mcpConnectors}
+                      toggleMcpConnector={toggleMcpConnector}
+                      refreshMcpConnectors={refreshMcpConnectors}
+                      thinkingEnabled={thinkingEnabled}
+                      setThinkingEnabled={setThinkingEnabled}
+                      aiSchemeMode={aiSchemeMode}
+                      setAiSchemeMode={setAiSchemeMode}
+                    />
                   )}
                 </div>
 

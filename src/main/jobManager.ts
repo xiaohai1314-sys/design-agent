@@ -47,7 +47,7 @@ export class JobManager {
           if (!rec?.id) continue
           if (!JOB_TERMINAL_STATUSES.has(rec.status)) {
             rec.status = 'interrupted'
-            rec.error = rec.error ?? '应用上次退出时任务尚未完成'
+            rec.error = rec.inputOmitted ? '任务输入超过 64 KiB，无法自动恢复，请重新提交' : rec.error ?? '应用上次退出时任务尚未完成'
             rec.finishedAt = rec.finishedAt ?? Date.now()
             rec.updatedAt = Date.now()
             rec.cancellable = false
@@ -353,11 +353,11 @@ export class JobManager {
       const target = this.filePath(rec.id)
       const tmp = `${target}.tmp`
       let payload: JobRecord = rec
-      if (rec.input !== undefined && JSON.stringify(rec).length > MAX_PERSIST_BYTES) {
+      if (rec.input !== undefined && Buffer.byteLength(JSON.stringify(rec) + '\n', 'utf8') > MAX_PERSIST_BYTES) {
         const { input: _dropped, ...rest } = rec
-        payload = rest
+        payload = { ...rest, inputOmitted: true }
       }
-      writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+      writeFileSync(tmp, `${JSON.stringify(payload)}\n`, 'utf8')
       renameSync(tmp, target)
     } catch {
       // 账本落盘失败不影响任务本身

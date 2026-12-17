@@ -20,6 +20,8 @@ export interface RegulationChunk {
    */
   successorClauses?: string[]
   warningText?: string
+  /** 同条号缺少版本区分且正文冲突：不得作为已核准证据引用 */
+  versionConflict?: boolean
   isMandatory?: boolean
   sourceFile?: string
 }
@@ -76,7 +78,7 @@ export interface RegulationEvidenceClause {
 /** 证据登记结果：逐子问的条文覆盖与缺口，供引用抽屉展示证据状态 */
 export interface RegulationEvidenceData {
   kind: 'regulation_evidence'
-  status: 'accepted' | 'review_evidence'
+  status: 'accepted' | 'review_evidence' | 'unverified'
   questionType: string
   coverage: Array<{
     question: string

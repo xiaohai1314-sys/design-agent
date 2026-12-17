@@ -109,6 +109,11 @@ export interface WorkspaceState {
   openTabIds: string[]
   activeView: 'chat' | 'toolbox' | 'library' | 'regulation-library' | 'calibration' | 'canvas' | 'projects'
   composerMode: ComposerMode
+  /**
+   * 输入框草稿：放在 store 而不是 App 的 useState 里，避免每次按键都重渲染 App
+   * 及其下整段聊天记录（长对话里 Markdown 全量重解析会把输入拖到几百毫秒）。
+   */
+  composerText: string
   /** 单次生图渠道覆盖（模板/一键同款选中）：仅下一次发送生效，不改全局主渠道 */
   pendingImageChannelId: string | null
   /** 校准台等外部页面送入画布的资产：CanvasBoard 消费后自动落成节点并清空 */
@@ -117,6 +122,11 @@ export interface WorkspaceState {
   regulationStats: RegulationStatsResult | null
   generalSettings: AppGeneralSettings | null
   slices: Record<string, ThreadSlice>
+  /**
+   * 主进程确认仍在运行的会话 id（init 时回读、终态事件时移除）。
+   * 渲染层重载会丢失 slices 里的 running 标记，靠它恢复「运行中」，避免误判空闲后被运行时拒绝。
+   */
+  liveThreadIds: string[]
   permissionMode: PermissionMode
   thinkingEnabled: boolean
   aiSchemeMode: boolean
@@ -139,6 +149,8 @@ export interface WorkspaceState {
   }) => Promise<TaskSummary>
   /** 追问分支：从源任务某轮回答分叉出新任务（继承上下文），失败返回 null */
   branchTask: (sourceTaskId: string, turnId: string) => Promise<TaskSummary | null>
+  /** btw 侧问加入主对话：只追加一条用户回合（主进程已持久化），不新起回合、不排队 */
+  appendSteerTurn: (threadId: string, turn: Extract<PersistedTurnItem, { role: 'user' }>) => void
   renameTask: (taskId: string, title: string) => Promise<void>
   deleteTask: (taskId: string) => Promise<void>
   createProject: (name: string, folderPath: string) => Promise<ProjectSummary>
@@ -148,6 +160,8 @@ export interface WorkspaceState {
   closeTab: (taskId: string) => void
   setActiveView: (view: 'chat' | 'toolbox' | 'library' | 'regulation-library' | 'calibration' | 'canvas' | 'projects') => void
   setComposerMode: (mode: ComposerMode) => void
+  /** 输入框草稿：支持 React 式函数更新，调用点无需区分直接值/updater */
+  setComposerText: (next: string | ((prev: string) => string)) => void
   setPendingImageChannelId: (id: string | null) => void
   setPendingCanvasAsset: (
     asset: { path: string; name: string; kind: 'image' | 'file' } | null

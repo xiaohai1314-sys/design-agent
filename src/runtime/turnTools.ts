@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { DynamicStructuredTool } from './modelAdapter'
 import { HumanMessage, type BaseMessage } from './modelAdapter'
@@ -15,7 +17,12 @@ import { buildSubagentSystemPrompt, extractSubagentHiddenInstruction } from './p
 import { resolvePresetsRoot } from './presets'
 import { toolDelta, toolLabel } from './toolMeta'
 import { resolveToolCallId } from './tools/callId'
-import { createAsyncSubagentTools, selectToolsForSubagentRole, type AsyncLoopRunner } from './tools/asyncSubagents'
+import {
+  buildSubagentToolPool,
+  createAsyncSubagentTools,
+  selectToolsForSubagentRole,
+  type AsyncLoopRunner
+} from './tools/asyncSubagents'
 import { createDeliverTool } from './tools/deliver'
 import { createAskUserTool } from './tools/askUser'
 import { createWorkspaceTools } from './tools/workspaceTools'
@@ -27,6 +34,8 @@ import {
 } from './tools/videoTools'
 import { createModelingTools } from './tools/modelingTools'
 import { createModelingGateTool } from './tools/modelingGateTool'
+import { createAutomaticModelingTool } from './tools/automaticModelingTool'
+import { createModelDeliveryValidator } from './tools/modelingDelivery'
 import { createModelingPrecisionTools } from './tools/modelingPrecisionTools'
 import { createImageDescriber } from './tools/imageDescribe'
 import { createLocalRegulationTools, type RegulationEvidenceTracker } from './tools/regulationTool'
@@ -114,6 +123,12 @@ export function createTurnTools(params: TurnToolsParams): {
     ? [(params.pptSelection as { documentPath: string }).documentPath]
     : []
   const allowedReadPaths = [...params.filelistPaths, ...params.conversationRefPaths]
+  const automaticModelParams = {
+    rootDir, skillsRoot, pythonExe: params.pythonExe, signal, allowedReadPaths,
+    recordToolData: params.recordToolData
+  }
+  const automaticModelTool = createAutomaticModelingTool(automaticModelParams)
+  const modelingGateTool = createModelingGateTool({ rootDir, recordToolData: params.recordToolData as never })
   // 灵感库目录必须可读：AI 搜出灵感图后要能 read_file 看图 / 垫图，
   // 否则 search_inspiration 命中的路径全部被路径鉴权拦截（闭环断裂）。
   // 规范库与文档知识库目录同理：检索工具只读，但引用条文原文/文档片段需要 read_file 放行。
@@ -148,13 +163,13 @@ export function createTurnTools(params: TurnToolsParams): {
     recordToolData: params.recordToolData
   })
 
-  // 本轮审图裁决：deliver 用它做硬闸门（未通过的图片禁止交付，未审图的只提醒）。
+  // 本轮审图裁决：deliver 用它做硬闸门（未通过的图片禁止交付，显式严格模式还要求已审）。
   // Windows 盘符与路径大小写不敏感，统一规范化 key；覆盖写入同名文件时清掉旧裁决。
   const reviewKey = (p: string): string => {
     const norm = p.replace(/\\/g, '/')
     return process.platform === 'win32' ? norm.toLowerCase() : norm
   }
-  const reviewVerdicts = new Map<string, { pass: boolean; issues: string[] }>()
+  const reviewVerdicts = new Map<string, { pass: boolean; issues: string[]; sha256: string }>()
 
   const imageTools = createImageTools({
     rootDir,
@@ -278,6 +293,7 @@ export function createTurnTools(params: TurnToolsParams): {
   const projectProfileTool = createProjectProfileTool({ profilePath: params.projectProfileFile, rootDir })
   const projectSchemeTool = createProjectSchemeTool({ profilePath: params.projectProfileFile, rootDir })
   const planTools = createPlanTools({
+    projectProfileFile: params.projectProfileFile,
     rootDir,
     pythonExe: params.pythonExe,
     skillsRoot,
@@ -294,15 +310,20 @@ export function createTurnTools(params: TurnToolsParams): {
         readOnlyRoots,
         signal,
         recordToolData: params.recordToolData,
-        onReviewed: (path, verdict) => reviewVerdicts.set(reviewKey(path), verdict)
+        onReviewed: (path, verdict, sha256) => reviewVerdicts.set(reviewKey(path), { ...verdict, sha256 })
       })
     : null
 
   const deliverTool = createDeliverTool({
     rootDir,
     onDeliver: params.onDeliver as never,
-    getReviewVerdict: (path) => reviewVerdicts.get(reviewKey(path)),
-    reviewGate: params.imageGenConfig?.reviewGate
+    getReviewVerdict: (path) => {
+      const verdict = reviewVerdicts.get(reviewKey(path))
+      return verdict && createHash('sha256').update(readFileSync(path)).digest('hex') === verdict.sha256
+        ? verdict : undefined
+    },
+    reviewGate: params.imageGenConfig?.reviewGate,
+    validateModel: createModelDeliveryValidator(automaticModelParams)
   })
 
   // 子智能体可能换了模型（subagentModel），能不能看图要按它自己的模型判断，不能沿用主模型的结论。
@@ -329,19 +350,16 @@ export function createTurnTools(params: TurnToolsParams): {
   })
 
   // 子智能体能力对齐原版 SubagentMcpScope + SubagentSkills：透传 MCP 工具、规范检索与联网检索
-  const subagentAllTools: DynamicStructuredTool[] = [
-    ...subWorkspaceTools,
-    // 平面审核要弹框等用户，子智能体在后台跑、没有界面可弹，只给主智能体
-    ...planTools.filter((tool) => tool.name !== TOOL_NAMES.REVIEW_PLAN),
-    // 证据登记是主智能体作答前的门槛，子智能体不登记：两边共用同一个提交计数，
-    // 子智能体先交一次就把主智能体唯一的补证机会用掉了。检索结果仍共享，主智能体可以引用子智能体查到的条
-    ...regulationTools.filter((tool) => tool.name !== TOOL_NAMES.SUBMIT_REGULATION_EVIDENCE),
-    ...documentTools,
+  const subagentAllTools = buildSubagentToolPool({
+    workspaceTools: subWorkspaceTools,
+    planTools,
+    regulationTools,
+    documentTools,
     inspirationTool,
-    ...(webSearchTool ? [webSearchTool] : []),
+    webSearchTool,
     webFetchTool,
-    ...(params.mcpTools ?? [])
-  ]
+    mcpTools: params.mcpTools
+  })
 
   const asyncSub = createAsyncSubagentTools({
     rootDir,
@@ -445,11 +463,6 @@ export function createTurnTools(params: TurnToolsParams): {
     }
   })
 
-  const modelingGateTool = createModelingGateTool({
-    rootDir,
-    recordToolData: params.recordToolData as never
-  })
-
   const allTools: DynamicStructuredTool[] = [
     ...baseTools,
     askUserTool,
@@ -458,6 +471,7 @@ export function createTurnTools(params: TurnToolsParams): {
     ...modelingTools,
     ...precisionTools,
     modelingGateTool,
+    automaticModelTool,
     ...regulationTools,
     ...documentTools,
     ...skillAuthoringTools,
@@ -479,7 +493,7 @@ export function createTurnTools(params: TurnToolsParams): {
   const groups: Record<ToolGroupKey, DynamicStructuredTool[]> = {
     image: imageTools,
     video: videoTools,
-    modeling: [...modelingTools, modelingGateTool],
+    modeling: [...modelingTools, modelingGateTool, automaticModelTool],
     precision: precisionTools,
     plan: planTools,
     ppt: pptWorkbenchTool ? [pptWorkbenchTool] : [],

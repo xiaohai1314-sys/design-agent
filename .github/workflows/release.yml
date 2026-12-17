@@ -26,6 +26,15 @@ jobs:
           node-version: 22
           cache: npm
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装并检查图纸、汇报测试依赖
+        run: |
+          python -m pip install -r scripts/requirements-test.txt
+          python scripts/check_python_deps.py
+
       # Electron 本体和 electron-builder 的 NSIS / winCodeSign 工具包，每次构建都要重新下载
       - name: Electron 工具链缓存
         uses: actions/cache@v4
@@ -87,6 +96,16 @@ jobs:
 
       - name: 构建应用
         run: npm run build
+
+      - name: 验证待发布提交
+        run: |
+          npm run typecheck
+          npm run check:structure
+          npm run check:deps
+          npm run test:fast
+          npm run test:extras
+          npm run test:runtime
+        shell: bash
 
       # electron-builder 为 exe 和 blockmap 并发上传，两个任务同时查到「Release 不存在」
       # 就各建一个同名 Release；GitHub 按 tag 只解析到其中一个，另一个里的文件全部 404。

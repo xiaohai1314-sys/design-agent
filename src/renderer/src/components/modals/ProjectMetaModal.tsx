@@ -8,6 +8,7 @@ import {
   nextSchemeId,
   profileToMeta,
   snapshotProfileForScheme,
+  withStoreyHeight,
   type ProjectDecision,
   type ProjectMaterial,
   type ProjectProfile,
@@ -109,10 +110,8 @@ export function ProjectMetaModal({ target, onClose }: ProjectMetaModalProps): Re
   /** 把当前表单组装成一份完整档案（AI 维护的决策、方案列表原样保留） */
   const buildEditedProfile = (): ProjectProfile | null => {
     if (!profile) return null
-    const next = applyMetaToProfile(profile, meta)
-    const height = Number(heightMm)
-    if (Number.isFinite(height) && height > 0) next.storey_height_mm = height
-    else delete next.storey_height_mm
+    const parsedHeight = heightMm.trim() === '' ? undefined : Number(heightMm)
+    const next = withStoreyHeight(applyMetaToProfile(profile, meta), parsedHeight)
     const direction = styleDirection.trim()
     const keywords = styleKeywords
       .split(/[、,，]/)

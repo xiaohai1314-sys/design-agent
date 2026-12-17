@@ -11,9 +11,12 @@ import type { ImageVideoProtocol, VideoVendorPreset } from '@shared/videoTypes'
 export const VideoProtocolFields: React.FC<{
   channel: ImageGenChannel
   onUpdateChannel: (id: string, patch: Partial<ImageGenChannel>) => void
-}> = ({ channel, onUpdateChannel }) => {
+  /** 是否挂载在主渠道（主渠道的 channel.model 是生图模型，留空回落容易误发） */
+  isPrimary?: boolean
+}> = ({ channel, onUpdateChannel, isPrimary = false }) => {
   const video: ImageVideoProtocol = channel.video ?? {}
   const meta = getVideoVendorMeta(video.preset)
+  const fallbackImageModel = isPrimary && !video.model?.trim() ? channel.model.trim() : ''
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<ImageChannelTestResult | null>(null)
   const reqSeqRef = useRef(0)
@@ -62,7 +65,8 @@ export const VideoProtocolFields: React.FC<{
   const textField = (
     label: string,
     key: keyof ImageVideoProtocol,
-    placeholder: string
+    placeholder: string,
+    warn = false
   ): React.ReactNode => (
     <label className="block">
       <span className="block text-xs text-subtle-ink mb-1">{label}</span>
@@ -71,7 +75,9 @@ export const VideoProtocolFields: React.FC<{
         value={(video[key] as string | undefined) ?? ''}
         onChange={(e) => patch({ [key]: e.target.value || undefined })}
         placeholder={placeholder}
-        className="w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface outline-none focus:border-brand text-sm"
+        className={`w-full px-2.5 py-1.5 rounded-lg border bg-surface outline-none focus:border-brand text-sm ${
+          warn ? 'border-amber-400' : 'border-line'
+        }`}
       />
     </label>
   )
@@ -119,6 +125,11 @@ export const VideoProtocolFields: React.FC<{
       )}
       {video.enabled && (
         <div className="grid grid-cols-2 gap-3">
+          {fallbackImageModel && (
+            <div className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+              当前未填写视频模型，留空将沿用主渠道生图模型「{fallbackImageModel}」发往视频端点，通常会导致接口报错，请填写具体视频模型名。
+            </div>
+          )}
           <label className="block col-span-2">
             <span className="block text-xs text-subtle-ink mb-1">
               厂商预设（自动填端点/字段/鉴权，下方显式字段优先）
@@ -133,7 +144,12 @@ export const VideoProtocolFields: React.FC<{
               ))}
             </select>
           </label>
-          {textField('视频模型（留空用渠道模型）', 'model', '如 kling-v1 / veo-3 / sora-2')}
+          {textField(
+            isPrimary ? '视频模型（主渠道请单独填写）' : '视频模型（留空用渠道模型）',
+            'model',
+            '如 kling-v1 / veo-3 / sora-2',
+            Boolean(fallbackImageModel)
+          )}
           {textField('首帧图字段名', 'firstFrameField', meta?.firstFrameField ?? 'image')}
           {textField('提交端点', 'submitPath', meta?.submitPath ?? '/videos')}
           {textField('轮询端点模板', 'pollPath', meta?.pollPath ?? '/videos/{taskId}')}
@@ -165,6 +181,16 @@ export const VideoProtocolFields: React.FC<{
             '分辨率字段名',
             'resolutionField',
             meta?.resolutionField ?? '如 resolution / size'
+          )}
+          {textField(
+            '随机种子字段名',
+            'seedField',
+            meta?.seedField ?? '当前预设未定义（留空不携带）'
+          )}
+          {textField(
+            '运镜字段名',
+            'cameraField',
+            meta?.cameraField ?? '当前预设未定义（留空不携带）'
           )}
         </div>
       )}

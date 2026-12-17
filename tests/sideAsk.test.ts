@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { buildSideAskContext } from '../src/renderer/src/sideAsk'
+import { buildSideAskContext, buildSideAskHistory } from '../src/renderer/src/sideAsk'
 
 describe('buildSideAskContext', () => {
   test('带入运行状态、待办与近期回合', () => {
@@ -20,11 +20,11 @@ describe('buildSideAskContext', () => {
       ],
       true
     )
-    expect(digest).toContain('正在运行中')
-    expect(digest).toContain('[已完成] 定柱网')
-    expect(digest).toContain('[进行中] 排房间')
-    expect(digest).toContain('用户：帮我画一层平面')
-    expect(digest).toContain('思考：先定柱网再排房间')
+    expect(digest).toContain('running (side question')
+    expect(digest).toContain('[Completed] 定柱网')
+    expect(digest).toContain('[In progress] 排房间')
+    expect(digest).toContain('User: 帮我画一层平面')
+    expect(digest).toContain('Reasoning: 先定柱网再排房间')
     expect(digest).toContain('generate_image')
     expect(meta).toEqual({ turnCount: 2, hasTodos: true, running: true })
   })
@@ -38,7 +38,7 @@ describe('buildSideAskContext', () => {
     expect(meta.turnCount).toBe(8)
     expect(digest).not.toContain('问题3')
     expect(digest).toContain('问题11')
-    expect(digest).toContain('当前空闲')
+    expect(digest).toContain('idle')
   })
 
   test('长文本截断', () => {
@@ -50,7 +50,7 @@ describe('buildSideAskContext', () => {
 
   test('无回合无待办时只有状态行', () => {
     const { digest, meta } = buildSideAskContext([], [], false)
-    expect(digest).toContain('运行状态')
+    expect(digest).toContain('Main task status')
     expect(meta.hasTodos).toBe(false)
   })
 
@@ -60,6 +60,20 @@ describe('buildSideAskContext', () => {
       [],
       true
     )
-    expect(digest).toContain('仍在生成中')
+    expect(digest).toContain('still streaming')
+  })
+})
+
+describe('buildSideAskHistory', () => {
+  test('只发送已有旁问记录，并限制为最近 12 条', () => {
+    const entries = Array.from({ length: 14 }, (_, i) => ({
+      id: `entry-${i}`,
+      role: i % 2 === 0 ? ('user' as const) : ('assistant' as const),
+      text: `历史${i}`
+    }))
+    const history = buildSideAskHistory(entries)
+    expect(history).toHaveLength(12)
+    expect(history[0].text).toBe('历史2')
+    expect(history[11].text).toBe('历史13')
   })
 })

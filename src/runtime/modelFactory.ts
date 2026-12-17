@@ -65,7 +65,12 @@ function buildRealModel(
               budget_tokens: Math.min(8000, Math.floor(Math.max(maxTokens, 16000) / 2))
             }
           }
-        : {})
+        : {
+            // 显式关闭：不传 thinking 时，部分 Anthropic 兼容中转（如 WB Proxy）
+            // 会按自己的默认值把 reasoning effort 拉到 high，DeepSeek 每步先想几千 token，
+            // 用户体感就是「这个项目里特别慢」。disabled 才会被映射成 none。
+            thinking: { type: 'disabled' as const }
+          })
     })
   }
 

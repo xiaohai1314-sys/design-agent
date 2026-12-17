@@ -1,12 +1,11 @@
 import React, { useState } from 'react'
-import { Home, Box, Layers, ListChecks, Plus, RotateCcw, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
 import {
   type PSiteCanopy,
   type PSiteRamp,
   type PSiteStep,
   type PSiteTrim,
-  LAYER_ROLES,
   ROOF_FORMS,
   type PlanDoc,
   type ReviewIssue,
@@ -19,17 +18,16 @@ import {
   type Selection,
   deleteSelection,
   moveWallEnd,
-  roundPt,
   setOpeningType,
   setRoofRidge,
-  tempId,
   wallLength,
   polygonArea
 } from './planReviewModel'
 import type { CalibrationLayerTemplate } from '@shared/ipc'
 import { OPENING_LABELS, type RoofDraw, type SideTab, type SiteDraw, type Tool } from './planReviewShared'
 import { PropBlock, NumRow, TextRow, mutWall, mutOpening, mutColumn, mutRoom, mutStair, mutRailing, mutRoof } from './planReviewWidgets'
-
+import { PlanSiteTab } from './plan/PlanSiteTab'
+import { PlanLayersTab } from './plan/PlanLayersTab'
 
 
 export interface PlanSidePanelProps {
@@ -424,88 +422,18 @@ export const PlanSidePanel: React.FC<PlanSidePanelProps> = (props) => {
             )}
 
             {tab === 'site' && (
-              <div className="space-y-3">
-                <div className="text-subtle-ink leading-relaxed">
-                  首层出入口的室外台阶、无障碍坡道、雨篷与装饰壁柱。纯室内户型留空即可（不会生成勒脚和场地构件）。
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      ['step', '加室外台阶'],
-                      ['ramp', '加无障碍坡道'],
-                      ['canopy', '加入口雨篷'],
-                      ['pilaster', '加装饰壁柱']
-                    ] as const
-                  ).map(([kind, label]) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => {
-                        setTool('select')
-                        setRoofDraw(null)
-                        setWallStart(null)
-                        setSiteDraw({ kind, points: [] })
-                        setToast(kind === 'ramp' ? '依次点坡底→坡顶中心线，按 Enter 完成' : '在门外依次点矩形两个对角点')
-                      }}
-                      className={clsx(
-                        'py-1.5 px-2 rounded-lg border text-center cursor-pointer',
-                        siteDraw?.kind === kind ? 'bg-shade-strong text-white border-shade-strong' : 'bg-surface-muted hover:bg-surface-hover border-line'
-                      )}
-                    >
-                      + {label}
-                    </button>
-                  ))}
-                </div>
-                {siteDraw && (
-                  <div className="rounded-lg bg-brand-soft border border-brand-border p-2 text-brand-deep space-y-1.5">
-                    <div>
-                      {siteDraw.kind === 'ramp'
-                        ? `正在画坡道中心线（已点 ${siteDraw.points.length} 点），至少 2 点后按回车或点下方按钮结束`
-                        : `正在画区域：请点${siteDraw.points.length === 0 ? '第一个角点（贴墙侧）' : '对角终点（朝外侧）'}`}
-                    </div>
-                    <div className="flex gap-1.5">
-                      {siteDraw.kind === 'ramp' && siteDraw.points.length >= 2 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const id = tempId('RP')
-                            const gz = doc.site?.ground_elevation && doc.site.ground_elevation < -20 ? doc.site.ground_elevation : -450
-                            updateDoc((d) => {
-                              d.site = d.site ?? {}
-                              d.site.ramps = [...(d.site.ramps ?? []), { id, points: siteDraw.points.map(roundPt), width: 1500, z_start: gz, z_end: -20, curb_height: 100, handrail: true, manual: true }]
-                            })
-                            setSiteDraw(null)
-                            setSel({ kind: 'site-ramp', id })
-                            setTab('props')
-                          }}
-                          className="flex-1 py-1 rounded bg-brand text-white cursor-pointer"
-                        >
-                          完成坡道
-                        </button>
-                      )}
-                      <button type="button" onClick={() => setSiteDraw(null)} className="flex-1 py-1 rounded bg-surface border border-line-strong text-secondary-ink cursor-pointer">
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                )}
-                <div className="rounded-lg border border-line p-2.5 space-y-2">
-                  <NumRow
-                    label="默认室外标高"
-                    value={doc.site?.ground_elevation ?? 0}
-                    onChange={(v) =>
-                      updateDoc((d) => {
-                        if (v === 0 && !d.site?.steps?.length && !d.site?.ramps?.length && !d.site?.canopies?.length && !d.site?.trims?.length) {
-                          delete d.site
-                        } else {
-                          d.site = { ...(d.site ?? {}), ground_elevation: Math.min(0, v) }
-                        }
-                      })
-                    }
-                  />
-                  <div className="text-subtle-ink">0 表示室内平接无勒脚；负值（如 -450、-150）在首层外轮廓生成对应高差勒脚。</div>
-                </div>
-              </div>
+              <PlanSiteTab
+                doc={doc}
+                updateDoc={updateDoc}
+                siteDraw={siteDraw}
+                setSiteDraw={setSiteDraw}
+                setTool={setTool}
+                setRoofDraw={setRoofDraw}
+                setWallStart={setWallStart}
+                setToast={setToast}
+                setSel={setSel}
+                setTab={setTab}
+              />
             )}
 
             {tab === 'roof' && (
@@ -814,127 +742,24 @@ export const PlanSidePanel: React.FC<PlanSidePanelProps> = (props) => {
             )}
 
             {tab === 'layers' && (
-              <div className="space-y-2.5">
-                <div className="text-subtle-ink leading-relaxed">
-                  鼠标悬停任意图层可在画布上红线高亮对应图元，点击图元名可锁定高亮；改完用途后点下方重新识别。
-                </div>
-                {layerTemplates && layerTemplates.length > 0 && (
-                  <div className="rounded-lg border border-line bg-surface-muted/80 p-2 space-y-1.5">
-                    <div className="text-[11px] font-semibold text-secondary-ink">快速套用图层模板</div>
-                    <div className="flex flex-wrap gap-1">
-                      {layerTemplates.map((tpl) => (
-                        <button
-                          key={tpl.id}
-                          type="button"
-                          onClick={() => {
-                            setLayerRoles((prev) => {
-                              const next = { ...prev }
-                              const upperMap = new Map(Object.entries(tpl.roles).map(([k, v]) => [k.toUpperCase(), v]))
-                              for (const l of prep.layers) {
-                                const hit = tpl.roles[l.name] ?? upperMap.get(l.name.toUpperCase())
-                                if (hit) next[l.name] = hit
-                              }
-                              return next
-                            })
-                            setToast(`已套用模板「${tpl.name}」`)
-                          }}
-                          className="px-2 py-0.5 rounded bg-surface border border-line text-[11px] hover:border-brand hover:text-brand cursor-pointer"
-                        >
-                          {tpl.name}
-                        </button>
-                      ))}
-                    </div>
-                    {onSaveLayerTemplate && (
-                      <div className="flex items-center gap-1 pt-1">
-                        <input
-                          value={tplNameDraft}
-                          onChange={(e) => setTplNameDraft(e.target.value)}
-                          placeholder="保存当前映射为模板名…"
-                          className="flex-1 min-w-0 px-2 py-1 rounded border border-line-strong bg-surface text-[11px]"
-                        />
-                        <button
-                          type="button"
-                          disabled={!tplNameDraft.trim()}
-                          onClick={() => {
-                            const name = tplNameDraft.trim()
-                            if (!name) return
-                            void onSaveLayerTemplate(name, layerRoles).then(() => {
-                              setTplNameDraft('')
-                              setToast(`已保存图层模板「${name}」`)
-                            })
-                          }}
-                          className="px-2 py-1 rounded bg-brand text-white text-[11px] disabled:opacity-40 cursor-pointer shrink-0"
-                        >
-                          存模板
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-                <div className="relative">
-                  <Search className="w-3 h-3 text-subtle-ink absolute left-2.5 top-2" />
-                  <input
-                    type="text"
-                    value={layerFilter}
-                    onChange={(e) => setLayerFilter(e.target.value)}
-                    placeholder="搜索图层名…"
-                    className="w-full pl-7 pr-2 py-1.5 rounded-md border border-line bg-surface text-[11px] outline-none focus:border-brand"
-                  />
-                </div>
-                <div className="space-y-1">
-                  {(() => {
-                    const q = layerFilter.trim().toLowerCase()
-                    const shown = q ? prep.layers.filter((l) => l.name.toLowerCase().includes(q)) : prep.layers
-                    if (q && shown.length === 0) {
-                      return <div className="text-subtle-ink text-[11px] px-1 py-1">无匹配图层</div>
-                    }
-                    return shown.map((layer) => {
-                    const hasVec = Boolean(prep.layer_vectors?.[layer.name]?.length)
-                    const isHi = activeHighlightLayer === layer.name
-                    return (
-                      <div
-                        key={layer.name}
-                        onMouseEnter={() => hasVec && setHoveredLayer(layer.name)}
-                        onMouseLeave={() => setHoveredLayer((cur) => (cur === layer.name ? null : cur))}
-                        className={clsx(
-                          'flex items-center gap-1.5 px-1.5 py-1 rounded-md transition-colors',
-                          isHi ? 'bg-rose-50 ring-1 ring-rose-300' : 'hover:bg-surface-hover'
-                        )}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => hasVec && setPinnedLayer((cur) => (cur === layer.name ? null : layer.name))}
-                          title={hasVec ? '悬停高亮，点击锁定/取消红线高亮' : layer.name}
-                          className={clsx(
-                            'flex-1 text-left truncate text-xs cursor-pointer',
-                            isHi ? 'text-rose-700 font-semibold' : 'text-secondary-ink'
-                          )}
-                        >
-                          {pinnedLayer === layer.name ? '● ' : ''}
-                          {layer.name}
-                        </button>
-                        <span className="text-subtle-ink w-9 text-right text-[11px]">{layer.count || ''}</span>
-                        <select
-                          value={layerRoles[layer.name] ?? ''}
-                          onChange={(e) => setLayerRoles((m) => ({ ...m, [layer.name]: e.target.value }))}
-                          className={clsx('w-24 px-1 py-0.5 rounded border text-[11px]', layerRoles[layer.name] ? 'border-brand-border bg-brand-soft' : 'border-line-strong')}
-                        >
-                          {LAYER_ROLES.map((role) => (
-                            <option key={role.value} value={role.value}>
-                              {role.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      )
-                    })
-                  })()}
-                </div>
-                <button type="button" disabled={submitting} onClick={() => void handleReextract()} className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-shade-strong text-white disabled:opacity-40 cursor-pointer">
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  按这些图层重新识别
-                </button>
-              </div>
+              <PlanLayersTab
+                prep={prep}
+                layerTemplates={layerTemplates}
+                layerRoles={layerRoles}
+                setLayerRoles={setLayerRoles}
+                tplNameDraft={tplNameDraft}
+                setTplNameDraft={setTplNameDraft}
+                onSaveLayerTemplate={onSaveLayerTemplate}
+                setToast={setToast}
+                layerFilter={layerFilter}
+                setLayerFilter={setLayerFilter}
+                activeHighlightLayer={activeHighlightLayer}
+                pinnedLayer={pinnedLayer}
+                setHoveredLayer={setHoveredLayer}
+                setPinnedLayer={setPinnedLayer}
+                submitting={submitting}
+                handleReextract={handleReextract}
+              />
             )}
           </div>
   )

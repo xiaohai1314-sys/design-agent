@@ -11,6 +11,18 @@ import { assertSafeResultUrlForChannel, readLimitedBuffer } from './resultDownlo
  * 提交/轮询端点、任务 id / 状态 / 结果字段路径都可配，纯逻辑与 IO 分离便于单测。
  */
 
+/**
+ * 远端已明确返回任务失败（终态）的错误。
+ * 与本地网络/超时/下载中断区分开：只有远端终态失败才允许标记 failed 并切换下一渠道，
+ * 其余已提交任务的本地中断必须记为 interrupted 并停止重试，避免重复提交与重复扣费。
+ */
+export class VideoRemoteTaskFailedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'VideoRemoteTaskFailedError'
+  }
+}
+
 export interface ResolvedVideoProtocol {
   model: string
   submitPath: string
@@ -427,6 +439,8 @@ export type VideoTaskState =
   | { state: 'pending'; rawStatus?: string }
   | { state: 'success'; url: string }
   | { state: 'failed'; message: string }
+  /** 远端已明确成功但取不到结果地址：不能当远端失败去切换渠道重提（会重复扣费） */
+  | { state: 'result_missing'; message: string }
 
 const PENDING_STATUSES = new Set([
   'queued',
@@ -490,7 +504,7 @@ export function parseVideoPoll(
         url: buildDownloadUrl(ctx.baseUrl, proto.downloadPath, ctx.taskId, proto.encodeTaskId)
       }
     }
-    return { state: 'failed', message: `任务已完成但结果字段 ${proto.resultField} 未取到视频地址` }
+    return { state: 'result_missing', message: `任务已完成但结果字段 ${proto.resultField} 未取到视频地址` }
   }
   if (status && PENDING_STATUSES.has(status)) return { state: 'pending', rawStatus: status }
   const url = getByPath(json, proto.resultField)
@@ -661,7 +675,9 @@ export async function runVideoGeneration(params: {
     if (state.state === 'pending') {
       params.onProgress?.({ phase: 'polling', taskId, pollUrl, status: state.rawStatus, pollCount })
     }
-    if (state.state === 'failed') throw new Error(state.message)
+    if (state.state === 'failed') throw new VideoRemoteTaskFailedError(state.message)
+    // 远端已成功但缺结果地址：不能走远端终态失败分支切下一渠道重提
+    if (state.state === 'result_missing') throw new Error(state.message)
     if (state.state === 'success') {
       const buf = await downloadVideoResultBuffer({
         url: state.url,
@@ -678,6 +694,7 @@ export async function runVideoGeneration(params: {
 export type VideoResumePollResult =
   | { state: 'pending'; rawStatus?: string }
   | { state: 'failed'; message: string }
+  | { state: 'result_missing'; message: string }
   | { state: 'success'; buf: Buffer; model: string; taskId: string }
 
 /**
@@ -732,6 +749,7 @@ export async function pollVideoTaskOnce(params: {
   const state = parseVideoPoll(json, proto, { baseUrl, taskId })
   if (state.state === 'pending') return { state: 'pending', rawStatus: state.rawStatus }
   if (state.state === 'failed') return { state: 'failed', message: state.message }
+  if (state.state === 'result_missing') return { state: 'result_missing', message: state.message }
   const buf = await downloadVideoResultBuffer({ url: state.url, baseUrl, authHeadersOnly, fetchFn, signal })
   return { state: 'success', buf, model: proto.model, taskId }
 }

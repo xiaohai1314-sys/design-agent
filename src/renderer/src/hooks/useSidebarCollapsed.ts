@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 const STORAGE_KEY = 'design-agent:sidebar-collapsed-v2'
+export const SIDEBAR_EXPAND_EVENT = 'design-agent:expand-sidebar'
 
 /**
  * 侧栏折叠状态（含 localStorage 记忆）。

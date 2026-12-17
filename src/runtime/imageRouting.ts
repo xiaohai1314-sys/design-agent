@@ -1,4 +1,5 @@
 import type { ImageChannelRole } from '@shared/protocol'
+import { TOOL_NAMES } from './tools/toolNames'
 
 /**
  * 生图任务 → 渠道偏好路由表（15 个依赖生图的目录任务）。
@@ -19,17 +20,17 @@ export interface ImageTaskRoute {
 
 export const IMAGE_TASK_ROUTES: ImageTaskRoute[] = [
   // 概念方案 B2.2–B2.8
-  { featureCode: 'B2.2', title: '平面布局', tool: 'generate', preferRole: 'generate' },
+  { featureCode: 'B2.2', title: '平面布局', tool: 'edit', preferRole: 'edit' },
   { featureCode: 'B2.3', title: '形体推敲', tool: 'generate', preferRole: 'generate' },
   { featureCode: 'B2.4', title: '平立剖转效果图', tool: 'edit', preferRole: 'structure' },
-  { featureCode: 'B2.5', title: '创意快速渲染', tool: 'generate', preferRole: 'generate' },
+  { featureCode: 'B2.5', title: '创意快速渲染', tool: 'edit', preferRole: 'edit' },
   { featureCode: 'B2.6', title: '照片实景改造', tool: 'edit', preferRole: 'edit' },
-  { featureCode: 'B2.7', title: '室内毛坯设计', tool: 'generate', preferRole: 'generate' },
+  { featureCode: 'B2.7', title: '室内毛坯设计', tool: 'edit', preferRole: 'edit' },
   { featureCode: 'B2.8', title: '空房设计', tool: 'generate', preferRole: 'generate' },
   // 生图 B4.1–B4.8
   { featureCode: 'B4.1', title: '概念意象图制作', tool: 'generate', preferRole: 'generate' },
   { featureCode: 'B4.2', title: '设计分析图制作', tool: 'generate', preferRole: 'generate' },
-  { featureCode: 'B4.3', title: '精准渲染', tool: 'generate', preferRole: 'structure' },
+  { featureCode: 'B4.3', title: '精准渲染', tool: 'edit', preferRole: 'structure' },
   { featureCode: 'B4.4', title: '效果图美化', tool: 'edit', preferRole: 'edit' },
   { featureCode: 'B4.5', title: '图片编辑', tool: 'edit', preferRole: 'edit' },
   { featureCode: 'B4.6', title: '更换视角', tool: 'either' },
@@ -49,4 +50,11 @@ export function resolveImageTaskRoute(params: {
   const title = params.toolTitle?.trim()
   if (title && ROUTE_BY_TITLE.has(title)) return ROUTE_BY_TITLE.get(title)
   return undefined
+}
+
+/** 任务路由声明的首选生图工具名；either 或未命中返回 null（按任务自行判断） */
+export function preferredImageTool(route: ImageTaskRoute | undefined): string | null {
+  if (route?.tool === 'edit') return TOOL_NAMES.EDIT_IMAGE_WITH_REF
+  if (route?.tool === 'generate') return TOOL_NAMES.GENERATE_IMAGE
+  return null
 }

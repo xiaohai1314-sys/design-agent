@@ -46,35 +46,7 @@ export function useFeatureActions(params: {
     composerMode
   } = params
 
-  const handleSubmitFeature = async (sub: FeatureSubmission): Promise<void> => {
-    if (!hasApiKey) {
-      openSettingsAt()
-      return
-    }
-    setSendError(null)
-    await createNewTask({ title: sub.title })
-    setActiveView('chat')
-    setActiveScenePreset(null)
-    setSceneParamValues({})
-    const res = await sendMessage({
-      text: sub.text,
-      attachments: sub.attachments.length > 0 ? sub.attachments : undefined,
-      sceneParam: sub.sceneParam
-    })
-    if (!res.ok && res.error) {
-      setSendError(res.error)
-      setInputText(sub.text)
-      setAttachments(sub.attachments)
-    }
-  }
-
-  const handleFillFeature = async (sub: FeatureSubmission): Promise<void> => {
-    if (!activeTaskId || turnCount > 0) {
-      await createNewTask({ title: sub.title })
-    } else if (composerMode !== 'general') {
-      setComposerMode('general')
-    }
-    setActiveView('chat')
+  const restoreFeature = (sub: FeatureSubmission): void => {
     setInputText(sub.text)
     setAttachments(sub.attachments)
     setActiveScenePreset({
@@ -86,7 +58,41 @@ export function useFeatureActions(params: {
       params: [],
       sceneParam: sub.sceneParam
     })
-    setSceneParamValues({})
+    setSceneParamValues(sub.sceneParam.paramValues ?? {})
+  }
+
+  const handleSubmitFeature = async (sub: FeatureSubmission): Promise<void> => {
+    if (!hasApiKey) {
+      openSettingsAt()
+      return
+    }
+    setSendError(null)
+    try {
+      await createNewTask({ title: sub.title })
+      setActiveView('chat')
+      setActiveScenePreset(null)
+      setSceneParamValues({})
+      const res = await sendMessage({
+        text: sub.text,
+        attachments: sub.attachments.length > 0 ? sub.attachments : undefined,
+        sceneParam: sub.sceneParam
+      })
+      if (res.ok) return
+      setSendError(res.error || '发送失败，请重试')
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : String(err))
+    }
+    restoreFeature(sub)
+  }
+
+  const handleFillFeature = async (sub: FeatureSubmission): Promise<void> => {
+    if (!activeTaskId || turnCount > 0) {
+      await createNewTask({ title: sub.title })
+    } else if (composerMode !== 'general') {
+      setComposerMode('general')
+    }
+    setActiveView('chat')
+    restoreFeature(sub)
   }
 
   return { handleSubmitFeature, handleFillFeature }

@@ -105,7 +105,8 @@ def assign_roles(layers, args):
 _EXPECTED_AUX_LAYER_RE = re.compile(
     r"(^0$|DEFPOINTS|DIM|TEXT|TXT|NOTE|ANNO|PUB|TITLE|FRAME|BORDER|HATCH|FILL|"
     r"FURN|EQUIP|SAN|GRID|ELEV|AXIS|SYM|SIGN|STAMP|VIEW|PLOT|NOPLOT|"
-    r"标注|尺寸|文字|说明|注释|图框|标题|填充|家具|洁具|设备|索引|标高|图签|定位)",
+    r"标注|尺寸|文字|说明|注释|图框|标题|填充|家具|洁具|设备|索引|标高|图签|定位|"
+    r"LVTRY|LATRINE)",
     re.IGNORECASE,
 )
 _SUSPECT_ARCH_LAYER_RE = re.compile(
@@ -246,13 +247,19 @@ def main():
         elif region is None:
             top = cad_core.top_level_frames(collected)
             if len(top) >= 2:
-                listing = plan_frames.format_plan_list(
-                    plan_frames.describe_plans(collected), with_layers=False
-                )
-                raise CadError(
-                    "这张图里有 %d 个图框（各层平面 / 剖面 / 立面），整张一起提取会把它们混成一个平面。\n%s"
-                    % (len(top), listing)
-                )
+                frames = plan_frames.describe_plans(collected)
+                args.frame = plan_frames.single_plan_frame(frames)
+                if args.frame:
+                    region = list(cad_core.find_frame(collected, args.frame)["bbox"])
+                    warnings.append(f"已自动选择唯一明确的建筑平面 {args.frame}，其他图框未合并。")
+                else:
+                    listing = plan_frames.format_plan_list(frames, with_layers=False)
+                    candidates = [str(p["index"]) for p in frames if plan_frames.frame_kind(p["label"]) == "plan"]
+                    hint = ("建议优先核对平面图框 " + "、".join(candidates)) if candidates else "未找到唯一明确的建筑平面"
+                    raise CadError(
+                        "这张图里有 %d 个图框（各层平面 / 剖面 / 立面），整张一起提取会把它们混成一个平面。\n%s\n%s"
+                        % (len(top), hint, listing)
+                    )
         extents = cad_core.top_level_extents(spec, key) if region else None
 
         code, unit_name = cad_core.drawing_units(document)

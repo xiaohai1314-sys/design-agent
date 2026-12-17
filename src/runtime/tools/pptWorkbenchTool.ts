@@ -6,11 +6,11 @@ import { z } from 'zod'
 import { resolveToolCallId } from './callId'
 import { parsePptxDeck, type PptDeckModel } from '@shared/pptParser'
 import type {
-  PptOperation,
   PptProposal,
   PptWorkbenchSelection,
   PptWorkbenchToolData
 } from '@shared/protocol'
+import { validatePptProposal } from '@shared/pptProposalScope'
 import { TOOL_NAMES } from './toolNames'
 
 function findPptxInWorkspace(rootDir: string): string | null {
@@ -172,26 +172,18 @@ export function createPptWorkbenchTool(params: {
         throw new Error('suggest 必须提供至少一条 operations。')
       }
 
-      // 范围保护：如果用户勾选了元素级或页面级引用，校验所有操作不越界
-      if (sel && sel.references.length > 0) {
-        for (const op of operations) {
-          const allowed = sel.references.some((ref) => {
-            if (ref.kind === 'slide') return ref.slideId === op.slideId
-            return ref.slideId === op.slideId && (!op.elementId || ref.elementId === op.elementId)
-          })
-          if (!allowed) {
-            throw new Error(
-              `请求超出本轮允许范围（out_of_scope）：操作指向 ${op.slideId}/${op.elementId ?? '*'}，但用户当前仅授权了选中引用范围。`
-            )
-          }
-        }
-      }
+      // 范围保护：如果用户勾选了元素级或页面级引用，校验所有操作不越界；
+      // 生成与接受提案共用同一套校验（含元素级操作必须带 elementId、页面级操作需页面级引用）
+      const scopeReferences = sel?.references?.length ? sel.references : []
+      const checked = validatePptProposal({ operations, scopeReferences })
+      if (!checked.ok) throw new Error(checked.error)
 
       const proposal: PptProposal = {
         proposalId: randomUUID(),
         pptPath: isAbsolute(targetPpt) ? targetPpt : resolve(params.rootDir, targetPpt),
         summary: summary?.trim() || `拟修改 ${operations.length} 处幻灯片内容`,
-        operations: operations as PptOperation[],
+        operations: checked.operations,
+        scopeReferences: checked.scopeReferences,
         status: 'pending',
         createdAt: Date.now()
       }

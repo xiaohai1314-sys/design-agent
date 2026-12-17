@@ -245,8 +245,19 @@ describe('视频厂商预设全链路与安全防护', () => {
     ).toEqual({ state: 'success', url: 'https://v.test/a.mp4' })
   })
 
-  test('sanitizeVideoProtocol 校验 preset 白名单', () => {
+  test('sanitizeVideoProtocol 校验 preset 白名单并保留 seedField / cameraField', () => {
     expect(sanitizeVideoProtocol({ enabled: true, preset: 'veo' })?.preset).toBe('veo')
     expect(sanitizeVideoProtocol({ enabled: true, preset: 'bogus_vendor' })?.preset).toBeUndefined()
+    const custom = sanitizeVideoProtocol({
+      enabled: true,
+      preset: 'custom',
+      seedField: ' parameters.seed ',
+      cameraField: ' camera_control '
+    })
+    expect(custom?.seedField).toBe('parameters.seed')
+    expect(custom?.cameraField).toBe('camera_control')
+    const empty = sanitizeVideoProtocol({ enabled: true, seedField: '  ', cameraField: '' })
+    expect(empty?.seedField).toBeUndefined()
+    expect(empty?.cameraField).toBeUndefined()
   })
 })

@@ -98,6 +98,15 @@ const DDG_DF: Record<WebSearchTimeRange, string> = {
   month: 'm',
   year: 'y'
 }
+/** Bing 的时间筛选代码（ex1:"ez1" 24 小时 / ez2 一周 / ez3 一月 / ez5 一年） */
+const BING_FILTER: Record<WebSearchTimeRange, string> = {
+  day: 'ez1',
+  week: 'ez2',
+  month: 'ez3',
+  year: 'ez5'
+}
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
 
 export interface WebSearchOptions {
   /** 返回条数（1–10，缺省 6） */
@@ -123,8 +132,7 @@ async function searchDuckDuckGo(
     url,
     {
       headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+        'User-Agent': BROWSER_UA
       }
     },
     signal
@@ -164,6 +172,80 @@ async function searchDuckDuckGo(
   // 国内直连 DDG 常被反爬拦成验证页：0 结果且页面出现验证特征时给出明确原因，而不是当成空结果
   if (results.length === 0 && /anomaly|unusual traffic|captcha|verify you are human/i.test(html)) {
     throw new Error('DuckDuckGo 返回了反爬验证页（国内直连常被拦截），请改用博查或 Tavily 通道')
+  }
+  return results
+}
+
+/**
+ * Bing 结果链接可能包一层 /ck/a?...&u=a1<base64url> 跳转；能解出原始 URL 就解，
+ * 解不出时保留跳转链接（仍是合法 http(s)，只是多一跳）。
+ */
+function decodeBingRedirect(raw: string): string {
+  const m = /[?&]u=a1([^&]+)/.exec(raw)
+  if (!m) return raw
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/')
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4)
+    const decoded = Buffer.from(padded, 'base64').toString('utf8')
+    return /^https?:\/\//i.test(decoded) ? decoded : raw
+  } catch {
+    return raw
+  }
+}
+
+/**
+ * Bing 中国站 HTML 检索（免 Key）。国内网络可直连，作为 DuckDuckGo 被反爬拦截时的回退通道。
+ * 解析口径与 DDG 相同：逐条 <li class="b_algo"> 取标题/链接/摘要，只接受 http(s) 结果 URL。
+ */
+async function searchBing(
+  query: string,
+  signal: AbortSignal,
+  opts?: WebSearchOptions
+): Promise<WebSearchResultItem[]> {
+  const limit = clampMaxResults(opts?.maxResults)
+  const filter = opts?.timeRange
+    ? `&filters=${encodeURIComponent(`ex1:"${BING_FILTER[opts.timeRange]}"`)}`
+    : ''
+  const url = `https://cn.bing.com/search?q=${encodeURIComponent(query)}&mkt=zh-CN&setlang=zh-Hans${filter}`
+  const resp = await fetchWithRetry(
+    url,
+    {
+      headers: {
+        'User-Agent': BROWSER_UA,
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
+      }
+    },
+    signal
+  )
+  if (!resp.ok) throw new Error(`Bing 返回 HTTP ${resp.status}`)
+  const html = await resp.text()
+
+  const blocks = html.split(/<li[^>]*class="[^"]*b_algo[^"]*"[^>]*>/i).slice(1)
+  const results: WebSearchResultItem[] = []
+  for (const block of blocks) {
+    if (results.length >= limit) break
+    const h2 = /<h2[^>]*>([\s\S]*?)<\/h2>/i.exec(block)
+    const anchor = h2 ? /<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(h2[1]) : null
+    if (!anchor) continue
+    const rawUrl = (anchor[1] ?? '').replace(/&amp;/g, '&')
+    const safe = safeResultUrl(decodeBingRedirect(rawUrl))
+    if (!safe) continue
+    const title = stripHtmlTags(anchor[2] ?? '')
+    if (!title) continue
+    const caption = /<div class="b_caption"[^>]*>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/i.exec(block)
+    results.push({
+      title,
+      url: safe,
+      snippet: stripHtmlTags(caption?.[1] ?? '')
+    })
+  }
+
+  // 验证页/人机校验：给明确原因，别当成空结果
+  if (
+    results.length === 0 &&
+    /captcha|verify you are human|unusual traffic|安全验证|验证码/i.test(html)
+  ) {
+    throw new Error('Bing 返回了人机验证页')
   }
   return results
 }
@@ -263,16 +345,32 @@ export async function runWebSearch(params: {
 }): Promise<{ provider: string; results: WebSearchResultItem[] }> {
   const provider = params.config?.provider ?? 'duckduckgo'
   const apiKey = params.config?.apiKey?.trim() ?? ''
-  // 返回实际使用的检索服务（配置了 Tavily / 博查但没填 Key 时会回退到 DuckDuckGo）
+  // 返回实际使用的检索服务（配置了 Tavily / 博查但没填 Key 时会回退到免费通道）
   let used: string = provider
   let results: WebSearchResultItem[]
   if (provider === 'tavily' && apiKey) {
     results = await searchTavily(params.query, apiKey, params.signal, params.options)
   } else if (provider === 'bocha' && apiKey) {
     results = await searchBocha(params.query, apiKey, params.signal, params.options)
+  } else if (provider === 'bing') {
+    results = await searchBing(params.query, params.signal, params.options)
   } else {
+    // 免费通道：DuckDuckGo 在国内常被反爬拦成验证页，失败时自动回退 Bing 中国站，
+    // 不把「被反爬」直接甩给用户；两条都失败时把两边原因一起报出来。
     used = 'duckduckgo'
-    results = await searchDuckDuckGo(params.query, params.signal, params.options)
+    try {
+      results = await searchDuckDuckGo(params.query, params.signal, params.options)
+    } catch (err) {
+      if (params.signal.aborted) throw err
+      const ddgReason = err instanceof Error ? err.message : String(err)
+      try {
+        used = 'bing'
+        results = await searchBing(params.query, params.signal, params.options)
+      } catch (bingErr) {
+        const bingReason = bingErr instanceof Error ? bingErr.message : String(bingErr)
+        throw new Error(`DuckDuckGo 检索失败：${ddgReason}；Bing 回退也失败：${bingReason}`)
+      }
+    }
   }
   return { provider: used, results }
 }

@@ -234,6 +234,7 @@ runpy.run_path(
 - 脚本临时改渲染设置（引擎 / Freestyle / 合成器 / 世界），渲染完全部还原，不动场景物体和材质。
 - 场景必须有相机；没有就先建相机再跑。
 - 出图时把线稿作为第 1 张、深度图作为第 2 张参考传给 `render_with_structure`，提示词只写材质、光影、时间，不描述结构。
+- 若工具列表里没有 `render_with_structure`（当前生图渠道「主渠道单次最多参考图」< 2），不要自造条件图绕过，按 `image-prompt-rewrite/structure_lock_render.md`「前置条件」回退到 `edit_image_with_ref` 并提示用户把「主渠道单次最多参考图」调到 ≥2。
 
 ## 续跑交接契约：model_state.json
 

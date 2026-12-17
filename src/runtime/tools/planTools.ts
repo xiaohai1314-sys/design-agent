@@ -6,6 +6,7 @@ import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { editedPlanPath, planStem } from '@shared/planPaths'
 import type { PlanReviewAnswer } from '@shared/protocol'
+import { loadProjectProfile, resolveStoreyHeight } from '../projectProfile'
 import { resolveToolCallId } from './callId'
 import { TOOL_NAMES } from './toolNames'
 import { resolveTarget } from './workspaceTools'
@@ -32,6 +33,7 @@ export function createPlanTools(params: {
   signal?: AbortSignal
   /** 用户上传的附件（桌面/下载目录）只读白名单，允许作为输入文件读取 */
   allowedReadPaths?: string[]
+  projectProfileFile?: string
   /** 弹出平面审核框并等用户确认；不给（如子智能体）就不提供 review_plan */
   waitForPlanReview?: (toolCallId: string, planPath: string, prepPath: string, hint: string) => Promise<PlanReviewAnswer>
 }): DynamicStructuredTool[] {
@@ -121,7 +123,7 @@ export function createPlanTools(params: {
   function extractArgs(input: Record<string, unknown>): string[] {
     const args: string[] = []
     if (input.frame) args.push('--frame', String(input.frame))
-    if (input.bbox) args.push('--bbox', String(input.bbox))
+    if (input.bbox) args.push('--bbox=' + String(input.bbox))
     for (const [key, flag] of LAYER_FLAGS) {
       if (typeof input[key] === 'string' && (input[key] as string).trim()) args.push(flag, (input[key] as string).trim())
     }
@@ -137,6 +139,18 @@ export function createPlanTools(params: {
     } catch {
       return null
     }
+  }
+
+  const resolveHeightFor = (plan: Record<string, any> | null) => {
+    const profile = params.projectProfileFile ? loadProjectProfile(params.projectProfileFile) : null
+    return resolveStoreyHeight(profile, plan)
+  }
+
+  /** 把档案/平面解析出的有效层高与确认状态透传给脚本，保证档案、工程量、规则检查引用同一版参数 */
+  const appendHeightArgs = (args: string[], resolved: ReturnType<typeof resolveStoreyHeight>): void => {
+    if (resolved.height === undefined) return
+    args.push('--storey-height', String(resolved.height), '--height-status', resolved.status)
+    if (resolved.source) args.push('--height-source', resolved.source)
   }
 
   async function revisePlan(target: string, edited: string): Promise<string> {
@@ -205,11 +219,11 @@ export function createPlanTools(params: {
     name: TOOL_NAMES.PLAN_EXTRACT,
     description:
       '把 DWG / DXF 平面图提取成结构化 plan.json（墙体、门窗洞口、柱、房间与面积），返回摘要与房间清单。' +
-      '施工图里常并排画着各层平面、剖面、立面：先不传 frame 跑一次，脚本会拒绝并列出所有图幅，再用 frame 指定。' +
+      '施工图里常并排画着各层平面、剖面、立面：先不传 frame 跑一次，仅当其余图幅明确是立剖面或说明时自动选择唯一建筑平面，其他情况按清单逐层传 frame 和独立 out。' +
       '建筑类型建议从项目档案 project.json 的 building_type 传进来，不要每层各猜各的。',
     schema: z.object({
       file: z.string().describe('图纸路径（工作区内，DWG 或 DXF）'),
-      frame: z.string().optional().describe('图幅编号，如 "7" 或 "frame-7"；不传则整张提取，多图幅时脚本会列出清单'),
+      frame: z.string().optional().describe('图幅编号，如 "7" 或 "frame-7"；不传时自动选择唯一明确的平面，无法确定时返回图框清单'),
       bbox: z.string().optional().describe('只提取这个范围：x0,y0,x1,y1（与 frame 二选一）'),
       wall_layer: z.string().optional().describe('墙体图层，逗号分隔；自动识别不对时指定'),
       room_layer: z.string().optional().describe('房间轮廓图层（闭合多段线），指定后房间面积比从房间名推断可靠'),
@@ -225,12 +239,16 @@ export function createPlanTools(params: {
       height: z.number().optional().describe('层高 mm，默认 2800'),
       building_type: z.enum(buildingTypes).optional().describe('建筑类型，写进 plan.json，规范初查按它选规则库'),
       force: z.boolean().optional().describe('输出文件已人工审核过时也覆盖（人工修改会丢失）；只在用户明确要求重新识别时用'),
-      out: z.string().optional().describe('输出路径，默认 .design-agent/plans/<图名>.plan.json；必须以 .plan.json 结尾')
+      out: z.string().optional().describe('输出到 .design-agent/plans，指定图幅时默认文件名含图幅编号；必须以 .plan.json 结尾')
     }),
     func: async (input) => {
       const source = inside(input.file, 'file', true)
-      const outPath = input.out ? outPathOf(input.out, ['.plan.json']) : defaultOut(source, '.plan.json')
-      const args = [source, '--out', outPath, ...extractArgs(input)]
+      const frameTag = input.frame ? '.' + input.frame.replace(/[^\w-]/g, '_') : ''
+      const outPath = input.out ? outPathOf(input.out, ['.plan.json']) : defaultOut(source, frameTag + '.plan.json')
+      const profile = params.projectProfileFile ? loadProjectProfile(params.projectProfileFile) : null
+      const profileHeight = resolveStoreyHeight(profile, null).height
+      const height = input.height ?? (typeof profileHeight === 'number' && profileHeight > 0 ? profileHeight : undefined)
+      const args = [source, '--out', outPath, ...extractArgs({ ...input, height })]
       const result = await run('plan_extract.py', args)
       const plan = loadJsonForDigest(outPath)
       return render(result, outPath, plan ? digest(plan) : null)
@@ -313,7 +331,9 @@ export function createPlanTools(params: {
         return '规范初查只接受单层 plan.json。building.json 里每层的平面在 floors[].plan，请先用 plan_extract 按层提取（或从 building.json 拆出），再逐层调用 plan_check。'
       }
       // 不再硬编码 --no-image：report-pack 约定需要初查标注图，默认让脚本自行产出
+      const resolvedHeight = resolveHeightFor(loadJsonForDigest(target))
       const args = ['--plan', target]
+      appendHeightArgs(args, resolvedHeight)
       if (building_type) args.push('--building-type', building_type)
       if (ceiling_height) args.push('--ceiling-height', String(ceiling_height))
       if (rules) args.push('--rules', inside(rules, 'rules', true))
@@ -351,7 +371,9 @@ export function createPlanTools(params: {
       const outPath = out
         ? outPathOf(out, ['.xlsx', '.quote.json'])
         : defaultOut(target.replace(/\.plan\.json$/, ''), '.quote.xlsx')
+      const resolvedHeight = resolveHeightFor(loadJsonForDigest(target))
       const args = ['--plan', target, '--out', outPath]
+      appendHeightArgs(args, resolvedHeight)
       let priceSource: string | undefined
       if (prices) {
         priceSource = inside(prices, 'prices', true)

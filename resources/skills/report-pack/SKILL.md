@@ -47,13 +47,13 @@ description: 一键方案汇报包：把读图、平面数据、项目档案、�
    | 6 效果图 | `renders/` 下的图片 |
    | 7 组装汇报 | `deck.json` + `.pptx` / `.html` |
 
-   中间产物统一放在 `.design-agent/report/` 下。
+   中间产物统一放在 `.design-agent/report/` 下。需要报价时，用相同的单价表和参数生成 `quote.json` 和 `quote.xlsx`，将 `deck.json` 的 `quantity_json` 指向该报价 JSON。多份报价内容不同时必须明确引用本次版本。工程量先保留两位小数，明细和各项费用分别四舍五入到分后再汇总。
 
 3. **交付物按用户要求裁剪**：默认出平面/分析图、工程量、3–5 张效果图和 PPT（或单文件网页）；用户明确要报价时才加 `--with-quote` 并向用户要单价表。没有规范核对需求时用 `--skip 3` 跳过第 3 阶段。跳过的阶段要在最终回复里说明。
 
 4. **检查点**：默认每阶段用 `ask_user` 确认；用户说「直接出」时连续执行，但第 2 阶段的默认值和第 3 阶段的不满足项必须写进最终回复。
 
-5. **交付前自检**：`pipeline_status.py --require-all`（默认含工程量、不含报价；要报价时加 `--with-quote`，跳了规范再加 `--skip 3`）退出码为 0 才 `deliver`；把交付物清单、规范初查的边界一并告诉用户。
+5. **交付前自检**：`pipeline_status.py --require-all`（默认含工程量、不含报价；要报价时加 `--with-quote`，跳了规范再加 `--skip 3`）退出码为 0 才 `deliver`；把交付物清单、规范初查的边界一并告诉用户。第 2 阶段确认后必须调用 `project_profile(action="import_plan")` 写入平面验收记录；层高为默认值或与档案冲突未解决时先确认层高，否则算量/初查/汇报会标记待核并被阶段检查拦下。`deck.json` 必须写 `project_profile` 指向当前项目档案，引用的 `codecheck_json` / `quantity_json` / `plan_image` 必须是当前版本的产物。
 
 ## 组装 PPT：build_deck.py
 

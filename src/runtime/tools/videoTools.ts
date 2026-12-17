@@ -4,7 +4,6 @@ import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import type { ImageGenConfig } from '@shared/protocol'
 import type { GenerateVideoToolData } from '@shared/videoTypes'
-import { resolveImageChannels } from '@shared/imageChannels'
 import { resolveToolCallId } from './callId'
 import { mimeForExt } from './imageChannelExec'
 import { compressImageUnderLimit } from './imageResize'
@@ -13,9 +12,15 @@ import {
   pollVideoTaskOnce,
   resolveVideoProtocol,
   runVideoGeneration,
+  VideoRemoteTaskFailedError,
   type VideoProgressEvent
 } from './videoChannelExec'
-import { pendingVideoTasks, resolveResumeChannel, upsertVideoTaskLedger } from './videoTaskLedger'
+import {
+  pendingVideoTasks,
+  resolveResumeChannel,
+  upsertVideoTaskLedger,
+  videoCapableChannels
+} from './videoTaskLedger'
 import { extractKeyFrames, probeVideo, type VideoProbeDeps } from './videoProbe'
 import { resolveTarget, type ApprovalGate } from './workspaceTools'
 
@@ -122,9 +127,8 @@ export function createVideoTools(params: {
   /** 三帧视觉质检：调用方已按开关与视觉模型可用性决定是否传入 */
   describeFrame?: (imagePath: string) => Promise<string>
 }): DynamicStructuredTool[] {
-  const channels = resolveImageChannels(params.imageGenConfig).filter(
-    (c) => c.enabled && resolveVideoProtocol(c) !== null
-  )
+  // 与生图总开关解耦（同深度/3D 口径），与 videoCapableChannels / 前端入口保持单一来源
+  const channels = videoCapableChannels(params.imageGenConfig)
   if (channels.length === 0) return []
 
   const tool = new DynamicStructuredTool({
@@ -284,6 +288,9 @@ export function createVideoTools(params: {
           const msg = err instanceof Error ? err.message : String(err)
           const cancelled = params.signal.aborted
           const timeout = /轮询超时/.test(msg)
+          // 只有远端明确返回终态失败才算 failed；本地网络抖动、轮询超时、下载失败等
+          // 都可能意味着远端任务仍在运行并已扣费，必须记为 interrupted 留给 resume_video_tasks
+          const remoteTaskFailed = err instanceof VideoRemoteTaskFailedError
           if (activeTaskId) {
             upsertVideoTaskLedger(params.rootDir, {
               taskId: activeTaskId,
@@ -293,14 +300,19 @@ export function createVideoTools(params: {
               model: proto?.model || channel.model,
               pollUrl: activePollUrl,
               prompt: prompt.slice(0, 300),
-              // 远端任务可能仍在运行：本地取消/超时不能谎报 failed
-              status: cancelled || timeout ? 'interrupted' : 'failed',
+              status: cancelled || timeout || !remoteTaskFailed ? 'interrupted' : 'failed',
               createdAt,
               updatedAt: new Date().toISOString(),
               error: msg.slice(0, 200)
             })
           }
           if (cancelled) throw err
+          // 任务已经提交到远端后，任何本地中断都不能再切下一渠道重复提交
+          if (activeTaskId && !remoteTaskFailed) {
+            throw new Error(
+              `视频任务已提交到「${channel.name}」（任务 id ${activeTaskId}），但后续轮询/取回中断：${msg}。为避免重复提交和重复扣费，本次未继续尝试其他渠道；请稍后调用 resume_video_tasks 续查该任务。`
+            )
+          }
           failures.push(`${channel.name}：${msg}`)
         }
       }
@@ -374,6 +386,17 @@ export function createVideoTools(params: {
               error: res.message.slice(0, 200)
             })
             lines.push(`- ${task.taskId}（${channel.name}）：远端任务失败（${res.message}）。`)
+          } else if (res.state === 'result_missing') {
+            // 远端已完成但取不到结果地址：保留 interrupted 以便修正协议配置后再次续查
+            upsertVideoTaskLedger(params.rootDir, {
+              ...task,
+              status: 'interrupted',
+              updatedAt: nowIso,
+              error: res.message.slice(0, 200)
+            })
+            lines.push(
+              `- ${task.taskId}（${channel.name}）：远端任务已完成但未取到视频地址（${res.message}），请核对渠道视频协议的 resultField / downloadPath 配置后再次续查。`
+            )
           } else {
             const ext = videoExtFromMagic(res.buf)
             if (!ext) throw new Error('下载内容不是有效的视频文件（可能是错误页或非视频响应）')

@@ -86,7 +86,7 @@ const CodeBlockWithCopy: React.FC<{ className?: string; children: React.ReactNod
   )
 }
 
-export const MarkdownRenderer: React.FC<{
+const MarkdownRendererImpl: React.FC<{
   content: string
   /** 点击正文中的规范引用芯片（<source>cite</source>）时回调，打开 RegulationReaderModal */
   onOpenCitation?: (cite: string) => void
@@ -158,3 +158,9 @@ export const MarkdownRenderer: React.FC<{
     </ErrorBoundary>
   )
 }
+
+/**
+ * 输入框每次按键都会让上层重渲染：聊天记录里已完成的回答内容不变，
+ * 这里按 props 浅比较跳过整段 Markdown 的重新解析，避免长对话里打字被拖慢。
+ */
+export const MarkdownRenderer = React.memo(MarkdownRendererImpl)
