@@ -4643,6 +4643,311 @@ def test_pipeline_status():
         check("building_json 几何错误提示", "building_json" in moved_wall["nextHint"], True)
 
 
+def test_plan_budget():
+    section("限额设计：预算核对、替代项与缺价拦截")
+    import plan_budget
+
+    plan = bedroom_plan()
+    prices = {
+        "currency": "CNY",
+        "items": [
+            {"category": "地面", "code": "F01", "name": "木地板", "basis": "floor_area_all", "waste": 0, "price": 100}
+        ],
+        "fees": [],
+    }
+    over = plan_budget.check_budget(plan, prices, 1000, [
+        {"id": "A1", "name": "强化复合地板", "code": "F01", "price": 80, "waste": 0, "impact": "脚感略降，耐磨满足家用"}
+    ])
+    check("超预算状态", over["status"], "over_budget")
+    check("不宣称满足预算", over["satisfied"], False)
+    check("总价 12㎡×100", over["total"], 1200.0)
+    check("超预算金额", over["gap"], 200.0)
+    check("推荐替代项覆盖差额", over["remaining_gap"], 0.0)
+    check("替代项节省金额", over["recommended"][0]["saving"], 240.0)
+    check("替代项带影响说明", "耐磨" in over["recommended"][0]["impact"], True)
+
+    ok = plan_budget.check_budget(plan, prices, 1300)
+    check("预算充足状态", ok["status"], "satisfied")
+    check("预算充足 satisfied", ok["satisfied"], True)
+
+    zero_price = {"items": [{"code": "F01", "name": "木地板", "basis": "floor_area_all", "price": 0}]}
+    incomplete = plan_budget.check_budget(plan, zero_price, 999999)
+    check("零价报价不完整", incomplete["status"], "incomplete")
+    check("缺价不得宣称满足预算", incomplete["satisfied"], False)
+    check("缺价提示不能判定", "不能判定满足预算" in incomplete["message"], True)
+    check("列出待补单价", "木地板" in incomplete["unpriced"], True)
+
+    no_prices = plan_budget.check_budget(plan, None, 1000)
+    check("缺单价表状态", no_prices["status"], "incomplete")
+    check("缺单价表不满足预算", no_prices["satisfied"], False)
+
+    no_budget = plan_budget.check_budget(plan, prices, None)
+    check("未给预算不判定", no_budget["status"], "no_budget")
+    text = plan_budget.format_text(over)
+    check("文本含推荐替代项", "推荐替代项" in text and "强化复合地板" in text, True)
+
+
+def test_plan_schemes():
+    section("多方案自动生成与评估：硬约束、排序、取舍与淘汰原因")
+    import plan_schemes
+
+    base = bedroom_plan()
+    base["rooms"] = [
+        {"id": "R1", "name": "主卧", "area_m2": 12.0, "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]},
+        {"id": "R2", "name": "书房", "area_m2": 0.0, "polygon": [[0, 0], [1000, 0], [1000, 1000], [0, 1000]]},
+    ]
+    brief = {
+        "schema": "design-agent/scheme-brief@1",
+        "name": "主卧方案比选",
+        "constraints": {
+            "min_area_m2": 10, "max_area_m2": 20,
+            "required_functions": ["卧室"], "min_rooms": 1,
+            "storey_height_mm": 2800, "budget_max": 2000,
+        },
+        "objectives": {"area_fit": 0.3, "cost": 0.4, "function_match": 0.2, "room_count": 0.1},
+        "variants": [
+            {"id": "A", "name": "标准卧室", "overrides": {"room_functions": {"R1": "卧室"}}},
+            {"id": "B", "name": "改成书房", "overrides": {"room_functions": {"R1": "书房", "R2": "书房"}}},
+            {"id": "C", "name": "压缩层高", "overrides": {"room_functions": {"R1": "卧室"}, "storey_height_mm": 2400}},
+        ],
+        "prices": {
+            "currency": "CNY",
+            "items": [{"category": "地面", "code": "F01", "name": "木地板", "basis": "floor_area_all", "price": 100}],
+        },
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        out_dir = Path(tmp) / "schemes"
+        report = plan_schemes.evaluate(brief, base, Path(tmp), out_dir=str(out_dir))
+        check("评估成功", report["ok"], True)
+        check("自动生成三套候选", len(report["generated"]), 3)
+        check("候选文件已落盘", all(Path(path).is_file() for path in report["generated"]), True)
+        check("通过硬约束的方案", report["ranking"], ["A"])
+        check("推荐方案", report["recommended"], "A")
+        eliminated = {item["id"]: item["reasons"] for item in report["eliminated"]}
+        check("缺少必需功能被淘汰", any("缺少必需功能" in reason for reason in eliminated.get("B", [])), True)
+        check("层高不符被淘汰", any("层高" in reason for reason in eliminated.get("C", [])), True)
+        candidate = next(item for item in report["candidates"] if item["id"] == "A")
+        check("候选带成本", candidate["cost"], 1300.0)
+        check("候选带评分", candidate["score"] > 0, True)
+        check("候选带取舍说明", len(candidate["tradeoffs"]) > 0, True)
+        text = plan_schemes.format_text(report)
+        check("文本含淘汰原因", "淘汰方案及原因" in text and "缺少必需功能" in text, True)
+
+        # 缺价时预算上限不得通过
+        broken = json.loads(json.dumps(brief))
+        broken["prices"] = {"items": [{"code": "F01", "name": "木地板", "basis": "floor_area_all", "price": 0}]}
+        broken_report = plan_schemes.evaluate(broken, base, Path(tmp), out_dir=str(out_dir))
+        check("缺价时预算硬约束淘汰", broken_report["ranking"], [])
+        reasons = broken_report["eliminated"][0]["reasons"]
+        check("淘汰原因说明报价不完整", any("报价不完整" in reason for reason in reasons), True)
+
+
+def test_clash_check():
+    section("跨专业碰撞检查：梁/风管、管线/洞口、坐标视图与复检差异")
+    import clash_check
+
+    def model(duct_y=100, extra_opening=False):
+        components = [
+            {"id": "B-101", "discipline": "structure", "kind": "beam", "level": "1F",
+             "box": {"min_x": 0, "min_y": 0, "min_z": 2400, "max_x": 6000, "max_y": 300, "max_z": 2900}},
+            {"id": "D-201", "discipline": "hvac", "kind": "duct", "level": "1F",
+             "box": {"min_x": 1000, "min_y": duct_y, "min_z": 2500, "max_x": 3000, "max_y": duct_y + 300, "max_z": 2800}},
+            {"id": "P-301", "discipline": "plumbing", "kind": "pipe", "level": "1F",
+             "start": [1000, 1000, 2600], "end": [5000, 1000, 2600], "diameter": 100},
+            {"id": "O-401", "discipline": "architecture", "kind": "opening", "level": "1F",
+             "box": {"min_x": 3000, "min_y": 900, "min_z": 2500, "max_x": 3800, "max_y": 1200, "max_z": 2800}},
+        ]
+        if extra_opening:
+            components.append({
+                "id": "O-402", "discipline": "architecture", "kind": "opening", "level": "1F",
+                "box": {"min_x": 4200, "min_y": 900, "min_z": 2500, "max_x": 4600, "max_y": 1200, "max_z": 2800},
+            })
+        return {"schema": "design-agent/clash-model@1", "levels": [{"id": "1F", "elevation_mm": 0}], "components": components}
+
+    report = clash_check.check_model(model())
+    check("检出两处碰撞", report["summary"]["total"], 2)
+    beam = next(issue for issue in report["issues"] if issue["pair"] == "beam/duct")
+    check("梁风管构件编号", beam["components"], ["B-101", "D-201"])
+    check("冲突楼层", beam["level"], "1F")
+    check("冲突坐标中心", beam["location"]["x"], 2000.0)
+    check("冲突视图含楼层与中心", beam["view"]["level"], "1F")
+    check("冲突视图中心 Z", beam["view"]["center"][2], 2650.0)
+    check("重叠体积", beam["overlap_m3"], 0.12)
+    pipe = next(issue for issue in report["issues"] if issue["pair"] == "opening/pipe")
+    check("管线洞口构件编号", pipe["components"], ["P-301", "O-401"])
+    check("管线冲突视图标签", "P-301" in pipe["view"]["label"], True)
+
+    moved = clash_check.check_model(model(duct_y=2000))
+    diff = clash_check.recheck(moved, report)["diff"]
+    check("复检已消除梁风管", [issue["components"] for issue in diff["resolved"]], [["B-101", "D-201"]])
+    check("复检仍存在管线洞口", len(diff["existing"]), 1)
+    check("复检无新增", len(diff["new"]), 0)
+
+    more = clash_check.recheck(clash_check.check_model(model(duct_y=100, extra_opening=True)), moved)["diff"]
+    check("复检识别新增碰撞", sorted(issue["pair"] for issue in more["new"]), ["beam/duct", "opening/pipe"])
+    check("复检保留仍存在碰撞", len(more["existing"]), 1)
+
+
+def test_client_feedback():
+    section("客户意见整改：来源解析、定位、重复合并、互斥要求与前后对照")
+    import client_feedback
+
+    plan = {
+        "schema": "design-agent/plan@1",
+        "rooms": [
+            {"id": "R1", "name": "客厅", "area_m2": 24.0, "polygon": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]},
+            {"id": "R2", "name": "主卧", "area_m2": 14.0, "polygon": [[6000, 0], [10000, 0], [10000, 3500], [6000, 3500]]},
+        ],
+    }
+    items = [
+        {"source": "chat_screenshot", "text": "[客厅] 把沙发背景墙换成木饰面", "file": "chat.png"},
+        {"source": "chat", "text": "客厅：把沙发背景墙换成木饰面", "file": "chat2.png"},
+        {"source": "minutes", "text": "主卧：保留衣柜"},
+        {"source": "minutes", "text": "主卧：拆除衣柜"},
+        {"source": "pdf_annotation", "text": "厨房门改为推拉门", "page": 4, "rect": [100, 120, 300, 180]},
+    ]
+    ledger = client_feedback.build_ledger(items, plan)
+    check("原始意见数", ledger["summary"]["total_raw"], 5)
+    check("重复意见合并后条数", ledger["summary"]["total_items"], 4)
+    check("合并重复数量", ledger["summary"]["merged_duplicates"], 1)
+    check("互斥要求组数", ledger["summary"]["conflicts"], 1)
+    check("可定位意见数", ledger["summary"]["locatable"], 3)
+    living = next(item for item in ledger["items"] if "木饰面" in item["raw_text"])
+    check("客厅定位到房间", living["location"]["room_name"], "客厅")
+    check("客厅定位坐标", living["location"]["center_mm"], [3000.0, 2000.0])
+    check("重复来源被合并记录", len(living["merged_from"]), 1)
+    conflict = ledger["conflicts"][0]
+    check("互斥要求涉及衣柜", conflict["target"], "衣柜")
+    check("互斥原因为保留与删除", "保留" in conflict["reason"] and "删除" in conflict["reason"], True)
+    check("冲突双方均标记", len(conflict["items"]), 2)
+    pdf = next(item for item in ledger["items"] if item["source"] == "pdf_annotation")
+    check("PDF 批注保留页码", pdf["source_ref"]["page"], 4)
+    check("PDF 批注保留矩形", pdf["source_ref"]["rect"], [100, 120, 300, 180])
+    check("未定位意见标记", pdf["locatable"], False)
+    report = client_feedback.render_report(ledger)
+    check("对照表含前后对照", "整改前后对照" in report and "| 编号 |" in report, True)
+    check("对照表单列互斥要求", "互斥要求" in report and "需客户确认" in report, True)
+    check("对照表含合并说明", "已合并的重复意见" in report, True)
+
+
+def test_project_delivery():
+    section("项目自动交付中心：缺件、旧版报价错配、命名归档与交付目录")
+    import hashlib
+    from PIL import Image
+    import project_delivery as pdel
+
+    def quote_payload(price=100):
+        total = round(8 * price, 2)
+        return {
+            "complete": True, "totalLabel": "合计", "currency": "CNY", "note": "",
+            "lines": [{
+                "category": "地面", "code": "F01", "name": "地砖铺贴", "spec": "600×600",
+                "unit": "㎡", "basis": "floor_area_all", "basisLabel": "全部地面面积",
+                "qty": 8, "waste": 0, "price": price, "amount": total, "gap": "",
+            }],
+            "subtotal": total, "fees": [], "total": total, "missing": [],
+            "coverage": {"total": 1, "priced": 1, "unpriced": [], "lumpSum": 0, "inferredBasis": 0},
+        }
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        report_dir = root / ".design-agent" / "report"
+        report_dir.mkdir(parents=True)
+        plan = {
+            "schema": "design-agent/plan@1",
+            "bounds": {"width": 4000, "depth": 3000},
+            "storey": {"height": 3000, "height_source": "plan", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000},
+                {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000},
+                {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000},
+                {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000},
+            ],
+            "rooms": [{"id": "R1", "name": "客厅", "area_m2": 8, "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]}],
+        }
+        plan_path = report_dir / "plan.json"
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        plan_hash = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+        profile = {
+            "schema": "design-agent/project@1", "name": "测试项目",
+            "plan_file": str(plan_path.resolve()), "plan_sha256": plan_hash,
+            "storey_height_mm": 3000, "storey_height_source": "plan", "storey_height_status": "confirmed",
+        }
+        (report_dir / "project.json").write_text(json.dumps(profile, ensure_ascii=False), encoding="utf-8")
+        (report_dir / "codecheck.json").write_text(json.dumps({
+            "plan": str(plan_path.resolve()), "planSha256": plan_hash,
+            "storeyHeight": 3000, "heightStatus": "confirmed", "findings": [{"status": "pass"}],
+        }, ensure_ascii=False), encoding="utf-8")
+        quote = quote_payload()
+        quantity = {
+            "schema": "design-agent/quantity@1",
+            "source": {"plan": str(plan_path.resolve()), "planSha256": plan_hash},
+            "parameters": {"storey_height": 3000, "storey_height_status": "confirmed"},
+            "quantities": {"floor_area_all": 8},
+            "quote": quote,
+        }
+        (report_dir / "quantity.json").write_text(json.dumps(quantity, ensure_ascii=False), encoding="utf-8")
+        result_for_xlsx = {
+            "rooms": [], "quantities": {"floor_area_all": 8}, "door_schedule": {}, "window_schedule": {},
+            "assumptions": [], "parameters": {"storey_height": 3000, "storey_height_status": "confirmed", "storey_height_source": "plan"},
+        }
+        pq.write_xlsx(report_dir / "quote.xlsx", str(plan_path), result_for_xlsx, quote)
+        Image.new("RGB", (5, 5)).save(report_dir / "moodboard.png")
+        (report_dir / "renders").mkdir()
+        Image.new("RGB", (5, 5)).save(report_dir / "renders" / "客厅.png")
+        (report_dir / "deck.json").write_text(json.dumps({
+            "title": "测试", "project_profile": str((report_dir / "project.json").resolve()),
+            "quantity_json": str((report_dir / "quantity.json").resolve()),
+        }, ensure_ascii=False), encoding="utf-8")
+        (report_dir / "方案汇报.html").write_text("<html><body><h1>方案汇报</h1></body></html>", encoding="utf-8")
+
+        result = pdel.build_delivery(root, report_dir, with_quote=True, out_dir=root / "交付归档", name="测试项目")
+        check("完整交付包可归档", result["ready"], True)
+        check("交付目录已生成", bool(result["delivery_dir"] and (root / result["delivery_dir"]).is_dir()), True)
+        check("交付清单已生成", bool(result["index_path"] and (root / result["index_path"]).is_file()), True)
+        names = [item["delivery_name"] for item in result["files"]]
+        check("自动命名报价单", any(name.startswith("测试项目_报价单_") and name.endswith(".xlsx") for name in names), True)
+        check("自动命名效果图", any(name.startswith("测试项目_效果图_") for name in names), True)
+        manifest = json.loads((root / result["manifest_path"]).read_text(encoding="utf-8"))
+        check("交付清单 schema", manifest["schema"], "design-agent/delivery-manifest@1")
+        index_text = (root / result["index_path"]).read_text(encoding="utf-8")
+        check("交付目录含文件表", "交付文件" in index_text and "测试项目_报价单_" in index_text, True)
+
+        # 旧版报价替换当前文件：必须指出错配文件与重建步骤，且不归档
+        old_plan = root / "old.plan.json"
+        old_plan.write_text(json.dumps({**plan, "storey": {"height": 2800, "height_source": "plan", "height_status": "confirmed"}}, ensure_ascii=False), encoding="utf-8")
+        old_result = dict(result_for_xlsx)
+        old_result["parameters"] = {"storey_height": 2800, "storey_height_status": "confirmed", "storey_height_source": "plan"}
+        pq.write_xlsx(report_dir / "quote.xlsx", str(old_plan), old_result, quote)
+        bad = pdel.build_delivery(root, report_dir, with_quote=True, out_dir=root / "交付归档", name="测试项目", dry_run=True)
+        check("旧版报价导致不可交付", bad["ready"], False)
+        mismatch = next((item for item in bad["mismatched"] if item["path"].endswith("quote.xlsx")), None)
+        check("指出错配报价文件", mismatch is not None, True)
+        check("错配原因指向旧版/版本过期", bool(mismatch and ("旧版" in mismatch["reason"] or "过期" in mismatch["reason"])), True)
+        check("给出重建步骤", bool(mismatch and any("plan_quantity.py" in step for step in mismatch["rebuild_steps"])), True)
+        check("错配时不写归档目录", len(list((root / "交付归档").glob("*_v2"))) == 0, True)
+
+        # 缺件检查：空目录明确列出缺失阶段
+        empty = pdel.build_delivery(root, root / "empty-report", dry_run=True)
+        check("空目录缺件阻断", empty["ready"], False)
+        check("列出缺失阶段", len(empty["missing"]) > 0, True)
+        check("缺件给出下一步", bool(empty["next_steps"]), True)
+
+        # 变更后 stale 旧成果未重算时不得归档
+        (report_dir / "quote.xlsx").unlink()
+        pq.write_xlsx(report_dir / "quote.xlsx", str(plan_path), result_for_xlsx, quote)
+        manifest_dir = root / ".design-agent" / "versions" / "v_change"
+        manifest_dir.mkdir(parents=True)
+        stale_file = report_dir / "renders" / "客厅.png"
+        (manifest_dir / "manifest.json").write_text(json.dumps({
+            "schema": "design-agent/change-version@1", "version_id": "v_change",
+            "created_at": "2099-01-01T00:00:00", "stale": [str(stale_file)],
+        }, ensure_ascii=False), encoding="utf-8")
+        stale_result = pdel.build_delivery(root, report_dir, with_quote=True, out_dir=root / "交付归档", dry_run=True)
+        check("过期旧成果阻断交付", stale_result["ready"], False)
+        check("列出过期旧成果", any(item["path"].endswith("客厅.png") for item in stale_result["stale"]), True)
+
+
 def main():
     test_mixed_wall_heights()
     test_quantity_bedroom()
@@ -4671,6 +4976,11 @@ def main():
     test_opening_schedule()
     test_original_check()
     test_project_change()
+    test_plan_budget()
+    test_plan_schemes()
+    test_clash_check()
+    test_client_feedback()
+    test_project_delivery()
     test_extract_columns_and_codes()
     test_opening_width_from_code()
     test_room_confidence()

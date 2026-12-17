@@ -14,11 +14,16 @@ export const TOOL_NAMES = {
   EXECUTE: 'execute',
   WRITE_TODOS: 'write_todos',
   REMEMBER: 'remember',
+  PROJECT_RULES: 'project_rules',
 
   // 平面图解析与校核（planTools.ts）
   PLAN_EXTRACT: 'plan_extract',
   PLAN_BUILDING: 'plan_building',
   PLAN_CATALOG: 'plan_catalog',
+  PLAN_SCHEMES: 'plan_schemes',
+  PLAN_BUDGET: 'plan_budget',
+  PLAN_CLASH: 'plan_clash',
+  CLIENT_FEEDBACK: 'client_feedback',
   PLAN_CHECK: 'plan_check',
   PLAN_QUANTITY: 'plan_quantity',
   PLAN_FURNISH: 'plan_furnish',
@@ -67,6 +72,7 @@ export const TOOL_NAMES = {
   PROJECT_PROFILE: 'project_profile',
   PROJECT_SCHEME: 'project_scheme',
   PROJECT_CHANGE: 'project_change',
+  PROJECT_DELIVERY: 'project_delivery',
   SAVE_SKILL: 'save_skill'
 } as const
 

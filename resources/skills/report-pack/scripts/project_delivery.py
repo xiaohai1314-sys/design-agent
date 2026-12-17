@@ -1,0 +1,598 @@
+#!/usr/bin/env python3
+"""项目自动交付中心：检查七阶段缺件与版本错配，按约定命名归档并生成交付目录。
+
+用法：
+  python project_delivery.py --root <项目根目录> [--report-dir .design-agent/report] [--with-quote]
+  python project_delivery.py --root <项目根目录> --dry-run --json
+
+检查项：
+- 缺件：复用 report-pack 的七阶段检查，列出未完成阶段与下一步；
+- 错配：检查报价单/工程量/汇报引用是否仍绑定当前平面版本与层高；旧版报价替换当前文件后
+  会指出具体错配文件与重建步骤；
+- 过期：读取 .design-agent/versions/*/manifest.json 的 stale 清单，变更后未重算的旧成果不得归档；
+- 归档：全部通过后按 <项目名>_<日期>_<版本> 目录归档，文件按 <项目名>_<类别>_<序号>.<扩展名> 命名，
+  写出 delivery-manifest.json 与 交付目录.md。
+
+输出 schema 为 design-agent/project-delivery@1。
+"""
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import sys
+import time
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+CAD_SCRIPTS = SCRIPT_DIR.parents[1] / "cad" / "scripts"
+REPORT_SCRIPTS = SCRIPT_DIR
+for entry in (REPORT_SCRIPTS, CAD_SCRIPTS):
+    if str(entry) not in sys.path:
+        sys.path.insert(0, str(entry))
+
+import pipeline_status as ps  # noqa: E402
+
+SCHEMA = "design-agent/project-delivery@1"
+MANIFEST_SCHEMA = "design-agent/delivery-manifest@1"
+QUOTE_XLSX_PATTERNS = ("quote*.xlsx", "*.quote.xlsx")
+QUANTITY_PATTERNS = ("quantity*.json", "quote*.json", "*.quote.json")
+
+CATEGORY_BY_STAGE = {
+    1: "项目档案",
+    2: "平面数据",
+    3: "规范初查",
+    4: "工程量",
+    5: "风格意向",
+    6: "效果图",
+    7: "汇报成果",
+}
+
+
+def _load_json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_name(value, fallback="项目"):
+    text = re.sub(r'[\\/:*?"<>|\s]+', "_", str(value or "").strip()).strip("._")
+    return text or fallback
+
+
+def _rel(root, path):
+    try:
+        return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _category_for(path, stage):
+    name = Path(path).name.lower()
+    suffix = Path(path).suffix.lower()
+    if stage == 3 and suffix in (".png", ".jpg", ".jpeg", ".webp"):
+        return "规范初查标注图"
+    if stage == 4:
+        if suffix in (".xlsx", ".xls") or "quote" in name:
+            return "报价单"
+        return "工程量"
+    if stage == 5:
+        return "风格意向"
+    if stage == 6:
+        return "效果图"
+    if stage == 7:
+        if suffix == ".pptx":
+            return "方案汇报"
+        if suffix in (".html", ".htm"):
+            return "方案汇报网页"
+        if suffix == ".pdf":
+            return "方案汇报PDF"
+        return "汇报数据"
+    return CATEGORY_BY_STAGE.get(stage, "成果")
+
+
+def _mismatch(path, reason, rebuild_steps):
+    return {
+        "path": str(path),
+        "reason": reason,
+        "rebuild_steps": list(rebuild_steps),
+    }
+
+
+def _quote_rebuild(plan_path, target_path, prices_hint=None):
+    prices = f" --prices {prices_hint}" if prices_hint else " --prices <单价表.json>"
+    return [
+        f"重新生成当前报价单：python plan_quantity.py --plan {plan_path}{prices} --out {target_path}",
+        "重新生成工程量 JSON 并让 deck.json 的 quantity_json 指向当前版本",
+        "重新生成汇报 PPT/网页后再次执行 project_delivery 归档",
+    ]
+
+
+def _quantity_rebuild(plan_path, target_path):
+    return [
+        f"重新计算工程量：python plan_quantity.py --plan {plan_path} --out {target_path}",
+        "如该 JSON 内含报价，补 --prices <单价表.json> 重新生成报价",
+        "同步更新 deck.json 引用后再次执行 project_delivery 归档",
+    ]
+
+
+def _scan_mismatches(root, report_dir, plan_path, plan_hash, profile_data, expected_height, expected_status):
+    """检查报价单、工程量 JSON、汇报引用与当前平面/层高/工程量是否一致。"""
+    mismatched = []
+    plan_resolved = Path(plan_path).resolve() if plan_path else None
+    active_quote = None
+    bound_quantity = None
+    quantity_candidates = []
+    deck_data = _load_json(report_dir / "deck.json")
+    deck_quantity_ref = deck_data.get("quantity_json") if isinstance(deck_data, dict) else None
+    bound_path = ps._resolve_ref(deck_quantity_ref, report_dir) if deck_quantity_ref else None
+
+    for pattern in QUANTITY_PATTERNS:
+        for path in sorted(report_dir.glob(pattern)):
+            if path in [item[0] for item in quantity_candidates]:
+                continue
+            doc = _load_json(path)
+            if not isinstance(doc, dict):
+                mismatched.append(_mismatch(path, "工程量/报价 JSON 损坏或不是有效 JSON", _quantity_rebuild(plan_path, path)))
+                continue
+            quantity_candidates.append((path, doc))
+            source = doc.get("source") if isinstance(doc.get("source"), dict) else {}
+            source_plan = ps._resolve_ref(source.get("plan"), path.parent)
+            if plan_resolved and source_plan and not ps._same_path(source_plan, plan_resolved):
+                mismatched.append(_mismatch(path, "引用的平面文件不是当前平面", _quantity_rebuild(plan_path, path)))
+            elif plan_hash and source.get("planSha256") and source.get("planSha256") != plan_hash:
+                mismatched.append(_mismatch(path, "引用的平面版本已过期（planSha256 与当前平面不一致）", _quantity_rebuild(plan_path, path)))
+            else:
+                outer = doc.get("parameters")
+                inner = (doc.get("quantities") or {}).get("parameters") if isinstance(doc.get("quantities"), dict) else None
+                layers = [layer for layer in (outer, inner) if isinstance(layer, dict)]
+                if layers and not all(
+                    ps._height_matches(layer.get("storey_height"), layer.get("storey_height_status"), expected_height, expected_status)
+                    for layer in layers
+                ):
+                    mismatched.append(_mismatch(path, "工程量/报价 JSON 的层高或确认状态与当前项目不一致", _quantity_rebuild(plan_path, path)))
+                if isinstance(doc.get("quote"), dict):
+                    quote = doc["quote"]
+                    if not quote.get("complete"):
+                        mismatched.append(_mismatch(path, "工程量 JSON 内报价不完整（缺项/待补单价），不能按当前版交付", _quantity_rebuild(plan_path, path)))
+                    elif active_quote is None or (bound_path and ps._same_path(path, bound_path)):
+                        active_quote = quote
+                        bound_quantity = path
+    if bound_path and not any(ps._same_path(bound_path, path) for path, _ in quantity_candidates):
+        mismatched.append(_mismatch(
+            report_dir / "deck.json",
+            "deck.json 的 quantity_json 未指向当前工程量产物",
+            ["重新生成当前工程量并修正 deck.json 的 quantity_json 引用", "重新生成汇报后再次执行 project_delivery 归档"],
+        ))
+
+    for pattern in QUOTE_XLSX_PATTERNS:
+        for path in sorted(report_dir.glob(pattern)):
+            meta = ps._quote_version(path)
+            if not isinstance(meta, dict):
+                mismatched.append(_mismatch(path, "报价单缺少版本校验表或文件损坏（疑似旧版/手工替换文件）", _quote_rebuild(plan_path, path)))
+                continue
+            if meta.get("schema") != "design-agent/quote-version@1":
+                mismatched.append(_mismatch(path, "报价单版本信息格式不正确", _quote_rebuild(plan_path, path)))
+                continue
+            meta_plan = ps._resolve_ref(meta.get("plan"), path.parent)
+            if plan_resolved and meta_plan and not ps._same_path(meta_plan, plan_resolved):
+                mismatched.append(_mismatch(path, "报价单绑定的平面文件不是当前平面（疑似旧版报价替换了当前文件）", _quote_rebuild(plan_path, path)))
+                continue
+            if plan_hash and meta.get("planSha256") != plan_hash:
+                mismatched.append(_mismatch(path, "报价单引用的平面版本已过期（旧版报价替换了当前文件）", _quote_rebuild(plan_path, path)))
+                continue
+            if not ps._height_matches(meta.get("storeyHeight"), meta.get("heightStatus"), expected_height, expected_status):
+                mismatched.append(_mismatch(path, "报价单的层高或确认状态与当前项目不一致", _quote_rebuild(plan_path, path)))
+                continue
+            content = ps._quote_content(path)
+            if content is None:
+                mismatched.append(_mismatch(path, "报价单缺少报价明细或文件损坏", _quote_rebuild(plan_path, path)))
+                continue
+            try:
+                valid = ps._quote_content_valid(content)
+            except Exception:
+                valid = False
+            if not valid:
+                mismatched.append(_mismatch(path, "报价单公式链不完整（明细/小计/费用/合计未联动）", _quote_rebuild(plan_path, path)))
+                continue
+            if active_quote is not None and not ps._quote_content_matches(content, active_quote):
+                mismatched.append(_mismatch(path, "报价单明细与当前工程量 JSON 的报价不一致（疑似旧版报价替换了当前文件）", _quote_rebuild(plan_path, path)))
+                continue
+
+    if isinstance(deck_data, dict):
+        if deck_data.get("project_profile"):
+            profile_ref = ps._resolve_ref(deck_data.get("project_profile"), report_dir)
+            profile_path = report_dir / "project.json"
+            if profile_ref and profile_path.exists() and not ps._same_path(profile_ref, profile_path):
+                mismatched.append(_mismatch(
+                    report_dir / "deck.json",
+                    "deck.json 的 project_profile 未绑定当前项目档案",
+                    ["修正 deck.json 的 project_profile 后重新生成汇报", "再次执行 project_delivery 归档"],
+                ))
+        if deck_data.get("plan_json") and plan_resolved:
+            if not ps._same_path(ps._resolve_ref(deck_data.get("plan_json"), report_dir), plan_resolved):
+                mismatched.append(_mismatch(
+                    report_dir / "deck.json",
+                    "deck.json 的 plan_json 不是当前平面数据",
+                    ["修正 deck.json 的 plan_json 后重新生成汇报", "再次执行 project_delivery 归档"],
+                ))
+    return mismatched, active_quote, bound_quantity
+
+
+def _stale_from_versions(root):
+    versions_dir = Path(root) / ".design-agent" / "versions"
+    stale = []
+    if not versions_dir.is_dir():
+        return stale
+    manifests = sorted(versions_dir.glob("*/manifest.json"))
+    for manifest_path in manifests:
+        manifest = _load_json(manifest_path)
+        if not isinstance(manifest, dict):
+            continue
+        created = manifest.get("created_at") or ""
+        try:
+            created_ts = time.mktime(time.strptime(created[:19], "%Y-%m-%dT%H:%M:%S"))
+        except (ValueError, OverflowError):
+            try:
+                created_ts = manifest_path.stat().st_mtime
+            except OSError:
+                created_ts = 0
+        for raw in manifest.get("stale") or []:
+            path = Path(raw)
+            if not path.is_absolute():
+                path = Path(root) / path
+            if not path.exists():
+                stale.append({
+                    "path": str(raw),
+                    "version_id": manifest.get("version_id"),
+                    "reason": "设计变更后旧成果已过期且文件不存在",
+                    "rebuild": "按变更后的平面/档案重新生成该成果",
+                })
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0
+            if mtime <= created_ts + 1:
+                stale.append({
+                    "path": str(raw),
+                    "version_id": manifest.get("version_id"),
+                    "reason": "设计变更后尚未重算（文件早于变更版本）",
+                    "rebuild": "按最新平面与层高重新生成该成果后再次执行 project_delivery 归档",
+                })
+    return stale
+
+
+def _deliverable_files(report_dir, stages):
+    """按阶段证据收集需要归档的正式成果，避免把过程脚本/缓存混进交付目录。"""
+    files = []
+    seen = set()
+    for stage in stages:
+        if not stage.get("done") or stage.get("skipped"):
+            continue
+        for raw in stage.get("evidence") or []:
+            path = Path(raw)
+            if not path.is_file():
+                continue
+            resolved = path.resolve()
+            if resolved in seen:
+                continue
+            # 只归档当前 report_dir 下的成果（或项目档案/平面等被明确引用的文件）
+            seen.add(resolved)
+            files.append((stage["stage"], path))
+    return files
+
+
+def _naming_plan(project_name, date_text, files):
+    counters = {}
+    named = []
+    for stage, path in files:
+        category = _category_for(path, stage)
+        index = counters.get(category, 0) + 1
+        counters[category] = index
+        suffix = path.suffix.lower()
+        delivery_name = f"{project_name}_{category}_{index:02d}{suffix}"
+        named.append({
+            "stage": stage,
+            "category": category,
+            "source": str(path.resolve()),
+            "source_rel": None,
+            "delivery_name": delivery_name,
+            "size": path.stat().st_size,
+            "sha256": _sha256(path),
+        })
+    return named
+
+
+def _render_index(result, files, stages):
+    lines = [
+        f"# 交付目录：{result['naming']['project']}",
+        "",
+        f"- 交付批次：{result['naming']['delivery_name']}",
+        f"- 生成时间：{result['generated_at']}",
+        f"- 归档目录：{result.get('delivery_dir') or '（尚未归档）'}",
+        "",
+        "## 交付文件",
+        "",
+        "| 交付文件名 | 类别 | 阶段 | 来源 | 大小 |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for item in files:
+        lines.append(
+            f"| {item['delivery_name']} | {item['category']} | 第 {item['stage']} 阶段 | "
+            f"{item.get('source_rel') or item['source']} | {item['size']} B |"
+        )
+    lines.append("")
+    lines.append("## 阶段检查")
+    lines.append("")
+    for stage in stages:
+        mark = "跳过" if stage.get("skipped") else ("通过" if stage.get("done") else "缺失")
+        lines.append(f"- 第 {stage['stage']} 阶段 {stage['name']}：{mark}")
+    if result.get("mismatched"):
+        lines.append("")
+        lines.append("## 错配文件与重建步骤")
+        for item in result["mismatched"]:
+            lines.append(f"- {item['path']}：{item['reason']}")
+            for step in item.get("rebuild_steps") or []:
+                lines.append(f"  - {step}")
+    if result.get("stale"):
+        lines.append("")
+        lines.append("## 变更后待重算的旧成果")
+        for item in result["stale"]:
+            lines.append(f"- {item['path']}：{item['reason']}；{item.get('rebuild')}")
+    lines.append("")
+    lines.append("## 交付前核对")
+    lines.append("- 本目录由 project_delivery 自动生成；修改任何源文件后需重新执行交付中心检查与归档。")
+    return "\n".join(lines) + "\n"
+
+
+def build_delivery(
+    root,
+    report_dir=None,
+    plan=None,
+    profile=None,
+    skip=None,
+    with_quote=False,
+    name=None,
+    out_dir=None,
+    version=None,
+    dry_run=False,
+):
+    root = Path(root).resolve()
+    report_dir = Path(report_dir).resolve() if report_dir else (root / ".design-agent" / "report")
+    plan_path = Path(plan).resolve() if plan else (report_dir / "plan.json")
+    profile_path = Path(profile).resolve() if profile else (report_dir / "project.json")
+    profile_data = _load_json(profile_path) if profile_path.is_file() else None
+    plan_data = _load_json(plan_path) if plan_path.is_file() else None
+    inspect = ps.inspect(report_dir, plan_path if plan_path.is_file() else None, profile_path if profile_path.is_file() else None, set(skip or []), with_quote)
+    stages = inspect.get("stages") or []
+
+    missing = []
+    for stage in stages:
+        if not stage.get("done") and not stage.get("skipped"):
+            missing.append({
+                "stage": stage["stage"],
+                "name": stage["name"],
+                "reason": stage.get("hint") or "阶段未完成",
+                "next_step": stage.get("hint") or "完成该阶段后重新执行 project_delivery",
+            })
+
+    plan_hash = ps._sha256(plan_path) if plan_path.is_file() else None
+    expected_height, expected_status = ps._effective_height(plan_data or {}, profile_data or {})
+    mismatched, active_quote, bound_quantity = _scan_mismatches(
+        root, report_dir, plan_path if plan_path.is_file() else None,
+        plan_hash, profile_data or {}, expected_height, expected_status,
+    )
+    stale = _stale_from_versions(root)
+
+    project_name = _safe_name(
+        name or (profile_data or {}).get("name") or (profile_data or {}).get("title") or root.name,
+        "项目",
+    )
+    date_text = time.strftime("%Y%m%d")
+    if not version:
+        version = "v1"
+        out_base = Path(out_dir).resolve() if out_dir else (root / "交付归档")
+        if out_base.is_dir():
+            existing = sorted(out_base.glob(f"{project_name}_{date_text}_v*"))
+            numbers = []
+            for folder in existing:
+                match = re.search(r"_v(\d+)$", folder.name)
+                if match:
+                    numbers.append(int(match.group(1)))
+            if numbers:
+                version = f"v{max(numbers) + 1}"
+    delivery_name = f"{project_name}_{date_text}_{version}"
+    out_base = Path(out_dir).resolve() if out_dir else (root / "交付归档")
+    delivery_dir = out_base / delivery_name
+
+    files = _deliverable_files(report_dir, stages)
+    named = _naming_plan(project_name, date_text, files)
+    for item in named:
+        try:
+            item["source_rel"] = Path(item["source"]).resolve().relative_to(root).as_posix()
+        except ValueError:
+            item["source_rel"] = item["source"]
+
+    blockers = []
+    if missing:
+        blockers.append(f"缺少 {len(missing)} 个阶段产物")
+    if mismatched:
+        blockers.append(f"发现 {len(mismatched)} 个版本错配文件")
+    if stale:
+        blockers.append(f"有 {len(stale)} 项旧成果待重算")
+    if not named:
+        blockers.append("没有可归档的正式成果")
+    ready = not blockers and inspect.get("nextStage") is None
+
+    result = {
+        "schema": SCHEMA,
+        "ok": True,
+        "ready": ready,
+        "dry_run": bool(dry_run),
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "project": project_name,
+        "naming": {
+            "project": project_name,
+            "date": date_text,
+            "version": version,
+            "delivery_name": delivery_name,
+            "convention": "<项目名>_<日期>_<版本>/<项目名>_<类别>_<序号>.<扩展名>",
+        },
+        "delivery_dir": None,
+        "manifest_path": None,
+        "index_path": None,
+        "files": named,
+        "missing": missing,
+        "mismatched": mismatched,
+        "stale": stale,
+        "blockers": blockers,
+        "stages": [
+            {"stage": s["stage"], "name": s["name"], "done": s["done"], "skipped": s["skipped"], "hint": s["hint"]}
+            for s in stages
+        ],
+        "next_steps": [],
+        "rebuild_steps": [],
+        "errors": [],
+    }
+    for item in mismatched:
+        for step in item.get("rebuild_steps") or []:
+            if step not in result["rebuild_steps"]:
+                result["rebuild_steps"].append(step)
+    for item in stale:
+        step = item.get("rebuild")
+        if step and step not in result["rebuild_steps"]:
+            result["rebuild_steps"].append(step)
+    for item in missing:
+        step = item.get("next_step")
+        if step and step not in result["next_steps"]:
+            result["next_steps"].append(step)
+
+    if ready and not dry_run:
+        if delivery_dir.exists():
+            result["ok"] = False
+            result["errors"].append(f"交付目录已存在：{delivery_dir}")
+            return result
+        delivery_dir.mkdir(parents=True, exist_ok=False)
+        for item in named:
+            target = delivery_dir / item["delivery_name"]
+            shutil.copy2(item["source"], target)
+            item["delivery_path"] = _rel(root, target)
+        result["delivery_dir"] = _rel(root, delivery_dir)
+        manifest_path = delivery_dir / "delivery-manifest.json"
+        index_path = delivery_dir / "交付目录.md"
+        manifest = {
+            "schema": MANIFEST_SCHEMA,
+            "delivery": {key: result[key] for key in ("schema", "generated_at", "project", "naming", "ready")},
+            "files": named,
+            "stages": result["stages"],
+            "missing": missing,
+            "mismatched": mismatched,
+            "stale": stale,
+            "plan": _rel(root, plan_path) if plan_path.exists() else None,
+            "planSha256": plan_hash,
+            "profile": _rel(root, profile_path) if profile_path.exists() else None,
+            "rebuild_steps": result["rebuild_steps"],
+        }
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        result["manifest_path"] = _rel(root, manifest_path)
+        result["index_path"] = _rel(root, index_path)
+        index_path.write_text(_render_index(result, named, stages), encoding="utf-8")
+    elif ready and dry_run:
+        result["delivery_dir"] = _rel(root, delivery_dir)
+    return result
+
+
+def format_text(result):
+    lines = ["# 项目自动交付中心"]
+    if result.get("errors"):
+        lines.append("- 错误：" + "；".join(result["errors"]))
+        return "\n".join(lines)
+    naming = result.get("naming") or {}
+    lines.append(f"- 项目：{result.get('project')}；交付批次：{naming.get('delivery_name')}")
+    lines.append(
+        f"- 状态：{'可以交付并归档' if result.get('ready') else '尚不能交付（存在阻断项）'}"
+        + ("（演练模式，未写文件）" if result.get("dry_run") else "")
+    )
+    for blocker in result.get("blockers") or []:
+        lines.append(f"- 阻断项：{blocker}")
+    for item in result.get("missing") or []:
+        lines.append(f"- 缺件：第 {item['stage']} 阶段 {item['name']} —— {item['reason']}")
+    for item in result.get("mismatched") or []:
+        lines.append(f"- 错配文件：{item['path']} —— {item['reason']}")
+        for step in item.get("rebuild_steps") or []:
+            lines.append(f"  - 重建：{step}")
+    for item in result.get("stale") or []:
+        lines.append(f"- 过期旧成果：{item['path']} —— {item['reason']}")
+    files = result.get("files") or []
+    if files:
+        lines.append(f"- 归档文件（{len(files)} 个）：")
+        for item in files:
+            lines.append(f"  - {item['delivery_name']} ← {item['source_rel'] or item['source']}（{item['category']}）")
+    if result.get("delivery_dir"):
+        lines.append(f"- 交付目录：{result['delivery_dir']}")
+    if result.get("index_path"):
+        lines.append(f"- 交付目录清单：{result['index_path']}")
+    if result.get("rebuild_steps"):
+        lines.append("- 重建步骤：")
+        for step in result["rebuild_steps"]:
+            lines.append(f"  - {step}")
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="项目自动交付中心：缺件检查、版本错配、自动命名归档")
+    parser.add_argument("--root", required=True)
+    parser.add_argument("--report-dir")
+    parser.add_argument("--plan")
+    parser.add_argument("--profile")
+    parser.add_argument("--skip", help="跳过的阶段号，逗号分隔")
+    parser.add_argument("--with-quote", action="store_true")
+    parser.add_argument("--name", help="项目名，用于交付命名")
+    parser.add_argument("--out-dir", help="归档根目录，默认 <root>/交付归档")
+    parser.add_argument("--version", help="版本号，如 v1；默认自动递增")
+    parser.add_argument("--dry-run", action="store_true", help="只检查与演练，不写归档目录")
+    parser.add_argument("--out", help="输出 JSON 路径")
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
+    args = parser.parse_args()
+    skip = set()
+    if args.skip:
+        for part in args.skip.split(","):
+            if part.strip().isdigit():
+                skip.add(int(part.strip()))
+    result = build_delivery(
+        args.root,
+        args.report_dir,
+        args.plan,
+        args.profile,
+        skip,
+        args.with_quote,
+        args.name,
+        args.out_dir,
+        args.version,
+        args.dry_run,
+    )
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(format_text(result))
+        if args.out:
+            print(f"- 已写入 {Path(args.out).resolve()}")
+    return 0 if result.get("ok") and result.get("ready") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

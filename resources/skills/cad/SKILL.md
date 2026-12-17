@@ -231,3 +231,56 @@ python <技能目录>/scripts/project_change.py --root <项目根目录> --actio
 - 影响范围覆盖项目档案、平面/整楼、工程量、报价、汇报与效果图；应用时在 `.design-agent/versions/<version_id>/` 备份被修改的源文件并写入变更清单。
 - 被影响但尚未重算的旧成果列入 `stale`，不能当作最新版交付；层高变更只调整与旧层高一致的墙高，保留人工矮墙等非统一层高墙体。
 - 回滚会恢复该版本修改过的档案与平面文件，并保留回滚记录。
+
+
+## 多方案自动生成与评估：plan_schemes.py
+
+同一任务书生成多套候选方案，先检查硬约束（面积上下限、房间数、必需功能、层高、预算上限），再按指标权重排序并输出取舍与淘汰原因：
+
+```bash
+python <技能目录>/scripts/plan_schemes.py --brief 任务书.json --base-plan 基准.plan.json --out .design-agent/report/scheme-evaluation.json
+```
+
+- 任务书 schema 为 `design-agent/scheme-brief@1`；`variants` 会基于 `base-plan` 复制并应用 `overrides`（`room_names` / `room_functions` / `drop_rooms` / `add_rooms` / `storey_height_mm`）自动生成候选平面，输出到 `--out-dir`（默认 `.design-agent/plans/schemes`）；也可在 `candidates` 直接引用已有 `plan.json`。
+- 报价不完整（缺项/待补单价）时，若任务书要求预算上限，该候选按硬约束淘汰，不得宣称满足预算。
+- 运行时工具 `plan_schemes` 与脚本一一对应。
+
+## 限额设计：plan_budget.py
+
+按工程量与单价表核对预算；超预算时给出材料/工艺替代项、节省金额与影响：
+
+```bash
+python <技能目录>/scripts/plan_budget.py --plan plan.json --prices 单价表.json --budget 180000 --alternatives 替代项.json
+```
+
+- 替代项可来自替代项文件（`design-agent/budget-alternatives@1`）或单价表的 `alternatives` 字段；每项写 `code` / `applies_to`、`price`、`waste`、`impact`。
+- 报价缺项、无单价或零价时状态为 `incomplete`，`satisfied=false`，必须如实说明不能判定满足预算；只有报价完整且总价不超过预算才是 `satisfied`。
+- 运行时工具 `plan_budget`。
+
+## 跨专业碰撞检查：clash_check.py
+
+检查梁与风管、管线与洞口等跨专业构件的空间冲突：
+
+```bash
+python <技能目录>/scripts/clash_check.py --model 构件模型.json --previous 上次检查.json --out .design-agent/report/clash-check.json
+```
+
+- 输入 schema 为 `design-agent/clash-model@1`：`components` 支持 `box` 或管线 `start`/`end`/`diameter`；默认配对 `beam:duct` 与 `pipe:opening`，可用 `--rules` 调整。
+- 每条冲突带构件编号、楼层、重叠坐标中心/包围盒与视图（`view.level/center/bounds/label`）；复检传 `--previous`，输出 `diff.new / existing / resolved`。
+- 运行时工具 `plan_clash`。
+
+## 客户意见自动整改：client_feedback.py
+
+把聊天截图/纪要/PDF 批注中提取的意见转成可定位修改项：
+
+```bash
+python <技能目录>/scripts/client_feedback.py --input 意见.json --plan plan.json --out .design-agent/report/client-feedback.json --report .design-agent/report/客户意见整改对照表.md
+```
+
+- 输入支持 JSON（`design-agent/client-feedback-input@1`）或纯文本（每行一条）；位置按 `plan.json` 房间名匹配到房间编号与中心坐标；PDF 批注保留 `page` / `rect`。
+- 自动合并重复意见；同一位置同一对象的互斥要求（保留/删除、放大/缩小、增加/取消、不同替换要求）单列并标记 `conflict_ids`，未确认前不得同时执行；输出整改前后对照表。
+- 运行时工具 `client_feedback`。
+
+## 项目长期记忆规则库（运行时工具 project_rules）
+
+已确认的图层映射、材料、建模与排版规则用 `project_rules` 沉淀：支持项目 / 客户 / 个人三种作用域，先用 `action=preview` 预览是否生效、是否重复及风险，再 `add`；客户规则必须带 `client_id`，只在客户 id 匹配的项目加载，不跨项目误用；`disable` 停用、`enable` 启用、`revoke` 撤销。生效规则自动注入系统提示词。
