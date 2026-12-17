@@ -597,10 +597,17 @@ def test_extract_multi_frame():
         check("列图框退出码", listed.returncode, 0)
         check("列出两个图框", "共 2 个图框" in listed.stdout, True)
         check("图名含一层平面图", "一层平面图" in listed.stdout, True)
+        check("图框清单标注图种", "[平面]" in listed.stdout, True)
+        check("图框清单标注楼层", "楼层 1F" in listed.stdout and "楼层 2F" in listed.stdout, True)
 
         blocked = run("--out", os.path.join(tmp, "all.json"))
         check("不选图框时拒绝提取", blocked.returncode != 0, True)
         check("拒绝时提示用 --frame", "--frame" in (blocked.stdout + blocked.stderr), True)
+        check(
+            "拒绝时说明未自动选择原因",
+            "未自动选择：存在 2 个平面图框" in (blocked.stdout + blocked.stderr),
+            True,
+        )
 
         out_path = os.path.join(tmp, "frame1.json")
         picked = run("--frame", "1", "--out", out_path)
@@ -627,6 +634,72 @@ def test_extract_multi_frame():
         import plan_frames
         check("未知图框不自动选", plan_frames.single_plan_frame([
             {"label": "首层平面图", "frame": "frame-1"}, {"label": "", "frame": "frame-2"}]), None)
+
+
+def test_frame_metadata():
+    section("图框元数据：图种 / 楼层 / 修订号 / 选择理由")
+    import plan_frames
+
+    check("一层平面图图种", plan_frames.frame_kind("一层平面图"), "plan")
+    check("南立面图图种", plan_frames.frame_kind("南立面图"), "elevation")
+    check("门窗表图种", plan_frames.frame_kind("门窗表"), "note")
+    check("一层平面图楼层", plan_frames.frame_level("一层平面图"), "1F")
+    check("十一层平面图楼层", plan_frames.frame_level("十一层平面图"), "11F")
+    check("地下一层平面图楼层", plan_frames.frame_level("地下一层平面图"), "B1")
+    check("负二层平面图楼层", plan_frames.frame_level("负二层平面图"), "B2")
+    check("首层平面图楼层", plan_frames.frame_level("首层平面图"), "1F")
+    check("屋顶层平面图楼层", plan_frames.frame_level("屋顶层平面图"), "屋顶层")
+    check("标准层平面图楼层", plan_frames.frame_level("标准层平面图"), "标准层")
+    check("2F 平面图楼层", plan_frames.frame_level("2F平面图"), "2F")
+    check("B1 平面图楼层", plan_frames.frame_level("B1平面图"), "B1")
+    check("无楼层线索返回空", plan_frames.frame_level("平面图"), None)
+    check("修订号：修订A", plan_frames.frame_revision("一层平面图 修订A"), "A")
+    check("修订号：Rev.B", plan_frames.frame_revision("二层平面图 Rev.B"), "B")
+    check("修订号：第2版", plan_frames.frame_revision("一层平面图 第2版"), "2")
+    check("修订号：A版", plan_frames.frame_revision("一层平面图 A版"), "A")
+    check("修订号：V1.2", plan_frames.frame_revision("一层平面图 V1.2"), "V1.2")
+    check("无修订号返回空", plan_frames.frame_revision("一层平面图"), None)
+
+    plans = [
+        {"frame": "frame-1", "label": "一层平面图 修订A", "floor": "1F", "revision": "A"},
+        {"frame": "frame-2", "label": "南立面图"},
+    ]
+    frame, reason = plan_frames.select_plan_frame(plans)
+    check("唯一平面自动选", frame, "frame-1")
+    check("选择理由含楼层与修订", "楼层 1F" in reason and "修订 A" in reason, True)
+    check("单平面兼容接口", plan_frames.single_plan_frame(plans), "frame-1")
+    frame, reason = plan_frames.select_plan_frame([
+        {"frame": "frame-1", "label": "一层平面图"},
+        {"frame": "frame-2", "label": "二层平面图"},
+    ])
+    check("多平面不自动选", frame, None)
+    check("多平面理由", "2 个平面图框" in reason, True)
+    frame, reason = plan_frames.select_plan_frame([
+        {"frame": "frame-1", "label": "一层平面图"},
+        {"frame": "frame-2", "label": ""},
+    ])
+    check("未知图框不自动选", frame, None)
+    check("未知图框理由", "未知图框" in reason, True)
+    check("空图框清单理由", plan_frames.select_plan_frame([])[1], "未识别到图框")
+
+    listing = plan_frames.format_plan_list([
+        {
+            "index": 1,
+            "frame": "frame-1",
+            "label": "一层平面图 修订A",
+            "kind": "plan",
+            "floor": "1F",
+            "revision": "A",
+            "size": [10000.0, 8000.0],
+            "texts": 3,
+            "source": "D:/项目/施工图.dxf",
+            "auto_selected": True,
+            "selection_reason": "唯一图种为平面且无未知图框（楼层 1F，修订 A）",
+        }
+    ])
+    check("清单显示来源", "来源：D:/项目/施工图.dxf" in listing, True)
+    check("清单显示图种与楼层修订", "[平面]" in listing and "楼层 1F" in listing and "修订 A" in listing, True)
+    check("清单显示自动选择理由", "自动选择：唯一图种为平面且无未知图框" in listing, True)
 
 
 def test_opening_width_from_code():
@@ -4234,6 +4307,7 @@ def main():
     test_extract_two_rooms()
     test_extract_roundtrip()
     test_extract_multi_frame()
+    test_frame_metadata()
     test_extract_columns_and_codes()
     test_opening_width_from_code()
     test_room_confidence()

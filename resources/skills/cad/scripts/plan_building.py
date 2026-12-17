@@ -27,57 +27,9 @@ import cad_core  # noqa: E402
 import plan_elevation  # noqa: E402
 import plan_site  # noqa: E402
 from plan_axis import axis_intersection as _intersect, axis_label_key as _axis_key  # noqa: E402
+from plan_frames import cn_number, parse_level, roof_rank  # noqa: E402,F401
 
 SCHEMA = "design-agent/building@1"
-CN_DIGITS = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
-
-
-def cn_number(text):
-    """一 → 1、十一 → 11、二十三 → 23、3 → 3。"""
-    if text.isdigit():
-        return int(text)
-    if "十" in text:
-        head, _, tail = text.partition("十")
-        return (CN_DIGITS.get(head, 1) if head else 1) * 10 + (CN_DIGITS.get(tail, 0) if tail else 0)
-    return CN_DIGITS.get(text)
-
-
-def parse_level(label):
-    """图名 → 层号：负一层 -1、一层 1、十一层 11；标准层 / 屋顶层 / 机房层返回 None。"""
-    text = (label or "").strip()
-    if not text:
-        return None
-    match = re.search(r"(?:负|地下)([一二三四五六七八九十]+|\d+)层", text)
-    if match:
-        value = cn_number(match.group(1))
-        return -value if value else None
-    match = re.search(r"(?:第)?([一二三四五六七八九十]+|\d+)层", text)
-    if match:
-        return cn_number(match.group(1))
-    if "首层" in text:
-        return 1
-    return None
-
-
-# 没有层号的顶部楼层：屋顶 / 屋面 → 主体最高层之上一层；机房层、楼梯间层再往上；机房 / 楼梯间屋顶最上。
-# 规则按顺序匹配，先匹配到的优先（「机房屋顶」不能被「屋顶」先吃掉）。
-ROOF_RANKS = (
-    (3, re.compile(r"(?:机房|楼梯间|电梯间|水箱间?)(?:层)?屋(?:顶|面)|小屋面|出屋面.*屋(?:顶|面)")),
-    (2, re.compile(r"机房层|电梯机房|楼梯间层|出屋面层|水箱间")),
-    (1, re.compile(r"屋顶|屋面|顶层平面")),
-)
-NOT_PLAN_TITLE = re.compile(r"立面|剖面|详图|大样|节点|轴测|效果")
-
-
-def roof_rank(label):
-    """图名 → 顶部楼层的次序（1 屋顶层、2 机房层、3 机房屋顶），不是这类图名返回 None。"""
-    text = (label or "").strip()
-    if not text or NOT_PLAN_TITLE.search(text) or parse_level(text) is not None:
-        return None
-    for rank, pattern in ROOF_RANKS:
-        if pattern.search(text):
-            return rank
-    return None
 
 
 def elevation_of(level, storey):

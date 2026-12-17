@@ -136,7 +136,7 @@ def cmd_inspect(args):
         key = None
     collected = cad_core.collect_layout_cached(spec, key)
     records = list(cad_core.iter_geometry(spec, tolerance=2.0, top_level_only=True))
-    described = plan_frames.describe_plans(collected, records)
+    described = plan_frames.describe_plans(collected, records, source)
 
     # 无图框时按整张图算作 1 个图幅
     if not described:

@@ -239,7 +239,7 @@ def main():
         collected = cad_core.collect_layout_cached(spec, key)
         if args.list_plans:
             records = list(cad_core.iter_geometry(spec, tolerance=1.0, top_level_only=True))
-            print(plan_frames.format_plan_list(plan_frames.describe_plans(collected, records)))
+            print(plan_frames.format_plan_list(plan_frames.describe_plans(collected, records, source)))
             return
         region = parse_bbox(args.bbox) if args.bbox else None
         if args.frame:
@@ -247,15 +247,17 @@ def main():
         elif region is None:
             top = cad_core.top_level_frames(collected)
             if len(top) >= 2:
-                frames = plan_frames.describe_plans(collected)
-                args.frame = plan_frames.single_plan_frame(frames)
+                frames = plan_frames.describe_plans(collected, source=source)
+                args.frame, select_reason = plan_frames.select_plan_frame(frames)
                 if args.frame:
                     region = list(cad_core.find_frame(collected, args.frame)["bbox"])
-                    warnings.append(f"已自动选择唯一明确的建筑平面 {args.frame}，其他图框未合并。")
+                    warnings.append(f"已自动选择唯一明确的建筑平面 {args.frame}（{select_reason}），其他图框未合并。")
                 else:
                     listing = plan_frames.format_plan_list(frames, with_layers=False)
                     candidates = [str(p["index"]) for p in frames if plan_frames.frame_kind(p["label"]) == "plan"]
-                    hint = ("建议优先核对平面图框 " + "、".join(candidates)) if candidates else "未找到唯一明确的建筑平面"
+                    hint = ("未自动选择：%s。" % select_reason) + (
+                        ("建议优先核对平面图框 " + "、".join(candidates)) if candidates else "未找到唯一明确的建筑平面"
+                    )
                     raise CadError(
                         "这张图里有 %d 个图框（各层平面 / 剖面 / 立面），整张一起提取会把它们混成一个平面。\n%s\n%s"
                         % (len(top), hint, listing)
