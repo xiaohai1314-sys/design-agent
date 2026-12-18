@@ -25,6 +25,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import plan_core  # noqa: E402
+import plan_storey  # noqa: E402
 from plan_column import piece_point, room_column_cuts  # noqa: E402
 from plan_geom import canonical_direction, dot, point_in_polygon, polygon_area, r, rp  # noqa: E402
 from plan_roof import roof_faces  # noqa: E402
@@ -106,12 +107,22 @@ def _next_id(prefix, taken):
     return "%s%d" % (prefix, n)
 
 
-def normalize_ids(plan):
-    """编辑框新加的构件 id 可能是临时的（new-…、W+ 等）：按类型补成下一个编号，门窗跟着改墙的引用。"""
+def normalize_ids(plan, base=None):
+    """编辑框新加的构件 id 可能是临时的（new-…、W+ 等）：按类型补成下一个编号，门窗跟着改墙的引用。
+
+    编号池同时保留原平面 base 中的全部编号（含本次删除的构件）：删掉最大号后重画的构件不会复用旧编号，
+    避免被当成“修改了原构件”，高度来源与修订记录才能正确区分删除和新增。
+    """
+    base = base if isinstance(base, dict) else {}
     renamed = {}
     for key, prefix in (("walls", "W"), ("columns", "K"), ("rooms", "R"), ("railings", "L"), ("stairs", "S"), ("roofs", "RF")):
         items = plan.get(key) or []
         taken = {str(x.get("id")) for x in items if re.match(r"^%s\d+$" % prefix, str(x.get("id") or ""))}
+        taken.update(
+            str(x.get("id"))
+            for x in base.get(key) or []
+            if isinstance(x, dict) and re.match(r"^%s\d+$" % prefix, str(x.get("id") or ""))
+        )
         for item in items:
             iid = str(item.get("id") or "")
             if not re.match(r"^%s\d+$" % prefix, iid):
@@ -125,8 +136,14 @@ def normalize_ids(plan):
     for o in openings:
         if o.get("wall") in renamed:
             o["wall"] = renamed[o["wall"]]
+    base_openings = base.get("openings") or []
     for kind, prefix in PREFIX.items():
         taken = {str(o.get("id")) for o in openings if re.match(r"^[DCP]\d+$", str(o.get("id") or ""))}
+        taken.update(
+            str(o.get("id"))
+            for o in base_openings
+            if isinstance(o, dict) and re.match(r"^[DCP]\d+$", str(o.get("id") or ""))
+        )
         for o in openings:
             if o.get("type") == kind and not re.match(r"^[DCP]\d+$", str(o.get("id") or "")):
                 new = _next_id(prefix, taken)
@@ -135,9 +152,15 @@ def normalize_ids(plan):
                 o["manual"] = True
     # 室外场地构件（台阶 / 坡道 / 雨篷 / 壁柱）也可能是在审核框里新加的
     site = plan.get("site") or {}
+    base_site = base.get("site") or {}
     for key, prefix in (("steps", "ST"), ("ramps", "RP"), ("canopies", "CP"), ("trims", "TR")):
         items = site.get(key) or []
         taken = {str(x.get("id")) for x in items if re.match(r"^%s\d+$" % prefix, str(x.get("id") or ""))}
+        taken.update(
+            str(x.get("id"))
+            for x in base_site.get(key) or []
+            if isinstance(x, dict) and re.match(r"^%s\d+$" % prefix, str(x.get("id") or ""))
+        )
         for item in items:
             if not re.match(r"^%s\d+$" % prefix, str(item.get("id") or "")):
                 new = _next_id(prefix, taken)
@@ -210,6 +233,8 @@ def _output_wall(w, storey, columns, cfg):
     }
     if src.get("manual"):
         item["manual"] = True
+    if src.get("height_source"):
+        item["height_source"] = src["height_source"]
     spans = wall_column_spans(w, columns, cfg)
     if spans:
         if not w["_start_is_t0"]:
@@ -218,7 +243,7 @@ def _output_wall(w, storey, columns, cfg):
     return item
 
 
-def _output_openings(w, storey, warnings):
+def _output_openings(w, storey, warnings, plan=None, explicit_height_ids=None):
     out = []
     length = w["t1"] - w["t0"]
     for o in w["openings"]:
@@ -238,8 +263,21 @@ def _output_openings(w, storey, warnings):
         src["width"] = r(b - a)
         sill, height = float(src.get("sill") or 0), float(src.get("height") or 0)
         if sill + height > storey:
-            height = max(100.0, storey - sill)
-            src["height"] = r(height)
+            height_protected, _sill_protected = plan_storey.opening_protection(src, plan)
+            if explicit_height_ids and str(src.get("id")) in explicit_height_ids:
+                height_protected = True
+            if height_protected:
+                warnings.append(
+                    "洞口 %s 高度 %s mm（窗台 %s mm）超出层高 %s mm，已保留原尺寸，请调整层高或明确修改洞口后重新验收"
+                    % (src.get("id"), r(height), r(sill), r(storey))
+                )
+            else:
+                trimmed = max(100.0, storey - sill)
+                src["height"] = r(trimmed)
+                warnings.append(
+                    "洞口 %s 高度 %s mm 超出层高 %s mm，已按可用净高 %s mm 裁短，请核实"
+                    % (src.get("id"), r(height), r(storey), r(trimmed))
+                )
         out.append(src)
     return out
 
@@ -249,15 +287,53 @@ def _output_openings(w, storey, warnings):
 # ---------------------------------------------------------------------------
 
 
-def rebuild_plan(edited, options=None):
+def rebuild_plan(edited, options=None, explicit_height_ids=None, base=None, explicit_wall_ids=None, explicit_column_ids=None,
+                 auto_height_column_ids=None):
     """按人工改过的 plan.json 重算派生几何。返回 (revised_plan, warnings)。"""
     plan = json.loads(json.dumps(edited))
-    normalize_ids(plan)
+    normalize_ids(plan, base)
     cfg = dict(plan_core.DEFAULTS)
     cfg.update({k: v for k, v in (options or {}).items() if v is not None})
     storey = float((plan.get("storey") or {}).get("height") or cfg["storey_height"])
     cfg["storey_height"] = storey
     warnings = []
+
+    # 层高在精修面板中改变时，先按共用墙柱规则同步跟随层高的构件，再做扣柱/派生几何
+    old_height = None
+    if base:
+        try:
+            old_height = float((base.get("storey") or {}).get("height"))
+        except (TypeError, ValueError):
+            old_height = None
+    if old_height is not None and abs(storey - old_height) > 0.5:
+        explicit_wall_ids = set(explicit_wall_ids or ())
+        explicit_column_ids = set(explicit_column_ids or ())
+        base_columns = {str(column.get("id")): column for column in base.get("columns") or [] if isinstance(column, dict)}
+        for wall in plan.get("walls") or []:
+            if not isinstance(wall, dict):
+                continue
+            wid = str(wall.get("id"))
+            explicit = wid in explicit_wall_ids
+            action, _message = plan_storey.resolve_wall_height(wall, old_height, storey, explicit=explicit)
+            if action == "follow":
+                wall["height"] = r(storey)
+                if not wall.get("height_source"):
+                    wall["height_source"] = "storey"
+            elif explicit:
+                wall["height_source"] = "user"
+        for column in plan.get("columns") or []:
+            if not isinstance(column, dict):
+                continue
+            cid = str(column.get("id"))
+            if cid in explicit_column_ids or cid not in base_columns:
+                continue
+            action, message = plan_storey.resolve_column_height(column, old_height, storey)
+            if action == "follow":
+                column["height"] = r(storey)
+                if not column.get("height_source"):
+                    column["height_source"] = "storey"
+            elif message:
+                warnings.append(message)
 
     walls = walls_from_plan(plan, warnings)
     if not walls:
@@ -266,16 +342,20 @@ def rebuild_plan(edited, options=None):
     extend_wall_ends(walls, cfg)
 
     columns = []
+    auto_height_column_ids = set(auto_height_column_ids or ())
     for c in plan.get("columns") or []:
         cx, cy = _pt(c["center"])
         hw, hd = float(c["width"]) / 2.0, float(c["depth"]) / 2.0
         columns.append((cx - hw, cy - hd, cx + hw, cy + hd))
         c["height"] = r(float(c.get("height") or storey))
+        if str(c.get("id")) in auto_height_column_ids:
+            # 仅放置位置/截面、没有输入柱高的新增柱：自动补入的高度跟随层高，不锁定为人工指定
+            c["height_source"] = "storey"
 
     out_walls, out_openings = [], []
     for w in walls:
         out_walls.append(_output_wall(w, storey, columns, cfg))
-        out_openings.extend(_output_openings(w, storey, warnings))
+        out_openings.extend(_output_openings(w, storey, warnings, plan, explicit_height_ids))
     known = {w["id"] for w in out_walls}
     for o in plan.get("openings") or []:
         if o.get("wall") not in known:
@@ -620,6 +700,8 @@ def diff_plans(base, edited):
             parts.append("位置")
         if abs(float(x["width"]) - float(y["width"])) > 0.5 or abs(float(x["depth"]) - float(y["depth"])) > 0.5:
             parts.append("截面 %s×%s → %s×%s" % (r(float(x["width"])), r(float(x["depth"])), r(float(y["width"])), r(float(y["depth"]))))
+        if x.get("height") is not None and y.get("height") is not None and abs(float(x["height"]) - float(y["height"])) > 0.5:
+            parts.append("高度 %s → %s mm" % (r(float(x["height"])), r(float(y["height"]))))
         if parts:
             add("column", iid, "changed", "，".join(parts))
 
@@ -791,10 +873,88 @@ def side_effects(base, revised):
 
 def revise(base, edited, options=None):
     """对外入口：返回 (revised_plan, report)。"""
-    normalize_ids(edited)
+    normalize_ids(edited, base)
     revisions = diff_plans(base, edited)
-    revised, warnings = rebuild_plan(edited, options)
+    # 先比较本次原始输入和用户编辑稿，按用户真正改过的字段标注来源，再重建：
+    # 明确输入且超出净高的窗高保留请求值并阻断交付；只改窗台导致的自动裁短不把窗高标成人工值。
+    base_openings = {str(opening.get("id")): opening for opening in base.get("openings") or []}
+    edited_openings = {str(opening.get("id")): opening for opening in edited.get("openings") or []}
+    explicit_height_ids, explicit_sill_ids = set(), set()
+    for oid, edited_opening in edited_openings.items():
+        previous = base_openings.get(oid)
+        if previous is None:
+            explicit_height_ids.add(oid)
+            explicit_sill_ids.add(oid)
+            continue
+        if abs(float(edited_opening.get("height") or 0) - float(previous.get("height") or 0)) > 0.5:
+            explicit_height_ids.add(oid)
+        if abs(float(edited_opening.get("sill") or 0) - float(previous.get("sill") or 0)) > 0.5:
+            explicit_sill_ids.add(oid)
+    base_walls = {str(wall.get("id")): wall for wall in base.get("walls") or [] if isinstance(wall, dict)}
+    explicit_wall_ids = set()
+    for wid, edited_wall in {str(wall.get("id")): wall for wall in edited.get("walls") or [] if isinstance(wall, dict)}.items():
+        previous_wall = base_walls.get(wid)
+        if previous_wall is not None and abs(float(edited_wall.get("height") or 0) - float(previous_wall.get("height") or 0)) > 0.5:
+            explicit_wall_ids.add(wid)
+    base_columns = {str(column.get("id")): column for column in base.get("columns") or [] if isinstance(column, dict)}
+    explicit_column_ids = set()
+    auto_height_column_ids = set()
+    for cid, edited_column in {str(column.get("id")): column for column in edited.get("columns") or [] if isinstance(column, dict)}.items():
+        previous_column = base_columns.get(cid)
+        if previous_column is None:
+            if edited_column.get("height") is None:
+                auto_height_column_ids.add(cid)
+        elif abs(float(edited_column.get("height") or 0) - float(previous_column.get("height") or 0)) > 0.5:
+            explicit_column_ids.add(cid)
+    revised, warnings = rebuild_plan(
+        edited, options, explicit_height_ids,
+        base=base, explicit_wall_ids=explicit_wall_ids, explicit_column_ids=explicit_column_ids,
+        auto_height_column_ids=auto_height_column_ids,
+    )
+    # 重建可能按层高裁短洞口或按墙长截短洞口：这些几何变化也必须进入修订记录
+    for opening in revised.get("openings") or []:
+        before_rebuild = edited_openings.get(str(opening.get("id")))
+        if before_rebuild is None:
+            continue
+        parts = []
+        for key, label in (("height", "高"), ("sill", "窗台"), ("width", "宽")):
+            old_val, new_val = float(before_rebuild.get(key) or 0), float(opening.get(key) or 0)
+            if abs(old_val - new_val) > 0.5:
+                parts.append("%s %s → %s" % (label, r(old_val), r(new_val)))
+        if abs(float(before_rebuild.get("offset") or 0) - float(opening.get("offset") or 0)) > 0.5:
+            parts.append("位置")
+        if parts:
+            revisions.append({"kind": "opening", "id": str(opening.get("id")), "action": "changed", "detail": "重建：" + "，".join(parts)})
+    # 只按本次用户实际改过的字段写来源；旧数据用修订记录把 manual 迁移成字段来源
+    for opening in revised.get("openings") or []:
+        oid = str(opening.get("id"))
+        previous = base_openings.get(oid)
+        if previous is None:
+            opening.setdefault("height_source", "user")
+            opening.setdefault("sill_source", "user")
+            continue
+        if oid in explicit_height_ids:
+            opening["height_source"] = "user"
+        if oid in explicit_sill_ids:
+            opening["sill_source"] = "user"
+        legacy = dict(opening, manual=bool(opening.get("manual") or previous.get("manual")))
+        height_protected, sill_protected = plan_storey.opening_protection(legacy, base)
+        if height_protected and not opening.get("height_source"):
+            opening["height_source"] = "user"
+        if sill_protected and not opening.get("sill_source"):
+            opening["sill_source"] = "user"
     mark_manual(revised, revisions)
+    # 人工改过高度的墙：标为人工来源，后续层高调整不再把它当跟随层高的墙
+    for wall in revised.get("walls") or []:
+        if str(wall.get("id")) in explicit_wall_ids:
+            wall["height_source"] = "user"
+    # 人工改高或明确指定高度的新增柱标为人工；只放置位置/截面、自动补高的新增柱跟随层高
+    for column in revised.get("columns") or []:
+        cid = str(column.get("id"))
+        if cid in auto_height_column_ids:
+            column["height_source"] = "storey"
+        elif cid not in base_columns or cid in explicit_column_ids:
+            column["height_source"] = "user"
     effects = side_effects(base, revised)
     issue_marks = review_issue_marks(edited)
     revised["storey"] = dict(

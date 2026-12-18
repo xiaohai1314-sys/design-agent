@@ -233,8 +233,9 @@ class PipelineTests(unittest.TestCase):
 
     def test_single_storey_stair_starts_on_intact_floor(self):
         hole = [[100, 100], [1500, 100], [1500, 2600], [100, 2600]]
-        self.plan['stairs'] = [{'id': 'S', 'box': hole, 'hole': hole,
-                                'flights': [{'steps': [{'polygon': hole, 'z0': 0, 'z1': 150}]}]}]
+        self.plan['stairs'] = [{'id': 'S', 'type': 'straight', 'box': hole, 'hole': hole,
+                                'risers': 2, 'riser_height': 1500, 'tread': 250,
+                                'flights': [{'steps': [{'polygon': hole, 'z0': 0, 'z1': 1500}]}]}]
         self.plan['rooms'][0]['stair_cuts'] = [{'stair': 'S', 'polygon': hole}]
         self.write()
         report = run_pipeline(self.source, self.job)

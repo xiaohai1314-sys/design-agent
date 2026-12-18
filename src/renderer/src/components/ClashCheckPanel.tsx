@@ -29,19 +29,27 @@ interface ClashReport {
   issues?: ClashIssue[]
   errors?: string[]
   summary?: { total?: number; by_pair?: Record<string, number>; by_level?: Record<string, number> }
-  diff?: { new?: ClashIssue[]; existing?: ClashIssue[]; resolved?: ClashIssue[]; counts?: Record<string, number> }
+  diff?: {
+    new?: ClashIssue[]
+    existing?: ClashIssue[]
+    resolved?: ClashIssue[]
+    unverified?: (ClashIssue & { unverified_reason?: string })[]
+    counts?: Record<string, number>
+  }
 }
 
 const DIFF_STYLE: Record<string, string> = {
   new: 'bg-rose-100 text-rose-700',
   existing: 'bg-amber-100 text-amber-700',
-  resolved: 'bg-emerald-100 text-emerald-700'
+  resolved: 'bg-emerald-100 text-emerald-700',
+  unverified: 'bg-slate-200 text-slate-700'
 }
 
 const DIFF_LABEL: Record<string, string> = {
   new: '新增',
   existing: '仍存在',
-  resolved: '已消除'
+  resolved: '已消除',
+  unverified: '无法复核'
 }
 
 function fileName(path: string): string {
@@ -88,6 +96,7 @@ export function ClashCheckPanel({ filePath, title, onSelectPreview }: ClashCheck
 
   const issues = report.issues ?? []
   const diff = report.diff
+  const unverifiedIssues = diff?.unverified ?? []
   const glbPath = resolveClashGlbPath(filePath, report)
   const summary = report.summary ?? {}
 
@@ -122,7 +131,7 @@ export function ClashCheckPanel({ filePath, title, onSelectPreview }: ClashCheck
 
         {diff && (
           <div className="flex items-center gap-2 flex-wrap">
-            {(['new', 'existing', 'resolved'] as const).map((key) => (
+            {(['new', 'existing', 'resolved', 'unverified'] as const).map((key) => (
               <span key={key} className={clsx('px-2 py-0.5 rounded-full text-[11px] font-medium', DIFF_STYLE[key])}>
                 {DIFF_LABEL[key]} {diff.counts?.[key] ?? diff[key]?.length ?? 0}
               </span>
@@ -130,9 +139,13 @@ export function ClashCheckPanel({ filePath, title, onSelectPreview }: ClashCheck
           </div>
         )}
 
-        {issues.length === 0 ? (
+        {issues.length === 0 && unverifiedIssues.length === 0 ? (
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-700">
             未发现跨专业碰撞。
+          </div>
+        ) : issues.length === 0 ? (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-slate-700">
+            本次检查未发现新碰撞，但有 {unverifiedIssues.length} 项上次碰撞无法复核，不能视为已消除。
           </div>
         ) : (
           <div className="space-y-2">
@@ -161,6 +174,18 @@ export function ClashCheckPanel({ filePath, title, onSelectPreview }: ClashCheck
                     <span className="break-all">{issue.view.label}</span>
                   </div>
                 )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {unverifiedIssues.length > 0 && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
+            <div className="font-medium text-slate-700">无法复核的上次碰撞（不能视为已消除）</div>
+            {unverifiedIssues.map((issue, index) => (
+              <div key={`${issue.id ?? 'unverified'}-${index}`} className="rounded border border-slate-200 bg-white px-2 py-1 space-y-0.5">
+                <div className="text-secondary-ink">{issue.message ?? issue.id}</div>
+                {issue.unverified_reason && <div className="text-subtle-ink">{issue.unverified_reason}</div>}
               </div>
             ))}
           </div>

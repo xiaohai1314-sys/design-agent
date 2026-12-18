@@ -39,6 +39,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import plan_pricing as pricing  # noqa: E402
 import plan_quantity as pq  # noqa: E402
+import project_change  # noqa: E402
 
 SCHEMA = "design-agent/scheme-evaluation@1"
 BRIEF_SCHEMA = "design-agent/scheme-brief@1"
@@ -92,10 +93,8 @@ def _apply_overrides(plan, overrides):
     overrides = overrides or {}
     height = overrides.get("storey_height_mm")
     if isinstance(height, (int, float)) and height > 0:
-        next_plan.setdefault("storey", {})
-        next_plan["storey"]["height"] = int(round(height))
-        next_plan["storey"]["height_source"] = "user"
-        next_plan["storey"]["height_status"] = "confirmed"
+        # 复用设计变更的通高墙联动：通高墙随层高调整，独立矮墙保留原高
+        project_change._apply_height_to_plan(next_plan, int(round(height)))
     drop = {str(item) for item in (overrides.get("drop_rooms") or [])}
     if drop:
         next_plan["rooms"] = [

@@ -42,21 +42,35 @@ def _profile_budget(profile):
     return None
 
 
-def _match_line(line, alt):
-    applies = alt.get("applies_to") if isinstance(alt.get("applies_to"), dict) else alt
+def _match_line_score(line, alt):
+    """返回匹配得分：显式条件必须全部满足；替代项自身的展示 name 不参与匹配。"""
+    applies = alt.get("applies_to") if isinstance(alt.get("applies_to"), dict) else {}
     code = applies.get("code") or alt.get("code") or alt.get("replaces_code")
-    name = applies.get("name") or alt.get("name_match") or alt.get("replaces")
+    name = applies.get("name") or applies.get("name_match") or alt.get("name_match") or alt.get("replaces")
     basis = applies.get("basis") or alt.get("basis")
-    if code and str(line.get("code") or "") == str(code):
-        return True
-    if basis and str(line.get("basis") or "") == str(basis):
-        return True
+    if not any((code, name, basis)):
+        return None
+    if code and str(line.get("code") or "") != str(code):
+        return None
+    if basis and str(line.get("basis") or "") != str(basis):
+        return None
+    score = 1
+    if code:
+        score = 4
     if name:
         target = str(name)
-        # 替代项自身的 name 不是匹配目标，只有显式 replaces/name_match 才按名称匹配
-        if target and target in str(line.get("name") or ""):
-            return True
-    return False
+        line_name = str(line.get("name") or "")
+        if line_name == target:
+            score = max(score, 3)
+        elif target and target in line_name:
+            score = max(score, 2)
+        else:
+            return None
+    return score
+
+
+def _match_line(line, alt):
+    return _match_line_score(line, alt) is not None
 
 
 def evaluate_alternatives(quote, alternatives):
@@ -67,15 +81,20 @@ def evaluate_alternatives(quote, alternatives):
         if not isinstance(alt, dict):
             continue
         price = alt.get("price")
-        if not isinstance(price, (int, float)) or price < 0:
+        if not isinstance(price, (int, float)) or price <= 0:
             evaluated.append({
                 "id": alt.get("id"),
                 "name": alt.get("name") or "未命名替代项",
                 "applicable": False,
-                "reason": "缺少有效单价",
+                "requires_confirmation": True,
+                "reason": "零价替代需确认有效单价" if price == 0 else "缺少有效单价",
             })
             continue
-        matched = [line for line in lines if _match_line(line, alt)]
+        matched = []
+        for index, line in enumerate(lines):
+            score = _match_line_score(line, alt)
+            if score is not None:
+                matched.append((score, index, line))
         if not matched:
             evaluated.append({
                 "id": alt.get("id"),
@@ -84,8 +103,22 @@ def evaluate_alternatives(quote, alternatives):
                 "reason": "当前报价中没有匹配的清单项",
             })
             continue
-        # 一个替代项通常替换一个清单项；匹配多项时只替换第一项，避免重复计算节省额
-        line = matched[0]
+        best_score = max(item[0] for item in matched)
+        best = [item for item in matched if item[0] == best_score]
+        if len(best) > 1:
+            evaluated.append({
+                "id": alt.get("id"),
+                "name": alt.get("name") or "未命名替代项",
+                "applicable": False,
+                "reason": "匹配到多个报价行，请用 code 指定唯一清单项",
+                "candidates": [
+                    {"line_index": index, "code": line.get("code"), "name": line.get("name")}
+                    for _score, index, line in best
+                ],
+            })
+            continue
+        # 每个替代项只替换一个唯一匹配的清单项
+        _score, line_index, line = best[0]
         waste = alt.get("waste", line.get("waste", 0))
         new_amount = pricing.line_amount(line.get("qty", 0), waste, price)
         old_amount = float(line.get("amount") or 0)
@@ -94,6 +127,7 @@ def evaluate_alternatives(quote, alternatives):
             "id": alt.get("id") or alt.get("code") or alt.get("name"),
             "name": alt.get("name") or "未命名替代项",
             "target": {
+                "line_index": line_index,
                 "code": line.get("code"),
                 "name": line.get("name"),
                 "spec": line.get("spec"),
@@ -111,6 +145,26 @@ def evaluate_alternatives(quote, alternatives):
         })
     evaluated.sort(key=lambda item: (not item.get("applicable"), -float(item.get("saving") or 0)))
     return evaluated
+
+
+def project_quote(quote, selections):
+    """按最终清单重算直接费、费用与总价，避免逐项扣减节省额造成重复计算或忽略费率。"""
+    lines = [dict(line) for line in quote.get("lines") or []]
+    for item in selections:
+        target = item.get("target") or {}
+        index = target.get("line_index")
+        if not isinstance(index, int) or index < 0 or index >= len(lines):
+            continue
+        line = lines[index]
+        line["price"] = float(item.get("price") or 0)
+        line["waste"] = float(item.get("waste") or 0)
+        line["amount"] = pricing.line_amount(line.get("qty", 0), line["waste"], line["price"])
+    subtotal = pricing.amount_sum(line.get("amount", 0) for line in lines)
+    fees = []
+    for fee in quote.get("fees") or []:
+        fees.append({**fee, "amount": pricing.fee_amount(subtotal, float(fee.get("rate") or 0))})
+    total = pricing.amount_sum([subtotal, *(fee.get("amount", 0) for fee in fees)])
+    return {"lines": lines, "subtotal": subtotal, "fees": fees, "total": total}
 
 
 def check_budget(plan, prices=None, budget=None, alternatives=None, currency=None):
@@ -201,27 +255,46 @@ def check_budget(plan, prices=None, budget=None, alternatives=None, currency=Non
     status = "satisfied" if satisfied else "over_budget"
     evaluated = evaluate_alternatives(quote, alt_items)
     recommended = []
-    remaining_gap = gap
+    projected = project_quote(quote, [])
     if not satisfied:
+        # 同一报价行（按 line_index 唯一标识）至多选择一个替代项；每组取节省额最高者
+        best_by_line = {}
         for item in evaluated:
             if not item.get("applicable") or float(item.get("saving") or 0) <= 0:
                 continue
-            recommended.append(item)
-            remaining_gap = pricing.amount_sum([max(0.0, remaining_gap - float(item["saving"]))])
-            if remaining_gap <= 0:
+            index = (item.get("target") or {}).get("line_index")
+            if index is None:
+                continue
+            current = best_by_line.get(index)
+            if current is None or float(item["saving"]) > float(current["saving"]):
+                best_by_line[index] = item
+        candidates = sorted(
+            best_by_line.values(),
+            key=lambda item: (-float(item.get("saving") or 0), str(item.get("id") or "")),
+        )
+        for item in candidates:
+            trial = recommended + [item]
+            projected = project_quote(quote, trial)
+            recommended = trial
+            if projected["total"] <= budget + 1e-9:
                 break
+        if not recommended:
+            projected = project_quote(quote, [])
+    projected_total = float(projected["total"])
+    remaining_gap = 0.0 if projected_total <= budget + 1e-9 else pricing.amount_sum([projected_total - budget])
     if satisfied:
         message = "报价完整且总价 %s %s 未超过预算 %s %s。" % (
             f"{float(total):,.2f}", quote.get("currency") or "CNY", f"{budget:,.2f}", quote.get("currency") or "CNY"
         )
-    elif recommended and remaining_gap <= 0:
-        message = "超预算 %s %s；按推荐替代项调整后可压回预算内。" % (
-            f"{gap:,.2f}", quote.get("currency") or "CNY"
+    elif recommended and projected_total <= budget + 1e-9:
+        message = "超预算 %s %s；按推荐替代项调整后预计总价 %s %s，可压回预算内。" % (
+            f"{gap:,.2f}", quote.get("currency") or "CNY", f"{projected_total:,.2f}", quote.get("currency") or "CNY"
         )
     elif recommended:
-        message = "超预算 %s %s；现有替代项最多节省 %s，仍差 %s，需要进一步调整范围或补充替代项。" % (
+        saved = pricing.amount_sum([float(total), -projected_total])
+        message = "超预算 %s %s；现有替代项最多节省 %s，预计总价 %s，仍差 %s，需要进一步调整范围或补充替代项。" % (
             f"{gap:,.2f}", quote.get("currency") or "CNY",
-            f"{pricing.amount_sum([gap - remaining_gap]):,.2f}", f"{remaining_gap:,.2f}",
+            f"{saved:,.2f}", f"{projected_total:,.2f}", f"{remaining_gap:,.2f}",
         )
     else:
         message = "超预算 %s %s；当前没有可用的替代项，请补充材料/工艺替代方案或调整设计范围。" % (
@@ -237,6 +310,7 @@ def check_budget(plan, prices=None, budget=None, alternatives=None, currency=Non
         "currency": quote.get("currency") or currency or "CNY",
         "total": total,
         "gap": gap,
+        "projected_total": projected_total,
         "message": message,
         "missing": [],
         "unpriced": [],

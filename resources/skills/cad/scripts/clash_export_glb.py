@@ -66,6 +66,8 @@ def _clash_entries(report):
         add(issue, status_by_id.get(issue.get("id")) if diff else None)
     for issue in diff.get("resolved") or []:
         add(issue, "resolved")
+    for issue in diff.get("unverified") or []:
+        add(issue, "unverified")
     return by_component
 
 

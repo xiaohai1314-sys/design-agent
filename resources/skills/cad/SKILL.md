@@ -47,7 +47,7 @@ python <技能目录>/scripts/plan_extract.py 平面图.dwg [--frame N | --bbox 
 python <技能目录>/scripts/plan_catalog.py 项目图纸目录 [--out catalog.json] [--with-entities]
 ```
 
-- **门窗表核对**：图纸里带门窗表时，`plan_extract.py` 会自动解析门窗表图框并与平面洞口逐项核对，把证据与冲突写入 `plan.json` 的 `opening_evidence`（漏项、数量不符、尺寸不符、表外洞口），错误同时进入 `warnings`。也可单独运行 `plan_schedule.py <图纸> --plan <plan.json>`；立面校准后的窗台/窗高会带 `sill_source=height_source=elevation` 标记，随证据一并保留。
+- **门窗表核对**：图纸里带门窗表时，`plan_extract.py` 会自动解析门窗表图框并与平面洞口逐项核对，把证据与冲突写入 `plan.json` 的 `opening_evidence`（漏项、数量不符、尺寸不符、表外洞口），错误同时进入 `warnings`。也可单独运行 `plan_schedule.py <图纸> --plan <plan.json>`；立面校准后的窗台/窗高会带 `sill_source=height_source=elevation` 标记，随证据一并保留。门窗表按范围核对：整楼表（`scope=building`、图名含整楼/全楼，或整楼输入下未注明楼层）先汇总各层再核对总数；分层表（条目带 `floor`/`level` 或图名注明楼层）只核对对应楼层；范围未明时给出 `schedule_scope_unknown` 待确认提示，不逐层误报数量。楼层识别支持 `地下一层`/`负一层`/`B1`/`B1层`/`B1F` 等负楼层、`首层`/`底层`，以及 `1~3层`/`1-3层`/`1～3F` 楼层范围（范围表标记 `scope=floor_range` 并写 `floors`/`floor_range`，按范围内各层汇总同编号洞口后核对合计数量，不检查范围外楼层）；图名楼层要求数字/中文后带 `层/F/f/楼` 后缀，避免把 `1号楼` 误认成一层；楼层范围还要求结束楼层带 `层/F/f` 后缀，`1-3号楼三层`、`建施02-05 三层`、`A-01-03 三层` 等楼号/图号区间不会被当作楼层范围，只有明确「楼层」列的单元格允许 `1~3` 无后缀写法；表头识别 `楼层`/`数量` 列，数量优先取数量列并跳过楼层列。
 - 天正常把几十个图幅平铺在同一张图纸边框里。这种图按「带图名的闭合矩形」分幅（图名如「一层平面图」「南立面图」），不是按包含关系——它们全被外面那张图纸边框包着，按嵌套图框的规则会被当成内边框丢掉。所以一份施工图能列出几十个图幅，选平面图那个再提取。
 - 没有图框的图纸按整张处理，行为和以前一样。
 - 输出 `<当前目录>/.design-agent/plans/<图名>.plan.json`：墙体中心线与厚度、挂在墙上的门窗洞口（偏移、宽、窗台、高、平开 / 推拉）、柱（中心、截面、高）、房间轮廓与面积，坐标单位统一为毫米、以外包框左下角为原点。柱是单独输出的——不给的话模型里就没有柱。
@@ -63,16 +63,16 @@ python <技能目录>/scripts/plan_catalog.py 项目图纸目录 [--out catalog.
   - 审核框里有「屋顶」与「场地」页签：
     - 「屋顶」页签：坡屋顶的形式是项目事实，AI 读不出来，**必须让用户在这里定**——点「加屋顶」按建筑外轮廓起头，再画屋脊（两点），选四坡 / 双坡 / 单坡和坡度、挑檐。坡面、斜脊、天沟、山墙由 `plan_roof.py` 按轮廓和屋脊算，确认后写进 plan.json 的 `roofs`。一栋房子可以有多块屋顶。L / T / U 形轮廓用四坡可以整块画；**双坡 / 单坡只适用于没有凹角的轮廓**，凹轮廓要按翼分成几块屋顶、每块各画一条屋脊（工具会报警）。屋面高度以外墙线处的层顶为 0，有挑檐时檐口外沿比层顶低 挑檐×tan(坡度)。
     - 「场地」页签与构件精细属性：可增删改室外直跑 / 三面台阶、直跑 / L 形折返无障碍坡道、入口雨篷、壁柱 / 遮阳翼墙及室外地坪标高，也可在右侧属性栏调整本层层高、门窗样式（含飘窗挑深、分格列数）、栏杆样式与房间类型（普通 / 楼梯间 / 挑空上空），确认后 `plan_revise.py` 自动重算派生三维几何。
-  - 审核过的 plan.json 带 `review.status = confirmed`，人改过的构件带 `manual: true`。`plan_extract` 再往同一路径写会拒绝（防止冲掉人工修改），确实要重来才加 `--force`（工具参数 `force`）；自动识别的原始结果备份在 `<图名>.auto.plan.json`。
+  - 审核过的 plan.json 带 `review.status = confirmed`，人改过的构件带 `manual: true`。人工修改洞口高度/窗台会记录 `height_source=user` / `sill_source=user`（新增洞口两者都记），旧数据只有 `manual` 时结合 `review.revisions` 识别改过的尺寸（排除系统「重建：」自动裁短记录），只改位置/宽度的洞口不锁定高度。精修面板修改本层层高时与项目变更共用 `plan_storey.py` 墙柱规则：跟随层高的墙/自动柱（`height_source=storey` 或高度等于旧层高）在扣柱与派生几何前同步到新层高，独立矮墙、显式异高柱与同次手工改高构件保留原高度并记录来源，来源不明异高柱提示核实；自动提取的墙与柱带 `height_source=storey`，精修新增柱只放置位置/截面、未输入高度时自动补高也记为 `storey` 并随层高同步，确实输入高度或人工改高才记为 `user` 并受保护；删除柱后重画时新柱编号避开原平面全部旧编号（含本次删除的柱），按新增柱处理，不会复用旧编号被误判成人工改高，墙与门窗的删除重画同样不复用旧编号；自动建模验收独立核对来源为 `storey` 的墙柱高度与目标层高，不一致时阻止交付。精修先比较原始平面与本次编辑稿、按用户真正改过的字段标来源再重建：明确输入且超出净高的窗高保留请求值并阻断交付（首次输入与同值重复提交结果一致），只改窗台导致的自动裁短不把窗高标成人工；后续层高调整或无关编辑（如房间改名）重建时，高度受保护的洞口保留原尺寸并提示超高，直到用户调整层高或明确修改洞口；重建产生的裁短/截短等几何变化写入修订记录。`plan_extract` 再往同一路径写会拒绝（防止冲掉人工修改），确实要重来才加 `--force`（工具参数 `force`）；自动识别的原始结果备份在 `<图名>.auto.plan.json`。
   - 修改墙和门窗必须用 `plan_revise` 同步重算房间、柱区段和楼梯洞。自动模式调用该工具继续推进；需要用户裁决时才用 `review_plan`，不要因修正数据无条件弹审核框。
   - 多层：逐层 `plan_extract --frame` 到 `<图名>.<图幅>.plan.json`，按上述条件决定是否人工审核，`plan_building` 可用 `--use-plan 层号=路径` 指定已有平面，避免重复识别。
 
 ### 自动图纸结构白模
 
 - 用户没有指定原生宿主格式、只需三维结构白模时，提取后调用 `auto_model_plan(plan_path)`：工具执行派生数据修复、GLB 导出、真实顶点回读、墙体位置/尺寸/体积、洞口空腔与柱/地面核对。源图纸不改，修复后的源快照、实测和报告随任务包保存。
-- **原图独立核对**：自动建模前会用原始 DWG/DXF 重新提取基线，与当前平面逐项比对，拦截从提取结果删掉/改动洞口、重叠洞口、无效房间轮廓和漏图层；人工审核确认（`review.status=confirmed`）或构件 `manual=true` 的改动记为提示，不当作错误。也可单独运行 `plan_original_check.py --plan <plan.json>`；核对结果写入 `acceptance/original-check.json`。
+- **原图独立核对**：自动建模前会用原始 DWG/DXF 重新提取基线，与当前平面逐项比对，拦截从提取结果删掉/改动洞口、重叠洞口、无效房间轮廓和漏图层；人工审核确认（`review.status=confirmed`）或构件 `manual=true` 的改动记为提示，不当作错误。无原图来源视为手工输入跳过；已记录来源但原图不存在、不可读、重新提取失败或超时会标记 `unverified`（`status=unverified`、`blocking=true`），保留预览但阻断正式交付，恢复原图后可复验。也可单独运行 `plan_original_check.py --plan <plan.json>`；核对结果写入 `acceptance/original-check.json`。
 - `readyToDeliver=true` 后立即 `deliver` 交付返回的 `modelPath`；交付工具会再次实测并检查源数据与模型是否变化。不要停在“脚本已写好”或询问是否继续。
-- **预览与正式交付**：层高仍为默认值或待确认时，自动建模仍会生成可查看的预览模型（`previewReady=true`、`previewOnly=true`），但 `readyToDeliver=false` 且 `deliver` 会拦截；确认层高后重跑 `auto_model_plan` 才能正式交付。
+- **预览与正式交付**：层高仍为默认值或待确认时，自动建模仍会生成可查看的预览模型（`previewReady=true`、`previewOnly=true`），但 `readyToDeliver=false` 且 `deliver` 会拦截；确认层高后重跑 `auto_model_plan` 才能正式交付。`plan_building.py` 未给 `--storey`/`--heights` 且没有有效立面标高依据时，不会把提取默认层高自动提升为已确认，各层保留 `default/pending` 只允许预览；显式层高、有效立面校准或用户确认后才提升状态并保留真实来源。已记录原图来源但原图核对失败时同样只可预览（`nextStep=restore_original_source`、`deliveryBlockers` 列出原因），恢复原图或提供可验证的同版基线后复验。层高降低若使保留原尺寸的人工/图纸来源洞口顶超出层高，自动建模验收会列入 `blockers`，须先裁决洞口尺寸或恢复层高；相邻楼层（含地下一层与首层交界）墙顶与上层楼面重叠/断开同样阻断交付。
 - `readyToDeliver=false` 时按 blockers 修正提取结果后重调；不能改用户硬尺寸来消除偏差。水平或竖直墙扣柱、正交地面扣柱可直接建模并复验。若返回 `review_tangent_source`，先核对图框、图层映射和已有 T3 副本，不能直接忽略未核实图层。斜墙或弧墙扣柱、多层楼梯穿板等未覆盖能力需切换相应宿主，原生模型通过 `check_modeling_gate(job_dir, refresh=true, model_paths=[模型路径])` 登记，再在 deliver 模型项传 `modeling_job_dir`。
 - 这条路径验收的是图纸结构网格，不等于照片还原、施工深化或视觉验收。来源中的默认值与推断项随 assumptions 如实说明。
 - 天正图纸先按下文「注意」里的方法导出 T3 再提取。
@@ -84,7 +84,7 @@ python <技能目录>/scripts/plan_building.py 施工图.dwg --level 1=frame-5 -
 python <技能目录>/scripts/plan_building.py 一层.dwg --level 1=. --elev-file 南立面.dwg --elev-file 1-1剖面图.dwg
 ```
 
-`--auto` 按图名里的层数挑平面（一层 / 二层 / 负一层 / 十一层；屋顶层排到最高层之上；标准层需用 `--level` 指定），同时自动扫描同图中的立面图 / 剖面图图幅（也可用 `--elev-frame` 或跨文件的 `--elev-file` 指定，`--no-auto-elev` 关闭自动扫描）。`plan_elevation.py` 通过标高符号链（`Y → Z`）和轴号配准（`X → 平面轴网`）校准各层真实标高与层高（同步重排各层墙高、柱高与楼梯踏步）、屋面女儿墙真实高度、外窗真实窗台高、楼梯间半层跨层窗（`spanning: lower/upper` 上下两层连贯开洞），并提取室外地坪勒脚、水平挑出腰线 / 檐口线脚（`cornices`）及首层石材基座分色饰面（写入 `building.json` 的 `facade`）。各层优先按轴网交点对齐，无公共轴网时退回外包框左下角对齐。
+`--auto` 按图名里的层数挑平面（一层 / 二层 / 负一层 / 十一层；屋顶层排到最高层之上；标准层需用 `--level` 指定），同时自动扫描同图中的立面图 / 剖面图图幅（也可用 `--elev-frame` 或跨文件的 `--elev-file` 指定，`--no-auto-elev` 关闭自动扫描）。`plan_elevation.py` 通过标高符号链（`Y → Z`）和轴号配准（`X → 平面轴网`）校准各层真实标高与层高（同步重排各层墙高、柱高与楼梯踏步，楼梯踏步/平台/栏杆/楼板洞按新层高重排），并给校准楼层记录 `elevation_source=elevation`；屋面女儿墙真实高度、外窗真实窗台高、楼梯间半层跨层窗（`spanning: lower/upper` 上下两层连贯开洞），并提取室外地坪勒脚、水平挑出腰线 / 檐口线脚（`cornices`）及首层石材基座分色饰面（写入 `building.json` 的 `facade`）。显式给出 `--storey` / `--heights` 时立面只用于校准窗台、女儿墙、腰线与分色，不覆盖人工层高与标高，也不写入 `elevation_source`。各层优先按轴网交点对齐，无公共轴网时退回外包框左下角对齐。自动建模验收会检查相邻楼层竖向连续性：按竖向顺序（地下最低层 → … → 地下一层 → 首层 → 地上各层，含地下室与首层交界）核对墙顶与上层楼面，自动累加或立面校准的相邻楼层出现重叠/断开时列入 `blockers` 并阻止正式交付；明确标注错层/独立标高来源（`elevation_source=user/manual/explicit/design/custom/split/offset/independent`）、下层仅有非通高墙或屋顶层不强制连续。验收同时核对每部楼梯的级数/级高/层高/踏步信息完整性（缺失视为未验收）、梯段数量、踏步总数、每跑步高序列、有效踏面与标高差、双跑中间平台数量/标高/几何、总升高（级数×级高）、末级踏步距楼面、成品网格最高踏步及网格水平顶面覆盖全部踏面/平台，缺失或异常中间踏步与未随层高重排的旧楼梯都会被拦截。校准台 `apply-decisions` 仅在 `floor_heights` 实际改变竖向参数时重算整楼标高与 `storey` 汇总，纯水平平移不覆盖手工/独立/校准标高；显式提交同值层高（含与默认值相同）会写回 `user/confirmed`，工作台预填但未操作的默认值不会自动确认。校准诊断按实时楼层标高核对连续性，冲突解除后移除失效的动态告警；默认层高提示按待确认楼层列表输出：全部楼层均默认 2800 时使用全楼提示，仅部分楼层 `default/pending` 或层高不同时只提示具体待确认层号，确认同值后不再提示。
 - 建模用 sketchup 技能的 `plan_builder.rb`（`plan.json` 和 `building.json` 都能读）；建完把模型实测结果交给 `plan_verify.py` 核对：
 
 ```bash
@@ -230,8 +230,10 @@ python <技能目录>/scripts/project_change.py --root <项目根目录> --actio
 ```
 
 - 影响范围覆盖项目档案、平面/整楼、工程量、报价、汇报与效果图；应用时在 `.design-agent/versions/<version_id>/` 备份被修改的源文件并写入变更清单。
-- 被影响但尚未重算的旧成果列入 `stale`，不能当作最新版交付；层高变更只调整与旧层高一致的墙高，保留人工矮墙等非统一层高墙体。
-- 回滚会恢复该版本修改过的档案与平面文件，并保留回滚记录。
+- 变更绑定项目档案 `plan_file` 指向的活动平面与目标楼层，只修改该平面及活动整楼各层对应的单层平面：显式 `floors[].plan_path` 优先；真实 DXF 的整楼输出没有 `plan_path` 时按楼层来源/几何与同目录单层平面配对，整楼内嵌平面与单层平面同步更新。无关整楼（引用其他备选平面或匹配不上活动平面）及其备选平面不纳入活动构建；跨目录只接受显式 `plan_path` 引用当前平面的整楼，不能因真实 DXF 内嵌平面相似把历史构建整楼当活动整楼；同目录备选方案、方案候选和历史构建目录都不会被一并改写，并在应用后校验其哈希不变。当前平面缺少 `level` 字段时，可从当前整楼楼层归属、文件名楼层标记（如 `L3`）或历史整楼的只读楼层映射判定目标楼层；多个历史整楼给出冲突楼层归属时不按目录排序猜测，直接不修改当前平面并报错；只修改当前活动构建。未绑定 `plan_file` 且存在多个构建目录/多个平面时报歧义；指定楼层在活动构建中零匹配时报错且不生成成功版本记录。修改绑定楼层时同步档案层高、确认状态与 `plan_sha256`；修改其他楼层时保持档案单值层高与绑定平面一致，不制造跨字段冲突；平面为 `default/pending` 时即使显式传入相同数值也会写回 `user/confirmed` 并同步档案，避免状态矛盾。层高变更同步跟随层高的墙、自动柱（提取墙与柱记录 `height_source=storey`）与楼梯踏步/平台/栏杆/楼板洞及房间 `stair_cuts`，整楼内嵌平面同步；精修面板修改层高走同一墙柱跟随规则，自动建模验收会独立拦截来源为 `storey` 但高度与层高不一致的墙柱；删除构件后重画的临时编号会避开原平面全部旧编号（含本次删除的构件），删除与新增分别进入修订记录，重画柱未输入高度仍记为 `storey` 并随层高同步；柱高来源策略由 `plan_storey.py` 与立面校准、楼层合并、校准台共用：`user/manual/explicit/design/custom/calibrated` 等显式来源柱始终保留，`storey/auto/default` 或无来源柱仅在高度仍等于旧层高时随层高同步；标 `storey` 却被改成异高、无来源异高或来源无法识别的柱保留原值并提示核实，提示带具体柱编号并同时写入平面警告、变更预览与应用结果 `warnings`。降低层高时，高度受保护的洞口（`height_source` 为人工或图纸来源 `user/manual/explicit/design/custom/calibrated/elevation/schedule/drawing`，或旧数据 `manual` 且修订记录改过高度）保留原尺寸并提示冲突（构件编号、原高度/窗台、新层高与可用净高），无来源或仅改过位置/宽度的洞口裁短时也提示，裁决前自动建模验收按洞口顶超出层高拦截；精修/校准台修改洞口高度或窗台时分别记录字段来源，房间改名等无关编辑重建不会裁短受保护洞口。整楼变更后若相邻楼层（含地下一层与首层交界）出现墙顶重叠/断开（如保留独立校准标高时改层高），预览与应用 `warnings` 给出具体楼层与偏差并写入整楼警告，自动建模验收将其列为 `blockers` 停止交付；明确错层/独立标高、下层仅有非通高墙或屋顶层不强制连续。楼梯无法按新层高重排时保留原踏步并警告，验收会因总升高/末级/中间踏步不一致拦截正式交付。已有档案内容无法解析时拒绝整次应用并提示内容无效，不覆盖损坏档案。
+- 被影响但尚未重算的旧成果列入 `stale`，变更清单记录各成果变更时的内容哈希与活动平面哈希，交付中心按内容哈希判断是否重算，仅改文件时间无效；层高变更只调整与旧层高一致的墙高，保留人工矮墙等非统一层高墙体。
+- 应用变更与回滚共用事务式写入：写入前捕获全部目标文件与相关版本清单的原始字节；平面/整楼、档案或版本清单任一写入失败时恢复全部已写文件、清理本次新建文件与版本目录并返回失败，不留下无版本记录的改动；若恢复写入也失败，则保留版本备份目录并在错误中列出无法恢复文件与备份位置。原本没有项目档案时首次变更会创建档案并在清单记录 `created`，回滚时以空文档为基线逐字段撤销版本写入内容，保留用户追加的决策/名称等人工信息，仅无人工内容时删除档案恢复到未创建状态。
+- 回滚会恢复该版本修改过的档案与平面文件；每个版本保存修改前备份、修改后快照与按字段记录的改动路径 `field_changes`。回滚先校验当前目标文件存在且可解析，校验备份/修改后快照存在、可解析且哈希与清单 `sha256_before`/`sha256_after` 一致，再完成字段归属判定与目标内容计算；缺失、损坏或哈希不符时拒绝整次操作并指出具体文件。全部目标文件与受影响版本清单纳入同一写入前备份，任一写入失败恢复全部文件并报告无法恢复项，版本回滚记录仅在写入成功后落盘。字段归属按版本操作顺序判断：后续仍未撤销版本写过的字段路径受保护，即使当前值与旧版本写入值相同也保留后续值；已回滚过的版本再次回滚会跳过；延后撤销的旧版本不会被中间已恢复版本截断，回滚当前版本时一并逆序撤销更早的 deferred 版本，因此三次混合变更（层高/材料/层高）按任意顺序全部撤销后都能回到初始值。变更后文件若有人工编辑，回滚对 JSON 做三方合并并只保护上述路径：撤销版本改动（层高/墙体/柱等）同时保留人工改的房间名、项目名、决策等；列表按稳定主键（墙/洞口 `id`、楼层 `level` 等）逐项合并，原有墙恢复旧层高、人工新增的矮墙保留；版本删除的字段（如 `storey_height_plan_mm`）按 base 恢复；版本新增且回滚后已无内容的键（如空 `warnings`/`per_floor`）恢复为不存在。整楼合并后按有效层高重算自动累加标高与 `storey.per_floor` 汇总，保留独立/错层/手工来源（`user/manual/explicit/design/custom/split/offset/independent`）与带 `elevation_source=elevation` 的立面校准标高，变更、回滚与校准台共用 `plan_storey.recompute_building_elevations` 同一判定；重算前区分版本写入与外部人工修改，人工改过的楼层标高在重算时保留并如实提示；完全回到修改前备份时跳过重算并直接恢复原始字节，保留旧版校准的基准偏移（如 40 mm）与哈希，部分回滚以基线首层标高为累加起点。全部撤销恢复原始整楼字节与哈希。平面保留人工编辑时同步重算档案 `plan_sha256`。无人工编辑且最终内容与修改前备份语义一致时直接恢复备份原始字节，保持原文件格式与哈希，避免原工程量被误判过期；无法安全合并时跳过覆盖并提示，不直接丢失人工编辑。回滚记录保留，交付中心据此重算过期状态。
 
 
 ## 多方案自动生成与评估：plan_schemes.py
@@ -242,7 +244,7 @@ python <技能目录>/scripts/project_change.py --root <项目根目录> --actio
 python <技能目录>/scripts/plan_schemes.py --brief 任务书.json --base-plan 基准.plan.json --out .design-agent/report/scheme-evaluation.json
 ```
 
-- 任务书 schema 为 `design-agent/scheme-brief@1`；`variants` 会基于 `base-plan` 复制并应用 `overrides`（`room_names` / `room_functions` / `drop_rooms` / `add_rooms` / `storey_height_mm`）自动生成候选平面，输出到 `--out-dir`（默认 `.design-agent/plans/schemes`）；也可在 `candidates` 直接引用已有 `plan.json`。
+- 任务书 schema 为 `design-agent/scheme-brief@1`；`variants` 会基于 `base-plan` 复制并应用 `overrides`（`room_names` / `room_functions` / `drop_rooms` / `add_rooms` / `storey_height_mm`）自动生成候选平面，输出到 `--out-dir`（默认 `.design-agent/plans/schemes`）；也可在 `candidates` 直接引用已有 `plan.json`。`storey_height_mm` 复用设计变更的通高墙联动：通高墙随新层高调整，独立矮墙保留原高，再重算工程量与成本。
 - 报价不完整（缺项/待补单价）时，若任务书要求预算上限，该候选按硬约束淘汰，不得宣称满足预算。
 - 运行时工具 `plan_schemes` 与脚本一一对应。
 
@@ -256,6 +258,7 @@ python <技能目录>/scripts/plan_budget.py --plan plan.json --prices 单价表
 
 - 替代项可来自替代项文件（`design-agent/budget-alternatives@1`）或单价表的 `alternatives` 字段；每项写 `code` / `applies_to`、`price`、`waste`、`impact`。
 - 报价缺项、无单价或零价时状态为 `incomplete`，`satisfied=false`，必须如实说明不能判定满足预算；只有报价完整且总价不超过预算才是 `satisfied`。
+- 替代项按报价行唯一标识（`target.line_index`）分组，同一报价行至多推荐一个替代项；替代项自身的展示 `name` 不参与匹配，只按显式 `code` / `basis` / `applies_to` / `name_match` / `replaces` 匹配且所有显式条件都满足，匹配多行时拒绝推荐并提示用 `code` 指定；零价替代标记 `requires_confirmation=true`、不进入推荐；按最终清单重算直接费、费用与总价后再给出预算结论（`projected_total` / `remaining_gap`）。
 - 运行时工具 `plan_budget`。
 
 ## 跨专业碰撞检查：clash_check.py
@@ -267,7 +270,7 @@ python <技能目录>/scripts/clash_check.py --model 构件模型.json --previou
 ```
 
 - 输入 schema 为 `design-agent/clash-model@1`：`components` 支持 `box` 或管线 `start`/`end`/`diameter`；默认配对 `beam:duct` 与 `pipe:opening`，可用 `--rules` 调整。
-- 每条冲突带构件编号、楼层、重叠坐标中心/包围盒与视图（`view.level/center/bounds/label`）；复检传 `--previous`，输出 `diff.new / existing / resolved`。
+- 每条冲突带构件编号、楼层、重叠坐标中心/包围盒与视图（`view.level/center/bounds/label`）；复检传 `--previous`，输出 `diff.new / existing / resolved / unverified`。复检会校验构件清单、几何与规则覆盖：构件缺失且无 `deleted_components` / `deleted` 等明确删除记录、缺少有效包围盒/管线几何、规则未覆盖或阈值提高时，旧碰撞标记 `unverified`（报告 `ok=false`），不得当作已消除；每条碰撞记录检出时 `detected_min_volume_mm3`，连续复检按原检出阈值比较当前阈值，不会因上一轮阈值被覆盖而误判已消除；连续多轮复检会继续携带上一轮 `unverified` 旧碰撞；只有两件构件都存在且几何有效、不再相交或有明确删除记录时才关闭。
 - 宿主接入：Blender / SketchUp 的 `geometry_lint` 已支持 `da_kind` 为 `beam` / `duct` / `pipe` / `opening` 的构件（`da_discipline` 可覆盖专业），报告含这些构件时自动附带 `components`，可直接作为 `clash_check.py --model` 的输入复检。
 - 三维回查：`--glb`（或 `clash_export_glb.py`）把 MEP 构件导出为 GLB 白模，每个构件带 `kind=mep`、类别/专业/楼层与 `clashes`（含复检 `diff_status`）；报告记录 `glb` 路径，在预览页打开 `clash-check.json` 可点「3D 查看碰撞」，再点击梁/风管/管线/洞口即显示碰撞卡。
 - 运行时工具 `plan_clash`（默认同时导出 `.design-agent/report/clash-model.glb`）。

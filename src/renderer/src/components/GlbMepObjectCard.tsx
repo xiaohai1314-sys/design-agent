@@ -20,7 +20,8 @@ const KIND_LABELS: Record<string, string> = {
 const DIFF_LABELS: Record<string, string> = {
   new: '新增',
   existing: '仍存在',
-  resolved: '已消除'
+  resolved: '已消除',
+  unverified: '无法复核'
 }
 
 function clashLabel(clash: GlbMepClash): string {
@@ -80,7 +81,9 @@ export const GlbMepObjectCard: React.FC<{ record: GlbDesignAgentObject; onClose?
                 'rounded border px-2 py-1 space-y-0.5',
                 clash.diff_status === 'resolved'
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : 'border-rose-200 bg-rose-50 text-rose-800'
+                  : clash.diff_status === 'unverified'
+                    ? 'border-slate-200 bg-slate-50 text-slate-700'
+                    : 'border-rose-200 bg-rose-50 text-rose-800'
               )}
             >
               <div className="font-medium">

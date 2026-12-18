@@ -81,6 +81,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
   const [buildResult, setBuildResult] = useState<CalibrationBuildResult | null>(null)
   const [report, setReport] = useState<CalibrationBuildingReport | null>(null)
   const [draftHeights, setDraftHeights] = useState<Record<string, string>>({})
+  const [heightTouched, setHeightTouched] = useState<Record<string, boolean>>({})
   const [draftOffsets, setDraftOffsets] = useState<Record<string, [string, string]>>({})
   const [draftParapet, setDraftParapet] = useState<string>('')
   const [draftGroundElev, setDraftGroundElev] = useState<string>('')
@@ -293,6 +294,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
       offs[String(fl.level)] = ['0', '0']
     }
     setDraftHeights(hs)
+    setHeightTouched({})
     setDraftOffsets(offs)
     setDraftParapet(rep.facade.parapet_height != null ? String(Math.round(rep.facade.parapet_height)) : '')
     setDraftGroundElev(rep.facade.ground_elevation != null ? String(Math.round(rep.facade.ground_elevation)) : '')
@@ -363,7 +365,7 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
         floor_offsets: {},
         opening_overrides: []
       }
-      const ignoredHeights = collectHeightDecisions(report, draftHeights, decisions)
+      const ignoredHeights = collectHeightDecisions(report, draftHeights, decisions, heightTouched)
       for (const fl of report.floors) {
         const lk = String(fl.level)
         const [dxS, dyS] = draftOffsets[lk] ?? ['0', '0']
@@ -616,6 +618,8 @@ export const CalibrationWorkbench: React.FC<CalibrationWorkbenchProps> = ({
           setDraftGroundElev={setDraftGroundElev}
           draftHeights={draftHeights}
           setDraftHeights={setDraftHeights}
+          heightTouched={heightTouched}
+          setHeightTouched={setHeightTouched}
           draftOffsets={draftOffsets}
           setDraftOffsets={setDraftOffsets}
           overlayBaseLevel={overlayBaseLevel}

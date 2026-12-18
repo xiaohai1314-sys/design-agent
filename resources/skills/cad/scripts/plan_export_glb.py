@@ -570,11 +570,13 @@ def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
 
     # 5. 室内楼梯
     for st in stairs:
+        mb.begin_object('stair', st.get('id'))
         for flt in st.get("flights") or []:
             for step in flt.get("steps") or []:
                 mb.add_prism("DA_Stair", step.get("polygon"), z_base + float(step.get("z0", 0)), z_base + float(step.get("z1", 150)))
         for ld in st.get("landings") or []:
             mb.add_prism("DA_Stair", ld.get("polygon"), z_base + float(ld.get("z0", 0)), z_base + float(ld.get("z1", 150)))
+        mb.end_object()
 
     # 6. 栏杆 / 栏板
     for rl in railings:

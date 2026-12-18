@@ -14,6 +14,7 @@ from plan_mesh_cuts import floor_grid, validate_spans
 from plan_export_glb import export_plan_or_building_to_glb
 from plan_glb_verify import iter_plans, verify_model
 from plan_quantity import height_info
+from plan_storey import building_elevation_conflicts
 import plan_original_check
 
 
@@ -72,6 +73,8 @@ def prepare_source(data):
         if len({f['elevation'] for f in floors}) != len(floors):
             blockers.append('楼层标高重复，不能将不同楼层叠在同一高度')
         floors.sort(key=lambda f: f['elevation'])
+        for conflict in building_elevation_conflicts(data):
+            blockers.append(conflict['message'])
     for level, elevation, plan in iter_plans(data):
         prefix = '第 %s 层：' % level
         if plan.get('units', 'mm') != 'mm':
@@ -103,6 +106,10 @@ def prepare_source(data):
                 if field in ('walls', 'columns') and row.get('height') is None and height:
                     row['height'] = height
                     repairs.append(prefix + object_id + ' 继承已有明确层高')
+                if (field in ('walls', 'columns') and str(row.get('height_source') or '').strip().lower() == 'storey'
+                        and finite(height) and finite(row.get('height')) and abs(float(row['height']) - float(height)) > 1):
+                    blockers.append(prefix + object_id + ' 高度 %s mm 与层高 %s mm 不一致（来源 storey），请同步后再验收' % (
+                        int(round(float(row['height']))), int(round(float(height)))))
                 if field == 'rooms' and len(row.get('polygon') or []) >= 3:
                     if row.get('type') not in ('void', 'stair'):
                         area = abs(polygon_area(row['polygon'])) / 1e6
@@ -137,6 +144,9 @@ def prepare_source(data):
                     if ((finite(row.get('width')) and row['width'] <= 1)
                             or (finite(row.get('height')) and row['height'] < 100)):
                         blockers.append(prefix + object_id + ' 洞口尺寸不足以生成有效几何')
+                    if (finite(height) and finite(row.get('sill')) and finite(row.get('height'))
+                            and row['sill'] + row['height'] > float(height) + 1):
+                        blockers.append(prefix + object_id + ' 洞口顶超出层高（层高 %s mm），需裁决后重新验收' % int(round(float(height))))
             plan[field] = unique
         if blockers:
             continue
@@ -205,16 +215,29 @@ def run_pipeline(source, job_dir, verify_only=False):
         assumptions.extend(str(note) for note in data.get('assumptions', []))
     # 原图独立核对：重新提取原始 DWG/DXF 的洞口基线，拦截从提取结果里删窗/改尺寸等模型与源数据自洽但原图不一致的情况
     original_check = None
+    delivery_blockers = []
     if not blockers:
         try:
             original_check = plan_original_check.check_data(data)
             for issue in original_check.get('issues') or []:
                 if issue.get('severity') == 'error':
-                    blockers.append('原图独立核对：' + str(issue.get('message') or issue.get('kind')))
+                    message = '原图独立核对：' + str(issue.get('message') or issue.get('kind'))
+                    if issue.get('kind') == 'original_unverified':
+                        # 已记录原图来源但核对失败：模型仍可预览，正式交付须恢复原图或提供可验证的同版基线
+                        delivery_blockers.append(message)
+                    else:
+                        blockers.append(message)
             for skipped in original_check.get('skipped') or []:
+                if skipped.get('blocking'):
+                    continue
                 assumptions.append('原图独立核对未执行：' + str(skipped.get('reason')))
         except Exception as error:
-            assumptions.append('原图独立核对未执行：' + str(error))
+            if plan_original_check.has_recorded_source(data):
+                delivery_blockers.append(
+                    '原图独立核对：已记录原图来源但核对过程失败：%s。请恢复原图或提供可验证的同版基线后重新复验' % error
+                )
+            else:
+                assumptions.append('原图独立核对未执行：' + str(error))
     if verify_only:
         previous = json.loads(report_path.read_text(encoding='utf-8'))
         if previous.get('readyToDeliver') is not True or previous.get('blockers') != []:
@@ -243,6 +266,8 @@ def run_pipeline(source, job_dir, verify_only=False):
     preview_ready = not blockers
     if blockers:
         next_step = 'repair_source_or_use_host'
+    elif delivery_blockers:
+        next_step = 'restore_original_source'
     elif pending_confirmations:
         next_step = 'confirm_height'
     else:
@@ -252,15 +277,16 @@ def run_pipeline(source, job_dir, verify_only=False):
         if any('天正（Tangent）自定义对象' in note for note in assumptions):
             next_step = 'review_tangent_source'
             blockers.append('图层覆盖未通过且源图有天正对象读取警告。先核对楼层与图层映射，检查是否有天正“图形导出”的 T3 普通 DWG 副本可重新提取。')
-    all_blockers = list(dict.fromkeys(blockers + pending_confirmations))
+    all_blockers = list(dict.fromkeys(blockers + delivery_blockers + pending_confirmations))
     report = {
         'schema': 'design-agent/automatic-model@1', 'inputPath': str(source),
         'inputSha256': input_hash, 'sourcePath': str(prepared),
         'sourceSha256': sha256(prepared) if prepared.exists() else None,
         'modelPath': str(model), 'modelSha256': sha256(model) if model.exists() else None,
-        'readyToDeliver': preview_ready and not pending_confirmations,
+        'readyToDeliver': preview_ready and not pending_confirmations and not delivery_blockers,
         'previewReady': preview_ready,
-        'previewOnly': preview_ready and bool(pending_confirmations),
+        'previewOnly': preview_ready and bool(pending_confirmations or delivery_blockers),
+        'deliveryBlockers': delivery_blockers,
         'pendingConfirmations': pending_confirmations,
         'blockers': all_blockers,
         'repairs': repairs, 'assumptions': assumptions,
@@ -270,8 +296,12 @@ def run_pipeline(source, job_dir, verify_only=False):
         'triangles': verified['triangles'] if verified else 0,
         **({'originalCheck': {
             'ok': original_check['ok'],
+            'status': original_check.get('status'),
+            'blocking': bool(original_check.get('unverified')),
             'summary': original_check.get('summary'),
             'issues': original_check.get('issues') or [],
+            'unverified': original_check.get('unverified') or [],
+            'skipped': original_check.get('skipped') or [],
         }} if original_check else {}),
     }
     if not verify_only:

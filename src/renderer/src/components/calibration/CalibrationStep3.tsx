@@ -18,6 +18,8 @@ export const CalibrationStep3: React.FC<
     setDraftGroundElev: (v: string) => void
     draftHeights: Record<string, string>
     setDraftHeights: React.Dispatch<React.SetStateAction<Record<string, string>>>
+    heightTouched: Record<string, boolean>
+    setHeightTouched: React.Dispatch<React.SetStateAction<Record<string, boolean>>>
     draftOffsets: Record<string, [string, string]>
     setDraftOffsets: React.Dispatch<React.SetStateAction<Record<string, [string, string]>>>
     overlayBaseLevel: number | null
@@ -45,6 +47,8 @@ export const CalibrationStep3: React.FC<
   setDraftGroundElev,
   draftHeights,
   setDraftHeights,
+  heightTouched,
+  setHeightTouched,
   draftOffsets,
   setDraftOffsets,
   overlayBaseLevel,
@@ -183,8 +187,12 @@ export const CalibrationStep3: React.FC<
                       <input
                         type="number"
                         value={draftHeights[lk] ?? String(fl.height)}
-                        onChange={(e) => setDraftHeights((p) => ({ ...p, [lk]: e.target.value }))}
-                        className="w-24 px-2 py-0.5 rounded border border-line-strong text-right"
+                        onChange={(e) => {
+                          setDraftHeights((p) => ({ ...p, [lk]: e.target.value }))
+                          setHeightTouched((p) => ({ ...p, [lk]: true }))
+                        }}
+                        className={clsx('w-24 px-2 py-0.5 rounded border text-right', heightTouched[lk] ? 'border-brand' : 'border-line-strong')}
+                        title={heightTouched[lk] ? '已修改：应用时写入并确认为人工层高' : '预填当前层高；未修改时不会自动确认默认值'}
                       />
                     </td>
                     <td className="py-2 pr-2">

@@ -163,30 +163,110 @@ def _check_rooms_and_coverage(level, plan, issues):
         })
 
 
+def has_recorded_source(data):
+    """是否存在已记录的原图来源（用于区分手工无来源与来源失联）。"""
+    return any(bool((plan.get("source") or {}).get("file")) for _level, plan in _iter_plans(data))
+
+
+def _unverified_report(level, reason, message, *, source=None, frame=None, plan=None):
+    """已记录原图来源但无法核对：返回阻断正式交付的 unverified 报告。"""
+    issue = {
+        "kind": "original_unverified",
+        "severity": "error",
+        "reason": reason,
+        "floor": level,
+        "message": message,
+    }
+    if source is not None:
+        issue["source"] = str(source)
+    return {
+        "schema": SCHEMA,
+        "ok": False,
+        "status": "unverified",
+        "blocking": True,
+        "skipped": message,
+        "skipped_reason": reason,
+        "source": str(source) if source is not None else None,
+        "frame": frame,
+        "floor": level,
+        "issues": [issue],
+        "evidence": [],
+        "summary": {
+            "errors": 1,
+            "warnings": 0,
+            "evidence": 0,
+            "baseline_openings": 0,
+            "plan_openings": len((plan or {}).get("openings") or []),
+        },
+    }
+
+
 def check_plan(plan, *, level="1", source_override=None, frame_override=None, tolerance=20, timeout=180):
-    """对比单个 plan 与原图重新提取的基线；无原图来源时返回 skipped。"""
+    """对比单个 plan 与原图重新提取的基线。
+
+    无原图来源视为手工/无来源输入，返回 not_applicable 并跳过；
+    已记录来源但原图缺失、不可读、提取失败或超时返回 unverified 错误，阻断正式交付。
+    """
     source = plan.get("source") or {}
     source_file = source_override or source.get("file")
     if not source_file:
-        return {"schema": SCHEMA, "ok": True, "skipped": "缺少原图来源，未做原图独立核对", "issues": [], "summary": {"errors": 0, "warnings": 0, "evidence": 0}}
-    source_path = Path(source_file)
-    if not source_path.exists():
-        return {"schema": SCHEMA, "ok": True, "skipped": "原图不存在：%s" % source_file, "issues": [], "summary": {"errors": 0, "warnings": 0, "evidence": 0}}
+        return {
+            "schema": SCHEMA,
+            "ok": True,
+            "status": "not_applicable",
+            "blocking": False,
+            "skipped": "缺少原图来源，未做原图独立核对",
+            "skipped_reason": "no_source",
+            "issues": [],
+            "summary": {"errors": 0, "warnings": 0, "evidence": 0},
+        }
     frame = frame_override if frame_override is not None else source.get("frame")
+    source_path = Path(source_file)
+    try:
+        exists = source_path.exists()
+        readable = source_path.is_file() if exists else False
+    except OSError as error:
+        return _unverified_report(
+            level, "source_unreadable",
+            "已记录原图来源但无法访问：%s（%s）。请恢复原图访问后重新复验，或提供可验证的同版基线" % (source_file, error),
+            source=source_path, frame=frame, plan=plan,
+        )
+    if not exists:
+        return _unverified_report(
+            level, "source_missing",
+            "已记录原图来源但原图不存在：%s。请恢复原图后重新复验，或提供可验证的同版基线" % source_file,
+            source=source_path, frame=frame, plan=plan,
+        )
+    if not readable:
+        return _unverified_report(
+            level, "source_unreadable",
+            "已记录原图来源但不是可读取的文件：%s。请恢复原图后重新复验，或提供可验证的同版基线" % source_file,
+            source=source_path, frame=frame, plan=plan,
+        )
 
     issues = []
     evidence = []
     try:
         with tempfile.TemporaryDirectory(prefix="plan-original-check-") as tmp:
             baseline = _extract_baseline(plan, source_path, frame, tmp, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return _unverified_report(
+            level, "extraction_timeout",
+            "已记录原图来源但重新提取超时：%s。请确认原图可读后重新复验" % source_file,
+            source=source_path, frame=frame, plan=plan,
+        )
+    except OSError as error:
+        return _unverified_report(
+            level, "source_unreadable",
+            "已记录原图来源但读取失败：%s（%s）。请恢复原图访问后重新复验，或提供可验证的同版基线" % (source_file, error),
+            source=source_path, frame=frame, plan=plan,
+        )
     except Exception as error:
-        return {
-            "schema": SCHEMA,
-            "ok": True,
-            "skipped": "原图重新提取失败，未完成独立核对：%s" % error,
-            "issues": [],
-            "summary": {"errors": 0, "warnings": 0, "evidence": 0},
-        }
+        return _unverified_report(
+            level, "extraction_failed",
+            "已记录原图来源但重新提取失败：%s（%s）。请恢复原图或提供可验证的同版基线后重新复验" % (source_file, error),
+            source=source_path, frame=frame, plan=plan,
+        )
 
     confirmed = _is_confirmed(plan)
     baseline_openings = list(baseline.get("openings") or [])
@@ -267,6 +347,8 @@ def check_plan(plan, *, level="1", source_override=None, frame_override=None, to
     return {
         "schema": SCHEMA,
         "ok": not errors,
+        "status": "passed" if not errors else "failed",
+        "blocking": False,
         "source": str(source_path),
         "frame": frame,
         "floor": level,
@@ -293,24 +375,49 @@ def check_data(data, *, source_override=None, frame_override=None, tolerance=20,
     issues = []
     evidence = []
     skipped = []
+    unverified = []
     for report in reports:
         issues.extend(report.get("issues") or [])
         evidence.extend(report.get("evidence") or [])
         if report.get("skipped"):
-            skipped.append({"floor": report.get("floor"), "reason": report["skipped"]})
+            entry = {
+                "floor": report.get("floor"),
+                "reason": report["skipped"],
+                "code": report.get("skipped_reason"),
+                "blocking": bool(report.get("blocking")),
+            }
+            skipped.append(entry)
+            if report.get("blocking"):
+                unverified.append({
+                    "floor": report.get("floor"),
+                    "reason": report.get("skipped_reason"),
+                    "source": report.get("source"),
+                    "message": report["skipped"],
+                })
     errors = [issue for issue in issues if issue["severity"] == "error"]
+    if unverified:
+        status = "unverified"
+    elif errors:
+        status = "failed"
+    elif any(report.get("status") == "passed" for report in reports):
+        status = "passed"
+    else:
+        status = "not_applicable"
     return {
         "schema": SCHEMA,
         "ok": not errors,
+        "status": status,
         "issues": issues,
         "evidence": evidence,
         "skipped": skipped,
+        "unverified": unverified,
         "summary": {
             "floors": len(reports),
             "errors": len(errors),
             "warnings": len([issue for issue in issues if issue["severity"] == "warning"]),
             "info": len([issue for issue in issues if issue["severity"] == "info"]),
             "evidence": len(evidence),
+            "unverified": len(unverified),
         },
     }
 

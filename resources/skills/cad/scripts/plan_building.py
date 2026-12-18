@@ -336,7 +336,7 @@ def main():
             if path is not None:
                 plan = json.loads(Path(path).read_text(encoding="utf-8"))
                 if lvl_h:
-                    plan_elevation.update_plan_storey_height(plan, float(lvl_h))
+                    plan_elevation.update_plan_storey_height(plan, float(lvl_h), source="user", status="confirmed")
                 used_reviewed.append((level, str(Path(path).resolve()), (plan.get("review") or {}).get("count", 0)))
                 return plan
             lvl_extra = list(extra)
@@ -354,8 +354,15 @@ def main():
         for level, name, frame, plan in plans:
             if args.building_type:
                 plan["building_type"] = args.building_type
-            fh = float(per_level_h.get(level) or base_storey or (plan.get("storey") or {}).get("height") or fallback_storey)
-            plan_elevation.update_plan_storey_height(plan, fh)
+            explicit_h = per_level_h.get(level) or base_storey
+            plan_storey_height = (plan.get("storey") or {}).get("height")
+            fh = float(explicit_h or plan_storey_height or fallback_storey)
+            if explicit_h:
+                # 用户显式给出层高：确认为人工指定，不沿用提取时的默认待确认状态
+                plan_elevation.update_plan_storey_height(plan, fh, source="user", status="confirmed")
+            elif plan_storey_height is None:
+                plan["storey"] = dict(plan.get("storey") or {}, height=fh, height_source="default", height_status="pending")
+            # 未给层高且没有立面依据时，保留平面原有的待确认/默认来源，等立面校准或用户确认后再提升
             floors.append(
                 {
                     "level": level,
@@ -416,12 +423,8 @@ def main():
             elev_views.extend(plan_elevation.collect_elevation_views_from_file(Path(ef)))
         if elev_views:
             if args.storey or args.heights:
-                # 用户显式指定了层高时，只拿立面校准窗台、女儿墙、腰线与分色，不覆盖人工给的层高
-                saved_specs = [(f["level"], f["elevation"], f["height"]) for f in floors]
-                plan_elevation.apply_elevations_to_building(building, elev_views)
-                for (lvl, elv, fh), fl in zip(saved_specs, floors):
-                    fl["elevation"], fl["height"] = elv, fh
-                    plan_elevation.update_plan_storey_height(fl["plan"], fh)
+                # 用户显式指定了层高时，只拿立面校准窗台、女儿墙、腰线与分色，不覆盖人工给的层高与标高
+                plan_elevation.apply_elevations_to_building(building, elev_views, apply_heights=False)
             else:
                 plan_elevation.apply_elevations_to_building(building, elev_views)
         storey = building["storey"]["height"]

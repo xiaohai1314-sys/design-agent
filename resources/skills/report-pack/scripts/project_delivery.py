@@ -228,48 +228,148 @@ def _scan_mismatches(root, report_dir, plan_path, plan_hash, profile_data, expec
     return mismatched, active_quote, bound_quantity
 
 
-def _stale_from_versions(root):
-    versions_dir = Path(root) / ".design-agent" / "versions"
-    stale = []
+def _artifact_plan_hash(path):
+    """读取成果内嵌的活动平面哈希；无法判断时返回 None。"""
+    suffix = Path(path).suffix.lower()
+    if suffix == ".json":
+        doc = _load_json(path)
+        if not isinstance(doc, dict):
+            return None
+        source = doc.get("source") if isinstance(doc.get("source"), dict) else {}
+        if source.get("planSha256"):
+            return str(source["planSha256"])
+        ref = doc.get("quantity_json")
+        if ref:
+            quantity_path = ps._resolve_ref(ref, Path(path).parent)
+            if quantity_path and Path(quantity_path).is_file():
+                quantity = _load_json(quantity_path)
+                if isinstance(quantity, dict):
+                    qsource = quantity.get("source") if isinstance(quantity.get("source"), dict) else {}
+                    if qsource.get("planSha256"):
+                        return str(qsource["planSha256"])
+        return None
+    if suffix in (".xlsx", ".xls"):
+        meta = ps._quote_version(path)
+        if isinstance(meta, dict) and meta.get("planSha256"):
+            return str(meta["planSha256"])
+    return None
+
+
+def _stale_binding_ok(path, plan_hash):
+    if not plan_hash:
+        return True
+    embedded = _artifact_plan_hash(path)
+    if embedded is None:
+        return True
+    return embedded == plan_hash
+
+
+def _stale_from_versions(root, plan_path=None, plan_hash=None):
+    """按仍未撤销的活动版本与内容哈希计算过期成果；已回滚版本不再阻断。"""
+    root = Path(root)
+    versions_dir = root / ".design-agent" / "versions"
+    stale_by_path = {}
     if not versions_dir.is_dir():
-        return stale
-    manifests = sorted(versions_dir.glob("*/manifest.json"))
-    for manifest_path in manifests:
+        return []
+    manifests = []
+    for manifest_path in sorted(versions_dir.glob("*/manifest.json")):
         manifest = _load_json(manifest_path)
         if not isinstance(manifest, dict):
             continue
+        # 已回滚的版本不再产生过期影响；其他未撤销版本仍按各自清单保留
+        if manifest.get("rollbacks"):
+            continue
         created = manifest.get("created_at") or ""
-        try:
-            created_ts = time.mktime(time.strptime(created[:19], "%Y-%m-%dT%H:%M:%S"))
-        except (ValueError, OverflowError):
+        if isinstance(manifest.get("created_ts"), (int, float)):
+            created_ts = float(manifest["created_ts"])
+        else:
             try:
-                created_ts = manifest_path.stat().st_mtime
+                created_ts = time.mktime(time.strptime(created[:19], "%Y-%m-%dT%H:%M:%S"))
+            except (ValueError, OverflowError):
+                try:
+                    created_ts = manifest_path.stat().st_mtime
+                except OSError:
+                    created_ts = 0
+        manifests.append((created_ts, manifest_path, manifest))
+    # 同一成果被多个活动版本标记时，以最新版本为准
+    for created_ts, manifest_path, manifest in sorted(manifests, key=lambda item: item[0], reverse=True):
+        detail_by_key = {}
+        for detail in manifest.get("stale_details") or []:
+            if not isinstance(detail, dict) or not detail.get("path"):
+                continue
+            raw = str(detail["path"])
+            detail_by_key[raw] = detail
+            candidate = Path(raw)
+            if not candidate.is_absolute():
+                candidate = root / candidate
+            try:
+                detail_by_key[str(candidate.resolve())] = detail
             except OSError:
-                created_ts = 0
+                pass
         for raw in manifest.get("stale") or []:
             path = Path(raw)
             if not path.is_absolute():
-                path = Path(root) / path
+                path = root / path
+            try:
+                key = str(path.resolve())
+            except OSError:
+                key = str(path)
+            if key in stale_by_path:
+                continue
+            detail = detail_by_key.get(str(raw)) or detail_by_key.get(str(path)) or detail_by_key.get(key)
+            if detail is not None and "sha256" in detail:
+                expected_hash = detail.get("sha256")
+                if not path.exists():
+                    stale_by_path[key] = {
+                        "path": str(raw),
+                        "version_id": manifest.get("version_id"),
+                        "reason": "设计变更后旧成果已过期且文件不存在",
+                        "rebuild": "按变更后的平面/档案重新生成该成果",
+                    }
+                    continue
+                try:
+                    current_hash = _sha256(path)
+                except OSError:
+                    current_hash = None
+                if expected_hash and current_hash == expected_hash:
+                    stale_by_path[key] = {
+                        "path": str(raw),
+                        "version_id": manifest.get("version_id"),
+                        "reason": "设计变更后尚未重算（文件内容与变更时一致，仅修改时间无效）",
+                        "rebuild": "按最新平面与层高重新生成该成果后再次执行 project_delivery 归档",
+                    }
+                    continue
+                if not _stale_binding_ok(path, plan_hash):
+                    stale_by_path[key] = {
+                        "path": str(raw),
+                        "version_id": manifest.get("version_id"),
+                        "reason": "设计变更后成果未绑定当前活动平面版本，需按最新平面重算",
+                        "rebuild": "按最新平面与层高重新生成该成果后再次执行 project_delivery 归档",
+                    }
+                    continue
+                # 内容已变化且（可校验时）绑定了当前活动平面，视为已重算
+                continue
+            # 兼容旧版清单：没有内容哈希时退回修改时间判断
             if not path.exists():
-                stale.append({
+                stale_by_path[key] = {
                     "path": str(raw),
                     "version_id": manifest.get("version_id"),
                     "reason": "设计变更后旧成果已过期且文件不存在",
                     "rebuild": "按变更后的平面/档案重新生成该成果",
-                })
+                }
                 continue
             try:
                 mtime = path.stat().st_mtime
             except OSError:
                 mtime = 0
             if mtime <= created_ts + 1:
-                stale.append({
+                stale_by_path[key] = {
                     "path": str(raw),
                     "version_id": manifest.get("version_id"),
                     "reason": "设计变更后尚未重算（文件早于变更版本）",
                     "rebuild": "按最新平面与层高重新生成该成果后再次执行 project_delivery 归档",
-                })
-    return stale
+                }
+    return sorted(stale_by_path.values(), key=lambda item: item["path"])
 
 
 def _deliverable_files(report_dir, stages):
@@ -392,7 +492,7 @@ def build_delivery(
         root, report_dir, plan_path if plan_path.is_file() else None,
         plan_hash, profile_data or {}, expected_height, expected_status,
     )
-    stale = _stale_from_versions(root)
+    stale = _stale_from_versions(root, plan_path if plan_path.is_file() else None, plan_hash)
 
     project_name = _safe_name(
         name or (profile_data or {}).get("name") or (profile_data or {}).get("title") or root.name,

@@ -27,6 +27,7 @@ import plan_elevation  # noqa: E402
 import plan_evidence  # noqa: E402
 import plan_extract  # noqa: E402
 import plan_frames  # noqa: E402
+import plan_storey  # noqa: E402
 
 UNIT_NAMES = {0: "未指定(按毫米)", 1: "英寸", 2: "英尺", 4: "毫米", 5: "厘米", 6: "米"}
 IGNORE_TITLE_RE = re.compile(r"说明|目录|门窗表|详图|大样|节点|构造|做法|图例|设计总|节能|消防设计")
@@ -569,36 +570,65 @@ def _build_diagnosis(building):
 
     # 4. 整楼级标高链与女儿墙提示
     for note in building.get("warnings") or []:
-        if "对齐" in note or "轴网" in note:
+        if plan_storey.is_elevation_conflict_warning(note):
+            # 历史动态告警不直接展示，统一由下方按当前楼层标高实时核对
+            continue
+        if "不连续" in note:
+            add_conflict("warn", "storey_height", None, "相邻楼层标高不连续", note, current_choice="plan")
+        elif "对齐" in note or "轴网" in note:
             add_conflict("warn", "alignment", None, "楼层轴网对齐告警", note, current_choice="plan")
         elif "立面" in note or "女儿墙" in note or "层高" in note:
             add_conflict("info", "storey_height", None, "立面校准说明", note, current_choice="elev")
+    for item in plan_storey.building_elevation_conflicts(building):
+        if not any(c.get("detail") == item["message"] for c in conflicts):
+            add_conflict("warn", "storey_height", None, "相邻楼层标高不连续", item["message"], current_choice="plan")
 
-    if elev_meta:
-        if elev_meta.get("parapet_height"):
-            add_conflict(
-                "info",
-                "parapet",
-                None,
-                f"屋面女儿墙高度已按立面校准为 {round(float(elev_meta['parapet_height']))}mm",
-                "平面默认女儿墙高 1100mm，立面/剖面实测值已覆盖屋顶女儿墙；若需恢复默认可切换。",
-                plan_val="1100",
-                elev_val=str(round(float(elev_meta["parapet_height"]))),
-                current_choice="elev",
-            )
-    elif len(floors_out) > 1:
+    if elev_meta and elev_meta.get("parapet_height"):
+        add_conflict(
+            "info",
+            "parapet",
+            None,
+            f"屋面女儿墙高度已按立面校准为 {round(float(elev_meta['parapet_height']))}mm",
+            "平面默认女儿墙高 1100mm，立面/剖面实测值已覆盖屋顶女儿墙；若需恢复默认可切换。",
+            plan_val="1100",
+            elev_val=str(round(float(elev_meta["parapet_height"]))),
+            current_choice="elev",
+        )
+    if len(floors_out) > 1:
         hs = {f["height"] for f in floors_out}
-        if len(hs) == 1 and next(iter(hs)) == 2800.0:
-            add_conflict(
-                "warn",
-                "storey_height",
-                None,
-                "所有楼层均使用默认层高 2800mm（未关联立面/剖面）",
-                "若实际首层挑高或公建层高（如 3600 / 4200mm）不同，请直接在左侧层高表修改。",
-                plan_val="2800",
-                elev_val=None,
-                current_choice="plan",
-            )
+        pending_default = []
+        for fl in building.get("floors") or []:
+            plan_obj = fl.get("plan") if isinstance(fl.get("plan"), dict) else fl
+            st = plan_obj.get("storey") or {}
+            h_source = str(st.get("height_source") or fl.get("height_source") or "").strip().lower()
+            h_status = str(st.get("height_status") or fl.get("height_status") or "").strip().lower()
+            if h_source == "default" or h_status == "pending":
+                pending_default.append((fl.get("level"), float(fl.get("height") or st.get("height") or 0)))
+        if pending_default:
+            if len(pending_default) == len(floors_out) and len(hs) == 1 and next(iter(hs)) == 2800.0:
+                add_conflict(
+                    "warn",
+                    "storey_height",
+                    None,
+                    "所有楼层均使用默认层高 2800mm（未关联立面/剖面）",
+                    "若实际首层挑高或公建层高（如 3600 / 4200mm）不同，请直接在左侧层高表修改。",
+                    plan_val="2800",
+                    elev_val=None,
+                    current_choice="plan",
+                )
+            else:
+                levels_text = "、".join(str(item[0]) for item in pending_default)
+                detail_text = "、".join("第 %s 层 %smm" % (level, round(height)) for level, height in pending_default)
+                add_conflict(
+                    "warn",
+                    "storey_height",
+                    pending_default[0][0],
+                    "第 %s 层仍使用默认层高（待确认）" % levels_text,
+                    "待确认楼层：%s。请确认实际层高后再正式交付。" % detail_text,
+                    plan_val="、".join(str(round(height)) for _level, height in pending_default),
+                    elev_val=None,
+                    current_choice="plan",
+                )
 
     # 提取女儿墙高度与室外地坪标高
     parapet_h = elev_meta.get("parapet_height")
@@ -676,14 +706,22 @@ def cmd_apply_decisions(args):
     def _plan_of(fl_item):
         return fl_item.get("plan") if isinstance(fl_item.get("plan"), dict) else fl_item
 
+    heights_changed = False
     for fl in floors:
         lk = str(fl.get("level"))
         p_obj = _plan_of(fl)
         if lk in floor_heights:
-            nh = float(floor_heights[lk])
-            if 1000 <= nh <= 15000 and abs(nh - float(fl.get("height", 2800))) > 0.5:
-                plan_elevation.update_plan_storey_height(p_obj, nh)
+            try:
+                nh = float(floor_heights[lk])
+            except (TypeError, ValueError):
+                nh = None
+            if nh is not None and 1000 <= nh <= 15000:
+                current_h = float(fl.get("height") or (p_obj.get("storey") or {}).get("height") or 2800)
+                # 显式提交的层高（含与默认值相同的确认）都写回人工确认来源
+                plan_elevation.update_plan_storey_height(p_obj, nh, source="user", status="confirmed")
                 fl["height"] = round(nh, 1)
+                if abs(nh - current_h) > 0.5:
+                    heights_changed = True
         if lk in floor_offsets and not is_single_plan:
             dx, dy = float(floor_offsets[lk][0]), float(floor_offsets[lk][1])
             if abs(dx) > 0.1 or abs(dy) > 0.1:
@@ -694,8 +732,18 @@ def cmd_apply_decisions(args):
                 fl["align_offset"] = nxt
                 align["shift"] = nxt
 
+    # 只有竖向参数（层高）实际变化时才重算整楼标高与汇总；纯水平平移不得覆盖手工/独立标高
     if not is_single_plan and floors:
-        plan_building.compute_cumulative_elevations(floors)
+        if heights_changed:
+            plan_storey.recompute_building_elevations(data)
+        # 动态连续性告警与实时冲突保持一致：冲突解除后移除失效提示，再次出现时重新追加
+        current_warnings = [conflict["message"] for conflict in plan_storey.building_elevation_conflicts(data)]
+        cleaned = [w for w in data.get("warnings") or [] if not plan_storey.is_elevation_conflict_warning(w)]
+        for warning in current_warnings:
+            if warning not in cleaned:
+                cleaned.append(warning)
+        if cleaned or "warnings" in data:
+            data["warnings"] = cleaned
 
     if decisions.get("parapet_height") is not None and floors:
         ph = float(decisions["parapet_height"])
@@ -743,6 +791,7 @@ def cmd_apply_decisions(args):
                 o["sill_source"] = "manual"
             if ov.get("height") is not None:
                 o["height"] = round(float(ov["height"]), 1)
+                o["height_source"] = "manual"
             if ov.get("width") is not None:
                 o["width"] = round(float(ov["width"]), 1)
 

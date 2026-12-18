@@ -24,6 +24,7 @@ interface ChangeResult {
   modified?: Array<{ path: string; kind?: string }>
   stale?: string[]
   restored?: string[]
+  skipped?: string[]
   warnings?: string[]
   errors?: string[]
   versions?: Array<{ version_id: string; created_at?: string; change?: unknown; modified?: string[]; stale?: string[] }>
@@ -75,7 +76,15 @@ function formatResult(result: ChangeResult): string {
     return lines.join('\n')
   }
   if (result.action === 'rollback') {
-    lines.push(`已回滚版本 ${result.version_id}：恢复 ${(result.restored ?? []).join('、') || '无文件'}`)
+    const restored = result.restored ?? []
+    const skipped = result.skipped ?? []
+    const warnings = result.warnings ?? []
+    lines.push(`已回滚版本 ${result.version_id}：恢复 ${restored.join('、') || '无文件'}`)
+    if (skipped.length) lines.push(`跳过恢复（保留当前内容）：${skipped.join('、')}`)
+    if (warnings.length) lines.push(`注意：${warnings.join('；')}`)
+    if (restored.length && skipped.length) {
+      lines.push('本次回滚部分完成：已恢复上述文件，跳过项保留当前内容，请核对后再决定是否处理。')
+    }
     return lines.join('\n')
   }
   const affected = result.affected ?? []
