@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createP1PlanTools } from '../src/runtime/tools/p1PlanTools'
+import { createPlanTools } from '../src/runtime/tools/planTools'
 import { createProjectDeliveryTool } from '../src/runtime/tools/projectDeliveryTool'
 import { createProjectRulesTool } from '../src/runtime/tools/projectRulesTool'
 import { TOOL_NAMES } from '../src/runtime/tools/toolNames'
@@ -345,5 +346,66 @@ describe('P1 长期记忆、多方案、限额、碰撞、客户意见与交付�
     expect(output).toContain('尚不能交付')
     expect(output).toContain('缺件')
     expect(existsSync(join(root, '交付归档'))).toBe(false)
+  }, 60000)
+
+  it('plan_quantity 对不同楼层与整楼文件不覆盖各层层高', async () => {
+    const makeFloor = (level: number, height: number) => ({
+      ...bedroomPlan(),
+      level,
+      storey: { height, height_source: 'user', height_status: 'confirmed' },
+      walls: bedroomPlan().walls.map((w: any) => ({ ...w, height, height_source: 'storey' }))
+    })
+    const f1Path = join(root, 'floor1.plan.json')
+    const f2Path = join(root, 'floor2.plan.json')
+    const bPath = join(root, 'demo.building.json')
+    const pricesPath = join(root, 'prices.json')
+    const profilePath = join(root, 'project.json')
+    const f1 = makeFloor(1, 3000)
+    const f2 = makeFloor(2, 3300)
+    writeFileSync(f1Path, JSON.stringify(f1))
+    writeFileSync(f2Path, JSON.stringify(f2))
+    writeFileSync(bPath, JSON.stringify({
+      schema: 'design-agent/building@1',
+      units: 'mm',
+      storey: { height: 3000 },
+      floors: [
+        { level: 1, name: '首层', elevation: 0, height: 3000, plan: f1 },
+        { level: 2, name: '二层', elevation: 3000, height: 3300, plan: f2 }
+      ]
+    }))
+    writeFileSync(pricesPath, JSON.stringify({
+      currency: 'CNY',
+      items: [{ category: '墙面', code: 'W01', name: '乳胶漆', basis: 'wall_area_dry', waste: 0, price: 100 }],
+      fees: []
+    }))
+    // 档案绑定一层 3000mm
+    writeFileSync(profilePath, JSON.stringify({
+      schema: 'design-agent/project@1',
+      plan_file: f1Path,
+      storey_height_mm: 3000,
+      storey_height_source: 'user',
+      storey_height_status: 'confirmed'
+    }))
+
+    const qtyTool = createPlanTools({
+      rootDir: root,
+      skillsRoot,
+      pythonExe,
+      projectProfileFile: profilePath
+    }).find((item) => item.name === TOOL_NAMES.PLAN_QUANTITY)!
+
+    await qtyTool.invoke({ plan: 'floor1.plan.json', prices: 'prices.json', out: '.design-agent/plans/f1.quote.json' })
+    await qtyTool.invoke({ plan: 'floor2.plan.json', prices: 'prices.json', out: '.design-agent/plans/f2.quote.json' })
+    await qtyTool.invoke({ plan: 'demo.building.json', prices: 'prices.json', out: '.design-agent/plans/all.quote.json' })
+
+    const q1 = JSON.parse(readFileSync(join(root, '.design-agent', 'plans', 'f1.quote.json'), 'utf8'))
+    const q2 = JSON.parse(readFileSync(join(root, '.design-agent', 'plans', 'f2.quote.json'), 'utf8'))
+    const qa = JSON.parse(readFileSync(join(root, '.design-agent', 'plans', 'all.quote.json'), 'utf8'))
+
+    expect(q1.parameters.storey_height).toBe(3000)
+    expect(q2.parameters.storey_height).toBe(3300)
+    expect(q2.quote.total).toBeGreaterThan(q1.quote.total)
+    expect(qa.parameters.per_floor_heights).toEqual({ '1': 3000, '2': 3300 })
+    expect(qa.quote.total).toBeCloseTo(q1.quote.total + q2.quote.total, 2)
   }, 60000)
 })

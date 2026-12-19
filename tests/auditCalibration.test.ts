@@ -83,4 +83,53 @@ describe('校准版本与任务隔离', () => {
     expect(jm.get(first.id)?.status).toBe('cancelled')
     expect(jm.get(second.id)?.status).toBe('succeeded')
   })
+
+  it('精修修改二层层高后同步更新 building.json 三层标高且无连续性冲突', async () => {
+    const makeFloor = (level: number, height: number) => ({
+      schema: 'design-agent/plan@1',
+      units: 'mm',
+      level,
+      storey: { height, height_source: 'explicit', height_status: 'confirmed' },
+      walls: [
+        { id: 'W1', start: [0, 0], end: [4000, 0], thickness: 200, height, height_source: 'storey' },
+        { id: 'W2', start: [4000, 0], end: [4000, 3000], thickness: 200, height, height_source: 'storey' },
+        { id: 'W3', start: [4000, 3000], end: [0, 3000], thickness: 200, height, height_source: 'storey' },
+        { id: 'W4', start: [0, 3000], end: [0, 0], thickness: 200, height, height_source: 'storey' }
+      ],
+      openings: [],
+      columns: [],
+      rooms: [{ id: 'R1', name: '客厅', polygon: [[100, 100], [3900, 100], [3900, 2900], [100, 2900]], area_m2: 10.64 }]
+    })
+    const f2Path = join(root, 'floor2.plan.json')
+    const bPath = join(root, 'building.json')
+    const f1 = makeFloor(1, 3000)
+    const f2 = makeFloor(2, 3000)
+    const f3 = makeFloor(3, 3000)
+    writeFileSync(f2Path, JSON.stringify(f2, null, 1), 'utf8')
+    writeFileSync(
+      bPath,
+      JSON.stringify({
+        schema: 'design-agent/building@1',
+        units: 'mm',
+        storey: { height: 3000 },
+        floors: [
+          { level: 1, name: '首层', elevation: 0, height: 3000, plan: f1 },
+          { level: 2, name: '二层', elevation: 3000, height: 3000, plan_path: f2Path, plan: f2 },
+          { level: 3, name: '三层', elevation: 6000, height: 3000, plan: f3 }
+        ]
+      }, null, 1),
+      'utf8'
+    )
+    const edited = { ...f2, storey: { ...f2.storey, height: 3300 } }
+    const res = await service.reviseFloor({ planPath: f2Path, buildingPath: bPath, level: 2, editedPlan: edited }, root)
+    expect(res.ok).toBe(true)
+    expect(res.warnings).toEqual([])
+    const updatedBuilding = JSON.parse(readFileSync(bPath, 'utf8'))
+    expect(updatedBuilding.floors.map((fl: { height: number; elevation: number }) => [fl.height, fl.elevation])).toEqual([
+      [3000, 0],
+      [3300, 3000],
+      [3000, 6300]
+    ])
+    expect(res.report?.conflicts.some((c) => c.title.includes('不连续'))).toBe(false)
+  }, 60000)
 })

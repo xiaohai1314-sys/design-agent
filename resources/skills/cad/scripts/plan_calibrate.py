@@ -995,6 +995,101 @@ def _emit_floor(msp, doc, tag, plan, counts):
             poly_layer("site", item.get("polygon"))
 
 
+def sync_floor_into_building(building_path, plan_path, level=None):
+    """把单层精修/重提后的 plan.json 写回 building.json，层高变化时按 plan_storey 共用规则重算相邻楼层标高。
+
+    楼层号与 plan_path 指向不同楼层、目标楼层的 plan_path 指向其他文件或匹配不唯一时拒绝写回，
+    绝不同时改写两层。
+    """
+    b_path = Path(building_path).resolve()
+    p_path = Path(plan_path).resolve()
+    data = json.loads(b_path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict) or not str(data.get("schema", "")).startswith("design-agent/building@"):
+        return {"synced": False, "heights_changed": False, "conflicts": []}
+    updated_plan = json.loads(p_path.read_text(encoding="utf-8-sig"))
+    floors = [fl for fl in (data.get("floors") or []) if isinstance(fl, dict)]
+
+    def _same_plan_path(fl):
+        fl_plan_path = fl.get("plan_path")
+        if not fl_plan_path:
+            return False
+        try:
+            return Path(fl_plan_path).resolve() == p_path
+        except OSError:
+            return str(fl_plan_path) == str(plan_path)
+
+    by_level = [fl for fl in floors if level is not None and str(fl.get("level")) == str(level)]
+    by_plan = [fl for fl in floors if _same_plan_path(fl)]
+    if len(by_level) > 1 or len(by_plan) > 1:
+        raise ValueError("楼层匹配不唯一（level=%s, plan=%s），拒绝同时改写多个楼层" % (level, p_path))
+    if by_level and by_plan and by_level[0] is not by_plan[0]:
+        raise ValueError(
+            "楼层号 %s 与平面路径 %s（属于第 %s 层）冲突，拒绝同时改写两层"
+            % (level, p_path, by_plan[0].get("level"))
+        )
+    target = by_level[0] if by_level else (by_plan[0] if by_plan else None)
+    if target is None:
+        return {"synced": False, "heights_changed": False, "conflicts": []}
+    # 目标层已绑定其他平面路径时，传入另一个文件也不允许静默覆盖
+    if by_level and target.get("plan_path") and not _same_plan_path(target):
+        raise ValueError(
+            "第 %s 层已绑定平面 %s，与传入路径 %s 冲突，拒绝覆盖"
+            % (target.get("level"), target.get("plan_path"), p_path)
+        )
+    plan_level = updated_plan.get("level")
+    if level is not None and plan_level is not None and str(plan_level) != str(level):
+        raise ValueError(
+            "传入楼层号 %s 与平面文件内标注的楼层 %s 冲突，拒绝覆盖"
+            % (level, plan_level)
+        )
+
+    heights_changed = False
+    old_h = target.get("height")
+    if old_h is None and isinstance(target.get("plan"), dict):
+        old_h = (target["plan"].get("storey") or {}).get("height")
+    target["plan"] = updated_plan
+    new_h = (updated_plan.get("storey") or {}).get("height")
+    if new_h is not None:
+        new_h_val = round(float(new_h), 1)
+        target["height"] = new_h_val
+        if old_h is None or abs(new_h_val - float(old_h)) > 0.5:
+            heights_changed = True
+    if heights_changed:
+        above = sorted(
+            (fl for fl in floors if isinstance(fl.get("level"), (int, float)) and int(fl["level"]) >= 1),
+            key=lambda fl: int(fl["level"]),
+        )
+        base_offset = None
+        if above and above[0].get("elevation") is not None:
+            try:
+                base_offset = float(above[0]["elevation"])
+            except (TypeError, ValueError):
+                base_offset = None
+        plan_storey.recompute_building_elevations(
+            data,
+            keep_per_floor="per_floor" in (data.get("storey") or {}),
+            base_offset=base_offset,
+        )
+    conflicts = plan_storey.building_elevation_conflicts(data)
+    current_warnings = [conflict["message"] for conflict in conflicts]
+    cleaned = [w for w in data.get("warnings") or [] if not plan_storey.is_elevation_conflict_warning(w)]
+    for warning in current_warnings:
+        if warning not in cleaned:
+            cleaned.append(warning)
+    if cleaned or "warnings" in data:
+        data["warnings"] = cleaned
+    b_path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return {"synced": True, "heights_changed": heights_changed, "conflicts": conflicts}
+
+
+def cmd_sync_floor(args):
+    try:
+        result = sync_floor_into_building(args.building, args.plan, level=args.level)
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"ERROR: {error}")
+    print(json.dumps(result, ensure_ascii=False))
+
+
 def cmd_export_dxf(args):
     """把校准后的 plan.json / building.json 导出成标准分层 DXF。"""
     path = Path(args.building).resolve()
@@ -1071,6 +1166,12 @@ def main():
     p_app.add_argument("--building", required=True)
     p_app.add_argument("--decisions", required=True)
     p_app.set_defaults(func=cmd_apply_decisions)
+
+    p_sync = sub.add_parser("sync-floor")
+    p_sync.add_argument("--building", required=True)
+    p_sync.add_argument("--plan", required=True)
+    p_sync.add_argument("--level")
+    p_sync.set_defaults(func=cmd_sync_floor)
 
     p_dxf = sub.add_parser("export-dxf")
     p_dxf.add_argument("--building", required=True)

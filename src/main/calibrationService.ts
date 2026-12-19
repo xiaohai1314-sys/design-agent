@@ -551,23 +551,20 @@ export class CalibrationService {
 
   // ---------------- Step 4: 单层精修确认 / 重新识别并同步回 building.json ----------------
 
-  private syncFloorBackToBuilding(planPath: string, buildingPath: string | undefined, level: number | undefined): string | null {
+  private async syncFloorBackToBuilding(
+    planPath: string,
+    buildingPath: string | undefined,
+    level: number | undefined,
+    workRoot: string
+  ): Promise<string | null> {
     if (!buildingPath || !existsSync(buildingPath) || !existsSync(planPath)) return null
     try {
-      const bJson = JSON.parse(readFileSync(buildingPath, 'utf8')) as {
-        schema?: string
-        floors?: Array<Record<string, unknown>>
+      const args = ['sync-floor', '--building', buildingPath, '--plan', planPath]
+      if (level !== undefined) args.push('--level', String(level))
+      const res = await this.runPy('plan_calibrate.py', args, workRoot)
+      if (res.code !== 0) {
+        return `building.json 里第 ${level ?? '?'} 层没同步上：${(res.stderr || res.stdout).trim()}`
       }
-      if (!String(bJson.schema ?? '').startsWith('design-agent/building@')) return null
-      const updatedPlan = JSON.parse(readFileSync(planPath, 'utf8')) as Record<string, unknown>
-      for (const fl of bJson.floors ?? []) {
-        if ((level !== undefined && Number(fl.level) === level) || fl.plan_path === planPath) {
-          fl.plan = updatedPlan
-          const st = updatedPlan.storey as { height?: number } | undefined
-          if (st?.height) fl.height = st.height
-        }
-      }
-      writeFileSync(buildingPath, JSON.stringify(bJson, null, 1) + '\n', 'utf8')
       return null
     } catch (err) {
       // 不能静默吞掉：building.json 里这一层还是旧数据，后面建模型会用到它
@@ -599,7 +596,8 @@ export class CalibrationService {
       if (revRes.code !== 0) {
         throw new Error(`合入精修失败：${(revRes.stderr || revRes.stdout).trim()}`)
       }
-      const syncWarning = this.syncFloorBackToBuilding(payload.planPath, payload.buildingPath, payload.level)
+      const syncWarning = await this.syncFloorBackToBuilding(payload.planPath, payload.buildingPath, payload.level, workRoot)
+      this.assertNotCancelled(epoch)
       const reviewDir = join(dirname(payload.planPath), 'review')
       this.progress({ action: 'revise-floor', stage: 'review-prep', label: '正在刷新审核视图…' })
       const prepRes = await this.runPy('plan_review_prep.py', ['--plan', payload.planPath, '--out-dir', reviewDir], workRoot)
@@ -666,7 +664,8 @@ export class CalibrationService {
     if (extRes.code !== 0) {
       throw new Error(`重新识别失败：${(extRes.stderr || extRes.stdout).trim()}`)
     }
-    const syncWarning = this.syncFloorBackToBuilding(payload.planPath, payload.buildingPath, payload.level)
+    const syncWarning = await this.syncFloorBackToBuilding(payload.planPath, payload.buildingPath, payload.level, workRoot)
+    this.assertNotCancelled(epoch)
     const reviewDir = join(dirname(payload.planPath), 'review')
     this.progress({ action: 'reextract-floor', stage: 'review-prep', label: '正在刷新审核视图…' })
     const prepRes = await this.runPy('plan_review_prep.py', ['--plan', payload.planPath, '--out-dir', reviewDir], workRoot)

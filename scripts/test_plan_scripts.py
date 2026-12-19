@@ -7604,6 +7604,12 @@ def main():
     test_round13_review_height_sync_and_history()
     test_round14_new_column_height_source()
     test_round15_deleted_column_id_reuse()
+    test_round16_height_source_edge_cases()
+    test_round17_redraw_opening_and_source_reset()
+    test_round18_reversed_wall_opening_offset()
+    test_round19_opening_one_to_one_matching()
+    test_round21_multifloor_budget_sync_and_delivery()
+    test_round22_partial_empty_budget_sync_conflict_and_xlsx_meta()
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")
     if FAIL:
@@ -8152,6 +8158,847 @@ def test_round15_deleted_column_id_reuse():
            any(x["kind"] == "opening" and x["id"] == "D1" and x["action"] == "removed" for x in door_report["revisions"]),
            any(x["kind"] == "opening" and x["id"] == "D2" and x["action"] == "added" for x in door_report["revisions"])),
           (["D2"], True, True))
+
+
+
+def test_round16_height_source_edge_cases():
+    section("第十六轮：缺省高度不误判人工、新增柱保留 storey 来源、墙柱删除重画来源对称")
+    import copy
+    import plan_revise as rev
+    import plan_storey
+    import plan_model_pipeline as pmp
+
+    def base_plan(height=3000):
+        corners = [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": 3,
+            "storey": {"height": height, "height_source": "explicit", "height_status": "confirmed"},
+            "review": {"status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": height, "height_source": "storey"} for i, pt in enumerate(corners)],
+            "openings": [],
+            "columns": [{"id": "K1", "center": [1000, 1000], "width": 300, "depth": 300,
+                         "height": height, "height_source": "storey"}],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[100, 100], [5900, 100], [5900, 3900], [100, 3900]], "area_m2": 22.04}],
+        }
+
+    # 1. 已有柱/墙/洞口省略 height（或同时省略来源）时按原平面继承，不误判为人工改高
+    base = base_plan(3000)
+    edited = copy.deepcopy(base)
+    edited["columns"][0]["center"] = [1200, 1200]
+    edited["columns"][0].pop("height")
+    edited["columns"][0].pop("height_source")
+    saved, report = rev.revise(base, edited)
+    col = saved["columns"][0]
+    check("已有柱省略高度不被误判人工改高",
+          (col["height"], col.get("height_source"),
+           any(x["kind"] == "column" and "高度" in x.get("detail", "") for x in report["revisions"])),
+          (3000, "storey", False))
+    plan_storey.apply_storey_height(saved, 2700, source="user", status="confirmed")
+    check("省略高度的已有柱降层高仍跟随", saved["columns"][0]["height"], 2700)
+
+    edited_wall = copy.deepcopy(base)
+    edited_wall["walls"][0]["thickness"] = 250
+    edited_wall["walls"][0].pop("height")
+    edited_wall["walls"][0].pop("height_source")
+    saved_wall, report_wall = rev.revise(base, edited_wall)
+    w1 = next(w for w in saved_wall["walls"] if w["id"] == "W1")
+    check("已有墙省略高度不被误判人工改高",
+          (w1["height"], w1.get("height_source"),
+           any(x["kind"] == "wall" and "高度" in x.get("detail", "") for x in report_wall["revisions"])),
+          (3000, "storey", False))
+    plan_storey.apply_storey_height(saved_wall, 2700, source="user", status="confirmed")
+    w1 = next(w for w in saved_wall["walls"] if w["id"] == "W1")
+    check("省略高度的已有墙降层高仍跟随", w1["height"], 2700)
+
+    user_base = base_plan(3000)
+    user_base["walls"][0].update(height=2400, height_source="user")
+    user_base["columns"][0].update(height=2400, height_source="user")
+    user_edited = copy.deepcopy(user_base)
+    user_edited["walls"][0]["thickness"] = 250
+    user_edited["walls"][0].pop("height")
+    user_edited["walls"][0].pop("height_source")
+    user_edited["columns"][0]["center"] = [1200, 1200]
+    user_edited["columns"][0].pop("height")
+    user_edited["columns"][0].pop("height_source")
+    user_saved, _ = rev.revise(user_base, user_edited)
+    uw1 = next(w for w in user_saved["walls"] if w["id"] == "W1")
+    uk1 = user_saved["columns"][0]
+    check("省略高度的已有异高墙柱保留原高度与人工来源",
+          ((uw1["height"], uw1.get("height_source")), (uk1["height"], uk1.get("height_source"))),
+          ((2400, "user"), (2400, "user")))
+
+    open_base = base_plan(3000)
+    open_base["openings"] = [{"id": "C1", "wall": "W1", "type": "window", "offset": 700, "width": 1000,
+                              "sill": 900, "height": 1500}]
+    open_edited = copy.deepcopy(open_base)
+    open_edited["openings"][0]["width"] = 1200
+    open_edited["openings"][0].pop("height")
+    open_edited["openings"][0].pop("sill")
+    open_saved, open_report = rev.revise(open_base, open_edited)
+    c1 = open_saved["openings"][0]
+    check("已有洞口省略高度窗台不被误判人工改高且保留原尺寸",
+          (c1["height"], c1["sill"], c1.get("height_source"), c1.get("sill_source"),
+           any(x["kind"] == "opening" and "高" in x.get("detail", "") for x in open_report["revisions"])),
+          (1500, 900, None, None, False))
+
+    storey_edited = copy.deepcopy(base)
+    storey_edited["storey"]["height"] = 2700
+    storey_edited["walls"][0].pop("height")
+    storey_edited["walls"][0].pop("height_source")
+    storey_edited["columns"][0].pop("height")
+    storey_edited["columns"][0].pop("height_source")
+    storey_saved, _ = rev.revise(base, storey_edited)
+    sw1 = next(w for w in storey_saved["walls"] if w["id"] == "W1")
+    sk1 = storey_saved["columns"][0]
+    check("省略高度的已有墙柱与降层高同次保存仍跟随新层高",
+          ((sw1["height"], sw1.get("height_source")), (sk1["height"], sk1.get("height_source"))),
+          ((2700, "storey"), (2700, "storey")))
+
+    height_base = base_plan(3000)
+    height_edited = copy.deepcopy(height_base)
+    height_edited["walls"][0]["height"] = 2400
+    height_saved, height_report = rev.revise(height_base, height_edited)
+    hw1 = next(w for w in height_saved["walls"] if w["id"] == "W1")
+    check("已有墙改高记录修订并标人工来源",
+          (hw1["height"], hw1.get("height_source"),
+           any(x["kind"] == "wall" and x["id"] == "W1" and "高度 3000 → 2400" in x.get("detail", "") for x in height_report["revisions"])),
+          (2400, "user", True))
+
+    # 2. 新增柱自带 height_source=storey 时保留跟随来源，不强行改成 user
+    new_col_base = base_plan(3000)
+    new_col_edited = copy.deepcopy(new_col_base)
+    new_col_edited["columns"].append({"id": "new-K-1", "center": [3200, 3600], "width": 600, "depth": 600,
+                                      "height": 3000, "height_source": "storey", "manual": True})
+    new_col_saved, _ = rev.revise(new_col_base, new_col_edited)
+    added = next(c for c in new_col_saved["columns"] if c["center"] == [3200, 3600])
+    check("新增柱自带 storey 来源不被改成人工来源",
+          (added["id"], added["height"], added.get("height_source")), ("K2", 3000, "storey"))
+    plan_storey.apply_storey_height(new_col_saved, 2700, source="user", status="confirmed")
+    added = next(c for c in new_col_saved["columns"] if c["center"] == [3200, 3600])
+    check("新增柱 storey 来源后续降层高跟随", added["height"], 2700)
+
+    same_edited = copy.deepcopy(new_col_base)
+    same_edited["columns"].append({"id": "new-K-1", "center": [3200, 3600], "width": 600, "depth": 600,
+                                   "height": 3000, "height_source": "storey", "manual": True})
+    same_edited["storey"]["height"] = 2700
+    same_saved, _ = rev.revise(new_col_base, same_edited)
+    same_added = next(c for c in same_saved["columns"] if c["center"] == [3200, 3600])
+    check("新增柱 storey 来源与降层高同次保存时跟随新层高",
+          (same_added["height"], same_added.get("height_source")), (2700, "storey"))
+
+    # 3. 删除重画墙：未传高度自动补高记 storey，显式传高度记 user，自带 storey 保留跟随
+    wall_base = base_plan(3000)
+
+    def redraw_wall(**extra):
+        edited_doc = copy.deepcopy(wall_base)
+        edited_doc["walls"] = [w for w in edited_doc["walls"] if w["id"] != "W4"]
+        edited_doc["walls"].append({"id": "new-W-1", "start": [0, 4000], "end": [0, 0], "thickness": 200, "manual": True, **extra})
+        return edited_doc
+
+    wall_saved, _ = rev.revise(wall_base, redraw_wall())
+    w5 = next(w for w in wall_saved["walls"] if w["id"] == "W5")
+    check("删除重画墙未传高度自动补高并记为跟随来源", (w5["height"], w5.get("height_source")), (3000, "storey"))
+    plan_storey.apply_storey_height(wall_saved, 2700, source="user", status="confirmed")
+    w5 = next(w for w in wall_saved["walls"] if w["id"] == "W5")
+    check("重画墙跟随来源降层高同步", w5["height"], 2700)
+    mismatch = copy.deepcopy(wall_saved)
+    next(w for w in mismatch["walls"] if w["id"] == "W5")["height"] = 3000
+    _, _, blockers, _ = pmp.prepare_source(mismatch)
+    check("重画墙 storey 来源与层高不一致时验收拦截",
+          any("W5" in item and "与层高 2700 mm 不一致" in item for item in blockers), True)
+
+    explicit_saved, _ = rev.revise(wall_base, redraw_wall(height=3000))
+    w5 = next(w for w in explicit_saved["walls"] if w["id"] == "W5")
+    check("删除重画墙明确指定高度记为人工来源", (w5["height"], w5.get("height_source")), (3000, "user"))
+    plan_storey.apply_storey_height(explicit_saved, 2700, source="user", status="confirmed")
+    w5 = next(w for w in explicit_saved["walls"] if w["id"] == "W5")
+    check("明确指定高度的重画墙降层高保留原高", w5["height"], 3000)
+
+    storey_wall_saved, _ = rev.revise(wall_base, redraw_wall(height=3000, height_source="storey"))
+    w5 = next(w for w in storey_wall_saved["walls"] if w["id"] == "W5")
+    check("重画墙自带 storey 来源保留跟随", (w5["height"], w5.get("height_source")), (3000, "storey"))
+    plan_storey.apply_storey_height(storey_wall_saved, 2700, source="user", status="confirmed")
+    w5 = next(w for w in storey_wall_saved["walls"] if w["id"] == "W5")
+    check("重画墙 storey 来源降层高同步", w5["height"], 2700)
+
+    same_wall_edited = redraw_wall(height=3000, height_source="storey")
+    same_wall_edited["storey"]["height"] = 2700
+    same_wall_saved, _ = rev.revise(wall_base, same_wall_edited)
+    w5 = next(w for w in same_wall_saved["walls"] if w["id"] == "W5")
+    check("重画墙 storey 来源与降层高同次保存时跟随新层高",
+          (w5["height"], w5.get("height_source")), (2700, "storey"))
+
+    # 4. 已有 user 异高墙柱显式重置为 storey 来源：不被改回 user，后续随层高同步
+    reset_base = base_plan(3000)
+    reset_base["walls"][0].update(height=2400, height_source="user")
+    reset_base["columns"][0].update(height=2400, height_source="user")
+    reset_edited = copy.deepcopy(reset_base)
+    reset_edited["walls"][0].update(height=3000, height_source="storey")
+    reset_edited["columns"][0].update(height=3000, height_source="storey")
+    reset_saved, _ = rev.revise(reset_base, reset_edited)
+    rw1 = next(w for w in reset_saved["walls"] if w["id"] == "W1")
+    rk1 = reset_saved["columns"][0]
+    check("已有异高墙柱显式重置为 storey 来源不被改回人工",
+          ((rw1["height"], rw1.get("height_source")), (rk1["height"], rk1.get("height_source"))),
+          ((3000, "storey"), (3000, "storey")))
+    plan_storey.apply_storey_height(reset_saved, 2700, source="user", status="confirmed")
+    rw1 = next(w for w in reset_saved["walls"] if w["id"] == "W1")
+    rk1 = reset_saved["columns"][0]
+    check("重置为 storey 来源的墙柱后续降层高同步", (rw1["height"], rk1["height"]), (2700, 2700))
+
+    reset_same = copy.deepcopy(reset_base)
+    reset_same["walls"][0].update(height=3000, height_source="storey")
+    reset_same["columns"][0].update(height=3000, height_source="storey")
+    reset_same["storey"]["height"] = 2700
+    reset_same_saved, _ = rev.revise(reset_base, reset_same)
+    rsw1 = next(w for w in reset_same_saved["walls"] if w["id"] == "W1")
+    rsk1 = reset_same_saved["columns"][0]
+    check("重置为 storey 来源与降层高同次保存时跟随新层高",
+          ((rsw1["height"], rsw1.get("height_source")), (rsk1["height"], rsk1.get("height_source"))),
+          ((2700, "storey"), (2700, "storey")))
+
+
+
+def test_round17_redraw_opening_and_source_reset():
+    section("第十七轮：原位重画墙门不误报漏门、重置跟随来源清除旧独立高度")
+    import copy
+    from unittest import mock
+    import plan_original_check
+    import plan_revise as rev
+    import plan_model_pipeline as pmp
+
+    # 1. 原位重画墙与门：墙编号 W11→W12、门编号 D8→D9，位置尺寸完全一致时允许配对
+    baseline = {
+        "walls": [{"id": "W11", "start": [6600, 3480], "end": [11280, 3480], "thickness": 120, "height": 3000}],
+        "openings": [{"id": "D8", "type": "door", "wall": "W11", "offset": 3000, "width": 900, "height": 2100, "sill": 0, "style": "swing"}],
+    }
+    base_plan = {
+        "schema": "design-agent/plan@1",
+        "source": {"file": str(Path(__file__).resolve()), "frame": "frame-1"},
+        "walls": [{"id": "W11", "start": [6600, 3480], "end": [11280, 3480], "thickness": 120, "height": 3000}],
+        "openings": [{"id": "D8", "type": "door", "wall": "W11", "offset": 3000, "width": 900, "height": 2100, "sill": 0, "style": "swing"}],
+        "rooms": [],
+    }
+
+    def make_plan(wall_id="W12", opening_id="D9", wall_start=None, wall_end=None, thickness=120, offset=3000,
+                  include_opening=True, duplicate_wall=False, keep_old_wall=False):
+        plan = copy.deepcopy(base_plan)
+        wall = {"id": wall_id, "start": wall_start or [6600, 3480], "end": wall_end or [11280, 3480],
+                "thickness": thickness, "height": 3000}
+        plan["walls"] = [wall]
+        if keep_old_wall:
+            plan["walls"].append({"id": "W11", "start": [6600, 3480], "end": [11280, 3480], "thickness": 120, "height": 3000})
+        if duplicate_wall:
+            plan["walls"].append(dict(wall, id="W13"))
+        plan["openings"] = []
+        if include_opening:
+            plan["openings"].append({"id": opening_id, "type": "door", "wall": wall_id, "offset": offset,
+                                     "width": 900, "height": 2100, "sill": 0, "style": "swing"})
+        return plan
+
+    with mock.patch.object(plan_original_check, "_extract_baseline", return_value=baseline):
+        redraw_pair = plan_original_check.check_plan(make_plan())
+        check("原位重画墙门不误报漏门", (redraw_pair["ok"], redraw_pair["status"]), (True, "passed"))
+        reversed_wall = plan_original_check.check_plan(make_plan(wall_start=[11280, 3480], wall_end=[6600, 3480], offset=780))
+        check("反向绘制的原位重画墙门仍可配对", (reversed_wall["ok"], reversed_wall["status"]), (True, "passed"))
+        reversed_shifted = plan_original_check.check_plan(make_plan(wall_start=[11280, 3480], wall_end=[6600, 3480], offset=3000))
+        check("反向绘制墙上沿用旧偏移量（实际移位 2220mm）拦截漏门",
+              (reversed_shifted["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in reversed_shifted["issues"])),
+              (False, True))
+
+        missing = plan_original_check.check_plan(make_plan(include_opening=False))
+        check("真正删除门仍拦截漏门",
+              (missing["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in missing["issues"])),
+              (False, True))
+        moved_wall = plan_original_check.check_plan(make_plan(wall_start=[6600, 3680], wall_end=[11280, 3680]))
+        check("墙移位后仍拦截漏门",
+              (moved_wall["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in moved_wall["issues"])),
+              (False, True))
+        moved_door = plan_original_check.check_plan(make_plan(offset=2400))
+        check("门移位后仍拦截漏门",
+              (moved_door["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in moved_door["issues"])),
+              (False, True))
+        thick_changed = plan_original_check.check_plan(make_plan(thickness=150))
+        check("墙厚变化后不按原位重画配对",
+              (thick_changed["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in thick_changed["issues"])),
+              (False, True))
+        ambiguous = plan_original_check.check_plan(make_plan(duplicate_wall=True))
+        check("多段重合新墙时不猜测配对",
+              (ambiguous["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in ambiguous["issues"])),
+              (False, True))
+        old_wall_kept = plan_original_check.check_plan(make_plan(keep_old_wall=True))
+        check("原墙编号仍在时不按新墙配对",
+              (old_wall_kept["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in old_wall_kept["issues"])),
+              (False, True))
+
+    # 2. 异高墙柱只重置为跟随来源且省略高度：不继承旧独立高度，按目标层高补齐
+    def height_plan():
+        corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+        return {
+            "schema": "design-agent/plan@1", "level": 3,
+            "storey": {"height": 3000, "height_source": "explicit", "height_status": "confirmed"},
+            "review": {"status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": 3000, "height_source": "storey"} for i, pt in enumerate(corners)],
+            "openings": [],
+            "columns": [{"id": "K1", "center": [1600, 1300], "width": 300, "depth": 300, "height": 3000, "height_source": "storey"}],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": corners, "area_m2": 12.0}],
+        }
+
+    for source in ("storey", "auto", "default"):
+        for lowered in (False, True):
+            base = height_plan()
+            base["walls"][0].update(height=2400, height_source="user")
+            base["columns"][0].update(height=2400, height_source="user")
+            edited = copy.deepcopy(base)
+            if lowered:
+                edited["storey"]["height"] = 2700
+            edited["walls"][0]["height_source"] = source
+            edited["walls"][0].pop("height")
+            edited["columns"][0]["height_source"] = source
+            edited["columns"][0].pop("height")
+            saved, _ = rev.revise(base, edited)
+            expected = 2700 if lowered else 3000
+            w1, k1 = saved["walls"][0], saved["columns"][0]
+            check("仅重置来源省略高度 %s %s" % (source, "降层高" if lowered else "同层高"),
+                  (w1["height"], w1.get("height_source"), k1["height"], k1.get("height_source"), pmp.prepare_source(saved)[2]),
+                  (expected, "storey", expected, "storey", []))
+
+    base = height_plan()
+    base["walls"][0].update(height=2400, height_source="user")
+    base["columns"][0].update(height=2400, height_source="user")
+    omitted = copy.deepcopy(base)
+    omitted["storey"]["height"] = 2700
+    for item in (omitted["walls"][0], omitted["columns"][0]):
+        item.pop("height")
+        item.pop("height_source")
+    saved, _ = rev.revise(base, omitted)
+    check("高度和来源都省略仍保留人工独立高度",
+          (saved["walls"][0]["height"], saved["walls"][0].get("height_source"),
+           saved["columns"][0]["height"], saved["columns"][0].get("height_source"), pmp.prepare_source(saved)[2]),
+          (2400, "user", 2400, "user", []))
+
+    auto_base = height_plan()
+    auto_edited = copy.deepcopy(auto_base)
+    auto_edited["storey"]["height"] = 2700
+    for item in (auto_edited["walls"][0], auto_edited["columns"][0]):
+        item.pop("height")
+        item.pop("height_source")
+    auto_saved, _ = rev.revise(auto_base, auto_edited)
+    check("跟随构件高度和来源都省略仍跟随新层高",
+          (auto_saved["walls"][0]["height"], auto_saved["walls"][0].get("height_source"),
+           auto_saved["columns"][0]["height"], auto_saved["columns"][0].get("height_source"), pmp.prepare_source(auto_saved)[2]),
+          (2700, "storey", 2700, "storey", []))
+
+    for label, given_height in (("原层高", 3000), ("目标层高", 2700)):
+        edited = copy.deepcopy(base)
+        edited["storey"]["height"] = 2700
+        for item in (edited["walls"][0], edited["columns"][0]):
+            item["height"] = given_height
+            item["height_source"] = "storey"
+        saved, _ = rev.revise(base, edited)
+        check("重置来源并传入%s仍按跟随处理" % label,
+              (saved["walls"][0]["height"], saved["walls"][0].get("height_source"),
+               saved["columns"][0]["height"], saved["columns"][0].get("height_source"), pmp.prepare_source(saved)[2]),
+              (2700, "storey", 2700, "storey", []))
+
+
+def test_round18_reversed_wall_opening_offset():
+    section("第十八轮：反向绘制墙体洞口偏移量换算（横/竖/斜墙、门/窗/过道、同 ID 墙）")
+    import copy
+    import math
+    from unittest import mock
+    import plan_original_check
+
+    # 1. 横墙门、竖墙窗、斜墙过道：反向重画原位通过，未换算偏移量（实际移位）拦截
+    cases = [
+        ("横墙门", "W11", "W12", [6600, 3480], [11280, 3480], "D8", "D9", "door", 3000, 900, 2100, 0),
+        ("竖墙窗", "W2", "W9", [2000, 1000], [2000, 5800], "C1", "C5", "window", 1200, 1500, 1500, 900),
+        ("斜墙过道", "W5", "W10", [0, 0], [3000, 4000], "P1", "P3", "passage", 1000, 1200, 2200, 0),
+    ]
+    for label, old_wid, new_wid, start, end, old_oid, new_oid, kind, orig_off, width, height, sill in cases:
+        length = math.hypot(end[0] - start[0], end[1] - start[1])
+        rev_off = round(length - orig_off - width, 1)
+        baseline = {
+            "walls": [{"id": old_wid, "start": start, "end": end, "thickness": 200, "height": 3000}],
+            "openings": [{"id": old_oid, "type": kind, "wall": old_wid, "offset": orig_off, "width": width, "height": height, "sill": sill}],
+        }
+        plan_rev_ok = {
+            "schema": "design-agent/plan@1",
+            "source": {"file": str(Path(__file__).resolve()), "frame": "frame-1"},
+            "walls": [{"id": new_wid, "start": end, "end": start, "thickness": 200, "height": 3000}],
+            "openings": [{"id": new_oid, "type": kind, "wall": new_wid, "offset": rev_off, "width": width, "height": height, "sill": sill}],
+            "rooms": [],
+        }
+        plan_rev_bad = copy.deepcopy(plan_rev_ok)
+        plan_rev_bad["openings"][0]["offset"] = orig_off
+        with mock.patch.object(plan_original_check, "_extract_baseline", return_value=baseline):
+            res_ok = plan_original_check.check_plan(plan_rev_ok)
+            check("%s反向原位重画通过" % label, (res_ok["ok"], res_ok["status"]), (True, "passed"))
+            res_bad = plan_original_check.check_plan(plan_rev_bad)
+            check("%s反向沿用旧偏移（移位）拦截" % label,
+                  (res_bad["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == old_oid for issue in res_bad["issues"])),
+                  (False, True))
+
+    # 2. 同 ID 洞口挂在反向墙（原地起止点互换或重画新墙）：原位通过、移位拦截
+    baseline_same = {
+        "walls": [{"id": "W11", "start": [6600, 3480], "end": [11280, 3480], "thickness": 120, "height": 3000}],
+        "openings": [{"id": "D8", "type": "door", "wall": "W11", "offset": 3000, "width": 900, "height": 2100, "sill": 0}],
+    }
+    for label, wall_id in (("原墙原地反向", "W11"), ("重画新墙反向保留原门号", "W12")):
+        same_ok = {
+            "schema": "design-agent/plan@1",
+            "source": {"file": str(Path(__file__).resolve()), "frame": "frame-1"},
+            "walls": [{"id": wall_id, "start": [11280, 3480], "end": [6600, 3480], "thickness": 120, "height": 3000}],
+            "openings": [{"id": "D8", "type": "door", "wall": wall_id, "offset": 780, "width": 900, "height": 2100, "sill": 0}],
+            "rooms": [],
+        }
+        same_shifted = copy.deepcopy(same_ok)
+        same_shifted["openings"][0]["offset"] = 3000
+        with mock.patch.object(plan_original_check, "_extract_baseline", return_value=baseline_same):
+            res_ok = plan_original_check.check_plan(same_ok)
+            check("%s同 ID 洞口原位无差异" % label, (res_ok["ok"], res_ok["issues"]), (True, []))
+            res_shifted = plan_original_check.check_plan(same_shifted)
+            check("%s同 ID 洞口移位拦截" % label,
+                  (res_shifted["ok"], any(issue["kind"] == "opening_changed" and issue["opening_id"] == "D8" for issue in res_shifted["issues"])),
+                  (False, True))
+
+
+def test_round19_opening_one_to_one_matching():
+    section("第十九轮：洞口一对一独立核对（删门移邻门拦截、补回新门通过、顺序无关）")
+    import copy
+    import itertools
+    from unittest import mock
+    import plan_original_check
+
+    wall = {"id": "W1", "start": [0, 0], "end": [8000, 0], "thickness": 200, "height": 3000}
+    d4 = {"id": "D4", "type": "door", "wall": "W1", "offset": 1000, "width": 900, "height": 2100, "sill": 0}
+    d5 = {"id": "D5", "type": "door", "wall": "W1", "offset": 3000, "width": 900, "height": 2100, "sill": 0}
+    d6 = {"id": "D6", "type": "door", "wall": "W1", "offset": 5000, "width": 900, "height": 2100, "sill": 0}
+
+    def run_check(base_ops, plan_ops, *, confirmed=True, walls=None):
+        baseline = {"walls": [wall], "openings": copy.deepcopy(base_ops)}
+        plan = {
+            "schema": "design-agent/plan@1",
+            "source": {"file": str(Path(__file__).resolve()), "frame": "frame-1"},
+            "review": {"status": "confirmed"} if confirmed else {},
+            "walls": copy.deepcopy(walls or [wall]),
+            "openings": copy.deepcopy(plan_ops),
+            "rooms": [],
+        }
+        with mock.patch.object(plan_original_check, "_extract_baseline", return_value=baseline):
+            return plan_original_check.check_plan(plan)
+
+    # 1. 删 D4 并将 D5 移到原 D4 位置：无论基线顺序如何都拦截漏门，核对证据数不超过实际洞口数
+    moved_d5 = dict(d5, offset=1000, manual=True)
+    for order_label, base_ops in (("正序 [D4,D5]", [d4, d5]), ("反序 [D5,D4]", [d5, d4])):
+        res = run_check(base_ops, [moved_d5], confirmed=True)
+        check("删 D4 移 D5 占位拦截漏门（%s）" % order_label,
+              (res["ok"], len(res["evidence"]), any(i["kind"] == "missing_opening" for i in res["issues"])),
+              (False, 1, True))
+
+    # 2. 补回新门在 D5 原位（或 D4 原位）：所有基线/平面排列顺序均正常通过
+    restored_d7 = {"id": "D7", "type": "door", "wall": "W1", "offset": 3000, "width": 900, "height": 2100, "sill": 0, "manual": True}
+    all_restored_ok = all(
+        run_check(list(bo), list(po), confirmed=True)["ok"]
+        for bo in itertools.permutations([d4, d5])
+        for po in itertools.permutations([moved_d5, restored_d7])
+    )
+    check("删 D4 移 D5 并在空位补回 D7：全部排列顺序通过", all_restored_ok, True)
+
+    # 3. 同墙三门链式移位漏一门：全部 12 组（3!×2!）基线/平面顺序互换结果一致且全部拦截
+    chain_plan = [dict(d5, offset=1000, manual=True), dict(d6, offset=3000, manual=True)]
+    chain_results = [
+        (r["ok"], len(r["evidence"]), sum(1 for i in r["issues"] if i["kind"] == "missing_opening"))
+        for bo in itertools.permutations([d4, d5, d6])
+        for po in itertools.permutations(chain_plan)
+        for r in (run_check(list(bo), list(po), confirmed=True),)
+    ]
+    check("三门链式移位漏一门：12 组顺序互换全部一致拦截",
+          all(item == (False, 2, 1) for item in chain_results), True)
+
+    # 4. 三门链式移位后在末位补回新门 D7：所有顺序通过
+    chain_restored = chain_plan + [{"id": "D7", "type": "door", "wall": "W1", "offset": 5000, "width": 900, "height": 2100, "sill": 0, "manual": True}]
+    check("三门链式移位补回新门 D7：通过且证据数=3",
+          all((r["ok"], len(r["evidence"])) == (True, 3)
+              for bo in ([d4, d5, d6], [d6, d5, d4])
+              for po in ([chain_restored[0], chain_restored[1], chain_restored[2]], list(reversed(chain_restored)))
+              for r in (run_check(bo, po, confirmed=True),)),
+          True)
+
+    # 5. 未删门、两门同时人工右移（D4→3000 占原 D5 位，D5→5000）：confirmed 通过、未确认拦截
+    both_shifted = [dict(d4, offset=3000, manual=True), dict(d5, offset=5000, manual=True)]
+    res_shifted_confirmed = run_check([d4, d5], both_shifted, confirmed=True)
+    check("两门同时人工移位（已确认）不误报漏门",
+          (res_shifted_confirmed["ok"], len(res_shifted_confirmed["evidence"]),
+           any(i["kind"] == "missing_opening" for i in res_shifted_confirmed["issues"])),
+          (True, 2, False))
+    res_shifted_unconfirmed = run_check([d4, d5], [dict(d4, offset=3000), dict(d5, offset=5000)], confirmed=False)
+    check("两门同时未确认移位仍拦截",
+          (res_shifted_unconfirmed["ok"], sum(1 for i in res_shifted_unconfirmed["issues"] if i["kind"] == "opening_changed")),
+          (False, 2))
+
+    # 6. 反向重画墙 + 多门漏一门拦截、补回通过
+    rev_wall = [{"id": "W9", "start": [8000, 0], "end": [0, 0], "thickness": 200, "height": 3000}]
+    # W1(len=8000): D4@1000(w=900) -> rev offset 6100; D5@3000(w=900) -> rev offset 4100
+    rev_missing = run_check([d4, d5], [dict(d5, wall="W9", offset=6100, manual=True)], confirmed=True, walls=rev_wall)
+    check("反向重画墙上删 D4 移 D5 占位仍拦截漏门",
+          (rev_missing["ok"], len(rev_missing["evidence"]), any(i["kind"] == "missing_opening" for i in rev_missing["issues"])),
+          (False, 1, True))
+    rev_restored = run_check(
+        [d4, d5],
+        [dict(d5, wall="W9", offset=6100, manual=True), {"id": "D7", "type": "door", "wall": "W9", "offset": 4100, "width": 900, "height": 2100, "sill": 0, "manual": True}],
+        confirmed=True,
+        walls=rev_wall,
+    )
+    check("反向重画墙上补回新门后正常通过", (rev_restored["ok"], len(rev_restored["evidence"])), (True, 2))
+
+
+def test_round21_multifloor_budget_sync_and_delivery():
+    section("第二十一轮：整楼限额预算汇总、精修同步上层标高、分楼层交付过期判定")
+    import copy
+    import hashlib
+    import json
+    import tempfile
+    import plan_budget
+    import plan_calibrate
+    import plan_model_pipeline as pmp
+    import plan_quantity as pq
+    import plan_storey
+    import project_change
+    import project_delivery
+
+    # 1. P1 #1：整楼 building@1 限额预算按全部楼层汇总，空/无效整楼不得按 0 元判满足
+    floor1 = bedroom_plan()
+    floor1["schema"] = "design-agent/plan@1"
+    floor1["level"] = 1
+    floor2 = copy.deepcopy(floor1)
+    floor2["level"] = 2
+    building = {
+        "schema": "design-agent/building@1",
+        "units": "mm",
+        "storey": {"height": 2800},
+        "floors": [
+            {"level": 1, "name": "首层", "elevation": 0.0, "height": 2800, "plan": floor1},
+            {"level": 2, "name": "二层", "elevation": 2800.0, "height": 2800, "plan": floor2},
+        ],
+    }
+    prices = {
+        "currency": "CNY",
+        "items": [
+            {"category": "地面", "code": "F01", "name": "木地板", "basis": "floor_area_all", "waste": 0, "price": 100},
+            {"category": "其他", "code": "O01", "name": "垃圾清运", "basis": "lump_sum", "waste": 0, "price": 500},
+        ],
+        "fees": [],
+    }
+    single = plan_budget.check_budget(floor1, prices, 2000)
+    whole_over = plan_budget.check_budget(building, prices, 2000)
+    whole_ok = plan_budget.check_budget(building, prices, 3000)
+    check("单层预算总价 = 1200 + 500", (single["status"], single["total"]), ("satisfied", 1700.0))
+    check("整楼预算汇总两层工程量（包干项计 1 次）并识别超预算",
+          (whole_over["status"], whole_over["satisfied"], whole_over["total"], len(whole_over.get("floors") or [])),
+          ("over_budget", False, 2900.0, 2))
+    check("整楼预算充足时通过", (whole_ok["status"], whole_ok["satisfied"], whole_ok["total"]), ("satisfied", True, 2900.0))
+    empty_b = plan_budget.check_budget({"schema": "design-agent/building@1", "floors": []}, prices, 100000)
+    check("空整楼文件不得按 0 元宣称满足预算", (empty_b["status"], empty_b["satisfied"], empty_b["total"]), ("incomplete", False, None))
+    empty_p = plan_budget.check_budget({"schema": "design-agent/plan@1", "walls": [], "openings": [], "rooms": []}, prices, 100000)
+    check("无有效几何工程量的平面不得按 0 元宣称满足预算", (empty_p["status"], empty_p["satisfied"]), ("incomplete", False))
+
+    # 2. P1 #2：桌面精修同步二层层高回 building.json 时联动三层标高与连续性警告
+    def simple_floor(level, h=3000):
+        corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": level,
+            "storey": {"height": h, "height_source": "explicit", "height_status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": h, "height_source": "storey"} for i, pt in enumerate(corners)],
+            "openings": [], "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[100, 100], [3900, 100], [3900, 2900], [100, 2900]], "area_m2": 10.64}],
+        }
+
+    with tempfile.TemporaryDirectory() as td:
+        tdir = Path(td)
+        p2 = tdir / "floor2.plan.json"
+        bpath = tdir / "building.json"
+        bdoc = {
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+            "floors": [
+                {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan": simple_floor(1, 3000)},
+                {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3000, "plan_path": str(p2), "plan": simple_floor(2, 3000)},
+                {"level": 3, "name": "三层", "elevation": 6000.0, "height": 3000, "plan": simple_floor(3, 3000)},
+            ],
+        }
+        bpath.write_text(json.dumps(bdoc, ensure_ascii=False), encoding="utf-8")
+        p2.write_text(json.dumps(simple_floor(2, 3300), ensure_ascii=False), encoding="utf-8")
+        sync_up = plan_calibrate.sync_floor_into_building(bpath, p2, level=2)
+        b_after_up = json.loads(bpath.read_text(encoding="utf-8"))
+        elevs_up = [fl["elevation"] for fl in b_after_up["floors"]]
+        _, _, blockers_up, _ = pmp.prepare_source(b_after_up)
+        check("精修升二层层高至 3300 同步三层标高至 6300 且无冲突",
+              (sync_up["synced"], sync_up["heights_changed"], elevs_up, sync_up["conflicts"], blockers_up),
+              (True, True, [0.0, 3000.0, 6300.0], [], []))
+
+        p2.write_text(json.dumps(simple_floor(2, 2700), ensure_ascii=False), encoding="utf-8")
+        sync_dn = plan_calibrate.sync_floor_into_building(bpath, p2, level=2)
+        b_after_dn = json.loads(bpath.read_text(encoding="utf-8"))
+        elevs_dn = [fl["elevation"] for fl in b_after_dn["floors"]]
+        check("精修降二层层高至 2700 同步三层标高至 5700 且无冲突",
+              (elevs_dn, sync_dn["conflicts"]), ([0.0, 3000.0, 5700.0], []))
+
+        # 三层标高为立面校准来源时保留 6000 并写入冲突告警；二层改回 3000 后自动清除告警
+        b_after_dn["floors"][2]["elevation"] = 6000.0
+        b_after_dn["floors"][2]["elevation_source"] = "elevation"
+        bpath.write_text(json.dumps(b_after_dn, ensure_ascii=False), encoding="utf-8")
+        p2.write_text(json.dumps(simple_floor(2, 3300), ensure_ascii=False), encoding="utf-8")
+        sync_conf = plan_calibrate.sync_floor_into_building(bpath, p2, level=2)
+        b_conf = json.loads(bpath.read_text(encoding="utf-8"))
+        check("三层立面校准标高保留并报连续性冲突",
+              (b_conf["floors"][2]["elevation"], len(sync_conf["conflicts"]) > 0,
+               any(plan_storey.is_elevation_conflict_warning(w) for w in b_conf.get("warnings") or [])),
+              (6000.0, True, True))
+        p2.write_text(json.dumps(simple_floor(2, 3000), ensure_ascii=False), encoding="utf-8")
+        sync_clear = plan_calibrate.sync_floor_into_building(bpath, p2, level=2)
+        b_clear = json.loads(bpath.read_text(encoding="utf-8"))
+        check("二层改回 3000 后清除动态连续性冲突告警",
+              (sync_clear["conflicts"], any(plan_storey.is_elevation_conflict_warning(w) for w in b_clear.get("warnings") or [])),
+              ([], False))
+
+    # 3. P1 #3：仅修改二层时，一层工程量不再被误判为过期（含旧版 manifest 兜底）
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        plans_dir = root / ".design-agent" / "plans" / "build-1"
+        plans_dir.mkdir(parents=True)
+        rep_dir = root / ".design-agent" / "report"
+        rep_dir.mkdir(parents=True)
+        f1_path = plans_dir / "floor1.plan.json"
+        f2_path = plans_dir / "floor2.plan.json"
+        b_path = plans_dir / "demo.building.json"
+        prof_path = rep_dir / "project.json"
+        f1_doc, f2_doc = simple_floor(1, 3000), simple_floor(2, 3000)
+        f1_path.write_text(json.dumps(f1_doc, ensure_ascii=False), encoding="utf-8")
+        f2_path.write_text(json.dumps(f2_doc, ensure_ascii=False), encoding="utf-8")
+        b_doc = {
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+            "floors": [
+                {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan_path": str(f1_path), "plan": f1_doc},
+                {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3000, "plan_path": str(f2_path), "plan": f2_doc},
+            ],
+        }
+        b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+        prof_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "plan_file": str(f1_path),
+            "storey_height_mm": 3000,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+
+        def write_qty(out_path, src_path, src_doc):
+            res = pq.compute(src_doc)
+            out_path.write_text(json.dumps({
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(src_path.resolve()), "planSha256": hashlib.sha256(src_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+                "quote": None,
+            }, ensure_ascii=False), encoding="utf-8")
+
+        q1 = rep_dir / "quantity.json"
+        q2 = rep_dir / "quantity_f2.json"
+        qb = rep_dir / "quantity_building.json"
+        write_qty(q1, f1_path, f1_doc)
+        write_qty(q2, f2_path, f2_doc)
+        write_qty(qb, b_path, b_doc)
+
+        applied = project_change.apply_change(root, prof_path, {"storey_height_mm": 3300, "level": 2}, version_id="v-f2")
+        stale_set = set(applied.get("stale") or [])
+        check("仅改二层时一层工程量不进 stale，二层与整楼工程量进 stale",
+              (applied["ok"],
+               ".design-agent/report/quantity.json" not in stale_set,
+               ".design-agent/report/quantity_f2.json" in stale_set,
+               ".design-agent/report/quantity_building.json" in stale_set),
+              (True, True, True, True))
+
+        # 即使历史版本清单里曾把一层工程量标入 stale，重算后内容哈希未变也不得再误判过期
+        m_path = root / ".design-agent" / "versions" / "v-f2" / "manifest.json"
+        manifest = json.loads(m_path.read_text(encoding="utf-8"))
+        manifest["stale"].append(".design-agent/report/quantity.json")
+        manifest["stale_details"].append({
+            "path": ".design-agent/report/quantity.json",
+            "kind": "quantity",
+            "sha256": hashlib.sha256(q1.read_bytes()).hexdigest(),
+        })
+        m_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        write_qty(q1, f1_path, f1_doc)
+        f1_sha = hashlib.sha256(f1_path.read_bytes()).hexdigest()
+        stale_items = project_delivery._stale_from_versions(root, f1_path, f1_sha)
+        stale_paths = {item["path"] for item in stale_items}
+        check("仅改二层且重算一层工程量后不误判一层过期（二层/整楼仍判过期）",
+              (".design-agent/report/quantity.json" not in stale_paths,
+               ".design-agent/report/quantity_f2.json" in stale_paths,
+               ".design-agent/report/quantity_building.json" in stale_paths),
+              (True, True, True))
+
+        # 改一层层高时，一层工程量在未重算前必须仍被判定过期
+        applied_f1 = project_change.apply_change(root, prof_path, {"storey_height_mm": 2700, "level": 1}, version_id="v-f1")
+        f1_sha_new = hashlib.sha256(f1_path.read_bytes()).hexdigest()
+        stale_after_f1 = {item["path"] for item in project_delivery._stale_from_versions(root, f1_path, f1_sha_new)}
+        check("修改一层层高后未重算的一层工程量仍拦截过期",
+              (applied_f1["ok"], ".design-agent/report/quantity.json" in stale_after_f1),
+              (True, True))
+
+
+def test_round22_partial_empty_budget_sync_conflict_and_xlsx_meta():
+    section("第二十二轮：漏层预算拦截、整楼不覆盖异层高、精修参数冲突拦截、Excel _version 识别")
+    import copy
+    import json
+    import tempfile
+    import plan_budget
+    import plan_calibrate
+    import plan_quantity as pq
+    import project_change
+    import project_delivery
+
+    def make_floor(level, h=3000):
+        corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": level,
+            "storey": {"height": h, "height_source": "explicit", "height_status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": h, "height_source": "storey"} for i, pt in enumerate(corners)],
+            "openings": [], "columns": [],
+            "rooms": [{"id": "R1", "name": "卧室", "polygon": corners, "area_m2": 12.0}],
+        }
+
+    prices = {
+        "currency": "CNY",
+        "items": [
+            {"category": "墙面", "code": "W01", "name": "乳胶漆", "basis": "wall_area_dry", "waste": 0, "price": 100},
+        ],
+        "fees": [],
+    }
+
+    # 1. P1 #1：三层整楼中二层数据为空时，不得按剩余两层金额判满足预算
+    empty_f2 = {"schema": "design-agent/plan@1", "units": "mm", "level": 2, "storey": {"height": 3000}, "walls": [], "openings": [], "rooms": []}
+    partial_empty = {
+        "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+        "floors": [
+            {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan": make_floor(1, 3000)},
+            {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3000, "plan": empty_f2},
+            {"level": 3, "name": "三层", "elevation": 6000.0, "height": 3000, "plan": make_floor(3, 3000)},
+        ],
+    }
+    res_empty = plan_budget.check_budget(partial_empty, prices, 999999)
+    check("部分楼层为空时不得判满足预算且指出空层号",
+          (res_empty["status"], res_empty["satisfied"], res_empty["total"],
+           any("第 2 层" in item for item in res_empty["missing"])),
+          ("incomplete", False, None, True))
+
+    # 2. P1 #2：整楼不同楼层（1F=3000, 2F=3300）即使传入单一 storey_height 也不覆盖各层层高
+    diff_heights = {
+        "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+        "floors": [
+            {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan": make_floor(1, 3000)},
+            {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3300, "plan": make_floor(2, 3300)},
+        ],
+    }
+    q_direct = pq.compute(diff_heights)
+    q_with_override = pq.compute(diff_heights, storey_height=3000, height_status="confirmed", height_source="user")
+    check("整楼不同楼层层高不被单一 storey_height 覆盖",
+          (q_direct["quantities"]["wall_area_dry"], q_with_override["quantities"]["wall_area_dry"],
+           q_with_override["parameters"]["per_floor_heights"]),
+          (q_direct["quantities"]["wall_area_dry"], q_direct["quantities"]["wall_area_dry"], {"1": 3000, "2": 3300}))
+    check("二层 3300 墙面面积大于一层 3000",
+          q_with_override["floors"][1]["quantities"]["wall_area_dry"] > q_with_override["floors"][0]["quantities"]["wall_area_dry"],
+          True)
+
+    # 3. P2 #3：sync_floor_into_building 遇到路径与楼层号冲突时拒绝写入，绝不同时改写两层
+    with tempfile.TemporaryDirectory() as td:
+        tdir = Path(td)
+        p1 = tdir / "floor1.plan.json"
+        p2 = tdir / "floor2.plan.json"
+        p_other = tdir / "other.plan.json"
+        bpath = tdir / "demo.building.json"
+        f1, f2 = make_floor(1, 3000), make_floor(2, 3000)
+        p1.write_text(json.dumps(make_floor(1, 3600)), encoding="utf-8")
+        p2.write_text(json.dumps(f2), encoding="utf-8")
+        p_other.write_text(json.dumps(make_floor(2, 3600)), encoding="utf-8")
+        bdoc = {
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+            "floors": [
+                {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan_path": str(p1), "plan": f1},
+                {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3000, "plan_path": str(p2), "plan": f2},
+            ],
+        }
+        before_bytes = json.dumps(bdoc, ensure_ascii=False)
+        bpath.write_text(before_bytes, encoding="utf-8")
+        rejected_conflict = False
+        try:
+            plan_calibrate.sync_floor_into_building(bpath, p1, level=2)
+        except ValueError:
+            rejected_conflict = True
+        check("路径属 1 层但 level=2 冲突时拒绝写入且原文件不动",
+              (rejected_conflict, bpath.read_text(encoding="utf-8") == before_bytes), (True, True))
+
+        rejected_unbound = False
+        try:
+            plan_calibrate.sync_floor_into_building(bpath, p_other, level=2)
+        except ValueError:
+            rejected_unbound = True
+        check("目标层已绑定其他平面路径时拒绝覆盖",
+              (rejected_unbound, bpath.read_text(encoding="utf-8") == before_bytes), (True, True))
+
+    # 4. P2 #4：Excel 报价单隐藏表 _version 被 project_change 正确识别，改二层时不误报一层 quote.xlsx 过期
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        plans_dir = root / ".design-agent" / "plans" / "build-1"
+        plans_dir.mkdir(parents=True)
+        rep_dir = root / ".design-agent" / "report"
+        rep_dir.mkdir(parents=True)
+        f1_path = plans_dir / "floor1.plan.json"
+        f2_path = plans_dir / "floor2.plan.json"
+        b_path = plans_dir / "demo.building.json"
+        prof_path = rep_dir / "project.json"
+        f1_doc, f2_doc = make_floor(1, 3000), make_floor(2, 3000)
+        f1_path.write_text(json.dumps(f1_doc, ensure_ascii=False), encoding="utf-8")
+        f2_path.write_text(json.dumps(f2_doc, ensure_ascii=False), encoding="utf-8")
+        b_doc = {
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+            "floors": [
+                {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan_path": str(f1_path), "plan": f1_doc},
+                {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3000, "plan_path": str(f2_path), "plan": f2_doc},
+            ],
+        }
+        b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+        prof_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "plan_file": str(f1_path),
+            "storey_height_mm": 3000,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+
+        q1_xlsx = rep_dir / "quote.xlsx"
+        q2_xlsx = rep_dir / "quote_f2.xlsx"
+        qb_xlsx = rep_dir / "quote_building.xlsx"
+        r1 = pq.compute(f1_doc)
+        pq.write_xlsx(q1_xlsx, f1_path, r1, pq.price(r1, prices))
+        r2 = pq.compute(f2_doc)
+        pq.write_xlsx(q2_xlsx, f2_path, r2, pq.price(r2, prices))
+        rb = pq.compute(b_doc)
+        pq.write_xlsx(qb_xlsx, b_path, rb, pq.price(rb, prices))
+
+        applied = project_change.apply_change(root, prof_path, {"storey_height_mm": 3300, "level": 2}, version_id="v-xlsx-f2")
+        stale_set = set(applied.get("stale") or [])
+        delivery_stale = {item["path"] for item in project_delivery._stale_from_versions(root, f1_path, None)}
+        check("Excel _version 识别一致：仅改二层时一层 quote.xlsx 不标过期，二层与整楼 quote.xlsx 标过期",
+              (applied["ok"],
+               ".design-agent/report/quote.xlsx" not in stale_set,
+               ".design-agent/report/quote_f2.xlsx" in stale_set,
+               ".design-agent/report/quote_building.xlsx" in stale_set,
+               ".design-agent/report/quote.xlsx" not in delivery_stale),
+              (True, True, True, True, True))
 
 
 if __name__ == "__main__":

@@ -167,33 +167,93 @@ def project_quote(quote, selections):
     return {"lines": lines, "subtotal": subtotal, "fees": fees, "total": total}
 
 
+def _incomplete_budget_report(budget, currency, message, missing, *, total=None, unpriced=None, quantities=None, quote=None, floors=None):
+    report = {
+        "schema": SCHEMA,
+        "ok": False,
+        "status": "incomplete",
+        "satisfied": False,
+        "complete": False,
+        "budget": budget,
+        "currency": currency,
+        "total": total,
+        "gap": None,
+        "message": message,
+        "missing": list(missing),
+        "unpriced": list(unpriced or []),
+        "alternatives": [],
+        "recommended": [],
+        "remaining_gap": None,
+        "quantities": quantities,
+        "quote": quote,
+    }
+    if floors is not None:
+        report["floors"] = floors
+    return report
+
+
+_GEOMETRY_QTY_KEYS = (
+    "room_count", "wall_volume", "floor_area_all", "wall_area_dry", "wall_area_wet",
+    "door_swing_count", "door_sliding_count", "window_count",
+)
+
+
+def _has_geometry_quantities(quantities):
+    if not isinstance(quantities, dict):
+        return False
+    return any(float(quantities.get(key) or 0) > 0 for key in _GEOMETRY_QTY_KEYS)
+
+
 def check_budget(plan, prices=None, budget=None, alternatives=None, currency=None):
-    result = pq.compute(plan)
+    curr = currency or (prices or {}).get("currency", "CNY")
+    if not isinstance(plan, dict):
+        return _incomplete_budget_report(budget, curr, "输入平面/整楼数据无效，无法核对预算。", ["输入平面/整楼数据无效"])
+    schema = str(plan.get("schema") or "")
+    if schema and not (schema.startswith("design-agent/plan@") or schema.startswith("design-agent/building@")):
+        return _incomplete_budget_report(
+            budget, curr,
+            f"不支持的数据类型（schema={schema}），请传入 plan.json 或 building.json。",
+            [f"不支持的 schema：{schema}"],
+        )
+    try:
+        result = pq.compute(plan)
+    except ValueError as error:
+        return _incomplete_budget_report(budget, curr, f"工程量计算失败（{error}），无法核对预算。", [str(error)])
+    floors = result.get("floors")
+    q = result.get("quantities") or {}
+    if isinstance(floors, list):
+        empty_floors = [fl for fl in floors if not _has_geometry_quantities(fl.get("quantities"))]
+        if empty_floors:
+            labels = [f"第 {fl.get('level')} 层" for fl in empty_floors]
+            missing_reasons = [f"{label}缺少有效房间/墙体/洞口工程量（均为 0）" for label in labels]
+            return _incomplete_budget_report(
+                budget, curr,
+                f"整楼数据中{'、'.join(labels)}缺少有效工程量，存在漏层风险，不能判定满足预算；请补齐楼层数据后重新核对。",
+                missing_reasons,
+                quantities=q,
+                floors=floors,
+            )
+    if not _has_geometry_quantities(q):
+        return _incomplete_budget_report(
+            budget, curr,
+            "平面或整楼数据缺少有效房间/墙体/洞口工程量，不能按 0 元判定满足预算；请检查输入文件。",
+            ["缺少有效工程量（房间、墙体与洞口均为 0）"],
+            quantities=q,
+            floors=floors,
+        )
     quote = pq.price(result, prices) if prices else None
     alt_items = list(alternatives or [])
     if isinstance(prices, dict) and isinstance(prices.get("alternatives"), list):
         alt_items = list(prices["alternatives"]) + alt_items
 
     if quote is None:
-        return {
-            "schema": SCHEMA,
-            "ok": False,
-            "status": "incomplete",
-            "satisfied": False,
-            "complete": False,
-            "budget": budget,
-            "currency": currency or (prices or {}).get("currency", "CNY"),
-            "total": None,
-            "gap": None,
-            "message": "缺少单价表，无法判断是否满足预算；请先提供单价表。",
-            "missing": ["未提供单价表"],
-            "unpriced": [],
-            "alternatives": [],
-            "recommended": [],
-            "remaining_gap": None,
-            "quantities": result.get("quantities"),
-            "quote": None,
-        }
+        return _incomplete_budget_report(
+            budget, curr,
+            "缺少单价表，无法判断是否满足预算；请先提供单价表。",
+            ["未提供单价表"],
+            quantities=q,
+            floors=floors,
+        )
 
     complete = bool(quote.get("complete"))
     total = quote.get("total")
@@ -319,6 +379,7 @@ def check_budget(plan, prices=None, budget=None, alternatives=None, currency=Non
         "remaining_gap": remaining_gap if not satisfied else 0.0,
         "quantities": result.get("quantities"),
         "quote": quote,
+        **({"floors": floors} if floors is not None else {}),
     }
 
 

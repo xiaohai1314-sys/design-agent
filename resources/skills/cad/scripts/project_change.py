@@ -465,6 +465,66 @@ def _plan_level_from_building_metadata(artifacts, active_plan_data, exclude_path
     return None
 
 
+def _artifact_bound_plan(path):
+    """读取工程量 JSON 或报价单绑定的源平面/整楼文件路径；无法确定时返回 None。"""
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        doc = _load_json(path)
+        if not isinstance(doc, dict):
+            return None
+        source = doc.get("source") if isinstance(doc.get("source"), dict) else {}
+        ref = source.get("plan")
+        return _resolve_ref(path.parent, ref)
+    if suffix in (".xlsx", ".xls"):
+        try:
+            from openpyxl import load_workbook
+        except ImportError:
+            return None
+        try:
+            wb = load_workbook(path, read_only=True, data_only=True)
+            try:
+                if "_version" not in wb.sheetnames:
+                    return None
+                ws = wb["_version"]
+                meta = {}
+                for row in ws.iter_rows(values_only=True):
+                    if row and len(row) >= 2 and row[0] is not None:
+                        meta[str(row[0]).strip()] = row[1]
+                if meta.get("schema") != "design-agent/quote-version@1":
+                    return None
+                if meta.get("plan"):
+                    return _resolve_ref(path.parent, str(meta["plan"]))
+            finally:
+                wb.close()
+        except Exception:  # noqa: BLE001
+            return None
+    return None
+
+
+def _is_unaffected_other_floor_artifact(artifact_path, level_key, affected_source_paths, plan_level_hints):
+    """按层变更时，若工程量/报价明确绑定到未被本次修改的另一单层平面，不误标为过期。"""
+    if level_key is None:
+        return False
+    bound = _artifact_bound_plan(artifact_path)
+    if bound is None or not bound.is_file():
+        return False
+    bound_resolved = bound.resolve()
+    if bound_resolved in affected_source_paths:
+        return False
+    bound_doc = _load_json(bound_resolved)
+    if not isinstance(bound_doc, dict) or not str(bound_doc.get("schema", "")).startswith("design-agent/plan@"):
+        return False
+    levels = [str(item) for item in _floor_levels(bound_doc)]
+    if not levels and bound_resolved in plan_level_hints:
+        levels = [plan_level_hints[bound_resolved]]
+    if not levels:
+        inferred = _plan_level_from_name(bound_resolved)
+        if inferred is not None:
+            levels = [str(inferred)]
+    return bool(levels) and level_key not in levels
+
+
 def compute_impact(root, profile_path, change):
     """计算变更影响范围；不修改任何文件。"""
     root = Path(root)
@@ -586,9 +646,18 @@ def compute_impact(root, profile_path, change):
             errors.append("活动构建中未找到第 %s 层，未修改任何文件" % level_key)
             return {"ok": False, "errors": errors, "warnings": warnings, "affected": [], "change": change}
         if affected:
+            affected_source_paths = {
+                (root / entry["path"]).resolve()
+                for entry in affected
+                if entry["kind"] in ("plan", "building")
+            }
             for path in artifacts["quantities"]:
+                if _is_unaffected_other_floor_artifact(path, level_key, affected_source_paths, plan_level_hints):
+                    continue
                 affected.append({"path": _rel(root, path), "kind": "quantity", "exists": True, "reason": "依赖平面/整楼层高已变更，需重算工程量"})
             for path in artifacts["quotes"]:
+                if _is_unaffected_other_floor_artifact(path, level_key, affected_source_paths, plan_level_hints):
+                    continue
                 affected.append({"path": _rel(root, path), "kind": "quote", "exists": True, "reason": "依赖工程量已变更，需重算报价"})
             for path in artifacts["reports"]:
                 affected.append({"path": _rel(root, path), "kind": "report", "exists": True, "reason": "依赖平面/工程量/报价已变更，需重新生成汇报"})

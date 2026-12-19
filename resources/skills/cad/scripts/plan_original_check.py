@@ -102,6 +102,365 @@ def _same_opening(left, right, tolerance):
     return True
 
 
+def _wall_length(wall):
+    if not isinstance(wall, dict):
+        return None
+    start, end = wall.get("start"), wall.get("end")
+    if isinstance(start, (list, tuple)) and isinstance(end, (list, tuple)) and len(start) >= 2 and len(end) >= 2:
+        try:
+            return math.hypot(float(end[0]) - float(start[0]), float(end[1]) - float(start[1]))
+        except (TypeError, ValueError):
+            return None
+    length = wall.get("length")
+    try:
+        return None if length is None else float(length)
+    except (TypeError, ValueError):
+        return None
+
+
+def _wall_geometry_relation(left, right, tolerance=1.0):
+    """比较两段直墙位置、长度、厚度是否一致：返回 'forward'、'reverse' 或 None；弧墙不参与。"""
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return None
+    if left.get("curve") or right.get("curve"):
+        return None
+
+    def close(a, b):
+        return a is not None and b is not None and abs(float(a) - float(b)) <= tolerance
+
+    def pt_close(p, q):
+        return (
+            isinstance(p, (list, tuple)) and isinstance(q, (list, tuple))
+            and len(p) >= 2 and len(q) >= 2
+            and close(p[0], q[0]) and close(p[1], q[1])
+        )
+
+    if not close(left.get("thickness"), right.get("thickness")):
+        return None
+    if pt_close(left.get("start"), right.get("start")) and pt_close(left.get("end"), right.get("end")):
+        return "forward"
+    if pt_close(left.get("start"), right.get("end")) and pt_close(left.get("end"), right.get("start")):
+        return "reverse"
+    return None
+
+
+def _same_wall_geometry(left, right, tolerance=1.0):
+    """两段直墙位置、长度、厚度一致（允许起止点反向），弧墙不参与原位重画配对。"""
+    return _wall_geometry_relation(left, right, tolerance) is not None
+
+
+def _match_wall_for_opening(expected_wall_id, candidate_wall_id, baseline, plan, tolerance=1.0):
+    """返回 (matched_wall, relation)：relation 为 'forward' / 'reverse' 或 None。
+
+    同编号墙若起止点原地反向返回 'reverse'，其余返回 'forward'；
+    异编号墙仅在原墙已消失、候选墙为新编号且唯一与原墙直墙几何一致时配对。
+    """
+    expected_id = str(expected_wall_id)
+    candidate_id = str(candidate_wall_id)
+    baseline_walls = [w for w in baseline.get("walls") or [] if isinstance(w, dict)]
+    plan_walls = [w for w in plan.get("walls") or [] if isinstance(w, dict)]
+    old_matches = [w for w in baseline_walls if str(w.get("id")) == expected_id]
+    if candidate_id == expected_id:
+        new_matches = [w for w in plan_walls if str(w.get("id")) == candidate_id]
+        if len(old_matches) == 1 and len(new_matches) == 1:
+            rel = _wall_geometry_relation(old_matches[0], new_matches[0], tolerance)
+            if rel == "reverse":
+                return new_matches[0], "reverse"
+        return (new_matches[0] if len(new_matches) == 1 else None), "forward"
+    if len(old_matches) != 1:
+        return None, None
+    old_wall = old_matches[0]
+    if old_wall.get("curve"):
+        return None, None
+    if any(str(w.get("id")) == expected_id for w in plan_walls):
+        return None, None
+    if any(str(w.get("id")) == candidate_id for w in baseline_walls):
+        return None, None
+    coincident = [
+        (w, rel)
+        for w in plan_walls
+        for rel in (_wall_geometry_relation(old_wall, w, tolerance),)
+        if rel is not None
+    ]
+    if len(coincident) == 1 and str(coincident[0][0].get("id")) == candidate_id:
+        return coincident[0]
+    return None, None
+
+
+def _renumbered_wall_match(expected_wall_id, candidate_wall_id, baseline, plan, tolerance=1.0):
+    """原墙编号已消失、当前平面唯一新墙与原墙几何完全一致时，允许跨编号配对洞口。
+
+    只处理直墙原位重画；原墙仍在、候选墙不唯一、位置/厚度变化或编号在原图已存在时不配对，
+    真实漏门、墙移位与门移位仍按缺失/异常拦截。
+    """
+    _, relation = _match_wall_for_opening(expected_wall_id, candidate_wall_id, baseline, plan, tolerance)
+    return relation is not None
+
+
+def _normalize_opening_for_wall(opening, expected_wall_id, matched_wall, relation):
+    """把候选洞口换算到基线墙坐标系：反向绘制墙按 墙长 - offset - width 换算偏移量。"""
+    compared = dict(opening)
+    if expected_wall_id is not None:
+        compared["wall"] = expected_wall_id
+    if relation == "reverse":
+        length = _wall_length(matched_wall)
+        offset = opening.get("offset")
+        width = opening.get("width")
+        if length is not None and offset is not None and width is not None:
+            try:
+                compared["offset"] = length - float(offset) - float(width)
+            except (TypeError, ValueError):
+                pass
+    return compared
+
+
+def _opening_diff_fields(expected, compared, tolerance):
+    """返回单个洞口与原图基线不一致的字段列表。"""
+    return [
+        key for key in ("type", "code", "wall", "offset", "width", "height", "sill")
+        if (
+            key in ("offset", "width", "height", "sill")
+            and expected.get(key) is not None and compared.get(key) is not None
+            and abs(float(expected.get(key)) - float(compared.get(key))) > tolerance
+        )
+        or (
+            key in ("type", "code", "wall")
+            and str(expected.get(key) or "").upper() != str(compared.get(key) or "").upper()
+        )
+    ]
+
+
+def _opening_sort_key(opening):
+    def num(value):
+        try:
+            return (0, float(value)) if value is not None else (1, 0.0)
+        except (TypeError, ValueError):
+            return (1, 0.0)
+
+    return (
+        str(opening.get("wall") or ""),
+        str(opening.get("type") or ""),
+        str(opening.get("code") or "").upper(),
+        num(opening.get("offset")),
+        num(opening.get("width")),
+        num(opening.get("height")),
+        num(opening.get("sill")),
+        str(opening.get("id") or ""),
+    )
+
+
+def _build_wall_match_index(baseline, plan, tolerance=1.0):
+    """预计算每面基线墙在当前平面可配对的墙映射，避免洞口两两核对时重复全表扫墙。
+
+    返回 {expected_wall_id: {candidate_wall_id: (matched_wall, relation)}}。
+    """
+    baseline_walls = [w for w in baseline.get("walls") or [] if isinstance(w, dict)]
+    plan_walls = [w for w in plan.get("walls") or [] if isinstance(w, dict)]
+    base_by_id = {}
+    for w in baseline_walls:
+        base_by_id.setdefault(str(w.get("id")), []).append(w)
+    plan_by_id = {}
+    for w in plan_walls:
+        plan_by_id.setdefault(str(w.get("id")), []).append(w)
+
+    cell = max(10.0, float(tolerance) * 2.0)
+    plan_buckets = {}
+    for w in plan_walls:
+        if w.get("curve"):
+            continue
+        start, end = w.get("start"), w.get("end")
+        if not (isinstance(start, (list, tuple)) and isinstance(end, (list, tuple)) and len(start) >= 2 and len(end) >= 2):
+            continue
+        try:
+            mx = (float(start[0]) + float(end[0])) * 0.5
+            my = (float(start[1]) + float(end[1])) * 0.5
+        except (TypeError, ValueError):
+            continue
+        key = (math.floor(mx / cell), math.floor(my / cell))
+        plan_buckets.setdefault(key, []).append(w)
+
+    cache = {}
+
+    def lookup(expected_wall_id):
+        expected_id = str(expected_wall_id)
+        if expected_id in cache:
+            return cache[expected_id]
+        old_matches = base_by_id.get(expected_id) or []
+        new_matches = plan_by_id.get(expected_id) or []
+        mapping = {}
+        if len(old_matches) == 1 and len(new_matches) == 1:
+            rel = _wall_geometry_relation(old_matches[0], new_matches[0], tolerance)
+            mapping[expected_id] = (new_matches[0], "reverse" if rel == "reverse" else "forward")
+        else:
+            mapping[expected_id] = (new_matches[0] if len(new_matches) == 1 else None, "forward")
+
+        if not new_matches and len(old_matches) == 1 and not old_matches[0].get("curve"):
+            old_wall = old_matches[0]
+            start, end = old_wall.get("start"), old_wall.get("end")
+            if isinstance(start, (list, tuple)) and isinstance(end, (list, tuple)) and len(start) >= 2 and len(end) >= 2:
+                try:
+                    bx = math.floor((float(start[0]) + float(end[0])) * 0.5 / cell)
+                    by = math.floor((float(start[1]) + float(end[1])) * 0.5 / cell)
+                except (TypeError, ValueError):
+                    bx = by = None
+                if bx is not None:
+                    coincident = []
+                    for dx in (-1, 0, 1):
+                        for dy in (-1, 0, 1):
+                            for w in plan_buckets.get((bx + dx, by + dy), ()):
+                                rel = _wall_geometry_relation(old_wall, w, tolerance)
+                                if rel is not None:
+                                    coincident.append((w, rel))
+                    if len(coincident) == 1:
+                        cand_wall, rel = coincident[0]
+                        cand_id = str(cand_wall.get("id"))
+                        if cand_id not in base_by_id:
+                            mapping[cand_id] = (cand_wall, rel)
+        cache[expected_id] = mapping
+        return mapping
+
+    return lookup
+
+
+def _match_openings_one_to_one(baseline_openings, plan_openings, baseline, plan, tolerance):
+    """基线洞口与当前平面洞口做严格一对一最大配对（与列表顺序无关）。
+
+    每个基线洞口与每个当前洞口最多参与一次配对：优先最大化配对数量，其次按
+    同编号无变化 > 跨编号同几何（含原位重画/反向墙换算）> 同编号有改动 排序。
+    返回 {baseline_index: (plan_index, match_kind, changed_fields)}。
+    """
+    nb = len(baseline_openings)
+    np = len(plan_openings)
+    if not nb or not np:
+        return {}
+
+    # 按规范键排序索引建图，确保等权并列时结果也不受输入列表顺序影响
+    b_order = sorted(range(nb), key=lambda i: _opening_sort_key(baseline_openings[i]))
+    p_order = sorted(range(np), key=lambda j: _opening_sort_key(plan_openings[j]))
+
+    wall_lookup = _build_wall_match_index(baseline, plan)
+    plan_by_id = {}
+    plan_by_wall = {}
+    for pi_pos, pi in enumerate(p_order):
+        candidate = plan_openings[pi]
+        cid = str(candidate.get("id") or "")
+        if cid:
+            plan_by_id.setdefault(cid, []).append(pi_pos)
+        plan_by_wall.setdefault(str(candidate.get("wall")), []).append(pi_pos)
+
+    # 仅对同编号或可匹配墙上的候选洞口建边；先保证最大基数(-10000)，再区分质量：同编号一致(-4) > 跨编号同几何(-3) > 同编号有改动(-2)
+    b_edges = [[] for _ in range(nb)]
+    p_deg = [0] * np
+    for bi_pos, bi in enumerate(b_order):
+        expected = baseline_openings[bi]
+        expected_id = str(expected.get("id") or "")
+        wall_map = wall_lookup(expected.get("wall"))
+        cand_positions = set()
+        if expected_id:
+            cand_positions.update(plan_by_id.get(expected_id, ()))
+        for target_wid in wall_map:
+            cand_positions.update(plan_by_wall.get(target_wid, ()))
+        for pi_pos in sorted(cand_positions):
+            pi = p_order[pi_pos]
+            candidate = plan_openings[pi]
+            candidate_id = str(candidate.get("id") or "")
+            matched_wall, relation = wall_map.get(str(candidate.get("wall")), (None, None))
+            compared = (
+                _normalize_opening_for_wall(candidate, expected.get("wall"), matched_wall, relation)
+                if relation is not None
+                else candidate
+            )
+            if expected_id and candidate_id == expected_id:
+                changed = _opening_diff_fields(expected, compared, tolerance)
+                if not changed:
+                    b_edges[bi_pos].append((pi_pos, -10004, (bi, pi, "exact_id", ())))
+                else:
+                    b_edges[bi_pos].append((pi_pos, -10002, (bi, pi, "changed_id", tuple(changed))))
+                p_deg[pi_pos] += 1
+            elif relation is not None and _same_opening(expected, compared, tolerance):
+                b_edges[bi_pos].append((pi_pos, -10003, (bi, pi, "geom", ())))
+                p_deg[pi_pos] += 1
+
+    # 孤立度为 1 的唯一配对边与其余分量无冲突，可直接锁定，仅对存在竞争的子图跑最小费用流
+    matches = {}
+    rem_b = []
+    rem_p_set = set()
+    for bi_pos in range(nb):
+        edges = b_edges[bi_pos]
+        if not edges:
+            continue
+        if len(edges) == 1 and p_deg[edges[0][0]] == 1:
+            bi, pi, kind, changed = edges[0][2]
+            matches[bi] = (pi, kind, list(changed))
+        else:
+            rem_b.append(bi_pos)
+            for pi_pos, _cost, _meta in edges:
+                rem_p_set.add(pi_pos)
+    if not rem_b:
+        return matches
+
+    rem_p = sorted(rem_p_set)
+    p_local = {pi_pos: idx for idx, pi_pos in enumerate(rem_p)}
+    rnb, rnp = len(rem_b), len(rem_p)
+    src = 0
+    snk = rnb + rnp + 1
+    total_nodes = snk + 1
+    adj = [[] for _ in range(total_nodes)]
+
+    def add_edge(u, v, cap, cost, meta=None):
+        fwd = [v, cap, cost, len(adj[v]), meta]
+        rev = [u, 0, -cost, len(adj[u]), None]
+        adj[u].append(fwd)
+        adj[v].append(rev)
+
+    for lb_idx, bi_pos in enumerate(rem_b):
+        add_edge(src, 1 + lb_idx, 1, 0)
+        for pi_pos, cost, meta in b_edges[bi_pos]:
+            add_edge(1 + lb_idx, 1 + rnb + p_local[pi_pos], 1, cost, meta)
+    for lp_idx in range(rnp):
+        add_edge(1 + rnb + lp_idx, snk, 1, 0)
+
+    inf = 10**18
+    while True:
+        dist = [inf] * total_nodes
+        parent = [None] * total_nodes
+        in_queue = [False] * total_nodes
+        dist[src] = 0
+        queue = [src]
+        in_queue[src] = True
+        head = 0
+        while head < len(queue):
+            u = queue[head]
+            head += 1
+            in_queue[u] = False
+            du = dist[u]
+            for idx, edge in enumerate(adj[u]):
+                v, cap, cost = edge[0], edge[1], edge[2]
+                if cap > 0 and du + cost < dist[v]:
+                    dist[v] = du + cost
+                    parent[v] = (u, idx)
+                    if not in_queue[v]:
+                        queue.append(v)
+                        in_queue[v] = True
+        if dist[snk] >= 0:
+            break
+        cur = snk
+        while cur != src:
+            u, idx = parent[cur]
+            edge = adj[u][idx]
+            edge[1] -= 1
+            adj[cur][edge[3]][1] += 1
+            cur = u
+
+    for lb_idx in range(rnb):
+        for edge in adj[1 + lb_idx]:
+            if edge[4] is not None and edge[1] == 0:
+                bi, pi, kind, changed = edge[4]
+                matches[bi] = (pi, kind, list(changed))
+                break
+    return matches
+
+
 def _check_overlaps(level, plan, issues):
     by_wall = {}
     for opening in plan.get("openings") or []:
@@ -271,22 +630,17 @@ def check_plan(plan, *, level="1", source_override=None, frame_override=None, to
     confirmed = _is_confirmed(plan)
     baseline_openings = list(baseline.get("openings") or [])
     plan_openings = list(plan.get("openings") or [])
-    plan_by_id = {str(item.get("id")): item for item in plan_openings}
-    used_plan_ids = set()
+    matches = _match_openings_one_to_one(baseline_openings, plan_openings, baseline, plan, tolerance)
+    used_plan_indices = set()
 
-    for expected in baseline_openings:
+    for bi, expected in enumerate(baseline_openings):
         opening_id = str(expected.get("id"))
-        actual = plan_by_id.get(opening_id)
-        if actual is not None:
-            used_plan_ids.add(opening_id)
-            changed = [
-                key for key in ("type", "code", "wall", "offset", "width", "height", "sill")
-                if key in ("offset", "width", "height", "sill")
-                and expected.get(key) is not None and actual.get(key) is not None
-                and abs(float(expected.get(key)) - float(actual.get(key))) > tolerance
-                or key in ("type", "code", "wall") and str(expected.get(key) or "").upper() != str(actual.get(key) or "").upper()
-            ]
-            if changed:
+        match = matches.get(bi)
+        if match is not None:
+            pi, kind, changed = match
+            used_plan_indices.add(pi)
+            actual = plan_openings[pi]
+            if kind == "changed_id":
                 manual = bool(actual.get("manual")) or confirmed
                 issues.append({
                     "kind": "manual_opening_change" if manual else "opening_changed",
@@ -297,20 +651,9 @@ def check_plan(plan, *, level="1", source_override=None, frame_override=None, to
                     "message": "洞口 %s（%s，墙 %s）与原图基线不一致：%s"
                     % (opening_id, actual.get("code") or actual.get("type"), actual.get("wall"), "、".join(changed)),
                 })
-            evidence.append({"floor": level, "opening_id": opening_id, "code": actual.get("code"), "wall": actual.get("wall"), "matched": not changed, "sources": ["plan", "original"]})
-            continue
-        # id 变了但几何/编号仍一致：按同类型/编号/墙/尺寸配对，避免把改 id 误判成漏项
-        partner = None
-        for candidate in plan_openings:
-            candidate_id = str(candidate.get("id"))
-            if candidate_id in used_plan_ids:
-                continue
-            if _same_opening(expected, candidate, tolerance):
-                partner = candidate
-                break
-        if partner is not None:
-            used_plan_ids.add(str(partner.get("id")))
-            evidence.append({"floor": level, "opening_id": partner.get("id"), "code": partner.get("code"), "wall": partner.get("wall"), "matched": True, "sources": ["plan", "original"]})
+                evidence.append({"floor": level, "opening_id": opening_id, "code": actual.get("code"), "wall": actual.get("wall"), "matched": False, "sources": ["plan", "original"]})
+            else:
+                evidence.append({"floor": level, "opening_id": actual.get("id"), "code": actual.get("code"), "wall": actual.get("wall"), "matched": True, "sources": ["plan", "original"]})
             continue
         issues.append({
             "kind": "missing_opening",
@@ -324,10 +667,10 @@ def check_plan(plan, *, level="1", source_override=None, frame_override=None, to
                expected.get("code") or expected.get("id"), expected.get("wall"), expected.get("width"), expected.get("height")),
         })
 
-    for opening in plan_openings:
-        opening_id = str(opening.get("id"))
-        if opening_id in used_plan_ids:
+    for pi, opening in enumerate(plan_openings):
+        if pi in used_plan_indices:
             continue
+        opening_id = str(opening.get("id"))
         manual = bool(opening.get("manual")) or confirmed
         issues.append({
             "kind": "manual_opening_addition" if manual else "unexpected_opening",

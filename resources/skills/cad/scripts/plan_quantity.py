@@ -105,7 +105,120 @@ def _boundary_spans(poly, frames):
             yield right - left, wall, lo, hi, len(matches) > 1
 
 
+def _compute_building(building, ceiling_height=None, storey_height=None, height_status=None, height_source=None):
+    """按整楼 building.json 逐层汇总工程量，避免把整楼文件当空单层算出 0。"""
+    floors = building.get("floors")
+    if not isinstance(floors, list) or not floors:
+        raise ValueError("整楼文件缺少有效楼层平面（floors 为空）")
+    float_keys = (
+        "floor_area_dry", "floor_area_wet", "floor_area_all",
+        "wall_area_dry", "wall_area_wet", "ceiling_area_dry", "ceiling_area_wet",
+        "skirting_length", "waterproof_area", "window_area", "wall_volume",
+    )
+    int_keys = ("door_swing_count", "door_sliding_count", "window_count", "room_count")
+    q = {key: 0.0 for key in float_keys}
+    for key in int_keys:
+        q[key] = 0
+    q["lump_sum"] = 1
+
+    rooms = []
+    door_schedule = {}
+    window_schedule = {}
+    assumptions = []
+    floor_summaries = []
+    per_floor_heights = {}
+    statuses = []
+    sources = []
+    first_params = None
+
+    distinct_floor_heights = set()
+    for floor in floors:
+        if isinstance(floor, dict) and isinstance(floor.get("plan"), dict):
+            fh = (floor["plan"].get("storey") or {}).get("height")
+            if fh is None:
+                fh = floor.get("height")
+            if fh is not None:
+                distinct_floor_heights.add(round(float(fh), 1))
+    heterogeneous_heights = len(distinct_floor_heights) > 1
+
+    for idx, floor in enumerate(floors):
+        if not isinstance(floor, dict) or not isinstance(floor.get("plan"), dict):
+            raise ValueError("整楼文件第 %d 项缺少有效 plan 数据" % (idx + 1))
+        level = floor.get("level", idx + 1)
+        floor_name = floor.get("name") or ("第 %s 层" % level)
+        floor_plan = dict(floor["plan"])
+        if (floor_plan.get("storey") or {}).get("height") is None and floor.get("height") is not None:
+            floor_plan["storey"] = dict(floor_plan.get("storey") or {}, height=floor["height"])
+        fl_h, fl_src, fl_status = height_info(floor_plan)
+        floor_has_confirmed_height = fl_h is not None and fl_status == "confirmed" and fl_src != "default"
+        use_override = storey_height is not None and not floor_has_confirmed_height and not (heterogeneous_heights and fl_h is not None)
+        res = compute(
+            floor_plan,
+            ceiling_height=ceiling_height,
+            storey_height=storey_height if use_override else None,
+            height_status=height_status if use_override else None,
+            height_source=height_source if use_override else None,
+        )
+        params = res["parameters"]
+        if first_params is None:
+            first_params = params
+        per_floor_heights[str(level)] = params["storey_height"]
+        statuses.append(params["storey_height_status"])
+        sources.append(params["storey_height_source"])
+
+        fq = res["quantities"]
+        for key in float_keys:
+            q[key] = round(q[key] + float(fq.get(key) or 0.0), 2)
+        for key in int_keys:
+            q[key] += int(fq.get(key) or 0)
+        for room in res["rooms"]:
+            rooms.append({**room, "level": level, "floor_name": floor_name})
+        for key, count in (res.get("door_schedule") or {}).items():
+            door_schedule[key] = door_schedule.get(key, 0) + count
+        for key, count in (res.get("window_schedule") or {}).items():
+            window_schedule[key] = window_schedule.get(key, 0) + count
+        for note in res.get("assumptions") or []:
+            labeled = ("第 %s 层：%s" % (level, note)) if len(floors) > 1 else note
+            if labeled not in assumptions:
+                assumptions.append(labeled)
+        floor_summaries.append({
+            "level": level,
+            "name": floor_name,
+            "storey_height": params["storey_height"],
+            "storey_height_status": params["storey_height_status"],
+            "quantities": fq,
+        })
+
+    unique_sources = list(dict.fromkeys(sources))
+    merged_status = "pending" if any(s == "pending" for s in statuses) else "confirmed"
+    merged_source = unique_sources[0] if len(unique_sources) == 1 else "mixed"
+    return {
+        "assumptions": assumptions,
+        "parameters": {
+            "storey_height": first_params["storey_height"],
+            "storey_height_source": merged_source,
+            "storey_height_status": merged_status,
+            "plan_storey_height": first_params["plan_storey_height"],
+            "floor_count": len(floors),
+            "per_floor_heights": per_floor_heights,
+        },
+        "floors": floor_summaries,
+        "rooms": rooms,
+        "quantities": q,
+        "door_schedule": door_schedule,
+        "window_schedule": window_schedule,
+    }
+
+
 def compute(plan, ceiling_height=None, storey_height=None, height_status=None, height_source=None):
+    if isinstance(plan, dict) and str(plan.get("schema") or "").startswith("design-agent/building@"):
+        return _compute_building(
+            plan,
+            ceiling_height=ceiling_height,
+            storey_height=storey_height,
+            height_status=height_status,
+            height_source=height_source,
+        )
     plan_height, plan_source, plan_status = height_info(plan)
     effective_height = storey_height if storey_height is not None else plan_height
     source = height_source or ("profile" if storey_height is not None else plan_source)
@@ -487,7 +600,11 @@ def main():
         except Exception:
             pass
     try:
-        plan = pg.load_plan(args.plan)
+        raw_doc = json.loads(Path(args.plan).read_text(encoding="utf-8-sig"))
+        schema = str(raw_doc.get("schema", "")) if isinstance(raw_doc, dict) else ""
+        if not (schema.startswith("design-agent/plan@") or schema.startswith("design-agent/building@")):
+            raise ValueError(f"{args.plan} 不是 plan.json 或 building.json（schema={raw_doc.get('schema') if isinstance(raw_doc, dict) else type(raw_doc).__name__}）")
+        plan = raw_doc
     except (OSError, ValueError) as error:
         sys.exit(f"ERROR: {error}")
     result = compute(
@@ -505,6 +622,7 @@ def main():
     stem = plan_path.name.replace(".plan.json", "").replace(".json", "")
     target = Path(args.out) if args.out else plan_path.with_name(f"{stem}.quote.xlsx")
     if target.suffix.lower() == ".json":
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(
             json.dumps(
                 {

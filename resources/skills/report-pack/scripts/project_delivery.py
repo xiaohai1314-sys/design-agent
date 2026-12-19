@@ -228,31 +228,45 @@ def _scan_mismatches(root, report_dir, plan_path, plan_hash, profile_data, expec
     return mismatched, active_quote, bound_quantity
 
 
-def _artifact_plan_hash(path):
-    """读取成果内嵌的活动平面哈希；无法判断时返回 None。"""
-    suffix = Path(path).suffix.lower()
+def _artifact_binding(path):
+    """读取成果绑定的源平面路径与内嵌平面哈希：(bound_plan_path, plan_sha256, has_building_ref)。"""
+    path = Path(path)
+    suffix = path.suffix.lower()
     if suffix == ".json":
         doc = _load_json(path)
         if not isinstance(doc, dict):
-            return None
+            return None, None, False
+        has_building_ref = bool(doc.get("building_json"))
         source = doc.get("source") if isinstance(doc.get("source"), dict) else {}
-        if source.get("planSha256"):
-            return str(source["planSha256"])
+        if source.get("planSha256") or source.get("plan"):
+            bound_plan = ps._resolve_ref(source.get("plan"), path.parent) if source.get("plan") else None
+            sha = str(source["planSha256"]) if source.get("planSha256") else None
+            return bound_plan, sha, has_building_ref
         ref = doc.get("quantity_json")
         if ref:
-            quantity_path = ps._resolve_ref(ref, Path(path).parent)
+            quantity_path = ps._resolve_ref(ref, path.parent)
             if quantity_path and Path(quantity_path).is_file():
                 quantity = _load_json(quantity_path)
                 if isinstance(quantity, dict):
                     qsource = quantity.get("source") if isinstance(quantity.get("source"), dict) else {}
-                    if qsource.get("planSha256"):
-                        return str(qsource["planSha256"])
-        return None
+                    if qsource.get("planSha256") or qsource.get("plan"):
+                        bound_plan = ps._resolve_ref(qsource.get("plan"), Path(quantity_path).parent) if qsource.get("plan") else None
+                        sha = str(qsource["planSha256"]) if qsource.get("planSha256") else None
+                        return bound_plan, sha, has_building_ref
+        return None, None, has_building_ref
     if suffix in (".xlsx", ".xls"):
         meta = ps._quote_version(path)
-        if isinstance(meta, dict) and meta.get("planSha256"):
-            return str(meta["planSha256"])
-    return None
+        if isinstance(meta, dict) and (meta.get("planSha256") or meta.get("plan")):
+            bound_plan = ps._resolve_ref(meta.get("plan"), path.parent) if meta.get("plan") else None
+            sha = str(meta["planSha256"]) if meta.get("planSha256") else None
+            return bound_plan, sha, False
+    return None, None, False
+
+
+def _artifact_plan_hash(path):
+    """读取成果内嵌的活动平面哈希；无法判断时返回 None。"""
+    _, sha, _ = _artifact_binding(path)
+    return sha
 
 
 def _stale_binding_ok(path, plan_hash):
@@ -262,6 +276,49 @@ def _stale_binding_ok(path, plan_hash):
     if embedded is None:
         return True
     return embedded == plan_hash
+
+
+def _bound_plan_unaffected_by_manifest(path, manifest, root, plan_hash):
+    """判断被标记过期的成果是否仅绑定了未被该版本修改的单层平面且内容哈希仍然有效。
+
+    例如仅修改二层层高时，绑定到一层 plan.json 的工程量/报价即使重算，输出字节也与变更前一致；
+    只要该版本未改一层平面且无主材变更、成果内嵌哈希仍匹配当前一层平面，就不应永久判定过期。
+    """
+    change = manifest.get("change") if isinstance(manifest.get("change"), dict) else {}
+    if change.get("material_change"):
+        return False
+    bound_plan, embedded_hash, has_building_ref = _artifact_binding(path)
+    if has_building_ref or bound_plan is None or not embedded_hash or not Path(bound_plan).is_file():
+        return False
+    bound_resolved = Path(bound_plan).resolve()
+    bound_doc = _load_json(bound_resolved)
+    if not isinstance(bound_doc, dict) or not str(bound_doc.get("schema", "")).startswith("design-agent/plan@"):
+        return False
+    modified_paths = set()
+    for entry in manifest.get("modified") or []:
+        if not isinstance(entry, dict) or not entry.get("path"):
+            continue
+        mp = Path(entry["path"])
+        if not mp.is_absolute():
+            mp = Path(root) / mp
+        try:
+            modified_paths.add(str(mp.resolve()))
+        except OSError:
+            modified_paths.add(str(mp))
+    if str(bound_resolved) in modified_paths:
+        return False
+    change_level = change.get("level")
+    if change_level is not None:
+        bound_level = bound_doc.get("level")
+        if bound_level is not None and str(bound_level) == str(change_level):
+            return False
+    try:
+        current_bound_hash = _sha256(bound_resolved)
+    except OSError:
+        return False
+    if embedded_hash != current_bound_hash:
+        return False
+    return _stale_binding_ok(path, plan_hash)
 
 
 def _stale_from_versions(root, plan_path=None, plan_hash=None):
@@ -332,6 +389,8 @@ def _stale_from_versions(root, plan_path=None, plan_hash=None):
                 except OSError:
                     current_hash = None
                 if expected_hash and current_hash == expected_hash:
+                    if _bound_plan_unaffected_by_manifest(path, manifest, root, plan_hash):
+                        continue
                     stale_by_path[key] = {
                         "path": str(raw),
                         "version_id": manifest.get("version_id"),

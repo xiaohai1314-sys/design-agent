@@ -170,6 +170,31 @@ def normalize_ids(plan, base=None):
     return renamed
 
 
+def _inherit_missing_fields(edited, base):
+    """编辑稿保留旧编号但省略的高度/来源字段从原平面继承，避免缺省值被当成 0 或丢失已有来源。"""
+    for key, fields in (
+        ("walls", ("height", "height_source")),
+        ("columns", ("height", "height_source")),
+        ("openings", ("height", "sill", "height_source", "sill_source")),
+    ):
+        previous_by_id = {str(item.get("id")): item for item in base.get(key) or [] if isinstance(item, dict)}
+        for item in edited.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            previous = previous_by_id.get(str(item.get("id")))
+            if previous is None:
+                continue
+            for field in fields:
+                if field == "height" and key in ("walls", "columns") and item.get(field) is None:
+                    source = str(item.get("height_source") or "").strip().lower()
+                    previous_source = str(previous.get("height_source") or "").strip().lower()
+                    if source in plan_storey.COLUMN_STOREY_SOURCES and previous_source not in plan_storey.COLUMN_STOREY_SOURCES:
+                        # 明确把人工/未知来源切换为跟随层高且省略高度：不继承旧的独立高度，由重建按目标层高补齐
+                        continue
+                if item.get(field) is None and previous.get(field) is not None:
+                    item[field] = previous[field]
+
+
 # ---------------------------------------------------------------------------
 # plan.json 的墙 → plan_core 内部的墙
 # ---------------------------------------------------------------------------
@@ -325,7 +350,10 @@ def rebuild_plan(edited, options=None, explicit_height_ids=None, base=None, expl
             if not isinstance(column, dict):
                 continue
             cid = str(column.get("id"))
-            if cid in explicit_column_ids or cid not in base_columns:
+            if cid in explicit_column_ids:
+                continue
+            source = str(column.get("height_source") or "").strip().lower()
+            if cid not in base_columns and source not in plan_storey.COLUMN_STOREY_SOURCES:
                 continue
             action, message = plan_storey.resolve_column_height(column, old_height, storey)
             if action == "follow":
@@ -661,6 +689,8 @@ def diff_plans(base, edited):
             parts.append("位置 / 长度")
         if abs(float(x.get("thickness", 0)) - float(y.get("thickness", 0))) > 0.5:
             parts.append("墙厚 %s → %s" % (r(float(x["thickness"])), r(float(y["thickness"]))))
+        if x.get("height") is not None and y.get("height") is not None and abs(float(x["height"]) - float(y["height"])) > 0.5:
+            parts.append("高度 %s → %s mm" % (r(float(x["height"])), r(float(y["height"]))))
         if parts:
             add("wall", iid, "changed", "，".join(parts))
 
@@ -874,6 +904,7 @@ def side_effects(base, revised):
 def revise(base, edited, options=None):
     """对外入口：返回 (revised_plan, report)。"""
     normalize_ids(edited, base)
+    _inherit_missing_fields(edited, base)
     revisions = diff_plans(base, edited)
     # 先比较本次原始输入和用户编辑稿，按用户真正改过的字段标注来源，再重建：
     # 明确输入且超出净高的窗高保留请求值并阻断交付；只改窗台导致的自动裁短不把窗高标成人工值。
@@ -886,25 +917,55 @@ def revise(base, edited, options=None):
             explicit_height_ids.add(oid)
             explicit_sill_ids.add(oid)
             continue
-        if abs(float(edited_opening.get("height") or 0) - float(previous.get("height") or 0)) > 0.5:
+        edited_height = edited_opening.get("height")
+        if edited_height is not None and abs(float(edited_height) - float(previous.get("height") or 0)) > 0.5:
             explicit_height_ids.add(oid)
-        if abs(float(edited_opening.get("sill") or 0) - float(previous.get("sill") or 0)) > 0.5:
+        edited_sill = edited_opening.get("sill")
+        if edited_sill is not None and abs(float(edited_sill) - float(previous.get("sill") or 0)) > 0.5:
             explicit_sill_ids.add(oid)
     base_walls = {str(wall.get("id")): wall for wall in base.get("walls") or [] if isinstance(wall, dict)}
     explicit_wall_ids = set()
+    auto_height_wall_ids = set()
+    switched_to_storey_wall_ids = set()
     for wid, edited_wall in {str(wall.get("id")): wall for wall in edited.get("walls") or [] if isinstance(wall, dict)}.items():
         previous_wall = base_walls.get(wid)
-        if previous_wall is not None and abs(float(edited_wall.get("height") or 0) - float(previous_wall.get("height") or 0)) > 0.5:
+        edited_height = edited_wall.get("height")
+        if previous_wall is None:
+            source = str(edited_wall.get("height_source") or "").strip().lower()
+            if edited_height is None:
+                auto_height_wall_ids.add(wid)
+            elif source not in plan_storey.COLUMN_STOREY_SOURCES:
+                explicit_wall_ids.add(wid)
+            continue
+        previous_source = str(previous_wall.get("height_source") or "").strip().lower()
+        edited_source = str(edited_wall.get("height_source") or "").strip().lower()
+        if edited_source in plan_storey.COLUMN_STOREY_SOURCES and previous_source not in plan_storey.COLUMN_STOREY_SOURCES:
+            # 显式把人工/未知来源重置为跟随层高：不再当作人工改高锁回 user
+            switched_to_storey_wall_ids.add(wid)
+            continue
+        if edited_height is not None and abs(float(edited_height) - float(previous_wall.get("height") or 0)) > 0.5:
             explicit_wall_ids.add(wid)
     base_columns = {str(column.get("id")): column for column in base.get("columns") or [] if isinstance(column, dict)}
     explicit_column_ids = set()
     auto_height_column_ids = set()
+    switched_to_storey_column_ids = set()
     for cid, edited_column in {str(column.get("id")): column for column in edited.get("columns") or [] if isinstance(column, dict)}.items():
         previous_column = base_columns.get(cid)
+        edited_height = edited_column.get("height")
         if previous_column is None:
-            if edited_column.get("height") is None:
+            source = str(edited_column.get("height_source") or "").strip().lower()
+            if edited_height is None:
                 auto_height_column_ids.add(cid)
-        elif abs(float(edited_column.get("height") or 0) - float(previous_column.get("height") or 0)) > 0.5:
+            elif source not in plan_storey.COLUMN_STOREY_SOURCES:
+                explicit_column_ids.add(cid)
+            continue
+        previous_source = str(previous_column.get("height_source") or "").strip().lower()
+        edited_source = str(edited_column.get("height_source") or "").strip().lower()
+        if edited_source in plan_storey.COLUMN_STOREY_SOURCES and previous_source not in plan_storey.COLUMN_STOREY_SOURCES:
+            # 显式把人工/未知来源重置为跟随层高：不再当作人工改高锁回 user
+            switched_to_storey_column_ids.add(cid)
+            continue
+        if edited_height is not None and abs(float(edited_height) - float(previous_column.get("height") or 0)) > 0.5:
             explicit_column_ids.add(cid)
     revised, warnings = rebuild_plan(
         edited, options, explicit_height_ids,
@@ -944,17 +1005,27 @@ def revise(base, edited, options=None):
         if sill_protected and not opening.get("sill_source"):
             opening["sill_source"] = "user"
     mark_manual(revised, revisions)
-    # 人工改过高度的墙：标为人工来源，后续层高调整不再把它当跟随层高的墙
+    # 人工改过高度的墙与明确指定高度的新增墙标为人工来源；未填高度自动补高的新增墙跟随层高
     for wall in revised.get("walls") or []:
-        if str(wall.get("id")) in explicit_wall_ids:
+        wid = str(wall.get("id"))
+        if wid in auto_height_wall_ids or wid in switched_to_storey_wall_ids:
+            wall["height_source"] = "storey"
+        elif wid in explicit_wall_ids:
             wall["height_source"] = "user"
-    # 人工改高或明确指定高度的新增柱标为人工；只放置位置/截面、自动补高的新增柱跟随层高
+        elif wid not in base_walls:
+            source = str(wall.get("height_source") or "").strip().lower()
+            wall["height_source"] = "storey" if source in plan_storey.COLUMN_STOREY_SOURCES else "user"
+    # 人工改高或明确指定高度的新增柱标为人工；只放置位置/截面、自动补高的新增柱跟随层高；
+    # 新增柱自带 storey 等跟随来源时保留跟随，不强行改成人工来源
     for column in revised.get("columns") or []:
         cid = str(column.get("id"))
-        if cid in auto_height_column_ids:
+        if cid in auto_height_column_ids or cid in switched_to_storey_column_ids:
             column["height_source"] = "storey"
-        elif cid not in base_columns or cid in explicit_column_ids:
+        elif cid in explicit_column_ids:
             column["height_source"] = "user"
+        elif cid not in base_columns:
+            source = str(column.get("height_source") or "").strip().lower()
+            column["height_source"] = "storey" if source in plan_storey.COLUMN_STOREY_SOURCES else "user"
     effects = side_effects(base, revised)
     issue_marks = review_issue_marks(edited)
     revised["storey"] = dict(

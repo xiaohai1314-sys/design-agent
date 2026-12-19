@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { editedPlanPath, planStem } from '@shared/planPaths'
@@ -141,8 +141,27 @@ export function createPlanTools(params: {
     }
   }
 
-  const resolveHeightFor = (plan: Record<string, any> | null) => {
+  const isSameFilePath = (a: string, b: string): boolean => {
+    const na = resolve(a)
+    const nb = resolve(b)
+    return process.platform === 'win32' ? na.toLowerCase() === nb.toLowerCase() : na === nb
+  }
+
+  const resolveHeightFor = (targetPath: string, plan: Record<string, any> | null) => {
+    // 整楼 building.json 各层自带独立层高，不得用项目档案里的单值层高统一覆盖所有楼层
+    if (String(plan?.schema ?? '').startsWith('design-agent/building@')) {
+      return { status: 'confirmed' as const, planStatus: 'confirmed' as const, conflict: false }
+    }
     const profile = params.projectProfileFile ? loadProjectProfile(params.projectProfileFile) : null
+    if (profile?.plan_file && params.projectProfileFile) {
+      const boundPath = isAbsolute(profile.plan_file)
+        ? profile.plan_file
+        : resolve(dirname(params.projectProfileFile), profile.plan_file)
+      // 多层项目档案只绑定某一单层平面时，对其他楼层的 plan.json 按该层自身层高计算，不得套用绑定层层高
+      if (!isSameFilePath(boundPath, targetPath)) {
+        return resolveStoreyHeight(null, plan)
+      }
+    }
     return resolveStoreyHeight(profile, plan)
   }
 
@@ -331,7 +350,7 @@ export function createPlanTools(params: {
         return '规范初查只接受单层 plan.json。building.json 里每层的平面在 floors[].plan，请先用 plan_extract 按层提取（或从 building.json 拆出），再逐层调用 plan_check。'
       }
       // 不再硬编码 --no-image：report-pack 约定需要初查标注图，默认让脚本自行产出
-      const resolvedHeight = resolveHeightFor(loadJsonForDigest(target))
+      const resolvedHeight = resolveHeightFor(target, loadJsonForDigest(target))
       const args = ['--plan', target]
       appendHeightArgs(args, resolvedHeight)
       if (building_type) args.push('--building-type', building_type)
@@ -355,7 +374,7 @@ export function createPlanTools(params: {
       '默认写 .xlsx（报价单 / 房间明细 / 工程量汇总三张表，金额是公式）；out 用 .quote.json 结尾时返回结构化工程量。' +
       '不传 prices 时会自动套用用户在设置里维护的全局单价库；全局库也没有时只算工程量，并在回复里说明没有可用单价表。',
     schema: z.object({
-      plan: z.string().describe('plan.json 路径（工作区内）'),
+      plan: z.string().describe('plan.json 或 building.json 路径（工作区内）'),
       prices: z.string().optional().describe('单价表 JSON 路径（工作区内）；不传则用全局造价单价库'),
       ceiling_height: z.number().optional().describe('吊顶后净高 mm，默认按层高计'),
       out: z
@@ -365,13 +384,11 @@ export function createPlanTools(params: {
     }),
     func: async ({ plan, prices, ceiling_height, out }) => {
       const target = inside(plan, 'plan')
-      if (/\.building\.json$/i.test(target)) {
-        return '工程量只接受单层 plan.json，请对每层的 plan.json 分别调用。'
-      }
       const outPath = out
         ? outPathOf(out, ['.xlsx', '.quote.json'])
-        : defaultOut(target.replace(/\.plan\.json$/, ''), '.quote.xlsx')
-      const resolvedHeight = resolveHeightFor(loadJsonForDigest(target))
+        : defaultOut(target.replace(/\.(?:plan|building)\.json$/i, ''), '.quote.xlsx')
+      const targetDoc = loadJsonForDigest(target)
+      const resolvedHeight = resolveHeightFor(target, targetDoc)
       const args = ['--plan', target, '--out', outPath]
       appendHeightArgs(args, resolvedHeight)
       let priceSource: string | undefined
