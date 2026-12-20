@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
+import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
@@ -57,11 +58,10 @@ print("\\n".join(out))
     encoding: 'utf8',
     windowsHide: true,
     maxBuffer: 32 * 1024 * 1024,
-    env: {
-      ...process.env,
+    env: buildChildEnv(process.env, {
       PYTHONUTF8: '1',
       PYTHONIOENCODING: 'utf-8'
-    },
+    }),
     signal
   })
   return stdout

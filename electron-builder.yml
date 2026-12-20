@@ -36,3 +36,8 @@ publish:
   owner: xiaohai1314-sys
   repo: design-agent
   releaseType: release
+
+# 打包版安全加固：忽略 NODE_OPTIONS 与 --inspect 调试参数（RunAsNode 保留，CAD 回退依赖 ELECTRON_RUN_AS_NODE）
+electronFuses:
+  enableNodeCliInspectArguments: false
+  enableNodeOptionsEnvironmentVariable: false

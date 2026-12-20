@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -33,7 +34,7 @@ export interface VideoProbeInfo {
 
 const defaultRun: CommandRunner = (cmd, args) =>
   new Promise((resolve) => {
-    execFile(cmd, args, { timeout: 30_000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(cmd, args, { timeout: 30_000, maxBuffer: 4 * 1024 * 1024, env: buildChildEnv(process.env) }, (err, stdout, stderr) => {
       resolve({ ok: !err, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })
     })
   })

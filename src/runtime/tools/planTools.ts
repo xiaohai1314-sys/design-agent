@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import { promisify } from 'node:util'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
@@ -68,7 +69,7 @@ export function createPlanTools(params: {
       maxBuffer: 24 * 1024 * 1024,
       timeout: 300000,
       signal: params.signal,
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+      env: buildChildEnv(process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' })
     }
     try {
       const { stdout, stderr } = await execFileAsync(params.pythonExe, [join(scriptDir, script), ...args], options)
@@ -77,7 +78,7 @@ export function createPlanTools(params: {
       const failure = error as { code?: number | string; stdout?: string; stderr?: string; message?: string }
       const text = [failure.stdout ?? '', failure.stderr ?? ''].filter(Boolean).join('\n').trim()
       // 非数字退出码（ENOENT/ETIMEDOUT 等）不能伪装成 1：1 在部分工具里是「有结果但不满足」的合法码
-      return { code: typeof failure.code === 'number' ? failure.code : -1, text: text || failure.message || '执行失败' }
+      return { code: typeof failure.code === 'number' ? failure.code : -1, text: redactSecrets(text) || failure.message || '执行失败' }
     }
   }
 

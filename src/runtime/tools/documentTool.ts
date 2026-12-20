@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -163,11 +164,10 @@ print("\\f".join(pages))
     encoding: 'utf8',
     windowsHide: true,
     maxBuffer: 32 * 1024 * 1024,
-    env: {
-      ...process.env,
+    env: buildChildEnv(process.env, {
       PYTHONUTF8: '1',
       PYTHONIOENCODING: 'utf-8'
-    },
+    }),
     signal
   })
   const nl = stdout.indexOf('\n')

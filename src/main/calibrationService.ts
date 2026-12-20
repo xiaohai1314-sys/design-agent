@@ -1,4 +1,5 @@
 import { execFile, type ChildProcess } from 'node:child_process'
+import { buildChildEnv } from '@shared/childEnv'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -147,7 +148,7 @@ export class CalibrationService {
   private killProcessTree(child: ChildProcess): void {
     if (child.killed || child.exitCode !== null) return
     if (process.platform === 'win32' && child.pid) {
-      execFile('taskkill', ['/F', '/T', '/PID', String(child.pid)], { windowsHide: true }, () => {})
+      execFile('taskkill', ['/F', '/T', '/PID', String(child.pid)], { windowsHide: true, env: buildChildEnv(process.env) }, () => {})
     } else {
       child.kill()
     }
@@ -183,7 +184,7 @@ export class CalibrationService {
             encoding: 'utf8',
             windowsHide: true,
             maxBuffer: 32 * 1024 * 1024,
-            env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+            env: buildChildEnv(process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' })
           },
           (err, out, errOut) => {
             if (timer) clearTimeout(timer)

@@ -68,7 +68,9 @@ export function openTaskWindow(options: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      // 打包版禁用 DevTools；开发模式保留调试能力
+      devTools: !app.isPackaged
     }
   })
   taskWindows.set(taskId, win)

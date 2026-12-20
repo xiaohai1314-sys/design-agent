@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
@@ -63,7 +64,7 @@ export function createProjectDeliveryTool(params: ProjectDeliveryToolParams): Dy
           maxBuffer: 16 * 1024 * 1024,
           timeout: 180000,
           signal: params.signal,
-          env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+          env: buildChildEnv(process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' })
         })
         return [stdout, stderr].filter(Boolean).join('\n').trim()
       } catch (error) {
@@ -72,7 +73,7 @@ export function createProjectDeliveryTool(params: ProjectDeliveryToolParams): Dy
         // 退出码 1 表示「尚不能交付」，脚本已输出完整阻断项与重建步骤，属于正常检查结果
         if (failure.code === 1 && failure.stdout?.trim()) return failure.stdout.trim()
         const text = [failure.stdout ?? '', failure.stderr ?? ''].filter(Boolean).join('\n').trim()
-        throw new Error(text || failure.message || '项目交付中心执行失败')
+        throw new Error(redactSecrets(text) || failure.message || '项目交付中心执行失败')
       }
     }
   })

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -44,7 +45,7 @@ async function runProjectChange(params: ProjectChangeParams, args: string[]): Pr
         signal: params.signal,
         timeout: 120_000,
         maxBuffer: 8 * 1024 * 1024,
-        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+        env: buildChildEnv(process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' })
       }
     )
     return JSON.parse(result.stdout.trim()) as ChangeResult
@@ -58,7 +59,7 @@ async function runProjectChange(params: ProjectChangeParams, args: string[]): Pr
         /* fallthrough */
       }
     }
-    return { ok: false, errors: [failure.stderr?.trim() || failure.message || '设计变更执行失败'] }
+    return { ok: false, errors: [redactSecrets(failure.stderr?.trim() || failure.message || '设计变更执行失败')] }
   }
 }
 

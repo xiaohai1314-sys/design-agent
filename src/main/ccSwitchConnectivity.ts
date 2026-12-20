@@ -1,6 +1,7 @@
 import { HumanMessage } from '../runtime/modelAdapter'
 import type { AnthropicAuthStyle, ModelProviderProfile } from '@shared/protocol'
 import { createChatModel } from '../runtime/modelFactory'
+import { mainFetch } from './netFetch'
 
 // 32×32 纯色 PNG：红、蓝各一张。只发一张问颜色，模型随口蒙对一个词也能通过；
 // 两张不同颜色一起问，必须都认对才算真能看图。
@@ -310,7 +311,7 @@ export async function fetchChannelModels(opts: {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 12000)
     try {
-      const resp = await fetch(url, { method: 'GET', headers, signal: controller.signal })
+      const resp = await mainFetch(url, { method: 'GET', headers, signal: controller.signal })
       if (!resp.ok) {
         lastErr = `HTTP ${resp.status} (${url})`
         continue

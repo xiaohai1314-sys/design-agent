@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -57,7 +58,7 @@ export async function runAutomaticModeling(
     const result = await execFileAsync(params.pythonExe, args, {
       cwd: params.rootDir, windowsHide: true, encoding: 'utf8', signal: params.signal,
       timeout: 300_000, maxBuffer: 4 * 1024 * 1024,
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+      env: buildChildEnv(process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' })
     })
     stdout = result.stdout
   } catch (error) {

@@ -40,6 +40,9 @@ import {
   createWorkspaceGuards,
   type WorkspaceGuards
 } from './security'
+import { getRuntimeProxyEnv } from './networkProxy'
+import { initStartupSecurity } from './startupSecurity'
+import { installProductionHardening } from './productionHardening'
 import {
   applyEyedropperShortcutSetting,
   registerEyedropperIpc
@@ -269,7 +272,9 @@ function createMainWindow(): void {
       // S4：preload 只用到 contextBridge / ipcRenderer / webUtils，可以在沙箱中运行
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      // 打包版禁用 DevTools；开发模式保留调试能力
+      devTools: !app.isPackaged
     }
   })
 
@@ -364,17 +369,24 @@ function registerIpcHandlers(): void {
   registerStorageIpc()
 }
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock()
+// 打包版调试防护：禁止调试启动参数 + 拦截 DevTools（实现见 productionHardening.ts）
+const debugBlocked = installProductionHardening()
+const gotSingleInstanceLock = !debugBlocked && app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
-  app.quit()
+  if (!debugBlocked) app.quit()
 } else {
   app.on('second-instance', () => showAndFocusWindow())
 }
 
-if (gotSingleInstanceLock) app.whenReady().then(() => {
+if (gotSingleInstanceLock) app.whenReady().then(async () => {
   const userData = app.getPath('userData')
   initAppLogger(userData)
   appLog.info('main', 'app starting', { version: app.getVersion(), electron: process.versions.electron })
+  // 系统代理 + IPC 来源校验（必须在创建 runtimeHost / 注册 IPC handler 之前完成）
+  await initStartupSecurity({
+    rendererHtmlPath: join(__dirname, '../renderer/index.html'),
+    devServerUrl: process.env.ELECTRON_RENDERER_URL
+  })
   installPreviewProtocol(assertAuthorizedReadPath) // agent-preview://：大 HTML 预览走 URL 流式加载
   const resourcesDir = resolveResourcesDir()
   // 自带资源体检 + 版本戳：缺失逐条落日志（降级去向），结果供冒烟/诊断包引用
@@ -426,7 +438,8 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
     presetsRoot,
     workspacesDir: store.getWorkspacesDir(),
     runtimeDir,
-    userDataDir: userData
+    userDataDir: userData,
+    proxyEnv: getRuntimeProxyEnv()
   })
 
   runtimeHost.on('outbound', (event: RuntimeOutbound) => {

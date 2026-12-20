@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import { promisify } from 'node:util'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -45,7 +46,7 @@ function makeRunner(params: P1PlanToolParams) {
           maxBuffer: 24 * 1024 * 1024,
           timeout: 300000,
           signal: params.signal,
-          env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+          env: buildChildEnv(process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' })
         }
       )
       return [stdout, stderr].filter(Boolean).join('\n').trim()
@@ -55,7 +56,7 @@ function makeRunner(params: P1PlanToolParams) {
       const text = [failure.stdout ?? '', failure.stderr ?? ''].filter(Boolean).join('\n').trim()
       // 退出码 1 表示「检查完成但存在不满足项/无可推荐方案」，脚本已输出完整结果，不是执行失败
       if (failure.code === 1 && failure.stdout?.trim()) return failure.stdout.trim()
-      throw new Error(text || failure.message || `${script} 执行失败`)
+      throw new Error(redactSecrets(text) || failure.message || `${script} 执行失败`)
     }
   }
   return { inside, outPathOf, run, reportsDir, plansDir }
