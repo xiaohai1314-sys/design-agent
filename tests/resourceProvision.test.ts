@@ -26,7 +26,6 @@ function makeFullResources(): string {
   writeFileSync(join(root, 'runtime', 'node', 'node.exe'), 'node')
   mkdirSync(join(root, 'skills', 'cad', 'vendor', 'win64'), { recursive: true })
   mkdirSync(join(root, 'skills', 'cad', 'vendor', 'web'), { recursive: true })
-  mkdirSync(join(root, 'regulations'), { recursive: true })
   return root
 }
 
@@ -36,8 +35,15 @@ describe('checkResources（资源体检）', () => {
     const report = checkResources(dir, '1.0.0')
     expect(report.ok).toBe(true)
     expect(report.degraded).toEqual([])
-    expect(report.checks.length).toBeGreaterThanOrEqual(5)
+    expect(report.checks.length).toBe(4)
     expect(report.version).toBe('1.0.0')
+  })
+
+  it('已下线的规范语料包不再作为必需资源判定（避免打包冒烟误报）', () => {
+    const dir = makeFullResources()
+    const report = checkResources(dir, '1.0.0')
+    expect(report.checks.some((c) => c.rel === 'regulations')).toBe(false)
+    expect(report.degraded).toEqual([])
   })
 
   it('缺内置 Python：该条降级并给出回退去向，其余照常', () => {
