@@ -157,7 +157,9 @@ export function registerInboundHandlers(deps: InboundRouterDeps): void {
       case 'direct_image': {
         const ctrl = new AbortController()
         directImageJobs.set(msg.requestId, ctrl)
-        void runDirectImage(msg, ctrl.signal)
+        void runDirectImage(msg, ctrl.signal, (progress) => {
+          deps.post({ type: 'direct_image_progress', requestId: msg.requestId, progress })
+        })
           .then((res) => deps.post({ type: 'direct_image_done', requestId: msg.requestId, ok: true, ...res }))
           .catch((err: unknown) =>
             deps.post({

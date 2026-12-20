@@ -169,6 +169,12 @@ export interface DirectImagePayload {
   approved?: boolean
 }
 
+/** 画布直连出图分步进度（主进程广播到所有窗口；按 threadId 归属到任务） */
+export interface DirectImageProgressEvent {
+  threadId: string
+  progress: import('./protocol').DirectImageProgress
+}
+
 export interface DirectImageResult {
   ok: boolean
   paths?: string[]

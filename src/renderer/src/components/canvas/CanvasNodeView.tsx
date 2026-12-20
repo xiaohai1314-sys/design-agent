@@ -162,10 +162,36 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                       <Sparkles className="w-3.5 h-3.5 text-brand" />
                       <span>AI 正在生成成果…</span>
                     </div>
-                    {node.aiPrompt && (
-                      <div className="text-xs text-muted-ink line-clamp-2 max-w-full">
-                        {node.aiPrompt}
+                    {node.progress ? (
+                      <div className="w-full max-w-[220px] flex flex-col items-center gap-1">
+                        <div className="h-1 w-full rounded-full bg-brand-soft overflow-hidden">
+                          <div
+                            className="h-full bg-brand transition-all duration-300"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                Math.round(
+                                  (node.progress.completed / Math.max(1, node.progress.total)) * 100
+                                )
+                              )}%`
+                            }}
+                          />
+                        </div>
+                        <div className="text-[11px] text-muted-ink max-w-full truncate">
+                          {node.progress.active.length > 0
+                            ? `正在生成：${node.progress.active.join('、')}`
+                            : '正在处理结果…'}
+                        </div>
+                        <div className="text-[11px] text-subtle-ink">
+                          已完成 {node.progress.completed}/{node.progress.total}
+                        </div>
                       </div>
+                    ) : (
+                      node.aiPrompt && (
+                        <div className="text-xs text-muted-ink line-clamp-2 max-w-full">
+                          {node.aiPrompt}
+                        </div>
+                      )
                     )}
                     <button
                       type="button"

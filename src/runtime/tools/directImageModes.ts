@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { basename } from 'node:path'
-import type { ImageGenChannel, RuntimeInbound } from '@shared/protocol'
+import type { DirectImageProgress, ImageGenChannel, RuntimeInbound } from '@shared/protocol'
 import {
   FURNITURE_VIEWS,
   anglePresetById,
@@ -54,6 +54,17 @@ export interface DirectImageModeContext {
   signal: AbortSignal
   /** 保存一张图片到 renders/，返回最终落盘路径（按魔数纠正扩展名） */
   save: (buf: Buffer, safeName: string, sourceTool: string, prompt: string) => string
+  /** 批量模式分步进度回调（主进程经 IPC 转发到画布占位卡） */
+  onProgress?: (progress: DirectImageProgress) => void
+}
+
+/** 上报分步进度：回调自身异常不得影响出图主流程 */
+function emitProgress(ctx: DirectImageModeContext, progress: DirectImageProgress): void {
+  try {
+    ctx.onProgress?.(progress)
+  } catch {
+    // ignore
+  }
 }
 
 interface ChainHit {
@@ -141,6 +152,8 @@ export async function runLayerSplitMode(ctx: DirectImageModeContext): Promise<Di
   const base = requireBaseImage(ctx, '图层分解')
   const prompts = buildLayerSplitPrompts(ctx.msg.prompt)
   const stamp = stampSuffix()
+  const total = 2
+  emitProgress(ctx, { index: 1, total, completed: 0, label: '主体层', state: 'start' })
   const subjectHit = await runChain(ctx, {
     kind: 'edit',
     prompt: prompts.subject,
@@ -154,6 +167,8 @@ export async function runLayerSplitMode(ctx: DirectImageModeContext): Promise<Di
     'direct_image_layer_split',
     prompts.subject
   )
+  emitProgress(ctx, { index: 1, total, completed: 1, label: '主体层', state: 'done' })
+  emitProgress(ctx, { index: 2, total, completed: 1, label: '背景层', state: 'start' })
   const bgHit = await runChain(ctx, {
     kind: 'edit',
     prompt: prompts.background,
@@ -167,6 +182,7 @@ export async function runLayerSplitMode(ctx: DirectImageModeContext): Promise<Di
     'direct_image_layer_split',
     prompts.background
   )
+  emitProgress(ctx, { index: 2, total, completed: 2, label: '背景层', state: 'done' })
   return {
     paths: [subjectPath, bgPath],
     channelName: bgHit.channel.name,
@@ -222,26 +238,33 @@ export async function runStyleTransferMode(
 export async function runMultiAngleMode(ctx: DirectImageModeContext): Promise<DirectImageModeResult> {
   const base = requireBaseImage(ctx, '多角度')
   const angles = normalizeAngles(ctx.msg.angles)
+    .map((id) => anglePresetById(id))
+    .filter((a): a is NonNullable<ReturnType<typeof anglePresetById>> => Boolean(a))
   const stamp = stampSuffix()
   const paths: string[] = []
   let last: ChainHit | null = null
   const labels: string[] = []
-  for (const angleId of angles) {
+  const total = angles.length
+  let completed = 0
+  for (let i = 0; i < angles.length; i++) {
     ctx.signal.throwIfAborted()
-    const angle = anglePresetById(angleId)
-    if (!angle) continue
-    const prompt = buildMultiAnglePrompt(angleId, ctx.msg.prompt)
+    const angle = angles[i]
+    emitProgress(ctx, { index: i + 1, total, completed, label: angle.label, state: 'start' })
+    const prompt = buildMultiAnglePrompt(angle.id, ctx.msg.prompt)
     const hit = await runChain(ctx, {
       kind: 'edit',
       prompt,
       refPaths: [base],
       size: ctx.msg.size
     })
+    ctx.signal.throwIfAborted()
     last = hit
     labels.push(angle.label)
     paths.push(
       ctx.save(hit.buf, `多角度_${angle.label}_${stamp}`, 'direct_image_multi_angle', prompt)
     )
+    completed += 1
+    emitProgress(ctx, { index: i + 1, total, completed, label: angle.label, state: 'done' })
   }
   if (!last) throw new Error('未选择有效的视角，请至少勾选一个角度')
   return {
@@ -266,8 +289,11 @@ export async function runStoryboardMode(ctx: DirectImageModeContext): Promise<Di
   const bufs: Buffer[] = []
   const paths: string[] = []
   let last: ChainHit | null = null
+  let completed = 0
   for (let i = 0; i < shots; i++) {
     ctx.signal.throwIfAborted()
+    const label = `分镜 ${i + 1}/${shots}`
+    emitProgress(ctx, { index: i + 1, total: shots, completed, label, state: 'start' })
     const prompt = buildStoryboardShotPrompt({
       overall,
       shotIndex: i,
@@ -280,15 +306,19 @@ export async function runStoryboardMode(ctx: DirectImageModeContext): Promise<Di
       refPaths: refs.length > 0 ? refs : undefined,
       size: ctx.msg.size
     })
+    ctx.signal.throwIfAborted()
     last = hit
     bufs.push(hit.buf)
     paths.push(
       ctx.save(hit.buf, `分镜_${String(i + 1).padStart(2, '0')}_${stamp}`, 'direct_image_storyboard', prompt)
     )
+    completed += 1
+    emitProgress(ctx, { index: i + 1, total: shots, completed, label, state: 'done' })
   }
   if (!last) throw new Error('分镜生成未返回结果')
   const notes = [`已生成 ${paths.length} 格分镜`]
   if (ctx.msg.storyboardCollage !== false && bufs.length > 1) {
+    emitProgress(ctx, { index: shots, total: shots, completed, label: '拼图', state: 'start' })
     try {
       const grid = composeGridBuffers(bufs)
       const collagePath = ctx.save(
@@ -302,6 +332,7 @@ export async function runStoryboardMode(ctx: DirectImageModeContext): Promise<Di
     } catch (err) {
       notes.push(`拼图跳过：${err instanceof Error ? err.message : String(err)}`)
     }
+    emitProgress(ctx, { index: shots, total: shots, completed, label: '拼图', state: 'done' })
   }
   return {
     paths,
@@ -478,34 +509,69 @@ export async function runPlanColorizeMode(
   }
 }
 
-/** 家具三视图：依次生成正视 / 侧视 / 俯视三视图，并自动拼成三视图版面 */
+/**
+ * 家具三视图：正 / 侧 / 俯三视图互不依赖，并行生成（耗时接近单张而非 3 倍），
+ * 再自动拼成三视图版面。任一视图失败会取消其余在飞请求，避免继续等待与消耗额度。
+ */
 export async function runFurnitureThreeViewMode(
   ctx: DirectImageModeContext
 ): Promise<DirectImageModeResult> {
   const base = requireBaseImage(ctx, '家具三视图')
   const stamp = stampSuffix()
-  const bufs: Buffer[] = []
-  const paths: string[] = []
-  const labels: string[] = []
-  let last: ChainHit | null = null
-  for (const view of FURNITURE_VIEWS) {
-    ctx.signal.throwIfAborted()
-    const prompt = buildFurnitureViewPrompt(view.id, ctx.msg.prompt)
-    const hit = await runChain(ctx, {
-      kind: 'edit',
-      prompt,
-      refPaths: [base],
-      size: ctx.msg.size
-    })
-    last = hit
-    bufs.push(hit.buf)
-    labels.push(view.label)
-    paths.push(
-      ctx.save(hit.buf, `三视图_${view.label}_${stamp}`, 'direct_image_furniture_three_view', prompt)
-    )
+  const total = FURNITURE_VIEWS.length
+  const results: Array<{ hit: ChainHit; path: string } | null> = new Array(total).fill(null)
+  let completed = 0
+  const progress = (index: number, label: string, state: 'start' | 'done'): void => {
+    emitProgress(ctx, { index, total, completed, label, state })
   }
-  if (!last) throw new Error('家具三视图未返回结果')
-  const notes = [`已生成 ${labels.join('、')}`]
+  const group = new AbortController()
+  const onParentAbort = (): void => group.abort(ctx.signal.reason)
+  if (ctx.signal.aborted) group.abort(ctx.signal.reason)
+  else ctx.signal.addEventListener('abort', onParentAbort, { once: true })
+  const runView = async (i: number): Promise<void> => {
+    const view = FURNITURE_VIEWS[i]
+    ctx.signal.throwIfAborted()
+    progress(i + 1, view.label, 'start')
+    const prompt = buildFurnitureViewPrompt(view.id, ctx.msg.prompt)
+    const hit = await runChain(
+      { ...ctx, signal: group.signal },
+      {
+        kind: 'edit',
+        prompt,
+        refPaths: [base],
+        size: ctx.msg.size
+      }
+    )
+    if (group.signal.aborted) throw group.signal.reason ?? new Error('已取消')
+    const path = ctx.save(
+      hit.buf,
+      `三视图_${view.label}_${stamp}`,
+      'direct_image_furniture_three_view',
+      prompt
+    )
+    results[i] = { hit, path }
+    completed += 1
+    progress(i + 1, view.label, 'done')
+  }
+  try {
+    await Promise.all(
+      FURNITURE_VIEWS.map((_, i) =>
+        runView(i).catch((err: unknown) => {
+          group.abort(err)
+          throw err
+        })
+      )
+    )
+  } finally {
+    ctx.signal.removeEventListener('abort', onParentAbort)
+  }
+  const views = results.filter((r): r is { hit: ChainHit; path: string } => r !== null)
+  if (views.length !== total) throw new Error('家具三视图未返回结果')
+  const bufs = views.map((v) => v.hit.buf)
+  const paths = views.map((v) => v.path)
+  const last = views[total - 1].hit
+  const notes = [`已生成 ${FURNITURE_VIEWS.map((v) => v.label).join('、')}`]
+  progress(total, '拼版', 'start')
   try {
     const sheet = composeGridBuffers(bufs, { cols: 3, label: '家具三视图' })
     const sheetPath = ctx.save(
@@ -519,6 +585,7 @@ export async function runFurnitureThreeViewMode(
   } catch (err) {
     notes.push(`拼版跳过：${err instanceof Error ? err.message : String(err)}`)
   }
+  progress(total, '拼版', 'done')
   return {
     paths,
     channelName: last.channel.name,

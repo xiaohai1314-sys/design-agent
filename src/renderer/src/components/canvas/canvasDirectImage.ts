@@ -4,6 +4,7 @@ import { createNodeFromPath, newEdgeId, newNodeId, nextZ } from './canvasModel'
 import { PANORAMA_SEGMENT_TEXT } from '../../panorama'
 import { composeRenderParams } from '../../renderParams'
 import { confirmInApp } from './canvasConfirm'
+import { mergeDirectImageProgress } from './canvasDirectImageProgress'
 import { markRecipeDone, registerRecipe } from '../../imageRecipeTracker'
 import {
   clampBlendOpacity,
@@ -141,6 +142,19 @@ export async function runDirectImageNode(
   }))
   applyGraph([...all, ph], [...edgesRef.current, ...phEdges])
   setSelection(new Set([phId]))
+  // 批量模式分步进度：主进程广播到所有窗口，这里按任务与当前占位卡认领
+  const offProgress =
+    typeof window.designAgent?.agent?.onDirectImageProgress === 'function'
+      ? window.designAgent.agent.onDirectImageProgress((ev) => {
+          if (!ev || ev.threadId !== activeTaskId) return
+          if ((deps.getActiveTaskId?.() ?? activeTaskId) !== activeTaskId) return
+          if (!activeRun || activeRun.placeholderId !== phId) return
+          const current = nodesRef.current.find((n) => n.id === phId)
+          if (!current) return
+          const next = mergeDirectImageProgress(current.progress, ev.progress)
+          applyGraph(nodesRef.current.map((n) => (n.id === phId ? { ...n, progress: next } : n)))
+        })
+      : () => {}
   const removePh = (): void =>
     applyGraph(
       nodesRef.current.filter((n) => n.id !== phId),
@@ -276,6 +290,7 @@ export async function runDirectImageNode(
     setNotice(`直连出图失败：${err instanceof Error ? err.message : String(err)}`)
     return { ok: false, created: [] }
   } finally {
+    offProgress()
     directImageBusy = false
     activeRun = null
   }

@@ -362,11 +362,30 @@ export type RuntimeInbound =
       modelProfile: ModelProviderProfile
     }
 
+/**
+ * 直连出图批量模式的分步进度（家具三视图 / 多角度 / 分镜拼图 / 图层分解）：
+ * 运行时在每个步骤开始与完成时推送，画布占位卡据此显示当前进度。
+ */
+export interface DirectImageProgress {
+  /** 当前步骤在批次中的序号（1-based） */
+  index: number
+  /** 批次总步骤数 */
+  total: number
+  /** 已完成步骤数（含并行模式下先完成的步骤） */
+  completed: number
+  /** 步骤名称（如 正视图 / 侧视图 / 俯视图 / 拼版） */
+  label: string
+  /** start = 开始生成该步骤；done = 该步骤已完成 */
+  state: 'start' | 'done'
+}
+
 export type RuntimeOutbound =
   | { type: 'ready' }
   | { type: 'mcp_check_done'; requestId: string; ok: boolean; toolCount?: number; reason?: string }
   /** 熔断状态变化或查询回执；requestId 仅查询/重置时有，主动推送时缺省 */
   | { type: 'mcp_quarantine'; requestId?: string; entries: McpQuarantineEntry[] }
+  /** 直连出图批量模式的分步进度（仅批量模式会推送，最终结果仍以 direct_image_done 为准） */
+  | { type: 'direct_image_progress'; requestId: string; progress: DirectImageProgress }
   | {
       type: 'direct_image_done'
       requestId: string

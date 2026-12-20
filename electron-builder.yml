@@ -4,6 +4,8 @@ copyright: Copyright © 2026 Design Agent Workspace
 directories:
   buildResources: build
   output: dist
+# 打包后重置输出目录完整性标签并授予沙箱读取权限（防止工作区 Low 标签导致启动崩溃）
+afterPack: scripts/after-pack.cjs
 files:
   - out/**/*
   - '!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}'

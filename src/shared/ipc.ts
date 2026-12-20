@@ -31,6 +31,7 @@ export type {
 export type {
   CcSwitchCandidate,
   DirectImagePayload,
+  DirectImageProgressEvent,
   DirectImageResult,
   EyedropperCapturePayload,
   ForceCompactResult,

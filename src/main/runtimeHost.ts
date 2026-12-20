@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { appLog, logRuntimePipe } from './appLogger'
 import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import type {
+  DirectImageProgress,
   McpQuarantineEntry,
   ModelProviderProfile,
   RuntimeInbound,
@@ -17,6 +18,8 @@ export class AgentRuntimeHost extends EventEmitter {
   private child: UtilityProcess | null = null
   /** 在飞的直连出图：threadId → requestId（供「停止」定位） */
   private directImageInFlight = new Map<string, string>()
+  /** 直连出图分步进度转发：requestId → 回调（批量模式在运行时侧边生成边推送） */
+  private directImageProgress = new Map<string, (progress: DirectImageProgress) => void>()
   private ready = false
   private queue: RuntimeInbound[] = []
   private disposing = false
@@ -121,6 +124,10 @@ export class AgentRuntimeHost extends EventEmitter {
         this.emit('outbound', msg)
         return
       }
+      if (msg.type === 'direct_image_progress') {
+        this.directImageProgress.get(msg.requestId)?.(msg.progress)
+        return
+      }
       if (msg.type === 'force_compact_done' || msg.type === 'side_answer' || msg.type === 'direct_image_done') {
         const cb = this.pendingReplies.get(msg.requestId)
         if (cb) {
@@ -144,6 +151,7 @@ export class AgentRuntimeHost extends EventEmitter {
       }
       for (const [id, cb] of this.pendingReplies) {
         this.pendingReplies.delete(id)
+        this.directImageProgress.delete(id)
         cb({ type: 'side_answer', requestId: id, threadId: '', ok: false, error: '智能体进程已退出' })
       }
       if (!this.disposing) {
@@ -219,10 +227,12 @@ export class AgentRuntimeHost extends EventEmitter {
   /** 画布直连出图（与 mcp_check 同款请求-回执）；超时后发取消（批量生成模式放宽到 10 分钟） */
   directImage(
     payload: Omit<Extract<RuntimeInbound, { type: 'direct_image' }>, 'type' | 'requestId'>,
-    threadId: string
+    threadId: string,
+    onProgress?: (progress: DirectImageProgress) => void
   ): Promise<DirectImageResult> {
     const requestId = randomUUID()
     this.directImageInFlight.set(threadId, requestId)
+    if (onProgress) this.directImageProgress.set(requestId, onProgress)
     const batchMode =
       payload.mode === 'layerSplit' ||
       payload.mode === 'multiAngle' ||
@@ -233,12 +243,14 @@ export class AgentRuntimeHost extends EventEmitter {
     return new Promise((resolveReply) => {
       const timer = setTimeout(() => {
         this.pendingReplies.delete(requestId)
+        this.directImageProgress.delete(requestId)
         this.directImageInFlight.delete(threadId)
         this.send({ type: 'direct_image_cancel', requestId })
         resolveReply({ ok: false, error: `直连出图超时（${timeoutMin} 分钟）` })
       }, timeoutMs)
       this.pendingReplies.set(requestId, (msg) => {
         clearTimeout(timer)
+        this.directImageProgress.delete(requestId)
         this.directImageInFlight.delete(threadId)
         if (msg.type === 'direct_image_done') {
           resolveReply({

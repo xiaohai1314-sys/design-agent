@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipc'
+import type { DirectImageProgressEvent } from '@shared/ipc'
 import type { RuntimeOutbound } from '@shared/protocol'
 
 /**
@@ -12,5 +13,16 @@ export function broadcastAgentEvent(event: RuntimeOutbound, exceptWebContentsId?
     if (win.isDestroyed()) continue
     if (exceptWebContentsId !== undefined && win.webContents.id === exceptWebContentsId) continue
     win.webContents.send(IPC_CHANNELS.AgentEvent, event)
+  }
+}
+
+/**
+ * 广播直连出图分步进度（批量模式）：主窗口与任务独立窗口的画布都能按 threadId 认领，
+ * 不经过 RuntimeOutbound 事件流，避免进入对话 transcript 归约。
+ */
+export function broadcastDirectImageProgress(payload: DirectImageProgressEvent): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue
+    win.webContents.send(IPC_CHANNELS.AgentDirectImageProgress, payload)
   }
 }

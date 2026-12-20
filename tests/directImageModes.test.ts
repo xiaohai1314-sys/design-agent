@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PNG } from 'pngjs'
-import type { ImageGenChannel } from '../src/shared/protocol'
+import type { DirectImageProgress, ImageGenChannel } from '../src/shared/protocol'
 
 /**
  * 画布生成节点（第二批）运行时编排：高清放大、图层分解、风格迁移、多角度、分镜拼图。
@@ -12,7 +12,13 @@ import type { ImageGenChannel } from '../src/shared/protocol'
 
 const chainCalls: Array<Record<string, unknown>> = []
 const saveCalls: Array<Record<string, unknown>> = []
+const chainSignals: AbortSignal[] = []
 let candidateChannels: ImageGenChannel[] = []
+/** 模拟生图耗时（毫秒）：用于断言三视图并行与失败取消 */
+let chainDelayMs = 0
+let chainInFlight = 0
+let maxChainInFlight = 0
+let chainFailMatcher: ((params: Record<string, unknown>) => boolean) | null = null
 
 function pngBuf(w: number, h: number, v = 128): Buffer {
   const png = new PNG({ width: w, height: h })
@@ -38,13 +44,36 @@ vi.mock('../src/runtime/tools/imageGenerateCore', () => ({
   resolveCandidateImageChannels: vi.fn(() => candidateChannels),
   runImageWithChannelChain: vi.fn(async (params: Record<string, unknown>) => {
     chainCalls.push(params)
+    chainSignals.push(params.signal as AbortSignal)
     const req = params.req as { refPaths?: string[]; prompt?: string; kind?: string }
-    return {
-      buf: chainBuf,
-      bufs: [chainBuf],
-      channel: { id: 'c1', name: '渠道' },
-      model: 'm1',
-      usedRefCount: req.refPaths?.length ?? 0
+    chainInFlight += 1
+    maxChainInFlight = Math.max(maxChainInFlight, chainInFlight)
+    try {
+      if (chainFailMatcher?.(params)) throw new Error('渠道挂了')
+      if (chainDelayMs > 0) {
+        await new Promise<void>((resolve, reject) => {
+          const signal = params.signal as AbortSignal | undefined
+          if (signal?.aborted) return reject(new Error('已取消'))
+          const timer = setTimeout(resolve, chainDelayMs)
+          signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer)
+              reject(new Error('已取消'))
+            },
+            { once: true }
+          )
+        })
+      }
+      return {
+        buf: chainBuf,
+        bufs: [chainBuf],
+        channel: { id: 'c1', name: '渠道' },
+        model: 'm1',
+        usedRefCount: req.refPaths?.length ?? 0
+      }
+    } finally {
+      chainInFlight -= 1
     }
   }),
   sanitizeImageName: (name?: string) => name ?? 'render_fixed',
@@ -84,6 +113,11 @@ describe('runDirectImage 生成模式', () => {
   beforeEach(() => {
     chainCalls.length = 0
     saveCalls.length = 0
+    chainSignals.length = 0
+    chainDelayMs = 0
+    chainInFlight = 0
+    maxChainInFlight = 0
+    chainFailMatcher = null
     chainBuf = OUT_PNG
     candidateChannels = [{ id: 'c1', name: '渠道' } as ImageGenChannel]
   })
@@ -183,6 +217,22 @@ describe('runDirectImage 生成模式', () => {
     expect(res.paths).toHaveLength(4)
   })
 
+  it('多角度：逐步推送进度（start / done 与已完成数递增）', async () => {
+    const events: DirectImageProgress[] = []
+    await runDirectImage(
+      msg({ mode: 'multiAngle', refPaths: [refA], angles: ['front', 'left45'] }),
+      signal,
+      (p) => events.push(p)
+    )
+    expect(events.map((e) => `${e.state}:${e.label}:${e.completed}`)).toEqual([
+      'start:正面:0',
+      'done:正面:1',
+      'start:左侧45°:1',
+      'done:左侧45°:2'
+    ])
+    expect(events.every((e) => e.total === 2)).toBe(true)
+  })
+
   it('分镜拼图：无参考图走文生图逐格生成并自动拼图', async () => {
     const res = await runDirectImage(
       msg({ mode: 'storyboard', prompt: '清晨客厅\n午后阅读\n夜晚灯光', storyboardShots: 3 }),
@@ -236,6 +286,11 @@ describe('runDirectImage 可选项 6 生成模式', () => {
   beforeEach(() => {
     chainCalls.length = 0
     saveCalls.length = 0
+    chainSignals.length = 0
+    chainDelayMs = 0
+    chainInFlight = 0
+    maxChainInFlight = 0
+    chainFailMatcher = null
     chainBuf = OUT_PNG
     candidateChannels = [{ id: 'c1', name: '渠道' } as ImageGenChannel]
   })
@@ -381,12 +436,17 @@ describe('runDirectImage 可选项 6 生成模式', () => {
     expect(res.note).toContain('莫兰迪')
   })
 
-  it('家具三视图：依次生成正/侧/俯三视图并自动拼成版面', async () => {
+  it('家具三视图：并行生成正/侧/俯三视图并自动拼成版面，推送分步进度', async () => {
+    chainDelayMs = 15
+    const events: DirectImageProgress[] = []
     const res = await runDirectImage(
       msg({ mode: 'furnitureThreeView', refPaths: [refA], prompt: '胡桃木' }),
-      signal
+      signal,
+      (p) => events.push(p)
     )
     expect(chainCalls).toHaveLength(3)
+    // 三视图并行发起：同一时刻有 3 个请求在飞（串行时最大并发只有 1）
+    expect(maxChainInFlight).toBe(3)
     const prompts = chainCalls.map((c) => (c.req as { prompt: string }).prompt)
     expect(prompts[0]).toContain('正视图')
     expect(prompts[0]).toContain('胡桃木')
@@ -403,6 +463,28 @@ describe('runDirectImage 可选项 6 生成模式', () => {
     expect(sheet.height).toBe(4)
     expect(res.note).toContain('已拼成')
     expect(res.note).toContain('正视图、侧视图、俯视图')
+    // 分步进度：三项 start → 三项 done（completed 递增到 3）→ 拼版 start/done
+    expect(events.every((e) => e.total === 3)).toBe(true)
+    expect(events.filter((e) => e.state === 'start').map((e) => e.label)).toEqual([
+      '正视图',
+      '侧视图',
+      '俯视图',
+      '拼版'
+    ])
+    const done = events.filter((e) => e.state === 'done')
+    expect(done.map((e) => e.label)).toEqual(['正视图', '侧视图', '俯视图', '拼版'])
+    expect(done.map((e) => e.completed)).toEqual([1, 2, 3, 3])
+  })
+
+  it('家具三视图：任一视图失败即取消其余在飞请求', async () => {
+    chainDelayMs = 30
+    chainFailMatcher = (params) =>
+      String((params.req as { prompt?: string }).prompt ?? '').includes('侧视图')
+    await expect(
+      runDirectImage(msg({ mode: 'furnitureThreeView', refPaths: [refA] }), signal)
+    ).rejects.toThrow('渠道挂了')
+    expect(chainSignals).toHaveLength(3)
+    expect(chainSignals.every((s) => s.aborted)).toBe(true)
   })
 
   it('家具三视图缺少底图时报错', async () => {

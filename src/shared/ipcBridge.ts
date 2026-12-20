@@ -52,6 +52,7 @@ import type {
 import type {
   CcSwitchCandidate,
   DirectImagePayload,
+  DirectImageProgressEvent,
   DirectImageResult,
   EyedropperCapturePayload,
   ForceCompactResult,
@@ -148,6 +149,8 @@ export interface DesignAgentBridgeApi {
     }>
     /** 画布 AI 节点直连出图；审批跟随当前权限模式 */
     directImage: (payload: DirectImagePayload) => Promise<DirectImageResult>
+    /** 直连出图批量模式分步进度（按 threadId 过滤当前任务） */
+    onDirectImageProgress: (listener: (ev: DirectImageProgressEvent) => void) => () => void
     /** 取消该任务进行中的直连出图（占位卡「停止」按钮） */
     cancelDirectImage: (payload: { threadId: string }) => Promise<void>
     getPermissionMode: () => Promise<PermissionMode>

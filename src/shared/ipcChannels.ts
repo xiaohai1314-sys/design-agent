@@ -12,6 +12,7 @@ export const IPC_CHANNELS = {
   AgentSideAsk: 'agent:side-ask',
   AgentSteer: 'agent:steer',
   AgentDirectImage: 'agent:direct-image',
+  AgentDirectImageProgress: 'agent:direct-image-progress',
   AgentCancelDirectImage: 'agent:cancel-direct-image',
   AgentGetPermissionMode: 'agent:get-permission-mode',
   AgentSetPermissionMode: 'agent:set-permission-mode',

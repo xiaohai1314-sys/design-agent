@@ -18,7 +18,7 @@ import {
 } from '../reviewFeedback'
 import { sanitizeReviewFeedbackPayload } from '@shared/reviewFeedback'
 import { clearOutboundRecords, listOutboundRecords } from '../outboundLog'
-import { broadcastAgentEvent } from '../windowBroadcast'
+import { broadcastAgentEvent, broadcastDirectImageProgress } from '../windowBroadcast'
 import {
   clampBlendOpacity,
   clampChannelStrength,
@@ -421,7 +421,9 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       channelStrength:
         mode === 'channelTransfer' ? clampChannelStrength(payload.channelStrength) : undefined,
       planPalette: mode === 'planColorize' ? normalizePlanPalette(payload.planPalette) : undefined
-    }, payload.threadId)
+    }, payload.threadId, (progress) => {
+      broadcastDirectImageProgress({ threadId: payload.threadId, progress })
+    })
   })
 
   // 画布直连出图「停止」：按 threadId 找到在飞请求并下发取消

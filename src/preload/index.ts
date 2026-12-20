@@ -55,6 +55,14 @@ const api: DesignAgentBridgeApi = {
     sideAsk: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentSideAsk, payload),
     steer: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentSteer, payload),
     directImage: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentDirectImage, payload),
+    onDirectImageProgress: (listener) => {
+      const wrapped = (
+        _e: Electron.IpcRendererEvent,
+        ev: import('@shared/ipc').DirectImageProgressEvent
+      ): void => listener(ev)
+      ipcRenderer.on(IPC_CHANNELS.AgentDirectImageProgress, wrapped)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.AgentDirectImageProgress, wrapped)
+    },
     cancelDirectImage: (payload) => ipcRenderer.invoke(IPC_CHANNELS.AgentCancelDirectImage, payload),
     getPermissionMode: () => ipcRenderer.invoke(IPC_CHANNELS.AgentGetPermissionMode),
     setPermissionMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.AgentSetPermissionMode, mode),

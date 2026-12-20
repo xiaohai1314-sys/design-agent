@@ -8,6 +8,7 @@ import {
   type GenerateMode
 } from '@shared/imageTaskPresets'
 import type { RenderParamSelection } from '../../renderParams'
+import type { CanvasNodeProgress } from './canvasDirectImageProgress'
 
 export type { GenerateMode } from '@shared/imageTaskPresets'
 
@@ -83,6 +84,7 @@ export interface CanvasNode {
   aiPrompt?: string
   sourceNodeIds?: string[]
   status?: 'generating' | 'error'
+  progress?: CanvasNodeProgress // 直连出图分步进度（批量模式占位卡用）
   compare?: { beforePath: string; afterPath: string; beforeTitle?: string; afterTitle?: string }
   createdAt: number
 }

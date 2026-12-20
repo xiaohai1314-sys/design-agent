@@ -1,4 +1,5 @@
 import { normalizeGenerateMode } from '@shared/imageTaskPresets'
+import type { DirectImageProgress } from '@shared/protocol'
 import {
   resolveCandidateImageChannels,
   runImageWithChannelChain,
@@ -33,7 +34,8 @@ export const directImageJobs = new Map<string, AbortController>()
  */
 export async function runDirectImage(
   msg: DirectImageMsg,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onProgress?: (progress: DirectImageProgress) => void
 ): Promise<DirectImageModeResult> {
   const save = (buf: Buffer, safeName: string, sourceTool: string, prompt: string): string =>
     saveRenderedImages({
@@ -61,7 +63,7 @@ export async function runDirectImage(
     modelProfile: msg.modelProfile
   })
   if (channels.length === 0) throw new Error('未配置可用的生图渠道，请在设置页添加生图渠道')
-  const ctx = { msg, channels, signal, save }
+  const ctx = { msg, channels, signal, save, onProgress }
 
   if (mode === 'layerSplit') return runLayerSplitMode(ctx)
   if (mode === 'styleTransfer') return runStyleTransferMode(ctx)
