@@ -124,11 +124,15 @@ export function createCalibrationSendActions(opts: {
   return { toModeling, toCanvas, toStructureRender }
 }
 
-/** 层高校验：空串跳过（避免 Number('') === 0 误报「0mm」），<1000mm 记为已忽略并返回原因 */
+/** 层高校验：空串跳过（避免 Number('') === 0 误报「0mm」），<1000mm 记为已忽略并返回原因。
+ * 传入 touchedHeights 时，未改动且与当前值相同的预填层高不提交，避免仅打开页面就确认默认值；
+ * 用户明确改过（含改回同值）才提交同值确认。未传 touchedHeights 时，非空有效输入都视为显式提交。
+ */
 export function collectHeightDecisions(
   report: CalibrationBuildingReport,
   draftHeights: Record<string, string>,
-  decisions: CalibrationDecisionPayload
+  decisions: CalibrationDecisionPayload,
+  touchedHeights?: Record<string, boolean>
 ): string[] {
   const ignored: string[] = []
   for (const fl of report.floors) {
@@ -138,7 +142,8 @@ export function collectHeightDecisions(
     const nh = Number(raw)
     if (!Number.isFinite(nh)) continue
     if (nh < 1000) ignored.push(`${fl.name}（${nh}mm）`)
-    else if (Math.abs(nh - fl.height) > 0.5) decisions.floor_heights![lk] = nh
+    else if (touchedHeights && !touchedHeights[lk] && Math.abs(nh - fl.height) <= 0.5) continue
+    else decisions.floor_heights![lk] = nh
   }
   return ignored
 }

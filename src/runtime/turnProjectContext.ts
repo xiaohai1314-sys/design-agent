@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildSkillContractReport, buildSupervisorSystemPrompt, discoverSkills } from './prompts'
+import { loadEffectiveRulesText } from './projectRules'
 import { discoverModelingPresets, type ModelingPresetInfo } from './presets'
 import {
   applyMetaToProfile,
@@ -68,6 +69,7 @@ export function buildProjectContext(
   if (existsSync(projectDecisionsFile)) memChunks.push(readFileSync(projectDecisionsFile, 'utf8'))
   const projectMemory = memChunks.length > 0 ? memChunks.join('\n\n') : undefined
   const projectProfileFile = projectProfilePath(projectMemoryFile)
+  const projectRules = loadEffectiveRulesText(projectProfileFile)
   const profileData = loadProjectProfile(projectProfileFile)
   // 兼容旧版 project-meta.json：尚未迁移的项目把基本档案并入内存里的档案一起注入
   let effectiveProfile = profileData
@@ -96,6 +98,7 @@ export function buildProjectContext(
       projectMemory,
       projectCharter,
       projectProfile,
+      projectRules,
       globalPreferences,
       imageGenCapability,
       visionReview

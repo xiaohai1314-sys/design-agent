@@ -24,6 +24,7 @@ import {
 } from '../textEmbedModelService'
 import { readRegSemanticStatus } from '../../runtime/tools/regSemanticStore'
 import type { SkillSyncStateInfo } from '@shared/ipc'
+import { closeTaskWindow } from '../taskWindows'
 
 /** 知识与记忆域：任务、技能、诊断、规范库、全局偏好、造价库、文件快照 */
 export function registerKnowledgeIpc(deps: MainIpcDeps): void {
@@ -45,6 +46,8 @@ export function registerKnowledgeIpc(deps: MainIpcDeps): void {
   ipcMain.handle(IPC_CHANNELS.TasksDelete, (_e, threadId: string) => {
     const id = requireKnownTask(threadId).id
     store.deleteTask(id)
+    // 双屏：任务被删除时联动关闭它的独立窗口
+    closeTaskWindow(id)
     // 通知运行时释放该会话的上下文缓存（运行中则不打扰，退出后自然回收）
     if (deps.runtimeHost.running) deps.runtimeHost.send({ type: 'forget_thread', threadId: id })
   })

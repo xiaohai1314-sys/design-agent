@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.scripts.json",
     "test:runtime": "tsx --tsconfig tsconfig.node.json scripts/verify-runtime.ts",
     "test:plan": "node scripts/run-plan-tests.mjs",
+    "test:stress": "node scripts/run-plan-tests.mjs --stress",
     "test:builder": "node scripts/run-builder-tests.mjs",
     "test:skill-sync": "node scripts/test-skill-sync.mjs",
     "test:extras": "node scripts/run-extras.mjs",

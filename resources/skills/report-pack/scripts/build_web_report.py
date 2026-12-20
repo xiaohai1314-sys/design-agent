@@ -13,8 +13,10 @@
 """
 import argparse
 import base64
+import hashlib
 import html
 import json
+import math
 import mimetypes
 import sys
 from pathlib import Path
@@ -24,6 +26,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import codecheck_view as cv  # noqa: E402
+import pipeline_status as ps  # noqa: E402
 
 
 def _resolve(base_dir: Path, raw):
@@ -33,19 +36,52 @@ def _resolve(base_dir: Path, raw):
     return p if p.is_absolute() else (base_dir / p).resolve()
 
 
-def _img_data_url(path: Path):
+def _img_data_url_and_sha(path: Path | None):
     if not path or not path.exists() or not path.is_file():
-        return None
+        return None, None
     mime, _ = mimetypes.guess_type(str(path))
     if not mime or not mime.startswith("image/"):
         ext = path.suffix.lower()
         mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml"}.get(ext, "image/png")
-    b64 = base64.b64encode(path.read_bytes()).decode("ascii")
-    return f"data:{mime};base64,{b64}"
+    raw = path.read_bytes()
+    b64 = base64.b64encode(raw).decode("ascii")
+    return f"data:{mime};base64,{b64}", hashlib.sha256(raw).hexdigest()
+
+
+def _img_data_url(path: Path | None):
+    url, _sha = _img_data_url_and_sha(path)
+    return url
 
 
 def _esc(text):
     return html.escape(str(text or ""), quote=True)
+
+
+def _sha256_file(path: Path | None):
+    if not path or not path.is_file():
+        return None
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+_CURRENCY_SYMBOLS = {
+    "CNY": "¥",
+    "RMB": "¥",
+    "USD": "$",
+    "EUR": "€",
+    "GBP": "£",
+    "HKD": "HK$",
+}
+
+
+def _format_currency_amount(amount: float, currency) -> str:
+    code = str(currency or "CNY").strip().upper() or "CNY"
+    sym = _CURRENCY_SYMBOLS.get(code)
+    if sym:
+        return f"{sym} {amount:,.0f}"
+    return f"{code} {amount:,.0f}"
 
 
 def _extract_3d_preview_payload(plan_or_building_path: Path):
@@ -119,15 +155,24 @@ def build_html(manifest_path: Path, out_override=None, mode_override=None):
     plan_ref = _resolve(base_dir, manifest.get("building_json") or manifest.get("plan_json"))
     model_payload = _extract_3d_preview_payload(plan_ref) if plan_ref else None
 
-    # 内联素材图片
+    # 内联素材图片（同步记录各角色图片内容摘要，避免网页图片与归档原图不一致）
+    embedded_images_meta = []
+    plan_img, plan_img_sha = _img_data_url_and_sha(_resolve(base_dir, manifest.get("plan_image")))
+    if plan_img_sha:
+        embedded_images_meta.append({"role": "plan_image", "index": 0, "sha256": plan_img_sha})
+    mood_img, mood_img_sha = _img_data_url_and_sha(_resolve(base_dir, manifest.get("moodboard")))
+    if mood_img_sha:
+        embedded_images_meta.append({"role": "moodboard", "index": 0, "sha256": mood_img_sha})
     renders = []
-    for item in manifest.get("renders") or []:
+    for idx_r, item in enumerate(manifest.get("renders") or [], start=1):
+        if not isinstance(item, dict):
+            continue
         rp = _resolve(base_dir, item.get("path"))
-        url = _img_data_url(rp) if rp else None
+        url, r_sha = _img_data_url_and_sha(rp)
         if url:
             renders.append({"url": url, "caption": item.get("caption") or (rp.stem if rp else "")})
-    plan_img = _img_data_url(_resolve(base_dir, manifest.get("plan_image")))
-    mood_img = _img_data_url(_resolve(base_dir, manifest.get("moodboard")))
+            if r_sha:
+                embedded_images_meta.append({"role": "render", "index": idx_r, "sha256": r_sha})
     cover_img = renders[0]["url"] if renders else (mood_img or plan_img)
 
     chapters = []
@@ -218,7 +263,9 @@ def build_html(manifest_path: Path, out_override=None, mode_override=None):
 
     # 4. 分析页
     for idx_a, an in enumerate(manifest.get("analysis") or [], start=1):
-        a_img = _img_data_url(_resolve(base_dir, an.get("image")))
+        a_img, a_img_sha = _img_data_url_and_sha(_resolve(base_dir, an.get("image")))
+        if a_img_sha:
+            embedded_images_meta.append({"role": "analysis", "index": idx_a, "sha256": a_img_sha})
         bullets = "".join(f"<li>{_esc(b)}</li>" for b in an.get("bullets") or [])
         img_block = f'<div class="media-card"><img src="{a_img}" alt="{_esc(an.get("title"))}" class="zoomable" /></div>' if a_img else ""
         add_chapter(
@@ -265,25 +312,74 @@ def build_html(manifest_path: Path, out_override=None, mode_override=None):
             f'<div class="sec-head"><span>05</span><h2>规范初查结果</h2></div>{body}',
         )
 
-    # 8. 工程量与造价估算
+    # 8. 工程量与造价估算（同时兼容 summary 与 plan_quantity.py 的 quantities 结构，含整楼分楼层汇总）
     if quantity:
         summary = quantity.get("summary") or {}
+        q_block = quantity.get("quantities") if isinstance(quantity.get("quantities"), dict) else {}
+        q_nums = q_block.get("quantities") if isinstance(q_block.get("quantities"), dict) else {}
         quote = quantity.get("quote") or {}
+        floor_area = summary.get("floor_area_m2")
+        if floor_area is None and q_nums.get("floor_area_all") is not None:
+            floor_area = q_nums.get("floor_area_all")
+        wall_area = summary.get("wall_area_m2")
+        if wall_area is None and (q_nums.get("wall_area_dry") is not None or q_nums.get("wall_area_wet") is not None):
+            wall_area = round(float(q_nums.get("wall_area_dry") or 0) + float(q_nums.get("wall_area_wet") or 0), 2)
+        room_count = summary.get("room_count")
+        if room_count is None and q_nums.get("room_count") is not None:
+            room_count = q_nums.get("room_count")
         q_cards = []
-        if summary.get("floor_area_m2") is not None:
-            q_cards.append(("地面净面积", f"{summary['floor_area_m2']} ㎡"))
-        if summary.get("wall_area_m2") is not None:
-            q_cards.append(("墙面面积", f"{summary['wall_area_m2']} ㎡"))
-        if summary.get("room_count") is not None:
-            q_cards.append(("计入房间数", f"{summary['room_count']} 间"))
-        if quote.get("total") is not None:
-            q_cards.append(("已计价小计（报价不完整）" if quote.get("complete") is False else "估算总造价", f"¥ {quote['total']:,.0f}"))
+        if floor_area is not None:
+            q_cards.append(("地面净面积", f"{floor_area} ㎡"))
+        if wall_area is not None:
+            q_cards.append(("墙面面积", f"{wall_area} ㎡"))
+        if room_count is not None:
+            q_cards.append(("计入房间数", f"{room_count} 间"))
+        if isinstance(quote, dict) and quote:
+            quote_err = ps._quote_json_error(quote)
+            raw_total = quote.get("total")
+            try:
+                total_num = None if (raw_total is None or isinstance(raw_total, bool) or (isinstance(raw_total, str) and not raw_total.strip())) else float(raw_total)
+            except (TypeError, ValueError):
+                total_num = None
+            total_invalid = total_num is None or not math.isfinite(total_num) or total_num < 0
+            incomplete_quote = bool(quote_err) or total_invalid
+            if raw_total is not None:
+                q_cards.append((
+                    "已计价小计（报价不完整）" if incomplete_quote else "估算总造价",
+                    "数值异常待核实" if total_invalid else _format_currency_amount(total_num, quote.get("currency")),
+                ))
+            elif quote_err:
+                q_cards.append(("已计价小计（报价不完整）", "缺少合计待核实"))
         kpis = "".join(f'<div class="kpi-card"><div class="kpi-label">{_esc(k)}</div><div class="kpi-val">{_esc(v)}</div></div>' for k, v in q_cards)
-        notes = "".join(f"<li>{_esc(n)}</li>" for n in (quantity.get("notes") or []))
+        floor_table = ""
+        q_floors = q_block.get("floors") if isinstance(q_block.get("floors"), list) else []
+        if len(q_floors) > 1:
+            f_rows = ""
+            for fl in q_floors:
+                if not isinstance(fl, dict):
+                    continue
+                fq = fl.get("quantities") if isinstance(fl.get("quantities"), dict) else {}
+                fw = round(float(fq.get("wall_area_dry") or 0) + float(fq.get("wall_area_wet") or 0), 2)
+                fl_label = fl.get("name") or f"第 {fl.get('level')} 层"
+                f_rows += (
+                    f"<tr><td>{_esc(fl_label)}</td>"
+                    f"<td class='num'>{_esc(fl.get('storey_height', '—'))} mm</td>"
+                    f"<td class='num'>{_esc(fq.get('floor_area_all', 0))} ㎡</td>"
+                    f"<td class='num'>{_esc(fw)} ㎡</td>"
+                    f"<td class='num'>{_esc(fq.get('room_count', 0))} 间</td></tr>"
+                )
+            if f_rows:
+                floor_table = (
+                    '<div class="table-wrap"><table>'
+                    '<thead><tr><th>楼层</th><th class="num">层高</th><th class="num">地面面积</th><th class="num">墙面面积</th><th class="num">房间数</th></tr></thead>'
+                    f'<tbody>{f_rows}</tbody></table></div>'
+                )
+        raw_notes = quantity.get("notes") or q_block.get("assumptions") or []
+        notes = "".join(f"<li>{_esc(n)}</li>" for n in raw_notes)
         add_chapter(
             "quantity",
             "工程量造价",
-            f'<div class="sec-head"><span>06</span><h2>工程量汇总与造价估算</h2></div><div class="kpi-grid">{kpis}</div>{f"<div class=note-box><h3>计价与口径说明</h3><ul>{notes}</ul></div>" if notes else ""}',
+            f'<div class="sec-head"><span>06</span><h2>工程量汇总与造价估算</h2></div><div class="kpi-grid">{kpis}</div>{floor_table}{f"<div class=note-box><h3>计价与口径说明</h3><ul>{notes}</ul></div>" if notes else ""}',
         )
 
     # 9. 下一步推进
@@ -295,6 +391,17 @@ def build_html(manifest_path: Path, out_override=None, mode_override=None):
     nav_links = "".join(f'<button class="nav-pill" data-jump="{i}">{_esc(label)}</button>' for i, (_cid, label, _h) in enumerate(chapters))
     chapters_html = "\n".join(h for _cid, _lbl, h in chapters)
     model_json_safe = json.dumps(model_payload, ensure_ascii=False).replace("</", "<\\/") if model_payload else "null"
+    # 对外交付网页仅写入来源角色与 SHA-256 摘要，不暴露本机绝对路径
+    provenance_payload = {
+        "schema": "design-agent/web-report-provenance@1",
+        "deckSha256": _sha256_file(manifest_path),
+        "projectProfileSha256": _sha256_file(pp),
+        "planSha256": _sha256_file(plan_ref),
+        "codecheckSha256": _sha256_file(cp),
+        "quantitySha256": _sha256_file(qp),
+        "images": embedded_images_meta,
+    }
+    provenance_json_safe = json.dumps(provenance_payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
     theme_vars = {
         "minimal_dark": "--bg:#0f1115;--surface:#181b22;--fg:#f4f4f5;--muted:#a1a1aa;--accent:#38bdf8;--border:#27272a;",
@@ -306,7 +413,9 @@ def build_html(manifest_path: Path, out_override=None, mode_override=None):
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="design-agent-provenance-schema" content="design-agent/web-report-provenance@1" />
 <title>{_esc(title)}</title>
+<script id="daReportProvenance" type="application/json">{provenance_json_safe}</script>
 <style>
 :root {{{theme_vars}}}
 *{{box-sizing:border-box}}

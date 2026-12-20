@@ -208,6 +208,23 @@ class TestCollectAndRun(unittest.TestCase):
         self.assertEqual(clash['pair'], 'stair/wall')
         self.assertGreater(clash['overlap_mm3'], 1.0)
 
+    def test_mep_components_exported_for_clash_recheck(self):
+        """梁/风管按 da_kind 收集并附带 discipline，报告导出 components 供 clash_check 复检。"""
+        objects = [
+            FakeObject('B-101', kind='beam', level=1, location=(3.0, 0.15, 2.65), dims=(6.0, 0.3, 0.5)),
+            FakeObject('D-201', kind='duct', level=1, location=(2.0, 0.25, 2.65), dims=(2.0, 0.3, 0.3)),
+        ]
+        self._install(objects)
+        gl.LEVEL_TOP_Z = {'1': 0.0}
+        report = gl.run()
+        clash = next(i for i in report['issues'] if i['kind'] == 'clash')
+        self.assertEqual(clash['pair'], 'beam/duct')
+        self.assertEqual(clash['level'], '1')
+        self.assertIn('location', clash)
+        components = {item['id']: item for item in report['components']}
+        self.assertEqual(components['B-101']['discipline'], 'structure')
+        self.assertEqual(components['D-201']['discipline'], 'hvac')
+
     def test_column_offset_across_levels_warns(self):
         """上下层同 id 柱中心偏移 60mm：column_offset 告警。"""
         objects = [

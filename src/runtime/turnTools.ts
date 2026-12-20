@@ -47,6 +47,10 @@ import { createSearchInspirationTool } from './tools/inspirationTool'
 import { createPptWorkbenchTool } from './tools/pptWorkbenchTool'
 import { createProjectProfileTool } from './tools/projectProfileTool'
 import { createProjectSchemeTool } from './tools/projectSchemeTool'
+import { createProjectChangeTool } from './tools/projectChangeTool'
+import { createProjectRulesTool } from './tools/projectRulesTool'
+import { createProjectDeliveryTool } from './tools/projectDeliveryTool'
+import { createP1PlanTools } from './tools/p1PlanTools'
 import { createPlanTools } from './tools/planTools'
 import { createImageReviewTool } from './tools/imageReviewTool'
 import { droppedToolNames, type ToolGroupKey } from './toolModePolicy'
@@ -292,6 +296,29 @@ export function createTurnTools(params: TurnToolsParams): {
 
   const projectProfileTool = createProjectProfileTool({ profilePath: params.projectProfileFile, rootDir })
   const projectSchemeTool = createProjectSchemeTool({ profilePath: params.projectProfileFile, rootDir })
+  const projectChangeTool = createProjectChangeTool({
+    rootDir,
+    profilePath: params.projectProfileFile,
+    skillsRoot,
+    pythonExe: params.pythonExe,
+    signal
+  })
+  const projectRulesTool = createProjectRulesTool({ profilePath: params.projectProfileFile })
+  const projectDeliveryTool = createProjectDeliveryTool({
+    rootDir,
+    skillsRoot,
+    pythonExe: params.pythonExe,
+    projectProfileFile: params.projectProfileFile,
+    signal
+  })
+  const p1PlanTools = createP1PlanTools({
+    rootDir,
+    skillsRoot,
+    pythonExe: params.pythonExe,
+    projectProfileFile: params.projectProfileFile,
+    allowedReadPaths,
+    signal
+  })
   const planTools = createPlanTools({
     projectProfileFile: params.projectProfileFile,
     rootDir,
@@ -482,7 +509,11 @@ export function createTurnTools(params: TurnToolsParams): {
     deliverTool,
     projectProfileTool,
     projectSchemeTool,
+    projectChangeTool,
+    projectRulesTool,
+    projectDeliveryTool,
     ...planTools,
+    ...p1PlanTools,
     ...(imageReviewTool ? [imageReviewTool] : []),
     taskSubagentTool,
     ...asyncSub.tools

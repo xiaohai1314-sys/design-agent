@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { appendFile } from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
@@ -407,18 +408,17 @@ export function createWorkspaceTools(params: {
         const child = spawn(shellCmd, shellArgs, {
           cwd: rootDir,
           windowsHide: true,
-          env: {
-            ...process.env,
+          env: buildChildEnv(process.env, {
             PATH: mergedPath,
             PYTHONIOENCODING: 'utf-8',
             PYTHONUTF8: '1'
-          }
+          })
         })
 
         // 结束整棵进程树：Windows 上只杀 powershell 会残留它拉起的 python / node 子进程
         const killTree = (): void => {
           if (isWin && child.pid) {
-            const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true })
+            const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, env: buildChildEnv(process.env) })
             killer.on('error', () => child.kill())
           } else {
             child.kill()
@@ -447,14 +447,14 @@ export function createWorkspaceTools(params: {
         const timer = setTimeout(() => {
           signal.removeEventListener('abort', onAbort)
           killTree()
-          resolvePromise(`命令执行超时（>${timeout}ms）已终止。\n已输出 stdout:\n${stdout}\nstderr:\n${stderr}`)
+          resolvePromise(redactSecrets(`命令执行超时（>${timeout}ms）已终止。\n已输出 stdout:\n${stdout}\nstderr:\n${stderr}`))
         }, timeout)
         signal.addEventListener('abort', onAbort, { once: true })
 
         child.on('error', (err) => {
           clearTimeout(timer)
           signal.removeEventListener('abort', onAbort)
-          resolvePromise(`启动命令失败：${err.message}`)
+          resolvePromise(`启动命令失败：${redactSecrets(err.message)}`)
         })
 
         child.on('close', (code) => {
@@ -469,7 +469,7 @@ export function createWorkspaceTools(params: {
           ]
             .filter(Boolean)
             .join('\n')
-          resolvePromise(combined)
+          resolvePromise(redactSecrets(combined))
         })
       })
     }

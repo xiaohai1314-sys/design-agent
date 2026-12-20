@@ -25,6 +25,7 @@ if str(SCRIPT_DIR) not in sys.path:
 import cad_core  # noqa: E402
 import plan_core  # noqa: E402
 import plan_frames  # noqa: E402
+import plan_schedule  # noqa: E402
 from cad_core import CadError  # noqa: E402
 
 ROLE_PATTERNS = {
@@ -239,7 +240,7 @@ def main():
         collected = cad_core.collect_layout_cached(spec, key)
         if args.list_plans:
             records = list(cad_core.iter_geometry(spec, tolerance=1.0, top_level_only=True))
-            print(plan_frames.format_plan_list(plan_frames.describe_plans(collected, records)))
+            print(plan_frames.format_plan_list(plan_frames.describe_plans(collected, records, source)))
             return
         region = parse_bbox(args.bbox) if args.bbox else None
         if args.frame:
@@ -247,15 +248,17 @@ def main():
         elif region is None:
             top = cad_core.top_level_frames(collected)
             if len(top) >= 2:
-                frames = plan_frames.describe_plans(collected)
-                args.frame = plan_frames.single_plan_frame(frames)
+                frames = plan_frames.describe_plans(collected, source=source)
+                args.frame, select_reason = plan_frames.select_plan_frame(frames)
                 if args.frame:
                     region = list(cad_core.find_frame(collected, args.frame)["bbox"])
-                    warnings.append(f"已自动选择唯一明确的建筑平面 {args.frame}，其他图框未合并。")
+                    warnings.append(f"已自动选择唯一明确的建筑平面 {args.frame}（{select_reason}），其他图框未合并。")
                 else:
                     listing = plan_frames.format_plan_list(frames, with_layers=False)
                     candidates = [str(p["index"]) for p in frames if plan_frames.frame_kind(p["label"]) == "plan"]
-                    hint = ("建议优先核对平面图框 " + "、".join(candidates)) if candidates else "未找到唯一明确的建筑平面"
+                    hint = ("未自动选择：%s。" % select_reason) + (
+                        ("建议优先核对平面图框 " + "、".join(candidates)) if candidates else "未找到唯一明确的建筑平面"
+                    )
                     raise CadError(
                         "这张图里有 %d 个图框（各层平面 / 剖面 / 立面），整张一起提取会把它们混成一个平面。\n%s\n%s"
                         % (len(top), hint, listing)
@@ -351,6 +354,19 @@ def main():
         problems = plan_core.validate_plan(plan)
         if problems:
             plan["warnings"] += ["校验：" + p for p in problems]
+        # 同一张图里带门窗表时，自动解析并与平面洞口逐项核对，证据随 plan.json 落盘
+        try:
+            schedule = plan_schedule.schedule_from_collected(collected)
+            if schedule["entries"]:
+                evidence = plan_schedule.compare_openings(
+                    plan, schedule["entries"], source=str(source.resolve())
+                )
+                plan["opening_evidence"] = evidence
+                for issue in evidence["issues"]:
+                    if issue["severity"] == "error":
+                        plan["warnings"].append("门窗表核对：" + issue["message"])
+        except Exception as error:
+            plan["warnings"].append("门窗表解析失败：" + str(error))
     except CadError as error:
         sys.exit(f"ERROR: {error}")
 

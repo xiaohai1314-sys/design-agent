@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv } from '@shared/childEnv'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { MCP_CONNECTOR_LABELS, MCP_CONNECTOR_REQUIREMENTS } from '@shared/mcp'
@@ -14,6 +15,7 @@ import {
   getSketchUpPluginDirs
 } from './mcpHostPaths'
 import { installMcpPlugin } from './mcpPluginInstall'
+import { mainFetch } from './netFetch'
 
 const HOST_PROCESS_NAMES: Record<string, string[]> = {
   sketchup: ['SketchUp.exe'],
@@ -164,7 +166,7 @@ export class McpConnectorManager {
       execFile(
         'tasklist.exe',
         ['/NH', '/FO', 'CSV'],
-        { timeout: 5000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+        { timeout: 5000, windowsHide: true, maxBuffer: 4 * 1024 * 1024, env: buildChildEnv(process.env) },
         (err, stdout) => {
           if (err || !stdout) {
             resolveSet(new Set())
@@ -380,7 +382,7 @@ export class McpConnectorManager {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 5000)
       try {
-        const res = await fetch(indexUrl, { signal: controller.signal })
+        const res = await mainFetch(indexUrl, { signal: controller.signal })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = (await res.json()) as {
           servers?: Record<string, { version?: unknown; notes?: unknown }>
@@ -444,7 +446,7 @@ export class McpConnectorManager {
             execFile(
               'reg.exe',
               ['query', key, '/s', '/v', 'InstallLocation'],
-              { timeout: 2500, windowsHide: true, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 },
+              { timeout: 2500, windowsHide: true, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024, env: buildChildEnv(process.env) },
               (err, stdout) => {
                 if (err || !stdout) {
                   resolveDirs([])
@@ -482,7 +484,7 @@ export class McpConnectorManager {
         execFile(
           'reg.exe',
           ['query', key, '/ve'],
-          { timeout: 1500, windowsHide: true, encoding: 'buffer' },
+          { timeout: 1500, windowsHide: true, encoding: 'buffer', env: buildChildEnv(process.env) },
           (err, stdout) => {
             if (err || !stdout) {
               resolvePath(null)

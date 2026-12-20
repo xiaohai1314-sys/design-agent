@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { buildChildEnv } from '@shared/childEnv'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -227,17 +228,10 @@ export async function closeAllPooledMcpServers(): Promise<void> {
  * 将 MCP JSON Schema 动态映射为宽松透传的 Zod Object（实现见 mcpSchema.ts）
  */
 
-// 名称看起来像密钥的环境变量不传给第三方 MCP 子进程（连接器自身需要的变量应写在 spec.env 里显式传入）
-const SECRET_ENV_RE = /(API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY)/i
-
+// 密钥类环境变量不传给第三方 MCP 子进程（连接器自身需要的变量应写在 spec.env 里显式传入）
 function buildCleanMcpEnv(extra?: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(process.env)) {
-    if (typeof v !== 'string' || k === 'NODE_OPTIONS') continue
-    if (SECRET_ENV_RE.test(k)) continue
-    out[k] = v
-  }
-  for (const [k, v] of Object.entries(extra ?? {})) {
+  for (const [k, v] of Object.entries(buildChildEnv(process.env, extra))) {
     if (typeof v === 'string') out[k] = v
   }
   return out

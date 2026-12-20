@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createAutomaticModelingTool, checkAutomaticModelDelivery, type AutomaticModelingParams } from '../src/runtime/tools/automaticModelingTool'
+import { createAutomaticModelingTool, checkAutomaticModelDelivery, runAutomaticModeling, type AutomaticModelingParams } from '../src/runtime/tools/automaticModelingTool'
 import { createDeliverTool } from '../src/runtime/tools/deliver'
 import { ModelingContinuation } from '../src/runtime/modelingContinuation'
 import { registerModelingArtifacts, checkModelingArtifact } from '../src/runtime/tools/modelingArtifacts'
@@ -76,7 +76,13 @@ describe('automatic modeling: real Python build, mesh readback and deliver', () 
     const plan = join(root, '.design-agent', 'plans', 'plan.plan.json')
     const result = await simulateTurn(step => {
       if (step === 0) return call(TOOL_NAMES.PLAN_EXTRACT, { file })
-      if (step === 1) return call(TOOL_NAMES.AUTO_MODEL_PLAN, { plan_path: plan })
+      if (step === 1) {
+        // 正式交付前先确认层高（默认 2800 只可预览）
+        const extracted = JSON.parse(readFileSync(plan, 'utf8'))
+        extracted.storey = { ...(extracted.storey ?? {}), height_source: 'user', height_status: 'confirmed' }
+        writeFileSync(plan, JSON.stringify(extracted))
+        return call(TOOL_NAMES.AUTO_MODEL_PLAN, { plan_path: plan })
+      }
       if (step === 2) return new AIMessage('过早声称已完成')
       if (step === 3) return call(TOOL_NAMES.DELIVER, { items: [{ path: recorded.modelPath }] })
       return new AIMessage('结构白模已交付')
@@ -90,6 +96,61 @@ describe('automatic modeling: real Python build, mesh readback and deliver', () 
     expect(result.tokens).toEqual(['结构白模已交付'])
     expect(result.history.some(m => m.content === '过早声称已完成')).toBe(false)
   }, 30000)
+
+  it('default pending height builds a preview model but blocks formal delivery until confirmed', async () => {
+    const input = join(root, 'input.plan.json')
+    const plan = JSON.parse(readFileSync(input, 'utf8'))
+    plan.storey = { height: 2800, height_source: 'default', height_status: 'pending' }
+    writeFileSync(input, JSON.stringify(plan))
+    const report = await build()
+    expect(report.readyToDeliver).toBe(false)
+    expect(report.previewReady).toBe(true)
+    expect(report.previewOnly).toBe(true)
+    expect(report.nextStep).toBe('confirm_height')
+    expect(report.pendingConfirmations?.join()).toContain('仅可预览')
+    expect(report.blockers.join()).toContain('层高')
+    expect(existsSync(report.modelPath!)).toBe(true)
+    expect((report as { instruction?: string }).instruction).toContain('仅可预览')
+    const deliver = createDeliverTool({
+      rootDir: root,
+      onDeliver: () => { throw new Error('preview must not be delivered') },
+      validateModel: createModelDeliveryValidator(params)
+    })
+    await expect(deliver.func({ items: [{ path: report.modelPath! }] }, {} as never, {} as never))
+      .rejects.toThrow(/仅可预览|建模验收未通过/)
+    plan.storey = { height: 2800, height_source: 'user', height_status: 'confirmed' }
+    writeFileSync(input, JSON.stringify(plan))
+    const confirmed = await build()
+    expect(confirmed.readyToDeliver).toBe(true)
+    expect(confirmed.previewOnly).toBe(false)
+    expect(await checkAutomaticModelDelivery(params, confirmed.modelPath!)).toEqual([])
+  })
+
+  it('blocks delivery when the recorded original drawing moves away and re-verifies after restore', async () => {
+    const sourceDir = join(root, 'sources')
+    mkdirSync(sourceDir)
+    const original = join(sourceDir, 'plan.dxf')
+    copyFileSync(resolve('resources/presets/cad-plan-modeling-v1/seed/plan.dxf'), original)
+    const extract = createPlanTools(params).find(tool => tool.name === TOOL_NAMES.PLAN_EXTRACT)!
+    await extract.func({ file: original }, {} as never, {} as never)
+    const planPath = join(root, '.design-agent', 'plans', 'plan.plan.json')
+    const plan = JSON.parse(readFileSync(planPath, 'utf8'))
+    plan.storey = { ...(plan.storey ?? {}), height_source: 'user', height_status: 'confirmed' }
+    writeFileSync(planPath, JSON.stringify(plan))
+    const report = JSON.parse(String(await createAutomaticModelingTool(params).func({ plan_path: planPath }, {} as never, {} as never)))
+    expect(report.readyToDeliver).toBe(true)
+    const moved = join(sourceDir, 'moved.dxf')
+    renameSync(original, moved)
+    expect((await checkAutomaticModelDelivery(params, report.modelPath))?.join()).toContain('原图不存在')
+    const verify = await runAutomaticModeling(params, planPath, report.jobDir, true)
+    expect(verify.readyToDeliver).toBe(false)
+    expect(verify.previewReady).toBe(true)
+    expect(verify.previewOnly).toBe(true)
+    expect(verify.nextStep).toBe('restore_original_source')
+    expect(verify.blockers.join()).toContain('原图不存在')
+    renameSync(moved, original)
+    expect(await checkAutomaticModelDelivery(params, report.modelPath)).toEqual([])
+  }, 60000)
 
   it('never displays a false success after failed delivery, even after empty streams or exhausted retries', async () => {
     const result = await simulateTurn(step => {

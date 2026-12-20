@@ -182,7 +182,7 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
         wall_index += 1
         wid = "W%d" % wall_index
         start, end = tr(piece_point(w["base"], w["t0"])), tr(piece_point(w["base"], w["t1"]))
-        item_wall = {"id": wid, "start": rp(start), "end": rp(end), "thickness": r(w["thickness"]), "height": r(storey), "length": r(length)}
+        item_wall = {"id": wid, "start": rp(start), "end": rp(end), "thickness": r(w["thickness"]), "height": r(storey), "length": r(length), "height_source": "storey"}
         if spans:
             # 墙中心线穿过柱子的区段（沿墙距离，mm）：建模时这几段不出墙体、算墙体体积时扣掉，
             # 由柱子自己占位 —— 否则墙和柱是两个重叠的实体，体积多算 柱宽 × 墙厚 × 层高
@@ -257,6 +257,7 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
             "end": rp(tr(cp["end"])),
             "thickness": r(cp["thickness"]),
             "height": r(storey),
+            "height_source": "storey",
             "length": r(length),
             "curve": {
                 "center": rp(tr(cp["center"])),
@@ -329,6 +330,7 @@ def build_plan(records_by_role, texts, *, source=None, options=None):
                 "width": r(max(box[2] - box[0], 1.0)),
                 "depth": r(max(box[3] - box[1], 1.0)),
                 "height": r(storey),
+                "height_source": "storey",
             }
         )
 

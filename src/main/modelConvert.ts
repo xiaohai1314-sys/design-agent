@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv } from '@shared/childEnv'
 import { randomUUID } from 'node:crypto'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
@@ -593,7 +594,7 @@ export async function convertModelToGlb(
       let glbContent: Buffer
       try {
         await new Promise<void>((resB, rejB) => {
-          execFile(blenderExe, ['-b', '--factory-startup', '-Y', filePath, '--python-expr', expr, '--', glbPath], { timeout: 60000, windowsHide: true }, (err) => (err ? rejB(err) : resB()))
+          execFile(blenderExe, ['-b', '--factory-startup', '-Y', filePath, '--python-expr', expr, '--', glbPath], { timeout: 60000, windowsHide: true, env: buildChildEnv(process.env) }, (err) => (err ? rejB(err) : resB()))
         })
         glbContent = readFileSync(glbPath)
         if (glbContent.subarray(0, 4).toString('ascii') !== 'glTF') throw new Error('Blender 导出结果不是有效的 GLB 文件')

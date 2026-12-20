@@ -1,5 +1,5 @@
 import React from 'react'
-import { Compass, Maximize2, Minimize2, Monitor, Moon, Pipette, Plus, Search, Settings, Sun, X } from 'lucide-react'
+import { Compass, Maximize2, Minimize2, Monitor, Moon, PictureInPicture2, Pipette, Plus, Search, Settings, Sun, X } from 'lucide-react'
 import clsx from 'clsx'
 import type { AppThemeMode } from '@shared/ipc'
 import { themeModeLabel } from '../../lib/theme'
@@ -24,6 +24,8 @@ export interface WindowTitleBarProps {
   onCycleTheme: () => void
   onOpenSettings: () => void
   isMaximized: boolean
+  /** 在独立窗口中打开当前任务（双屏协作）；不传则不显示按钮 */
+  onPopOutTask?: () => void
 }
 
 /** 顶部无边框自定义窗口栏 + 多标签页条（保留 flex-1 空白拖拽热区，Windows 无边框才拖得动） */
@@ -38,7 +40,8 @@ export function WindowTitleBar({
   themeMode,
   onCycleTheme,
   onOpenSettings,
-  isMaximized
+  isMaximized,
+  onPopOutTask
 }: WindowTitleBarProps): React.JSX.Element {
   const ThemeIcon = themeMode === 'dark' ? Moon : themeMode === 'system' ? Monitor : Sun
   return (
@@ -111,6 +114,17 @@ export function WindowTitleBar({
       />
 
       <div className="app-no-drag flex items-center gap-1 shrink-0 ml-2">
+        {onPopOutTask && (
+          <button
+            type="button"
+            onClick={onPopOutTask}
+            title="在独立窗口打开当前任务（双屏协作）"
+            aria-label="独立窗口打开当前任务"
+            className="p-1.5 rounded-control text-muted-ink hover:text-ink hover:bg-surface/75 cursor-pointer transition-colors"
+          >
+            <PictureInPicture2 className="w-3.5 h-3.5" />
+          </button>
+        )}
         <button
           type="button"
           onClick={onFocusSearch}

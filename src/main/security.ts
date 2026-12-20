@@ -82,6 +82,46 @@ export function isSafeExternalUrl(raw: string): boolean {
   }
 }
 
+// ---------------- 生产环境调试防护 ----------------
+export interface KeyLikeInput {
+  key: string
+  control?: boolean
+  meta?: boolean
+  shift?: boolean
+  alt?: boolean
+}
+
+/** 打包版需要拦截的 DevTools / 查看源码快捷键（F12、Ctrl/Cmd+Shift+I/J/C/K、Ctrl/Cmd+U、Cmd+Alt+I/J/C/U） */
+export function isDevToolsShortcut(input: KeyLikeInput): boolean {
+  const key = (input.key ?? '').toLowerCase()
+  const mod = Boolean(input.control || input.meta)
+  if (key === 'f12') return true
+  if (mod && input.shift && (key === 'i' || key === 'j' || key === 'c' || key === 'k')) return true
+  if (mod && !input.alt && !input.shift && key === 'u') return true
+  if (input.meta && input.alt && (key === 'i' || key === 'j' || key === 'c' || key === 'u')) return true
+  return false
+}
+
+/** 从 argv / NODE_OPTIONS 中找出调试类启动参数 */
+export function findDebugSwitches(argv: readonly string[]): string[] {
+  const found: string[] = []
+  for (const arg of argv) {
+    const match = /^--([a-z0-9-]+)(?:=|$)/i.exec(arg)
+    if (!match) continue
+    const name = match[1].toLowerCase()
+    if (
+      name === 'debug' ||
+      name.startsWith('debug-') ||
+      name === 'inspect' ||
+      name.startsWith('inspect-') ||
+      name.startsWith('remote-debugging')
+    ) {
+      found.push(arg)
+    }
+  }
+  return found
+}
+
 // ---------------- 工作区/项目路径断言 ----------------
 export interface WorkspaceGuardsOptions {
   /** 已登记的工作区根（默认工作区 + 各项目目录 + 各任务 rootDir） */

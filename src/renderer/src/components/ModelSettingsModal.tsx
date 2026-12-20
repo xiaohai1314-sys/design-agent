@@ -7,6 +7,7 @@ import { WebSearchTab } from './settings/WebSearchTab'
 import { VisionTab } from './settings/VisionTab'
 import { MemoryTab } from './settings/MemoryTab'
 import { DesktopTab } from './settings/DesktopTab'
+import { StorageTab } from './settings/StorageTab'
 import { useCcSwitchImport } from './settings/useCcSwitchImport'
 import { useProfileProbe } from './settings/useProfileProbe'
 import { useProfileCrud } from './settings/useProfileCrud'
@@ -22,6 +23,7 @@ import {
   EyeOff,
   FolderOpen,
   Globe,
+  HardDrive,
   Image as ImageIcon,
   Import,
   KeyRound,
@@ -48,7 +50,7 @@ import {
   useWorkspaceStore
 } from '../store/useWorkspaceStore'
 
-export type SettingsTabId = 'llm' | 'image' | 'vision' | 'regulation' | 'web' | 'desktop' | 'memory'
+export type SettingsTabId = 'llm' | 'image' | 'vision' | 'regulation' | 'web' | 'desktop' | 'memory' | 'storage'
 
 interface ModelSettingsModalProps {
   open: boolean
@@ -591,6 +593,19 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
               <BrainCircuit className="w-3.5 h-3.5" />
               <span>记忆与资料</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setTab('storage')}
+              className={clsx(
+                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0',
+                tab === 'storage'
+                  ? 'bg-brand text-white shadow-2xs'
+                  : 'text-secondary-ink hover:bg-surface-hover hover:text-ink'
+              )}
+            >
+              <HardDrive className="w-3.5 h-3.5" />
+              <span>存储与缓存</span>
+            </button>
           </div>
           <button
             type="button"
@@ -660,6 +675,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
           <WebSearchTab draft={draft} setDraft={setDraft} />
         ) : tab === 'desktop' ? (
           <DesktopTab genDraft={genDraft} setGenDraft={setGenDraft} />
+        ) : tab === 'storage' ? (
+          <StorageTab />
         ) : null}
 
         {/* 记忆与资料常驻挂载（display:none 隐藏）：切页签不丢未保存编辑，

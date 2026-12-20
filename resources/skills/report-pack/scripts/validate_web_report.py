@@ -17,6 +17,12 @@ import re
 import sys
 from pathlib import Path
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import pipeline_status as ps  # noqa: E402
+
 # 外链判定：https?:// 与协议相对的 //host/... 都算
 _EXTERNAL = r"(?:https?:)?//[^\s\"')]+"
 
@@ -61,7 +67,7 @@ def _check_chapters(content, errors):
         errors.append("data-motion-index 不是从 1 连续递增：%s" % indices[:10])
 
 
-def _check_manifest(manifest_path, content, errors):
+def _check_manifest(manifest_path, html_path, content, errors):
     base_dir = manifest_path.parent.resolve()
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -94,6 +100,10 @@ def _check_manifest(manifest_path, content, errors):
         if 'id="da3dCanvas"' not in content or "const MODEL = null" in content:
             errors.append("清单指定了平面/建筑 JSON，但 HTML 未成功嵌入离线 3D 视口数据")
 
+    prov_err = ps._html_provenance_error(html_path, manifest_path, manifest, html_text=content)
+    if prov_err:
+        errors.append(prov_err)
+
 
 def validate(manifest_path, html_path):
     errors = []
@@ -107,7 +117,7 @@ def validate(manifest_path, html_path):
     _check_offline(content, errors)
     _check_chapters(content, errors)
     if manifest_path and manifest_path.exists():
-        _check_manifest(manifest_path, content, errors)
+        _check_manifest(manifest_path, html_path, content, errors)
     return errors
 
 

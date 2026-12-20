@@ -597,10 +597,17 @@ def test_extract_multi_frame():
         check("列图框退出码", listed.returncode, 0)
         check("列出两个图框", "共 2 个图框" in listed.stdout, True)
         check("图名含一层平面图", "一层平面图" in listed.stdout, True)
+        check("图框清单标注图种", "[平面]" in listed.stdout, True)
+        check("图框清单标注楼层", "楼层 1F" in listed.stdout and "楼层 2F" in listed.stdout, True)
 
         blocked = run("--out", os.path.join(tmp, "all.json"))
         check("不选图框时拒绝提取", blocked.returncode != 0, True)
         check("拒绝时提示用 --frame", "--frame" in (blocked.stdout + blocked.stderr), True)
+        check(
+            "拒绝时说明未自动选择原因",
+            "未自动选择：存在 2 个平面图框" in (blocked.stdout + blocked.stderr),
+            True,
+        )
 
         out_path = os.path.join(tmp, "frame1.json")
         picked = run("--frame", "1", "--out", out_path)
@@ -627,6 +634,1931 @@ def test_extract_multi_frame():
         import plan_frames
         check("未知图框不自动选", plan_frames.single_plan_frame([
             {"label": "首层平面图", "frame": "frame-1"}, {"label": "", "frame": "frame-2"}]), None)
+
+
+def test_frame_metadata():
+    section("图框元数据：图种 / 楼层 / 修订号 / 选择理由")
+    import plan_frames
+
+    check("一层平面图图种", plan_frames.frame_kind("一层平面图"), "plan")
+    check("南立面图图种", plan_frames.frame_kind("南立面图"), "elevation")
+    check("门窗表图种", plan_frames.frame_kind("门窗表"), "note")
+    check("一层平面图楼层", plan_frames.frame_level("一层平面图"), "1F")
+    check("十一层平面图楼层", plan_frames.frame_level("十一层平面图"), "11F")
+    check("地下一层平面图楼层", plan_frames.frame_level("地下一层平面图"), "B1")
+    check("负二层平面图楼层", plan_frames.frame_level("负二层平面图"), "B2")
+    check("首层平面图楼层", plan_frames.frame_level("首层平面图"), "1F")
+    check("屋顶层平面图楼层", plan_frames.frame_level("屋顶层平面图"), "屋顶层")
+    check("标准层平面图楼层", plan_frames.frame_level("标准层平面图"), "标准层")
+    check("2F 平面图楼层", plan_frames.frame_level("2F平面图"), "2F")
+    check("B1 平面图楼层", plan_frames.frame_level("B1平面图"), "B1")
+    check("无楼层线索返回空", plan_frames.frame_level("平面图"), None)
+    check("修订号：修订A", plan_frames.frame_revision("一层平面图 修订A"), "A")
+    check("修订号：Rev.B", plan_frames.frame_revision("二层平面图 Rev.B"), "B")
+    check("修订号：第2版", plan_frames.frame_revision("一层平面图 第2版"), "2")
+    check("修订号：A版", plan_frames.frame_revision("一层平面图 A版"), "A")
+    check("修订号：V1.2", plan_frames.frame_revision("一层平面图 V1.2"), "V1.2")
+    check("无修订号返回空", plan_frames.frame_revision("一层平面图"), None)
+
+    inline_meta = plan_frames.frame_title_meta([0, 0, 4000, 2000], [
+        {"text": "图号：建施-01", "anchor": (100, 1800), "height": 100},
+        {"text": "比例 1：100", "anchor": (100, 1600), "height": 100},
+        {"text": "出图日期 2026-12-17", "anchor": (100, 1400), "height": 100},
+    ])
+    check("图签图号", inline_meta["drawing_no"], "建施-01")
+    check("图签比例", inline_meta["scale"], "1:100")
+    check("图签日期", inline_meta["date"], "2026-12-17")
+    adjacent_meta = plan_frames.frame_title_meta([0, 0, 4000, 2000], [
+        {"text": "图号", "anchor": (100, 1800), "height": 100},
+        {"text": "建施-02", "anchor": (400, 1800), "height": 100},
+        {"text": "比例", "anchor": (100, 1600), "height": 100},
+        {"text": "1:50", "anchor": (400, 1600), "height": 100},
+        {"text": "日期", "anchor": (100, 1400), "height": 100},
+        {"text": "2026年1月5日", "anchor": (400, 1400), "height": 100},
+    ])
+    check("相邻单元格图号", adjacent_meta["drawing_no"], "建施-02")
+    check("相邻单元格比例", adjacent_meta["scale"], "1:50")
+    check("相邻单元格日期", adjacent_meta["date"], "2026-01-05")
+    fallback_meta = plan_frames.frame_title_meta([0, 0, 4000, 2000], [
+        {"text": "1:200", "anchor": (100, 1800), "height": 100},
+        {"text": "2026.3", "anchor": (100, 1600), "height": 100},
+    ])
+    check("无标签时比例回退", fallback_meta["scale"], "1:200")
+    check("无标签时日期回退", fallback_meta["date"], "2026-03")
+    check("无图号时留空", fallback_meta["drawing_no"], None)
+
+    plans = [
+        {"frame": "frame-1", "label": "一层平面图 修订A", "floor": "1F", "revision": "A"},
+        {"frame": "frame-2", "label": "南立面图"},
+    ]
+    frame, reason = plan_frames.select_plan_frame(plans)
+    check("唯一平面自动选", frame, "frame-1")
+    check("选择理由含楼层与修订", "楼层 1F" in reason and "修订 A" in reason, True)
+    check("单平面兼容接口", plan_frames.single_plan_frame(plans), "frame-1")
+    frame, reason = plan_frames.select_plan_frame([
+        {"frame": "frame-1", "label": "一层平面图"},
+        {"frame": "frame-2", "label": "二层平面图"},
+    ])
+    check("多平面不自动选", frame, None)
+    check("多平面理由", "2 个平面图框" in reason, True)
+    frame, reason = plan_frames.select_plan_frame([
+        {"frame": "frame-1", "label": "一层平面图"},
+        {"frame": "frame-2", "label": ""},
+    ])
+    check("未知图框不自动选", frame, None)
+    check("未知图框理由", "未知图框" in reason, True)
+    check("空图框清单理由", plan_frames.select_plan_frame([])[1], "未识别到图框")
+
+    listing = plan_frames.format_plan_list([
+        {
+            "index": 1,
+            "frame": "frame-1",
+            "label": "一层平面图 修订A",
+            "kind": "plan",
+            "floor": "1F",
+            "revision": "A",
+            "size": [10000.0, 8000.0],
+            "texts": 3,
+            "source": "D:/项目/施工图.dxf",
+            "auto_selected": True,
+            "selection_reason": "唯一图种为平面且无未知图框（楼层 1F，修订 A）",
+        }
+    ])
+    check("清单显示来源", "来源：D:/项目/施工图.dxf" in listing, True)
+    check("清单显示图种与楼层修订", "[平面]" in listing and "楼层 1F" in listing and "修订 A" in listing, True)
+    check("清单显示自动选择理由", "自动选择：唯一图种为平面且无未知图框" in listing, True)
+
+
+def test_drawing_catalog():
+    section("图纸目录：多文件扫描、内容去重、图框元数据与选择理由")
+    try:
+        import ezdxf
+    except ImportError:
+        print("  ⚠️ 没有 ezdxf，跳过")
+        return
+    import plan_catalog
+
+    def make_sheet(path, titles, metas=None):
+        doc = ezdxf.new("R2010")
+        doc.units = ezdxf.units.MM
+        msp = doc.modelspace()
+        for index, title in enumerate(titles):
+            offset = index * 20000
+            msp.add_lwpolyline(
+                [(offset, 0), (offset + 10000, 0), (offset + 10000, 8000), (offset, 8000)],
+                close=True,
+                dxfattribs={"layer": "0"},
+            )
+            msp.add_text(title, height=400, dxfattribs={"layer": "TITLE"}).set_placement((offset + 3000, 7000))
+            if metas and index < len(metas) and metas[index]:
+                y = 6000
+                for line in metas[index]:
+                    msp.add_text(line, height=200, dxfattribs={"layer": "TITLE"}).set_placement((offset + 500, y))
+                    y -= 300
+        doc.saveas(str(path))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "项目图纸"
+        folder.mkdir()
+        multi = folder / "multi.dxf"
+        make_sheet(
+            multi,
+            ["一层平面图", "二层平面图", "南立面图", "门窗表"],
+            metas=[
+                ["图号：建施-01", "比例 1:100", "日期 2026-12-17"],
+                ["图号：建施-02", "比例 1:100", "日期 2026-12-17"],
+                None,
+                None,
+            ],
+        )
+        single = folder / "single.dxf"
+        make_sheet(
+            single,
+            ["一层平面图 修订A", "南立面图"],
+            metas=[["图号：建施-03", "比例 1:50", "日期 2026-12-17"], None],
+        )
+        (folder / "zz_copy_of_single.dxf").write_bytes(single.read_bytes())
+        bad = folder / "bad.dxf"
+        bad.write_text("not a dxf", encoding="utf-8")
+
+        catalog = plan_catalog.collect_catalog([folder])
+        check("目录 schema", catalog["schema"], "design-agent/drawing-catalog@1")
+        check("发现 4 个图纸文件", catalog["summary"]["files_found"], 4)
+        check("按内容去重后 3 个文件", catalog["summary"]["files_unique"], 3)
+        check("重复文件被记录", len(catalog["summary"]["duplicates"]), 1)
+        check("重复文件指向原件", catalog["summary"]["duplicates"][0]["duplicate_of"], str(single.resolve()))
+        check("读取失败被记录", len(catalog["summary"]["errors"]), 1)
+        by_name = {entry["name"]: entry for entry in catalog["files"]}
+        check("重复文件不再列图框", by_name["zz_copy_of_single.dxf"]["frames"], [])
+        check("读取失败文件带错误", bool(by_name["bad.dxf"]["error"]), True)
+        multi_frames = by_name["multi.dxf"]["frames"]
+        check("多图框文件列出 4 个图框", len(multi_frames), 4)
+        check(
+            "图框图种与楼层",
+            [(frame["kind"], frame["floor"]) for frame in multi_frames],
+            [("plan", "1F"), ("plan", "2F"), ("elevation", None), ("note", None)],
+        )
+        check(
+            "图框带图号比例日期",
+            (multi_frames[0]["drawing_no"], multi_frames[0]["scale"], multi_frames[0]["date"]),
+            ("建施-01", "1:100", "2026-12-17"),
+        )
+        check("多平面不自动选择", by_name["multi.dxf"]["selection"]["frame"], None)
+        check("多平面给出原因", "2 个平面图框" in by_name["multi.dxf"]["selection"]["reason"], True)
+        single_frames = by_name["single.dxf"]["frames"]
+        check("单平面图框带修订号", single_frames[0]["revision"], "A")
+        check(
+            "单平面图框带图号与比例",
+            (single_frames[0]["drawing_no"], single_frames[0]["scale"]),
+            ("建施-03", "1:50"),
+        )
+        check("单平面自动选择", by_name["single.dxf"]["selection"]["frame"], single_frames[0]["frame"])
+        check("自动选择理由含修订", "修订 A" in by_name["single.dxf"]["selection"]["reason"], True)
+        check(
+            "图种汇总",
+            catalog["summary"]["by_kind"],
+            {"plan": 3, "elevation": 2, "note": 1, "unknown": 0},
+        )
+        text = plan_catalog.format_catalog(catalog)
+        check("文本目录含标题", "图纸目录" in text, True)
+        check("文本目录含楼层与修订", "楼层 1F" in text and "修订 A" in text, True)
+        check("文本目录含图号比例日期", "图号 建施-01" in text and "比例 1:100" in text and "日期 2026-12-17" in text, True)
+        check("文本目录含去重与失败说明", "重复文件" in text and "读取失败" in text, True)
+
+        out_path = Path(tmp) / "catalog.json"
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "plan_catalog.py"), str(folder), "--out", str(out_path), "--json"],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        check("目录命令行退出码", proc.returncode, 0)
+        if proc.returncode == 0:
+            saved = json.loads(out_path.read_text(encoding="utf-8"))
+            check("命令行输出 JSON 目录", saved["schema"], "design-agent/drawing-catalog@1")
+            check("命令行结果与函数一致", saved["summary"]["frames"], catalog["summary"]["frames"])
+
+
+def test_opening_schedule():
+    section("门窗表：解析与平面洞口逐项核对")
+    import plan_schedule
+
+    texts = [
+        {"text": "门窗表", "anchor": (0, 1000), "height": 400},
+        {"text": "编号", "anchor": (0, 800), "height": 200},
+        {"text": "洞口尺寸", "anchor": (1000, 800), "height": 200},
+        {"text": "数量", "anchor": (2000, 800), "height": 200},
+        {"text": "M0921", "anchor": (0, 600), "height": 200},
+        {"text": "900×2100", "anchor": (1000, 600), "height": 200},
+        {"text": "1", "anchor": (2000, 600), "height": 200},
+        {"text": "C1515", "anchor": (0, 400), "height": 200},
+        {"text": "1500×1500", "anchor": (1000, 400), "height": 200},
+        {"text": "2", "anchor": (2000, 400), "height": 200},
+        {"text": "C1212", "anchor": (0, 200), "height": 200},
+        {"text": "1200×1200", "anchor": (1000, 200), "height": 200},
+        {"text": "1", "anchor": (2000, 200), "height": 200},
+    ]
+    entries = plan_schedule.parse_schedule_texts(texts)
+    check("解析门窗表条目数", len(entries), 3)
+    check(
+        "解析门编号与尺寸",
+        (entries[0]["code"], entries[0]["width"], entries[0]["height"], entries[0]["count"]),
+        ("M0921", 900, 2100, 1),
+    )
+    check("解析窗数量", (entries[1]["code"], entries[1]["count"]), ("C1515", 2))
+    cells = plan_schedule.parse_schedule_texts([
+        {"text": "PC1815", "anchor": (0, 200), "height": 200},
+        {"text": "1800", "anchor": (1000, 200), "height": 200},
+        {"text": "1500", "anchor": (1400, 200), "height": 200},
+        {"text": "2", "anchor": (2000, 200), "height": 200},
+    ])
+    check(
+        "解析分列尺寸",
+        (cells[0]["code"], cells[0]["width"], cells[0]["height"], cells[0]["count"]),
+        ("PC1815", 1800, 1500, 2),
+    )
+
+    plan = {
+        "schema": "design-agent/plan@1",
+        "level": 1,
+        "walls": [{"id": "W1", "start": [0, 0], "end": [10000, 0], "thickness": 200, "height": 2800}],
+        "openings": [
+            {"id": "D1", "type": "door", "code": "M0921", "wall": "W1", "offset": 1000, "width": 900, "height": 2100, "sill": 0},
+            {"id": "O1", "type": "window", "code": "C1515", "wall": "W1", "offset": 3000, "width": 1500, "height": 1500, "sill": 900},
+            {"id": "O2", "type": "window", "code": "C1815", "wall": "W1", "offset": 6000, "width": 1800, "height": 1500, "sill": 900},
+        ],
+        "rooms": [],
+    }
+    report = plan_schedule.compare_openings(plan, entries, source="x.dxf")
+    kinds = {issue["kind"] for issue in report["issues"]}
+    check("门窗表核对不通过", report["ok"], False)
+    check("检出数量不符", "count_mismatch" in kinds, True)
+    check("检出表外洞口", "not_in_schedule" in kinds, True)
+    check(
+        "检出漏项",
+        any(issue["kind"] == "missing_in_plan" and issue["code"] == "C1212" for issue in report["issues"]),
+        True,
+    )
+    check("证据带平面与门窗表来源", all(any(s["kind"] == "plan" for s in item["sources"]) for item in report["evidence"]), True)
+
+    size_plan = {
+        "schema": "design-agent/plan@1",
+        "level": 1,
+        "walls": [{"id": "W1", "start": [0, 0], "end": [10000, 0], "thickness": 200, "height": 2800}],
+        "openings": [
+            {"id": "O1", "type": "window", "code": "C1515", "wall": "W1", "offset": 3000, "width": 1500, "height": 1500, "sill": 900},
+        ],
+        "rooms": [],
+    }
+    size_report = plan_schedule.compare_openings(
+        size_plan, [{"code": "C1515", "width": 1800, "height": 1500, "count": 1}], source="x.dxf"
+    )
+    check("检出尺寸不符", any(issue["kind"] == "size_mismatch" for issue in size_report["issues"]), True)
+
+    # 整楼门窗表：总数先汇总，不得逐层套用
+    building = {
+        "schema": "design-agent/building@1",
+        "floors": [
+            {"level": 1, "plan": {
+                "schema": "design-agent/plan@1", "level": 1,
+                "openings": [{"id": "O1", "type": "window", "code": "C1215", "wall": "W1", "offset": 1000, "width": 1200, "height": 1500, "sill": 900}],
+                "rooms": [],
+            }},
+            {"level": 2, "plan": {
+                "schema": "design-agent/plan@1", "level": 2,
+                "openings": [{"id": "O1", "type": "window", "code": "C1215", "wall": "W1", "offset": 1000, "width": 1200, "height": 1500, "sill": 900}],
+                "rooms": [],
+            }},
+        ],
+    }
+    whole = plan_schedule.compare_openings(
+        building, [{"code": "C1215", "width": 1200, "height": 1500, "count": 2}], source="x.dxf"
+    )
+    check("整楼表按汇总数量核对通过", whole["ok"], True)
+    check("整楼表不逐层误报数量", [issue for issue in whole["issues"] if issue["kind"] == "count_mismatch"], [])
+    check("整楼表范围标记", (whole["schedule_scope"], whole["summary"]["scope"]), ("building", "building"))
+    check("整楼表证据覆盖两层", [item["floor"] for item in whole["evidence"]], ["1", "2"])
+    whole_wrong = plan_schedule.compare_openings(
+        building, [{"code": "C1215", "width": 1200, "height": 1500, "count": 3}], source="x.dxf"
+    )
+    whole_errors = [issue for issue in whole_wrong["issues"] if issue["kind"] == "count_mismatch"]
+    check("整楼表总数不符只报一条", len(whole_errors), 1)
+    check("整楼表数量问题归属整楼", whole_errors[0]["floor"], "整楼")
+
+    # 分层表：条目带楼层时只核对对应楼层
+    floor_entries = [
+        {"code": "C1215", "width": 1200, "height": 1500, "count": 1, "floor": 1},
+        {"code": "C1215", "width": 1200, "height": 1500, "count": 1, "floor": 2},
+    ]
+    by_floor = plan_schedule.compare_openings(building, floor_entries, source="x.dxf")
+    check("分层表逐层核对通过", by_floor["ok"], True)
+    check("分层表范围标记", by_floor["schedule_scope"], "floor")
+    wrong_floor = plan_schedule.compare_openings(
+        building, [{"code": "C1215", "width": 1200, "height": 1500, "count": 2, "floor": 1}], source="x.dxf"
+    )
+    floor_issues = [issue for issue in wrong_floor["issues"] if issue["kind"] == "count_mismatch"]
+    check("分层表只报指定楼层", [issue["floor"] for issue in floor_issues], ["1"])
+
+    # 解析「楼层」列并写入条目
+    floor_texts = [
+        {"text": "门窗表", "anchor": (0, 1000), "height": 400},
+        {"text": "编号", "anchor": (0, 800), "height": 200},
+        {"text": "洞口尺寸", "anchor": (1000, 800), "height": 200},
+        {"text": "数量", "anchor": (2000, 800), "height": 200},
+        {"text": "楼层", "anchor": (3000, 800), "height": 200},
+        {"text": "C1215", "anchor": (0, 600), "height": 200},
+        {"text": "1200×1500", "anchor": (1000, 600), "height": 200},
+        {"text": "1", "anchor": (2000, 600), "height": 200},
+        {"text": "1F", "anchor": (3000, 600), "height": 200},
+        {"text": "C1215", "anchor": (0, 400), "height": 200},
+        {"text": "1200×1500", "anchor": (1000, 400), "height": 200},
+        {"text": "1", "anchor": (2000, 400), "height": 200},
+        {"text": "2F", "anchor": (3000, 400), "height": 200},
+    ]
+    floor_parsed = plan_schedule.parse_schedule_texts(floor_texts, frame_label="门窗表")
+    check("解析楼层列", [item.get("floor") for item in floor_parsed], [1, 2])
+    parsed_compare = plan_schedule.compare_openings(building, floor_parsed, source="x.dxf")
+    check("解析出的分层表核对通过", (parsed_compare["ok"], parsed_compare["schedule_scope"]), (True, "floor"))
+
+    # 地下一层不能被识别成地上一层；数量列不能被楼层等数字列抢走
+    check("地下楼层图名解析为负楼层", plan_schedule._scope_from_label("地下一层门窗表"), ("floor", -1))
+    basement_texts = [
+        {"text": "地下一层门窗表", "anchor": (0, 1000), "height": 400},
+        {"text": "编号", "anchor": (0, 800), "height": 200},
+        {"text": "洞口尺寸", "anchor": (1000, 800), "height": 200},
+        {"text": "数量", "anchor": (2000, 800), "height": 200},
+        {"text": "C1215", "anchor": (0, 600), "height": 200},
+        {"text": "1200×1500", "anchor": (1000, 600), "height": 200},
+        {"text": "5", "anchor": (2000, 600), "height": 200},
+    ]
+    basement_entries = plan_schedule.parse_schedule_texts(basement_texts, frame_label="地下一层门窗表")
+    check("地下一层图名写入负楼层", basement_entries[0].get("floor"), -1)
+    check("地下层门窗数量识别为 5", basement_entries[0].get("count"), 5)
+
+    column_texts = [
+        {"text": "门窗表", "anchor": (0, 1000), "height": 400},
+        {"text": "编号", "anchor": (0, 800), "height": 200},
+        {"text": "洞口尺寸", "anchor": (1000, 800), "height": 200},
+        {"text": "楼层", "anchor": (2000, 800), "height": 200},
+        {"text": "数量", "anchor": (3000, 800), "height": 200},
+        {"text": "C1215", "anchor": (0, 600), "height": 200},
+        {"text": "1200×1500", "anchor": (1000, 600), "height": 200},
+        {"text": "地下一层", "anchor": (2000, 600), "height": 200},
+        {"text": "5", "anchor": (3000, 600), "height": 200},
+        {"text": "C1215", "anchor": (0, 400), "height": 200},
+        {"text": "1200×1500", "anchor": (1000, 400), "height": 200},
+        {"text": "2", "anchor": (2000, 400), "height": 200},
+        {"text": "5", "anchor": (3000, 400), "height": 200},
+    ]
+    column_entries = plan_schedule.parse_schedule_texts(column_texts, frame_label="门窗表")
+    check("楼层列识别地下一层与二层", [item.get("floor") for item in column_entries], [-1, 2])
+    check("数量列取 5 而不是楼层数字 2", [item.get("count") for item in column_entries], [5, 5])
+    basement_building = {
+        "schema": "design-agent/building@1",
+        "floors": [
+            {"level": -1, "plan": {"schema": "design-agent/plan@1", "level": -1, "openings": [
+                {"id": "O1", "type": "window", "code": "C1215", "wall": "W1", "offset": 1000, "width": 1200, "height": 1500, "sill": 900}
+            ], "rooms": []}},
+            {"level": 2, "plan": {"schema": "design-agent/plan@1", "level": 2, "openings": [
+                {"id": "O1", "type": "window", "code": "C1215", "wall": "W1", "offset": 1000, "width": 1200, "height": 1500, "sill": 900}
+            ], "rooms": []}},
+        ],
+    }
+    basement_compare = plan_schedule.compare_openings(
+        basement_building, [dict(item, count=1) for item in column_entries], source="x.dxf"
+    )
+    check("地下一层与二层分层表核对通过", (basement_compare["ok"], basement_compare["schedule_scope"]), (True, "floor"))
+
+    # 范围未明：给出确认提示，不按每层套用
+    unknown = plan_schedule.compare_openings(
+        building, [{"code": "C1215", "width": 1200, "height": 1500, "count": 2, "scope": "unknown"}], source="x.dxf"
+    )
+    check("范围未明标记待确认", (unknown["needs_confirmation"], unknown["summary"]["needs_confirmation"]), (True, True))
+    check("范围未明范围标记", unknown["schedule_scope"], "unknown")
+    check("范围未明提示确认", any(issue["kind"] == "schedule_scope_unknown" and issue["severity"] == "warning" for issue in unknown["issues"]), True)
+    check("范围未明不产生数量误报", [issue for issue in unknown["issues"] if issue["kind"] == "count_mismatch"], [])
+    missing_floor = plan_schedule.compare_openings(
+        building, [{"code": "C1215", "width": 1200, "height": 1500, "count": 1, "floor": 99}], source="x.dxf"
+    )
+    check("指定楼层不存在时提示确认", any(issue["kind"] == "schedule_floor_not_found" for issue in missing_floor["issues"]), True)
+    check("指定楼层不存在不误报漏项", [issue for issue in missing_floor["issues"] if issue["kind"] == "missing_in_plan"], [])
+
+    # B1层 / 首层 / 1~3层范围识别
+    check("B1层图名解析为负楼层", plan_schedule._scope_from_label("B1层门窗表"), ("floor", -1))
+    check("B1层规范化为 -1", plan_schedule._normalize_floor("B1层"), -1)
+    check("首层图名解析为首层", plan_schedule._scope_from_label("首层门窗表"), ("floor", 1))
+    check("1~3层图名解析为楼层范围", plan_schedule._scope_from_label("1~3层门窗表"), ("floor_range", [1, 2, 3]))
+
+    def schedule_for(label, count=1):
+        return [
+            {"text": label, "anchor": (0, 1000), "height": 400},
+            {"text": "编号", "anchor": (0, 800), "height": 200},
+            {"text": "洞口尺寸", "anchor": (1000, 800), "height": 200},
+            {"text": "数量", "anchor": (2000, 800), "height": 200},
+            {"text": "C1215", "anchor": (0, 600), "height": 200},
+            {"text": "1200×1500", "anchor": (1000, 600), "height": 200},
+            {"text": str(count), "anchor": (2000, 600), "height": 200},
+        ]
+
+    b1_entries = plan_schedule.parse_schedule_texts(schedule_for("B1层门窗表"), frame_label="B1层门窗表")
+    check("B1层图名写入条目楼层", (b1_entries[0].get("floor"), b1_entries[0].get("count")), (-1, 1))
+    first_entries = plan_schedule.parse_schedule_texts(schedule_for("首层门窗表"), frame_label="首层门窗表")
+    check("首层图名写入条目楼层", (first_entries[0].get("floor"), first_entries[0].get("count")), (1, 1))
+    range_entries = plan_schedule.parse_schedule_texts(schedule_for("1~3层门窗表", count=3), frame_label="1~3层门窗表")
+    check(
+        "1~3层图名写入楼层范围",
+        (range_entries[0].get("scope"), range_entries[0].get("floors"), range_entries[0].get("floor_range"), range_entries[0].get("count")),
+        ("floor_range", [1, 2, 3], [1, 3], 3),
+    )
+    range_building = {
+        "schema": "design-agent/building@1",
+        "floors": [
+            {"level": level, "plan": {"schema": "design-agent/plan@1", "level": level, "openings": [
+                {"id": "O1", "type": "window", "code": "C1215", "wall": "W1", "offset": 1000,
+                 "width": 1200, "height": 1500, "sill": 900}
+            ], "rooms": []}}
+            for level in (1, 2, 3, 4)
+        ],
+    }
+    range_compare = plan_schedule.compare_openings(range_building, range_entries, source="x.dxf")
+    check("1~3层范围表按范围内合计数量核对通过", (range_compare["ok"], range_compare["schedule_scope"]), (True, "floor_range"))
+    check("1~3层范围表不检查范围外楼层", [issue for issue in range_compare["issues"] if issue["kind"] == "not_in_schedule"], [])
+    check("1~3层范围表证据覆盖 1~3 层", [item["floor"] for item in range_compare["evidence"]], ["1", "2", "3"])
+    wrong_range_entries = plan_schedule.parse_schedule_texts(schedule_for("1~3层门窗表", count=2), frame_label="1~3层门窗表")
+    wrong_range = plan_schedule.compare_openings(range_building, wrong_range_entries, source="x.dxf")
+    range_count_issues = [issue for issue in wrong_range["issues"] if issue["kind"] == "count_mismatch"]
+    check("1~3层范围表合计数量不符只报一条", len(range_count_issues), 1)
+    check("1~3层范围表合计数量问题归属范围", range_count_issues[0]["floor"], "1~3层")
+
+    # 楼层列直接写 B1层 / 首层 / 1~3层
+    range_column_texts = [
+        {"text": "门窗表", "anchor": (0, 1000), "height": 400},
+        {"text": "编号", "anchor": (0, 800), "height": 200},
+        {"text": "洞口尺寸", "anchor": (1000, 800), "height": 200},
+        {"text": "楼层", "anchor": (2000, 800), "height": 200},
+        {"text": "数量", "anchor": (3000, 800), "height": 200},
+        {"text": "C1215", "anchor": (0, 600), "height": 200},
+        {"text": "1200×1500", "anchor": (1000, 600), "height": 200},
+        {"text": "B1层", "anchor": (2000, 600), "height": 200},
+        {"text": "1", "anchor": (3000, 600), "height": 200},
+        {"text": "C1215", "anchor": (0, 400), "height": 200},
+        {"text": "1200×1500", "anchor": (1000, 400), "height": 200},
+        {"text": "首层", "anchor": (2000, 400), "height": 200},
+        {"text": "1", "anchor": (3000, 400), "height": 200},
+        {"text": "C1215", "anchor": (0, 200), "height": 200},
+        {"text": "1200×1500", "anchor": (1000, 200), "height": 200},
+        {"text": "1~3层", "anchor": (2000, 200), "height": 200},
+        {"text": "1", "anchor": (3000, 200), "height": 200},
+    ]
+    range_column_entries = plan_schedule.parse_schedule_texts(range_column_texts, frame_label="门窗表")
+    check("楼层列识别 B1层/首层", [item.get("floor") for item in range_column_entries[:2]], [-1, 1])
+    check("楼层列识别 1~3层范围", (range_column_entries[2].get("scope"), range_column_entries[2].get("floors")), ("floor_range", [1, 2, 3]))
+    check("楼层列数量列不被楼层数字抢占", [item.get("count") for item in range_column_entries], [1, 1, 1])
+
+    # 楼号不能被误当成层号
+    check("1号楼三层图名解析为三层", plan_schedule._scope_from_label("1号楼三层门窗表"), ("floor", 3))
+    check("1号楼图名无楼层信息", plan_schedule._scope_from_label("1号楼门窗表"), (None, None))
+    check("3号楼1~3层图名解析为范围", plan_schedule._scope_from_label("3号楼1~3层门窗表"), ("floor_range", [1, 2, 3]))
+    building_label_entries = plan_schedule.parse_schedule_texts(
+        schedule_for("1号楼三层门窗表", count=1), frame_label="1号楼三层门窗表"
+    )
+    check("1号楼三层门窗表写入三层", building_label_entries[0].get("floor"), 3)
+    number_vs_floor_building = {
+        "schema": "design-agent/building@1",
+        "floors": [
+            {"level": 1, "plan": {"schema": "design-agent/plan@1", "level": 1, "openings": [
+                {"id": "O1", "type": "window", "code": "C1111", "wall": "W1", "offset": 1000,
+                 "width": 1100, "height": 1100, "sill": 900}
+            ], "rooms": []}},
+            {"level": 3, "plan": {"schema": "design-agent/plan@1", "level": 3, "openings": [
+                {"id": "O1", "type": "window", "code": "C1215", "wall": "W1", "offset": 1000,
+                 "width": 1200, "height": 1500, "sill": 900}
+            ], "rooms": []}},
+        ],
+    }
+    building_label_compare = plan_schedule.compare_openings(
+        number_vs_floor_building, building_label_entries, source="x.dxf"
+    )
+    check("1号楼三层门窗表核对三层通过", (building_label_compare["ok"], building_label_compare["schedule_scope"]), (True, "floor"))
+    check("1号楼三层门窗表不误报一层", [issue for issue in building_label_compare["issues"] if issue["floor"] == "1"], [])
+
+    # 楼号区间、图号区间不能被当作楼层范围
+    check("1-3号楼三层图名解析为三层", plan_schedule._scope_from_label("1-3号楼三层门窗表"), ("floor", 3))
+    check("1#-3#楼三层图名解析为三层", plan_schedule._scope_from_label("1#-3#楼三层门窗表"), ("floor", 3))
+    check("建施02-05 三层图名解析为三层", plan_schedule._scope_from_label("建施02-05 三层门窗表"), ("floor", 3))
+    check("A-01-03 三层图名解析为三层", plan_schedule._scope_from_label("A-01-03 三层门窗表"), ("floor", 3))
+    check("2号楼1~3层图名解析为范围", plan_schedule._scope_from_label("2号楼1~3层门窗表"), ("floor_range", [1, 2, 3]))
+    range_vs_building = {
+        "schema": "design-agent/building@1",
+        "floors": [
+            {"level": level, "plan": {"schema": "design-agent/plan@1", "level": level, "openings": [
+                {"id": "O%d" % index, "type": "window", "code": "C1215", "wall": "W1", "offset": 1000 + index * 1500,
+                 "width": 1200, "height": 1500, "sill": 900}
+                for index in range(2 if level == 3 else 1)
+            ], "rooms": []}}
+            for level in (1, 2, 3, 4, 5)
+        ],
+    }
+    for title, count, expected_ok in (
+        ("1-3号楼三层门窗表", 2, True),
+        ("1-3号楼三层门窗表", 4, False),
+        ("建施02-05 三层门窗表", 2, True),
+        ("1~3层门窗表", 4, True),
+    ):
+        texts = [
+            {"anchor": [i * 1500, y], "text": value, "height": 200}
+            for y, values in ((1000, ["编号", "尺寸", "数量"]), (0, ["C1215", "1200x1500", str(count)]))
+            for i, value in enumerate(values)
+        ]
+        entries = plan_schedule.parse_schedule_texts(texts, frame_label=title)
+        result = plan_schedule.compare_openings(range_vs_building, entries)
+        if title.endswith("三层门窗表"):
+            check("楼号/图号区间不覆盖实际楼层：%s（数量 %d）" % (title, count),
+                  (entries[0].get("floor"), entries[0].get("scope"), result["ok"],
+                   [item["floor"] for item in result["evidence"]]),
+                  (3, None, expected_ok, ["3", "3"]))
+        else:
+            check("真实楼层范围仍按范围内合计核对：%s（数量 %d）" % (title, count),
+                  (entries[0].get("scope"), result["ok"], len(result["evidence"])),
+                  ("floor_range", expected_ok, 4))
+
+
+def test_original_check():
+    section("原图独立核对：漏窗、重叠洞口与人工修改")
+    from unittest import mock
+    import plan_original_check
+
+    baseline = {
+        "openings": [
+            {"id": "O1", "type": "window", "code": "C1515", "wall": "W1", "offset": 1000, "width": 1500, "height": 1500, "sill": 900},
+            {"id": "O2", "type": "door", "code": "M0921", "wall": "W1", "offset": 4000, "width": 900, "height": 2100, "sill": 0},
+        ]
+    }
+    base_plan = {
+        "schema": "design-agent/plan@1",
+        "source": {"file": str(Path(__file__).resolve()), "frame": "frame-1"},
+        "walls": [{"id": "W1", "start": [0, 0], "end": [10000, 0], "thickness": 200, "height": 2800}],
+        "openings": [
+            {"id": "O1", "type": "window", "code": "C1515", "wall": "W1", "offset": 1000, "width": 1500, "height": 1500, "sill": 900},
+            {"id": "O2", "type": "door", "code": "M0921", "wall": "W1", "offset": 4000, "width": 900, "height": 2100, "sill": 0},
+        ],
+        "rooms": [],
+    }
+    with mock.patch.object(plan_original_check, "_extract_baseline", return_value=baseline):
+        ok_report = plan_original_check.check_plan(base_plan)
+        check("原图一致时通过", ok_report["ok"], True)
+
+        deleted = json.loads(json.dumps(base_plan))
+        deleted["openings"] = [opening for opening in deleted["openings"] if opening["id"] != "O1"]
+        missing_report = plan_original_check.check_plan(deleted)
+        check("删掉一扇窗被检出", missing_report["ok"], False)
+        missing_issue = next((issue for issue in missing_report["issues"] if issue["kind"] == "missing_opening"), None)
+        check("漏窗定位到墙段与编号", (missing_issue or {}).get("wall"), "W1")
+        check("漏窗编号", (missing_issue or {}).get("code"), "C1515")
+
+        overlap = json.loads(json.dumps(base_plan))
+        overlap["openings"].append(
+            {"id": "O3", "type": "window", "code": "C1815", "wall": "W1", "offset": 4200, "width": 1800, "height": 1500, "sill": 900}
+        )
+        overlap_report = plan_original_check.check_plan(overlap)
+        check("重叠洞口被检出", any(issue["kind"] == "overlapping_openings" for issue in overlap_report["issues"]), True)
+
+        manual = json.loads(json.dumps(base_plan))
+        manual["review"] = {"status": "confirmed", "count": 1}
+        manual["openings"].append(
+            {"id": "O4", "type": "window", "code": "C1212", "wall": "W1", "offset": 7000, "width": 1200, "height": 1200, "sill": 900, "manual": True}
+        )
+        manual_report = plan_original_check.check_plan(manual)
+        check("已确认的人工新增不算错误", manual_report["ok"], True)
+        check("人工新增记为 info", any(issue["kind"] == "manual_opening_addition" and issue["severity"] == "info" for issue in manual_report["issues"]), True)
+
+    no_source = dict(base_plan)
+    no_source.pop("source")
+    skipped = plan_original_check.check_plan(no_source)
+    check("无原图来源时跳过", (skipped["ok"], bool(skipped.get("skipped"))), (True, True))
+    check("无来源不阻断且标为不适用", (skipped.get("status"), skipped.get("blocking")), ("not_applicable", False))
+
+    moved = json.loads(json.dumps(base_plan))
+    moved["source"]["file"] = str(Path(tempfile.gettempdir()) / "design-agent-moved-away.dxf")
+    moved_report = plan_original_check.check_plan(moved)
+    check("原图移动后不再静默通过", (moved_report["ok"], moved_report["status"]), (False, "unverified"))
+    check("原图缺失标为阻断", moved_report.get("blocking"), True)
+    check("原图缺失原因", moved_report["issues"][0].get("reason"), "source_missing")
+    moved_data = plan_original_check.check_data(moved)
+    check("汇总报告标记未核对楼层", moved_data.get("status"), "unverified")
+    check("汇总报告保留未核对原因", moved_data["unverified"][0].get("reason"), "source_missing")
+
+    with mock.patch.object(plan_original_check, "_extract_baseline", side_effect=PermissionError("denied")):
+        unreadable = plan_original_check.check_plan(base_plan)
+        check("原图读取失败被阻断", (unreadable["ok"], unreadable["issues"][0].get("reason")), (False, "source_unreadable"))
+    with mock.patch.object(plan_original_check, "_extract_baseline", side_effect=subprocess.TimeoutExpired("plan_extract", 1)):
+        timed_out = plan_original_check.check_plan(base_plan)
+        check("原图重新提取超时被阻断", (timed_out["ok"], timed_out["issues"][0].get("reason")), (False, "extraction_timeout"))
+    with mock.patch.object(plan_original_check, "_extract_baseline", return_value=baseline):
+        restored = plan_original_check.check_plan(base_plan)
+        check("恢复原图后复验通过", (restored["ok"], restored["status"]), (True, "passed"))
+
+
+def test_project_change():
+    section("设计变更联动：影响分析、版本备份与回滚")
+    import project_change
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plans_dir = root / ".design-agent" / "plans"
+        report_dir = root / ".design-agent" / "report"
+        plans_dir.mkdir(parents=True)
+        report_dir.mkdir(parents=True)
+        profile_path = root / ".design-agent" / "project.json"
+        profile_path.write_text(
+            json.dumps(
+                {
+                    "schema": "design-agent/project@1",
+                    "storey_height_mm": 3000,
+                    "storey_height_source": "user",
+                    "storey_height_status": "confirmed",
+                    "materials": [{"item": "外墙", "spec": "石材"}],
+                    "schemes": [{"id": "S1", "name": "方案一", "render_images": ["render.png"]}],
+                    "decisions": [],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (root / "render.png").write_bytes(b"png")
+        plan = {
+            "schema": "design-agent/plan@1",
+            "storey": {"height": 3000},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [6000, 0], "thickness": 200, "height": 3000},
+                {"id": "W2", "start": [0, 0], "end": [0, 4000], "thickness": 200, "height": 1200},
+            ],
+            "openings": [],
+            "rooms": [],
+        }
+        plan_path = plans_dir / "plan.plan.json"
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        (report_dir / "quantity.json").write_text(json.dumps({"storey_height": 3000}), encoding="utf-8")
+        (report_dir / "deck.json").write_text(json.dumps({"project_profile": str(profile_path)}), encoding="utf-8")
+        (report_dir / "方案汇报.html").write_text("<html></html>", encoding="utf-8")
+
+        preview = project_change.compute_impact(root, profile_path, {"storey_height_mm": 3900})
+        kinds = {entry["kind"] for entry in preview["affected"]}
+        check("预览不修改档案", json.loads(profile_path.read_text(encoding="utf-8"))["storey_height_mm"], 3000)
+        check(
+            "影响包含档案/平面/工程量/汇报/效果图",
+            {"profile", "plan", "quantity", "report", "render"} <= kinds,
+            True,
+        )
+        applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_test")
+        check("应用成功", applied["ok"], True)
+        updated_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        check("档案层高已更新", updated_profile["storey_height_mm"], 3900)
+        check("记录变更决策", any("3900" in decision["text"] for decision in updated_profile["decisions"]), True)
+        updated_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        check("平面层高已更新", updated_plan["storey"]["height"], 3900)
+        check("统一层高墙随层高更新", updated_plan["walls"][0]["height"], 3900)
+        check("矮墙高度保留", updated_plan["walls"][1]["height"], 1200)
+        check("旧成果标记过期", any("deck.json" in item for item in applied["stale"]), True)
+
+        rolled = project_change.rollback_change(root, "v_test")
+        check("回滚成功", rolled["ok"], True)
+        check("回滚恢复档案层高", json.loads(profile_path.read_text(encoding="utf-8"))["storey_height_mm"], 3000)
+        check("回滚恢复平面层高", json.loads(plan_path.read_text(encoding="utf-8"))["storey"]["height"], 3000)
+        check("回滚恢复矮墙", json.loads(plan_path.read_text(encoding="utf-8"))["walls"][1]["height"], 1200)
+
+        material = project_change.apply_change(
+            root, profile_path, {"material_change": {"from": "石材", "to": "铝板"}}, version_id="v_mat"
+        )
+        check("材料变更应用成功", material["ok"], True)
+        updated_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        check(
+            "材料变更写入档案",
+            any("铝板" in str(item.get("spec")) for item in updated_profile["materials"]),
+            True,
+        )
+        check("材料变更标记效果图过期", any("render.png" in item for item in material["stale"]), True)
+
+    section("设计变更联动：绑定活动构建、历史版本隔离与零匹配报错")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        old_dir = root / ".design-agent" / "plans" / "build-old"
+        cur_dir = root / ".design-agent" / "plans" / "build-current"
+        old_dir.mkdir(parents=True)
+        cur_dir.mkdir(parents=True)
+        profile_path = root / ".design-agent" / "project.json"
+        old_plan = {
+            "schema": "design-agent/plan@1", "level": 3,
+            "storey": {"height": 3000},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [6000, 0], "thickness": 200, "height": 3000}],
+            "openings": [], "rooms": [],
+        }
+        cur_plan = {
+            "schema": "design-agent/plan@1", "level": 3,
+            "storey": {"height": 3300},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [6000, 0], "thickness": 200, "height": 3300}],
+            "openings": [], "rooms": [],
+        }
+        old_path = old_dir / "L3.plan.json"
+        cur_path = cur_dir / "L3.plan.json"
+        old_path.write_text(json.dumps(old_plan, ensure_ascii=False), encoding="utf-8")
+        cur_path.write_text(json.dumps(cur_plan, ensure_ascii=False), encoding="utf-8")
+        old_text = old_path.read_text(encoding="utf-8")
+        old_hash = project_change._sha256(old_path)
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "storey_height_mm": 3300,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+            "plan_file": str(cur_path),
+            "plan_sha256": project_change._sha256(cur_path),
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+
+        applied = project_change.apply_change(
+            root, profile_path, {"storey_height_mm": 3900, "level": 3}, version_id="v_active"
+        )
+        check("活动构建变更成功", applied["ok"], True)
+        check("当前版平面更新", json.loads(cur_path.read_text(encoding="utf-8"))["storey"]["height"], 3900)
+        check("当前版通高墙更新", json.loads(cur_path.read_text(encoding="utf-8"))["walls"][0]["height"], 3900)
+        check("历史版内容未被改写", old_path.read_text(encoding="utf-8"), old_text)
+        check("历史版哈希保持不变", project_change._sha256(old_path), old_hash)
+        check("仅当前版平面列入 modified", [item["path"] for item in applied["modified"] if item.get("kind") == "plan"], [".design-agent/plans/build-current/L3.plan.json"])
+        updated_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        check("档案平面哈希同步为新版", updated_profile.get("plan_sha256"), project_change._sha256(cur_path))
+
+        missing_level = project_change.apply_change(
+            root, profile_path, {"storey_height_mm": 4000, "level": 99}, version_id="v_missing"
+        )
+        check("不存在的楼层被拒绝", missing_level["ok"], False)
+        check("不存在楼层给出明确提示", any("99" in item for item in missing_level["errors"]), True)
+        check("零匹配不生成版本记录", (root / ".design-agent" / "versions" / "v_missing").exists(), False)
+        check("零匹配不改当前版", json.loads(cur_path.read_text(encoding="utf-8"))["storey"]["height"], 3900)
+        check("零匹配不改历史版", old_path.read_text(encoding="utf-8"), old_text)
+
+        rolled = project_change.rollback_change(root, "v_active")
+        check("活动构建回滚成功", rolled["ok"], True)
+        check("回滚恢复当前版层高", json.loads(cur_path.read_text(encoding="utf-8"))["storey"]["height"], 3300)
+        check("回滚后历史版仍不变", old_path.read_text(encoding="utf-8"), old_text)
+
+        # 未绑定 plan_file 且存在多个构建目录：报歧义，不猜活动构建
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1", "storey_height_mm": 3300,
+            "storey_height_source": "user", "storey_height_status": "confirmed", "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        ambiguous = project_change.compute_impact(root, profile_path, {"storey_height_mm": 3900, "level": 3})
+        check("多构建目录未绑定时报歧义", ambiguous["ok"], False)
+        check("歧义提示绑定 plan_file", any("plan_file" in item for item in ambiguous["errors"]), True)
+
+    section("设计变更联动：同目录备选方案隔离、连续回滚与指定楼层档案同步")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        profile_path = root / ".design-agent" / "project.json"
+        cur_path = plans_dir / "plan.plan.json"
+        alt_path = plans_dir / "alt.plan.json"
+        base = {
+            "schema": "design-agent/plan@1", "level": 3,
+            "storey": {"height": 3000},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [6000, 0], "thickness": 200, "height": 3000}],
+            "openings": [], "rooms": [],
+        }
+        cur_path.write_text(json.dumps(base, ensure_ascii=False), encoding="utf-8")
+        alt_path.write_text(json.dumps(base, ensure_ascii=False), encoding="utf-8")
+        alt_before = alt_path.read_text(encoding="utf-8")
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "storey_height_mm": 3000,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+            "plan_file": str(cur_path.resolve()),
+            "plan_sha256": project_change._sha256(cur_path),
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        applied = project_change.apply_change(
+            root, profile_path, {"storey_height_mm": 3900, "level": 3}, version_id="v_sibling"
+        )
+        check("同目录备选方案变更成功", applied["ok"], True)
+        check("同目录备选方案不被改写", alt_path.read_text(encoding="utf-8"), alt_before)
+        check(
+            "同目录备选方案不列入影响/修改",
+            (
+                [item["path"] for item in applied["affected"] if item.get("kind") == "plan"],
+                [item["path"] for item in applied["modified"] if item.get("kind") == "plan"],
+            ),
+            ([".design-agent/plans/plan.plan.json"], [".design-agent/plans/plan.plan.json"]),
+        )
+        synced_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        check("指定楼层修改同步档案层高", synced_profile.get("storey_height_mm"), 3900.0)
+        check(
+            "指定楼层修改同步档案确认状态",
+            (synced_profile.get("storey_height_source"), synced_profile.get("storey_height_status")),
+            ("user", "confirmed"),
+        )
+        check("指定楼层修改同步档案平面哈希", synced_profile.get("plan_sha256"), project_change._sha256(cur_path))
+
+    # 指定楼层修改后重新算量应能通过交付中心平面阶段
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        report_dir = root / ".design-agent" / "report"
+        report_dir.mkdir(parents=True)
+        plan_path = report_dir / "plan.json"
+        plan = {
+            "schema": "design-agent/plan@1", "level": 3,
+            "storey": {"height": 3300},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3300}],
+            "openings": [],
+            "rooms": [{"id": "R1", "name": "卧室", "area_m2": 12.0, "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]}],
+        }
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        profile_path = report_dir / "project.json"
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "storey_height_mm": 3300,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+            "plan_file": str(plan_path.resolve()),
+            "plan_sha256": project_change._sha256(plan_path),
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        applied = project_change.apply_change(
+            root, profile_path, {"storey_height_mm": 3900, "level": 3}, version_id="v_level"
+        )
+        check("指定楼层变更应用成功", applied["ok"], True)
+        import pipeline_status as pstat
+        inspected = pstat.inspect(report_dir, plan_path, profile_path)
+        stage2 = next(stage for stage in inspected["stages"] if stage["stage"] == 2)
+        check("指定楼层修改后交付中心平面阶段通过", stage2["done"], True)
+        check("指定楼层修改后交付中心层高不再待确认", "待确认" not in stage2["hint"], True)
+
+    # 连续两次回滚：无论撤销顺序，最终恢复到最初版本
+    for order in (("v1", "v2"), ("v2", "v1")):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            plans_dir.mkdir(parents=True)
+            plan_path = plans_dir / "plan.plan.json"
+            profile_path = root / ".design-agent" / "project.json"
+            plan_path.write_text(json.dumps({
+                "schema": "design-agent/plan@1", "level": 1,
+                "storey": {"height": 3000},
+                "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000}],
+                "openings": [], "rooms": [],
+            }, ensure_ascii=False), encoding="utf-8")
+            profile_path.write_text(json.dumps({
+                "schema": "design-agent/project@1",
+                "storey_height_mm": 3000,
+                "storey_height_source": "user",
+                "storey_height_status": "confirmed",
+                "plan_file": str(plan_path.resolve()),
+                "plan_sha256": project_change._sha256(plan_path),
+                "decisions": [],
+            }, ensure_ascii=False), encoding="utf-8")
+            project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v1")
+            project_change.apply_change(root, profile_path, {"storey_height_mm": 4200}, version_id="v2")
+            first = project_change.rollback_change(root, order[0])
+            second = project_change.rollback_change(root, order[1])
+            check(
+                "连续回滚两版后平面恢复初始层高（%s→%s）" % order,
+                json.loads(plan_path.read_text(encoding="utf-8"))["storey"]["height"],
+                3000.0,
+            )
+            check(
+                "连续回滚两版后档案恢复初始层高（%s→%s）" % order,
+                json.loads(profile_path.read_text(encoding="utf-8"))["storey_height_mm"],
+                3000.0,
+            )
+            check("连续回滚均成功（%s→%s）" % order, (first["ok"], second["ok"]), (True, True))
+
+
+    section("设计变更联动：回滚保留变更后的人工编辑")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        plan_path = plans_dir / "plan.plan.json"
+        profile_path = root / ".design-agent" / "project.json"
+        plan_path.write_text(json.dumps({
+            "schema": "design-agent/plan@1", "level": 1,
+            "storey": {"height": 3000},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000}],
+            "openings": [],
+            "rooms": [{"id": "R1", "name": "客厅", "area_m2": 12.0, "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]}],
+        }, ensure_ascii=False), encoding="utf-8")
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1", "name": "原始项目名",
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "storey_height_plan_mm": 3000,
+            "plan_file": str(plan_path.resolve()), "plan_sha256": project_change._sha256(plan_path),
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_manual")
+        check("人工编辑前变更成功", applied["ok"], True)
+        edited_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        edited_plan["rooms"][0]["name"] = "客厅（人工改名）"
+        plan_path.write_text(json.dumps(edited_plan, ensure_ascii=False), encoding="utf-8")
+        edited_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        edited_profile["name"] = "人工修改后的项目名"
+        profile_path.write_text(json.dumps(edited_profile, ensure_ascii=False), encoding="utf-8")
+        rolled = project_change.rollback_change(root, "v_manual")
+        check("人工编辑后回滚成功", rolled["ok"], True)
+        rolled_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        rolled_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        check("回滚恢复层高但保留人工房间名", (rolled_plan["storey"]["height"], rolled_plan["rooms"][0]["name"]), (3000.0, "客厅（人工改名）"))
+        check("回滚恢复层高但保留人工项目名", (rolled_profile["storey_height_mm"], rolled_profile["name"]), (3000.0, "人工修改后的项目名"))
+        check("回滚撤销版本决策但保留档案有效", any("3900" in str(d.get("text")) for d in rolled_profile.get("decisions") or []), False)
+        check("回滚恢复版本删除的档案字段", rolled_profile.get("storey_height_plan_mm"), 3000)
+        check("回滚后档案平面哈希与保留人工编辑的平面一致", rolled_profile.get("plan_sha256"), project_change._sha256(plan_path))
+        check("回滚提示保留人工编辑", any("人工编辑" in item for item in rolled.get("warnings") or []), True)
+
+        # 多版本 + 人工编辑：先回滚旧版本不覆盖后续版本与人工编辑，再回滚新版本保留人工编辑
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_m1")
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 4200}, version_id="v_m2")
+        plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
+        plan_data["rooms"][0]["name"] = "多版本人工房间名"
+        plan_path.write_text(json.dumps(plan_data, ensure_ascii=False), encoding="utf-8")
+        profile_data = json.loads(profile_path.read_text(encoding="utf-8"))
+        profile_data["name"] = "多版本人工项目名"
+        profile_path.write_text(json.dumps(profile_data, ensure_ascii=False), encoding="utf-8")
+        older = project_change.rollback_change(root, "v_m1")
+        check("旧版本回滚不覆盖后续版本层高与人工编辑",
+              (json.loads(plan_path.read_text(encoding="utf-8"))["storey"]["height"],
+               json.loads(plan_path.read_text(encoding="utf-8"))["rooms"][0]["name"]), (4200.0, "多版本人工房间名"))
+        check("旧版本回滚保留人工项目名", json.loads(profile_path.read_text(encoding="utf-8"))["name"], "多版本人工项目名")
+        newer = project_change.rollback_change(root, "v_m2")
+        check("新版本回滚恢复初始层高并保留人工编辑",
+              (json.loads(plan_path.read_text(encoding="utf-8"))["storey"]["height"],
+               json.loads(plan_path.read_text(encoding="utf-8"))["rooms"][0]["name"],
+               json.loads(profile_path.read_text(encoding="utf-8"))["storey_height_mm"],
+               json.loads(profile_path.read_text(encoding="utf-8"))["name"]),
+              (3000.0, "多版本人工房间名", 3000.0, "多版本人工项目名"))
+        check("多版本回滚均成功", (older["ok"], newer["ok"]), (True, True))
+
+    section("设计变更联动：无关整楼文件不纳入活动构建")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        profile_path = root / ".design-agent" / "project.json"
+        active_path = plans_dir / "plan.plan.json"
+        candidate_path = plans_dir / "alt.plan.json"
+        base = {
+            "schema": "design-agent/plan@1", "level": 1,
+            "storey": {"height": 3000},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000}],
+            "openings": [], "rooms": [],
+        }
+        candidate = json.loads(json.dumps(base))
+        candidate["storey"]["height"] = 3100
+        active_path.write_text(json.dumps(base, ensure_ascii=False), encoding="utf-8")
+        candidate_path.write_text(json.dumps(candidate, ensure_ascii=False), encoding="utf-8")
+        unrelated_building = {
+            "schema": "design-agent/building@1",
+            "source": {"file": "alt.dxf", "levels": [{"level": 1, "frame": "frame-1"}]},
+            "storey": {"height": 3100},
+            "floors": [{"level": 1, "name": "备选一层", "frame": "frame-1", "height": 3100,
+                        "plan_path": str(candidate_path.resolve()), "plan": candidate}],
+        }
+        unrelated_path = plans_dir / "alt.building.json"
+        unrelated_text = json.dumps(unrelated_building, ensure_ascii=False)
+        unrelated_path.write_text(unrelated_text, encoding="utf-8")
+        candidate_text = candidate_path.read_text(encoding="utf-8")
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1", "storey_height_mm": 3000,
+            "storey_height_source": "user", "storey_height_status": "confirmed",
+            "plan_file": str(active_path.resolve()), "plan_sha256": project_change._sha256(active_path),
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_unrelated")
+        check("存在无关整楼时变更成功", applied["ok"], True)
+        check("活动平面被更新", json.loads(active_path.read_text(encoding="utf-8"))["storey"]["height"], 3900.0)
+        check("无关整楼不被修改", unrelated_path.read_text(encoding="utf-8"), unrelated_text)
+        check("无关整楼的备选平面不被修改", candidate_path.read_text(encoding="utf-8"), candidate_text)
+        check("无关整楼不列入 modified", [item["path"] for item in applied["modified"] if item.get("kind") == "building"], [])
+
+    section("设计变更联动：真实 DXF 整楼与单层平面同步及档案重锁")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        dxf = root / "真实图纸.dxf"
+        dxf.write_text("dxf", encoding="utf-8")
+        profile_path = root / ".design-agent" / "project.json"
+
+        def make_plan(frame, offset=0.0, level=None):
+            plan = {
+                "schema": "design-agent/plan@1",
+                "source": {"file": str(dxf.resolve()), "frame": frame},
+                "storey": {"height": 3000, "height_source": "plan", "height_status": "confirmed"},
+                "bounds": {"width": 4000, "depth": 3000},
+                "walls": [{"id": "W1", "start": [offset, 0], "end": [offset + 4000, 0], "thickness": 200, "height": 3000}],
+                "openings": [],
+                "rooms": [{"id": "R1", "name": "房间", "area_m2": 12.0, "polygon": [[offset, 0], [offset + 4000, 0], [offset + 4000, 3000], [offset, 3000]]}],
+            }
+            if level is not None:
+                plan["level"] = level
+            return plan
+
+        plan1 = make_plan("frame-1")
+        plan2 = make_plan("frame-2", offset=100.0)
+        plan1_path = plans_dir / "house.frame-1.plan.json"
+        plan2_path = plans_dir / "house.frame-2.plan.json"
+        plan1_path.write_text(json.dumps(plan1, ensure_ascii=False), encoding="utf-8")
+        plan2_path.write_text(json.dumps(plan2, ensure_ascii=False), encoding="utf-8")
+        # 模拟 plan_building.py 输出：floors 不写 plan_path，内嵌平面已按轴网平移，单层平面无 level 字段
+        embedded1 = json.loads(json.dumps(plan1))
+        embedded2 = json.loads(json.dumps(plan2))
+        building = {
+            "schema": "design-agent/building@1",
+            "source": {"file": str(dxf.resolve()), "levels": [{"level": 1, "frame": "frame-1"}, {"level": 2, "frame": "frame-2"}]},
+            "storey": {"height": 3000},
+            "floors": [
+                {"level": 1, "name": "一层", "frame": "frame-1", "height": 3000, "elevation": 0.0, "plan": embedded1},
+                {"level": 2, "name": "二层", "frame": "frame-2", "height": 3000, "elevation": 3000.0, "plan": embedded2},
+            ],
+        }
+        building_path = plans_dir / "house.building.json"
+        building_path.write_text(json.dumps(building, ensure_ascii=False), encoding="utf-8")
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "plan_file": str(plan1_path.resolve()), "plan_sha256": project_change._sha256(plan1_path),
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+
+        applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_building")
+        check("真实整楼变更成功", applied["ok"], True)
+        updated_building = json.loads(building_path.read_text(encoding="utf-8"))
+        check("整楼各层层高同步", [floor["height"] for floor in updated_building["floors"]], [3900.0, 3900.0])
+        check("整楼内嵌平面层高同步", [floor["plan"]["storey"]["height"] for floor in updated_building["floors"]], [3900.0, 3900.0])
+        check("整楼各层单层平面同步", [json.loads(path.read_text(encoding="utf-8"))["storey"]["height"] for path in (plan1_path, plan2_path)], [3900.0, 3900.0])
+        check("整楼各层单层平面墙体同步", [json.loads(path.read_text(encoding="utf-8"))["walls"][0]["height"] for path in (plan1_path, plan2_path)], [3900.0, 3900.0])
+
+        # 修改其他楼层（二层）：二层整楼/单层同步，档案仍绑定一层，不得制造层高冲突
+        level2 = project_change.apply_change(root, profile_path, {"storey_height_mm": 4200, "level": 2}, version_id="v_level2")
+        check("修改二层成功", level2["ok"], True)
+        check("二层单层平面更新", json.loads(plan2_path.read_text(encoding="utf-8"))["storey"]["height"], 4200.0)
+        check("一层单层平面保持", json.loads(plan1_path.read_text(encoding="utf-8"))["storey"]["height"], 3900.0)
+        synced = json.loads(profile_path.read_text(encoding="utf-8"))
+        check("修改其他楼层不改档案绑定层高", synced.get("storey_height_mm"), 3900.0)
+        check("修改其他楼层档案绑定哈希仍匹配一层", synced.get("plan_sha256"), project_change._sha256(plan1_path))
+        import pipeline_status as pstat
+        inspected = pstat.inspect(plans_dir, plan1_path, profile_path)
+        stage2 = next(stage for stage in inspected["stages"] if stage["stage"] == 2)
+        check("修改其他楼层后交付中心平面阶段不冲突", (stage2["done"], "待确认" not in stage2["hint"]), (True, True))
+
+        # 再修改绑定楼层（一层）：跨字段重锁档案层高、确认状态与平面哈希
+        level1 = project_change.apply_change(root, profile_path, {"storey_height_mm": 4500, "level": 1}, version_id="v_level1")
+        check("修改绑定楼层成功", level1["ok"], True)
+        relocked = json.loads(profile_path.read_text(encoding="utf-8"))
+        check("跨字段重锁档案层高", relocked.get("storey_height_mm"), 4500.0)
+        check("跨字段重锁档案确认状态", (relocked.get("storey_height_source"), relocked.get("storey_height_status")), ("user", "confirmed"))
+        check("跨字段重锁档案平面哈希", relocked.get("plan_sha256"), project_change._sha256(plan1_path))
+        check("跨字段重锁清理平面冲突值", "storey_height_plan_mm" in relocked, False)
+        inspected2 = pstat.inspect(plans_dir, plan1_path, profile_path)
+        stage2b = next(stage for stage in inspected2["stages"] if stage["stage"] == 2)
+        check("跨字段重锁后交付中心平面阶段通过", (stage2b["done"], "待确认" not in stage2b["hint"]), (True, True))
+
+
+    section("设计变更联动：新旧构建目录不误改历史整楼与历史平面")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        old_dir = root / ".design-agent" / "plans" / "build-old"
+        new_dir = root / ".design-agent" / "plans" / "build-new"
+        old_dir.mkdir(parents=True)
+        new_dir.mkdir(parents=True)
+        dxf = root / "D24.dxf"
+        dxf.write_text("dxf", encoding="utf-8")
+        profile_path = root / ".design-agent" / "project.json"
+
+        def floor_plan(offset=0.0, height=3000):
+            return {
+                "schema": "design-agent/plan@1",
+                "source": {"file": str(dxf.resolve()), "frame": "4"},
+                "storey": {"height": height, "height_source": "plan", "height_status": "confirmed"},
+                "bounds": {"width": 4000, "depth": 3000},
+                "walls": [{"id": "W1", "start": [offset, 0], "end": [offset + 4000, 0], "thickness": 200, "height": height}],
+                "openings": [], "rooms": [],
+            }
+
+        old_plan = floor_plan()
+        old_plan_path = old_dir / "D24.L3.frame-4.plan.json"
+        old_plan_path.write_text(json.dumps(old_plan, ensure_ascii=False), encoding="utf-8")
+        old_plan_text = old_plan_path.read_text(encoding="utf-8")
+        old_building = {
+            "schema": "design-agent/building@1",
+            "source": {"file": str(dxf.resolve()), "levels": [{"level": 3, "frame": "4"}]},
+            "storey": {"height": 3000},
+            "floors": [{
+                "level": 3, "name": "三层", "frame": "4", "height": 3000, "elevation": 6000.0,
+                "plan": floor_plan(offset=120.0),
+            }],
+        }
+        old_building_path = old_dir / "D24.building.json"
+        old_building_path.write_text(json.dumps(old_building, ensure_ascii=False), encoding="utf-8")
+        old_building_text = old_building_path.read_text(encoding="utf-8")
+
+        # 当前构建目录只有当前三层平面（真实 D24 平面没有 level 字段），档案绑定它
+        current_plan_path = new_dir / "current.plan.json"
+        current_plan_path.write_text(json.dumps(floor_plan(), ensure_ascii=False), encoding="utf-8")
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "plan_file": str(current_plan_path.resolve()), "plan_sha256": project_change._sha256(current_plan_path),
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+
+        applied = project_change.apply_change(
+            root, profile_path, {"storey_height_mm": 3900, "level": 3}, version_id="v_two_builds"
+        )
+        check("新旧构建目录指定三层变更成功", applied["ok"], True)
+        check("当前三层平面更新为 3900", json.loads(current_plan_path.read_text(encoding="utf-8"))["storey"]["height"], 3900.0)
+        check("历史三层平面保持 3000 且内容不变", old_plan_path.read_text(encoding="utf-8"), old_plan_text)
+        check("历史整楼保持 3000 且内容不变", old_building_path.read_text(encoding="utf-8"), old_building_text)
+        check("历史整楼三层仍为 3000", json.loads(old_building_path.read_text(encoding="utf-8"))["floors"][0]["height"], 3000)
+        check(
+            "修改列表不含历史目录文件",
+            [item["path"] for item in applied["modified"] if item.get("kind") in ("plan", "building")],
+            [".design-agent/plans/build-new/current.plan.json"],
+        )
+
+
+    section("设计变更联动：两轮变更之间的人工编辑回滚后保留")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        plan_path = plans_dir / "plan.plan.json"
+        profile_path = root / ".design-agent" / "project.json"
+        plan_path.write_text(json.dumps({
+            "schema": "design-agent/plan@1", "level": 1,
+            "storey": {"height": 3000},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000}],
+            "openings": [],
+            "rooms": [{"id": "R1", "name": "原始房间名", "area_m2": 12.0,
+                       "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]}],
+        }, ensure_ascii=False), encoding="utf-8")
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1", "name": "原始项目名",
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "plan_file": str(plan_path.resolve()), "plan_sha256": project_change._sha256(plan_path),
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_b1")
+        mid_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        mid_plan["rooms"][0]["name"] = "两轮间人工房间名"
+        plan_path.write_text(json.dumps(mid_plan, ensure_ascii=False), encoding="utf-8")
+        mid_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        mid_profile["name"] = "两轮间人工项目名"
+        profile_path.write_text(json.dumps(mid_profile, ensure_ascii=False), encoding="utf-8")
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 4200}, version_id="v_b2")
+
+        rolled_second = project_change.rollback_change(root, "v_b2")
+        check("第二轮回滚成功", rolled_second["ok"], True)
+        after_second_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        after_second_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        check(
+            "回滚第二轮保留两轮之间的人工房间名与项目名",
+            (after_second_plan["storey"]["height"], after_second_plan["rooms"][0]["name"],
+             after_second_profile["storey_height_mm"], after_second_profile["name"]),
+            (3900.0, "两轮间人工房间名", 3900.0, "两轮间人工项目名"),
+        )
+        rolled_first = project_change.rollback_change(root, "v_b1")
+        check("再回滚第一轮成功", rolled_first["ok"], True)
+        final_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        final_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        check(
+            "连续回滚两轮后仍保留两轮之间的人工编辑",
+            (final_plan["storey"]["height"], final_plan["rooms"][0]["name"],
+             final_profile["storey_height_mm"], final_profile["name"]),
+            (3000.0, "两轮间人工房间名", 3000.0, "两轮间人工项目名"),
+        )
+
+    # 先回滚旧版本（跳过），再回滚新版本，也不能丢失两轮之间的人工编辑
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        plan_path = plans_dir / "plan.plan.json"
+        profile_path = root / ".design-agent" / "project.json"
+        plan_path.write_text(json.dumps({
+            "schema": "design-agent/plan@1", "level": 1,
+            "storey": {"height": 3000},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000}],
+            "openings": [], "rooms": [{"id": "R1", "name": "原始房间名"}],
+        }, ensure_ascii=False), encoding="utf-8")
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1", "name": "原始项目名",
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "plan_file": str(plan_path.resolve()), "plan_sha256": project_change._sha256(plan_path),
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_c1")
+        mid_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        mid_plan["rooms"][0]["name"] = "跨轮人工房间名"
+        plan_path.write_text(json.dumps(mid_plan, ensure_ascii=False), encoding="utf-8")
+        mid_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        mid_profile["name"] = "跨轮人工项目名"
+        profile_path.write_text(json.dumps(mid_profile, ensure_ascii=False), encoding="utf-8")
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 4200}, version_id="v_c2")
+        project_change.rollback_change(root, "v_c1")
+        project_change.rollback_change(root, "v_c2")
+        final_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        final_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        check(
+            "逆序回滚两轮后仍保留人工编辑",
+            (final_plan["storey"]["height"], final_plan["rooms"][0]["name"],
+             final_profile["storey_height_mm"], final_profile["name"]),
+            (3000.0, "跨轮人工房间名", 3000.0, "跨轮人工项目名"),
+        )
+
+    section("设计变更联动：回滚层高时恢复原墙高度并保留人工新增矮墙")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        plan_path = plans_dir / "plan.plan.json"
+        profile_path = root / ".design-agent" / "project.json"
+        base_walls = [
+            {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000},
+            {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000},
+            {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000},
+            {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000},
+        ]
+        base_plan = {
+            "schema": "design-agent/plan@1", "level": 1,
+            "storey": {"height": 3000},
+            "walls": base_walls,
+            "openings": [],
+            "rooms": [{"id": "R1", "name": "客厅", "area_m2": 12.0,
+                       "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]}],
+        }
+        plan_path.write_text(json.dumps(base_plan, ensure_ascii=False), encoding="utf-8")
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "plan_file": str(plan_path.resolve()), "plan_sha256": project_change._sha256(plan_path),
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_wall")
+        changed_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        low_wall = {"id": "W5", "start": [2000, 0], "end": [2000, 1000], "thickness": 200, "height": 1200}
+        changed_plan["walls"].append(low_wall)
+        plan_path.write_text(json.dumps(changed_plan, ensure_ascii=False), encoding="utf-8")
+        rolled = project_change.rollback_change(root, "v_wall")
+        check("新增矮墙后回滚成功", rolled["ok"], True)
+        restored_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        heights = {wall["id"]: wall["height"] for wall in restored_plan["walls"]}
+        check("回滚恢复层高 3000", restored_plan["storey"]["height"], 3000.0)
+        check("回滚恢复原有四面墙 3000", [heights[f"W{i}"] for i in (1, 2, 3, 4)], [3000, 3000, 3000, 3000])
+        check("回滚保留人工新增矮墙 1200", heights.get("W5"), 1200)
+        expected_plan = json.loads(json.dumps(base_plan))
+        expected_plan["walls"].append(low_wall)
+        expected_volume = pq.compute(expected_plan)["quantities"]["wall_volume"]
+        actual_volume = pq.compute(restored_plan)["quantities"]["wall_volume"]
+        check("回滚后墙体体积与正确值一致", actual_volume, expected_volume, tol=0.01)
+
+
+    section("设计变更联动：已撤销版本不重复参与回滚")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        plan_path = plans_dir / "plan.plan.json"
+        profile_path = root / ".design-agent" / "project.json"
+        plan_path.write_text(json.dumps({
+            "schema": "design-agent/plan@1", "level": 1,
+            "storey": {"height": 3000},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000}],
+            "openings": [], "rooms": [{"id": "R1", "name": "客厅", "area_m2": 12.0,
+                                       "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]}],
+        }, ensure_ascii=False), encoding="utf-8")
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "plan_file": str(plan_path.resolve()), "plan_sha256": project_change._sha256(plan_path),
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_again")
+        first = project_change.rollback_change(root, "v_again")
+        check("首次回滚恢复到 3000", (first["ok"], json.loads(plan_path.read_text(encoding="utf-8"))["storey"]["height"]), (True, 3000.0))
+        # 人工确认层高 3900（平面与档案）
+        confirmed_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        confirmed_plan["storey"]["height"] = 3900
+        for wall in confirmed_plan["walls"]:
+            wall["height"] = 3900
+        plan_path.write_text(json.dumps(confirmed_plan, ensure_ascii=False), encoding="utf-8")
+        confirmed_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        confirmed_profile.update({
+            "storey_height_mm": 3900, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "plan_sha256": project_change._sha256(plan_path),
+        })
+        profile_path.write_text(json.dumps(confirmed_profile, ensure_ascii=False), encoding="utf-8")
+        repeated = project_change.rollback_change(root, "v_again")
+        check("重复回滚已撤销版本不覆盖人工确认的 3900",
+              (json.loads(plan_path.read_text(encoding="utf-8"))["storey"]["height"],
+               json.loads(profile_path.read_text(encoding="utf-8"))["storey_height_mm"]), (3900, 3900))
+        check("重复回滚提示已回滚过", any("已回滚" in item for item in repeated.get("warnings") or []), True)
+
+        # 已撤销的旧版本也不应在新版本回滚时再次把人工确认的层高改回 3000
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 4200}, version_id="v_after_confirm")
+        rolled_new = project_change.rollback_change(root, "v_after_confirm")
+        check("回滚新版本恢复到人工确认的 3900 而非旧版本 3000",
+              (rolled_new["ok"], json.loads(plan_path.read_text(encoding="utf-8"))["storey"]["height"],
+               json.loads(profile_path.read_text(encoding="utf-8"))["storey_height_mm"]), (True, 3900.0, 3900.0))
+
+    section("设计变更联动：撤销层高保留材料时档案与平面一致")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        plan_path = plans_dir / "plan.plan.json"
+        profile_path = root / ".design-agent" / "project.json"
+        plan_path.write_text(json.dumps({
+            "schema": "design-agent/plan@1", "level": 1,
+            "storey": {"height": 3000},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000}],
+            "openings": [], "rooms": [{"id": "R1", "name": "客厅", "area_m2": 12.0,
+                                       "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]}],
+        }, ensure_ascii=False), encoding="utf-8")
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "plan_file": str(plan_path.resolve()), "plan_sha256": project_change._sha256(plan_path),
+            "materials": [{"item": "外墙", "spec": "石材"}],
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_height")
+        project_change.apply_change(
+            root, profile_path, {"material_change": {"from": "石材", "to": "铝板"}}, version_id="v_material"
+        )
+        rolled = project_change.rollback_change(root, "v_height")
+        check("撤销层高成功", rolled["ok"], True)
+        plan_after = json.loads(plan_path.read_text(encoding="utf-8"))
+        profile_after = json.loads(profile_path.read_text(encoding="utf-8"))
+        check("撤销层高后平面恢复 3000", (plan_after["storey"]["height"], plan_after["walls"][0]["height"]), (3000.0, 3000.0))
+        check("撤销层高后档案恢复 3000", profile_after.get("storey_height_mm"), 3000.0)
+        check("保留材料变更", any("铝板" in str(item.get("spec")) for item in profile_after.get("materials") or []), True)
+        check("档案平面哈希与平面一致", profile_after.get("plan_sha256"), project_change._sha256(plan_path))
+        import pipeline_status as pstat
+        inspected = pstat.inspect(plans_dir, plan_path, profile_path)
+        stage2 = next(stage for stage in inspected["stages"] if stage["stage"] == 2)
+        check("撤销层高保留材料后交付中心平面阶段通过", (stage2["done"], "待确认" not in stage2["hint"]), (True, True))
+
+    section("设计变更联动：历史楼层归属冲突不随目录排序变化")
+    def run_history_order(names_to_levels):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            current_dir = plans_dir / "build-current"
+            current_dir.mkdir(parents=True)
+            dxf = root / "D24.dxf"
+            dxf.write_text("dxf", encoding="utf-8")
+            plan_data = {
+                "schema": "design-agent/plan@1",
+                "source": {"file": str(dxf.resolve()), "frame": "4"},
+                "storey": {"height": 3000, "height_source": "plan", "height_status": "confirmed"},
+                "bounds": {"width": 4000, "depth": 3000},
+                "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000}],
+                "openings": [], "rooms": [],
+            }
+            current_path = current_dir / "current.plan.json"
+            current_path.write_text(json.dumps(plan_data, ensure_ascii=False), encoding="utf-8")
+            profile_path = root / ".design-agent" / "project.json"
+            profile_path.write_text(json.dumps({
+                "schema": "design-agent/project@1",
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+                "plan_file": str(current_path.resolve()), "plan_sha256": project_change._sha256(current_path),
+                "decisions": [],
+            }, ensure_ascii=False), encoding="utf-8")
+            for dir_name, level in names_to_levels:
+                hist_dir = plans_dir / dir_name
+                hist_dir.mkdir(parents=True)
+                hist_plan = json.loads(json.dumps(plan_data))
+                hist_plan["source"]["frame"] = "4"
+                (hist_dir / "D24.plan.json").write_text(json.dumps(hist_plan, ensure_ascii=False), encoding="utf-8")
+                (hist_dir / "D24.building.json").write_text(json.dumps({
+                    "schema": "design-agent/building@1",
+                    "source": {"file": str(dxf.resolve()), "levels": [{"level": level, "frame": "4"}]},
+                    "storey": {"height": 3000},
+                    "floors": [{"level": level, "height": 3000, "elevation": 0.0, "plan": hist_plan}],
+                }, ensure_ascii=False), encoding="utf-8")
+            applied = project_change.apply_change(
+                root, profile_path, {"storey_height_mm": 3900, "level": 3}, version_id="v_conflict"
+            )
+            return (
+                applied["ok"],
+                json.loads(current_path.read_text(encoding="utf-8"))["storey"]["height"],
+                [item["path"] for item in applied.get("modified") or [] if item.get("kind") in ("plan", "building")],
+            )
+
+    order_a = run_history_order([("build-a", 2), ("build-b", 3)])
+    order_b = run_history_order([("build-a", 3), ("build-b", 2)])
+    check("历史楼层归属冲突时不按目录排序猜测", order_a, order_b)
+    check("历史归属冲突时不修改当前平面", (order_a[0], order_a[1], order_a[2]), (False, 3000, []))
+
+    # 前后两次写入相同值时，撤销第一版不得覆盖仍有效的第三版
+    def setup_repeat():
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        plan_path = plans_dir / "plan.plan.json"
+        profile_path = root / ".design-agent" / "project.json"
+        corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+        plan_path.write_text(json.dumps({
+            "schema": "design-agent/plan@1", "level": 3,
+            "storey": {"height": 3000, "height_status": "confirmed"},
+            "review": {"status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": 3000} for i, pt in enumerate(corners)],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": corners}],
+            "openings": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "plan_file": str(plan_path.resolve()), "plan_sha256": project_change._sha256(plan_path),
+            "storey_height_mm": 3000, "storey_height_status": "confirmed", "storey_height_source": "user",
+            "materials": [{"item": "地板", "spec": "橡木"}], "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        return tmp, root, plan_path, profile_path
+
+    tmp, root, plan_path, profile_path = setup_repeat()
+    try:
+        for version, height in zip("ABC", (3900, 4200, 3900)):
+            check("重复层高变更 %s 应用成功" % version,
+                  project_change.apply_change(root, profile_path, {"storey_height_mm": height}, version)["ok"], True)
+        rolled = project_change.rollback_change(root, "A")
+        plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
+        profile_data = json.loads(profile_path.read_text(encoding="utf-8"))
+        check("撤销第一版保留第三版重复写入的 3900",
+              (rolled["ok"], plan_data["storey"]["height"], profile_data["storey_height_mm"],
+               [wall["height"] for wall in plan_data["walls"]]),
+              (True, 3900, 3900, [3900, 3900, 3900, 3900]))
+        check("撤销第一版后平面哈希仍与档案一致", profile_data.get("plan_sha256"), project_change._sha256(plan_path))
+    finally:
+        tmp.cleanup()
+
+    tmp, root, plan_path, profile_path = setup_repeat()
+    try:
+        for version, source, target in (("A", "橡木", "胡桃木"), ("B", "胡桃木", "榉木"), ("C", "榉木", "胡桃木")):
+            check("重复材料变更 %s 应用成功" % version, project_change.apply_change(
+                root, profile_path, {"material_change": {"from": source, "to": target}}, version)["ok"], True)
+        material_rolled = project_change.rollback_change(root, "A")
+        material_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        check("撤销第一次材料替换保留第三次写入的胡桃木",
+              (material_rolled["ok"], material_profile["materials"][0]["spec"]), (True, "胡桃木"))
+    finally:
+        tmp.cleanup()
+
+    # 三次混合变更全部撤销后，平面、档案与交付预检一致
+    tmp, root, plan_path, profile_path = setup_repeat()
+    try:
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, "A")
+        project_change.apply_change(root, profile_path, {"material_change": {"from": "橡木", "to": "胡桃木"}}, "B")
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 4200}, "C")
+        rollbacks = [project_change.rollback_change(root, version) for version in "ABC"]
+        plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
+        profile_data = json.loads(profile_path.read_text(encoding="utf-8"))
+        check("混合变更三次回滚均成功", all(item["ok"] for item in rollbacks), True)
+        check("混合变更全部撤销后层高与材料回到初始值",
+              (plan_data["storey"]["height"], profile_data["storey_height_mm"],
+               profile_data["materials"][0]["spec"], profile_data.get("plan_sha256") == project_change._sha256(plan_path)),
+              (3000, 3000, "橡木", True))
+        import pipeline_status as pstat
+        inspected = pstat.inspect(root / ".design-agent" / "plans", plan_path, profile_path)
+        stage2 = next(stage for stage in inspected["stages"] if stage["stage"] == 2)
+        check("混合变更全部撤销后交付中心平面阶段通过", (stage2["done"], "待确认" not in stage2["hint"]), (True, True))
+    finally:
+        tmp.cleanup()
+
+    # 任一文件备份缺失时整体拒绝回滚，不得留下半截修改
+    tmp, root, plan_path, profile_path = setup_repeat()
+    try:
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, "A")
+        manifest = json.loads((root / ".design-agent" / "versions" / "A" / "manifest.json").read_text(encoding="utf-8"))
+        profile_entry = next(item for item in manifest["modified"] if item.get("kind") == "profile")
+        backup = root / profile_entry["backup"]
+        backup.rename(backup.with_suffix(".missing"))
+        plan_before = plan_path.read_bytes()
+        profile_before = profile_path.read_bytes()
+        rolled = project_change.rollback_change(root, "A")
+        check("备份缺失时回滚返回失败", rolled["ok"], False)
+        check("备份缺失错误指明缺失文件", any("备份缺失" in item for item in rolled.get("errors") or []), True)
+        check("备份缺失时平面保持原状", plan_path.read_bytes(), plan_before)
+        check("备份缺失时档案保持原状", profile_path.read_bytes(), profile_before)
+    finally:
+        tmp.cleanup()
+
+    # 28 种撤销顺序：每一步都与剩余有效操作应产生的高度/材料一致
+    import itertools
+
+    def run_rollback_order(sequence, undo_order):
+        ops = {
+            "A": {"storey_height_mm": 3900},
+            "B": {"material_change": {"from": "橡木", "to": "胡桃木"}},
+            "C": {"storey_height_mm": 4200},
+            "D": {"storey_height_mm": 4500},
+        }
+        tmp, root, plan_path, profile_path = setup_repeat()
+        try:
+            for version in sequence:
+                assert project_change.apply_change(root, profile_path, ops[version], version)["ok"]
+            undone = ""
+            for version in undo_order:
+                undone += version
+                rolled = project_change.rollback_change(root, version)
+                height = 3000
+                spec = "橡木"
+                for applied in sequence:
+                    if applied in undone:
+                        continue
+                    if applied == "B":
+                        spec = "胡桃木"
+                    else:
+                        height = ops[applied]["storey_height_mm"]
+                plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
+                profile_data = json.loads(profile_path.read_text(encoding="utf-8"))
+                if not rolled["ok"]:
+                    return False
+                if (plan_data["storey"]["height"], profile_data["storey_height_mm"],
+                        profile_data["materials"][0]["spec"], profile_data.get("plan_sha256") == project_change._sha256(plan_path)) != (height, height, spec, True):
+                    return False
+                if [wall["height"] for wall in plan_data["walls"]] != [height] * 4:
+                    return False
+            return True
+        finally:
+            tmp.cleanup()
+
+    order_results = []
+    for sequence in ("AC", "AB", "ABC", "ACB", "BAC", "ACD"):
+        for undo_order in itertools.permutations(sequence):
+            order_results.append(run_rollback_order(sequence, undo_order))
+    check("28 种撤销顺序每一步均与剩余有效操作一致", (len(order_results), all(order_results)), (28, True))
+
+    # 应用写入失败：恢复已写文件且不留下版本目录
+    from unittest.mock import patch as mock_patch
+    for failure_kind in ("profile", "manifest"):
+        tmp, root, plan_path, profile_path = setup_repeat()
+        try:
+            versions_dir = root / ".design-agent" / "versions"
+            target = profile_path if failure_kind == "profile" else versions_dir / "A" / "manifest.json"
+            plan_before = plan_path.read_bytes()
+            profile_before = profile_path.read_bytes()
+            original_write = project_change._write_json
+
+            def failing_write(path, data, target=target, original_write=original_write):
+                if Path(path) == Path(target):
+                    raise OSError("simulated write failure")
+                return original_write(path, data)
+
+            with mock_patch.object(project_change, "_write_json", side_effect=failing_write):
+                result = project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, "A")
+            check("应用写入失败返回失败（%s）" % failure_kind, result["ok"], False)
+            check("应用写入失败恢复平面（%s）" % failure_kind, plan_path.read_bytes(), plan_before)
+            check("应用写入失败恢复档案（%s）" % failure_kind, profile_path.read_bytes(), profile_before)
+            check("应用写入失败不留版本目录（%s）" % failure_kind, (versions_dir / "A").exists(), False)
+        finally:
+            tmp.cleanup()
+
+    # 回滚任一写入点失败：业务文件与版本清单一起恢复，重试可正常完成
+    for failure_kind in ("source", "manifest_first", "manifest_second"):
+        tmp, root, plan_path, profile_path = setup_repeat()
+        try:
+            versions_dir = root / ".design-agent" / "versions"
+            check("回滚故障用例前置 A 应用成功（%s）" % failure_kind,
+                  project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, "A")["ok"], True)
+            check("回滚故障用例前置 B 应用成功（%s）" % failure_kind,
+                  project_change.apply_change(root, profile_path, {"storey_height_mm": 4200}, "B")["ok"], True)
+            check("回滚故障用例前置 A 延后撤销（%s）" % failure_kind,
+                  project_change.rollback_change(root, "A")["ok"], True)
+            target = {
+                "source": profile_path,
+                "manifest_first": versions_dir / "B" / "manifest.json",
+                "manifest_second": versions_dir / "A" / "manifest.json",
+            }[failure_kind]
+            watched = [
+                plan_path, profile_path,
+                versions_dir / "A" / "manifest.json",
+                versions_dir / "B" / "manifest.json",
+            ]
+            before = {path: path.read_bytes() for path in watched}
+            original_write = project_change._write_json
+
+            def failing_write(path, data, target=target, original_write=original_write):
+                if Path(path) == Path(target):
+                    raise OSError("simulated write failure")
+                return original_write(path, data)
+
+            with mock_patch.object(project_change, "_write_json", side_effect=failing_write):
+                failed = project_change.rollback_change(root, "B")
+            check("回滚写入失败返回失败（%s）" % failure_kind, failed["ok"], False)
+            check("回滚写入失败全部文件保持原状（%s）" % failure_kind,
+                  {path: path.read_bytes() for path in watched}, before)
+            retry = project_change.rollback_change(root, "B")
+            plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
+            profile_data = json.loads(profile_path.read_text(encoding="utf-8"))
+            check("解除故障后重试恢复到 3000（%s）" % failure_kind,
+                  (retry["ok"], plan_data["storey"]["height"], profile_data["storey_height_mm"],
+                   profile_data.get("plan_sha256") == project_change._sha256(plan_path)),
+                  (True, 3000, 3000, True))
+        finally:
+            tmp.cleanup()
+
+    # 当前文件缺失/损坏、备份快照与清单哈希不符时整体拒绝回滚
+    for mode in ("missing_profile", "broken_profile", "missing_plan", "wrong_backup"):
+        tmp, root, plan_path, profile_path = setup_repeat()
+        try:
+            versions_dir = root / ".design-agent" / "versions"
+            check("异常输入用例前置应用成功（%s）" % mode,
+                  project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, "A")["ok"], True)
+            manifest = json.loads((versions_dir / "A" / "manifest.json").read_text(encoding="utf-8"))
+            if mode == "missing_profile":
+                profile_path.rename(profile_path.with_suffix(".absent"))
+            elif mode == "broken_profile":
+                profile_path.write_bytes(b"{")
+            elif mode == "missing_plan":
+                plan_path.rename(plan_path.with_suffix(".absent"))
+            else:
+                plan_entry = next(item for item in manifest["modified"] if item.get("kind") == "plan")
+                backup = root / plan_entry["backup"]
+                backup.write_text(json.dumps({
+                    "schema": "design-agent/plan@1", "level": 3,
+                    "storey": {"height": 2800}, "walls": [], "rooms": [], "openings": [],
+                }, ensure_ascii=False), encoding="utf-8")
+            watched = [path for path in (plan_path, profile_path) if path.exists()] + [versions_dir / "A" / "manifest.json"]
+            before = {path: path.read_bytes() for path in watched}
+            rolled = project_change.rollback_change(root, "A")
+            check("输入/快照异常拒绝回滚（%s）" % mode, rolled["ok"], False)
+            check("输入/快照异常给出具体文件（%s）" % mode,
+                  any(any(word in error for word in ("拒绝", "校验失败", "备份缺失")) for error in rolled.get("errors") or []), True)
+            check("输入/快照异常不修改任何文件（%s）" % mode,
+                  {path: path.read_bytes() for path in watched}, before)
+        finally:
+            tmp.cleanup()
+
+    # 原本没有项目档案时首次变更自动创建档案，回滚可安全撤销到未创建状态
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        root = Path(tmp.name)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        plan_path = plans_dir / "plan.plan.json"
+        profile_path = root / ".design-agent" / "project.json"
+        corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+        plan_path.write_text(json.dumps({
+            "schema": "design-agent/plan@1", "level": 1,
+            "storey": {"height": 3000},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000}],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": corners}],
+            "openings": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        plan_original = plan_path.read_bytes()
+        applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, "A")
+        check("无档案时首次变更成功并创建档案", (applied["ok"], profile_path.exists()), (True, True))
+        rolled = project_change.rollback_change(root, "A")
+        check("首次创建的档案可安全撤销",
+              (rolled["ok"], plan_path.read_bytes() == plan_original, profile_path.exists()),
+              (True, True, False))
+        check("首次建档回滚后保留版本记录", (root / ".design-agent" / "versions" / "A" / "manifest.json").exists(), True)
+    finally:
+        tmp.cleanup()
+
+    # 无人工编辑的回滚恢复原始文件字节，原工程量哈希仍匹配
+    import project_delivery as pdel
+    tmp, root, plan_path, profile_path = setup_repeat()
+    try:
+        plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
+        plan_path.write_bytes((json.dumps(plan_data, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
+        profile_data = json.loads(profile_path.read_text(encoding="utf-8"))
+        profile_data["plan_sha256"] = project_change._sha256(plan_path)
+        profile_path.write_bytes(json.dumps(profile_data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        plan_original = plan_path.read_bytes()
+        profile_original = profile_path.read_bytes()
+        quantity_path = root / ".design-agent" / "report" / "quantity.json"
+        quantity_path.parent.mkdir(parents=True)
+        quantity_path.write_text(json.dumps({
+            "schema": "design-agent/quantity@1",
+            "source": {"plan": str(plan_path.resolve()), "planSha256": project_change._sha256(plan_path)},
+            "parameters": {"storey_height": 3000, "storey_height_status": "confirmed"},
+            "quantities": {"floor_area_all": 8},
+        }, ensure_ascii=False), encoding="utf-8")
+        check("非标准缩进平面变更成功",
+              project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, "A")["ok"], True)
+        rolled = project_change.rollback_change(root, "A")
+        check("无人工编辑回滚恢复平面原始字节", plan_path.read_bytes(), plan_original)
+        check("无人工编辑回滚恢复档案原始字节", profile_path.read_bytes(), profile_original)
+        check("无人工编辑回滚不误报保留人工编辑",
+              (rolled["ok"], any("人工编辑" in item for item in rolled.get("warnings") or [])), (True, False))
+        delivery = pdel.build_delivery(root, plan=plan_path, profile=profile_path, dry_run=True)
+        check("无人工编辑回滚后原工程量不再错配", [entry["reason"] for entry in delivery["mismatched"]], [])
+        check("无人工编辑回滚后无过期清单", len(delivery["stale"]), 0)
+    finally:
+        tmp.cleanup()
+
+    # 层高变更同步自动柱高，保留明确设计的异高柱，来源不明的异高柱提示核实
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        root = Path(tmp.name)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        plan_path = plans_dir / "plan.plan.json"
+        profile_path = root / ".design-agent" / "project.json"
+        base_plan = {
+            "schema": "design-agent/plan@1", "level": 1,
+            "storey": {"height": 3000, "height_source": "explicit", "height_status": "confirmed"},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000}],
+            "columns": [
+                {"id": "K1", "center": [0, 0], "width": 400, "depth": 400, "height": 3000, "height_source": "storey"},
+                {"id": "K2", "center": [4000, 0], "width": 400, "depth": 400, "height": 1500, "height_source": "user"},
+                {"id": "K3", "center": [0, 3000], "width": 400, "depth": 400, "height": 2800},
+            ],
+            "rooms": [], "openings": [],
+        }
+        plan_path.write_text(json.dumps(base_plan, ensure_ascii=False), encoding="utf-8")
+        plan_original = plan_path.read_bytes()
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "plan_file": str(plan_path.resolve()), "plan_sha256": project_change._sha256(plan_path),
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 2700}, "v_col")
+        plan_after = json.loads(plan_path.read_text(encoding="utf-8"))
+        heights = {column["id"]: column["height"] for column in plan_after["columns"]}
+        check("层高变更同步自动柱高", (applied["ok"], heights["K1"], plan_after["walls"][0]["height"]), (True, 2700, 2700))
+        check("层高变更保留明确设计的异高柱", heights["K2"], 1500)
+        check("来源不明的异高柱保留原值并提示核实",
+              (heights["K3"], any("请核实" in item for item in plan_after.get("warnings") or [])), (2800, True))
+        rolled = project_change.rollback_change(root, "v_col")
+        check("柱高回滚恢复原值", rolled["ok"] and plan_path.read_bytes() == plan_original, True)
+    finally:
+        tmp.cleanup()
+
+    # 跨楼层部分撤销后按有效层高重算自动标高与整楼汇总，全部撤销恢复原整楼字节
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        import copy
+        import plan_building
+        root = Path(tmp.name)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        profile_path = root / ".design-agent" / "project.json"
+
+        def floor_plan(level):
+            corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+            return {
+                "schema": "design-agent/plan@1", "level": level,
+                "storey": {"height": 3000, "height_status": "confirmed"},
+                "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                           "thickness": 200, "height": 3000} for i, pt in enumerate(corners)],
+                "columns": [{"id": "K1", "center": [0, 0], "width": 400, "depth": 400,
+                             "height": 3000, "height_source": "storey"}],
+                "rooms": [{"id": "R1", "name": "客厅", "polygon": corners}], "openings": [],
+            }
+
+        floors = []
+        for level in (1, 2, 3):
+            path = plans_dir / ("active.L%d.plan.json" % level)
+            path.write_text(json.dumps(floor_plan(level), ensure_ascii=False), encoding="utf-8")
+            floors.append({"level": level, "plan_path": str(path), "height": 3000,
+                           "elevation": 0.0, "plan": json.loads(path.read_text(encoding="utf-8"))})
+        plan_building.compute_cumulative_elevations(floors)
+        building_path = plans_dir / "house.building.json"
+        building = {"schema": "design-agent/building@1", "storey": {"height": 3000}, "floors": floors}
+        building_path.write_text(json.dumps(building, ensure_ascii=False), encoding="utf-8")
+        building_original = building_path.read_bytes()
+        bound_plan = plans_dir / "active.L3.plan.json"
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "plan_file": str(bound_plan.resolve()), "plan_sha256": project_change._sha256(bound_plan),
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        check("跨楼层变更 A 应用成功", project_change.apply_change(root, profile_path, {"storey_height_mm": 3900, "level": 1}, "A")["ok"], True)
+        check("跨楼层变更 B 应用成功", project_change.apply_change(root, profile_path, {"storey_height_mm": 4200, "level": 2}, "B")["ok"], True)
+        rolled_a = project_change.rollback_change(root, "A")
+        building_after_a = json.loads(building_path.read_text(encoding="utf-8"))
+        check("仅撤销低楼层后按剩余层高重算上层标高",
+              (rolled_a["ok"], [floor["height"] for floor in building_after_a["floors"]],
+               [floor["elevation"] for floor in building_after_a["floors"]]),
+              (True, [3000, 4200, 3000], [0, 3000, 7200]))
+        check("撤销低楼层后整楼 per_floor 与有效层高一致",
+              building_after_a["storey"].get("per_floor", {}).get("2"), 4200)
+        rolled_b = project_change.rollback_change(root, "B")
+        check("全部撤销后整楼恢复原始字节", (rolled_b["ok"], building_path.read_bytes() == building_original), (True, True))
+        check("全部撤销后不再误报保留人工编辑",
+              any("人工编辑" in item for item in (rolled_a.get("warnings") or []) + (rolled_b.get("warnings") or [])), False)
+        # 嵌入整楼的单层平面柱高随层高同步
+        building_data = json.loads(building_path.read_text(encoding="utf-8"))
+        check("整楼撤销后内嵌平面柱高恢复 3000",
+              [floor["plan"]["columns"][0]["height"] for floor in building_data["floors"]], [3000, 3000, 3000])
+    finally:
+        tmp.cleanup()
+
+    # 首次新建档案后追加人工决策：回滚只撤销版本写入字段，保留用户决策
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        root = Path(tmp.name)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        plan_path = plans_dir / "plan.plan.json"
+        profile_path = root / ".design-agent" / "project.json"
+        corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+        plan_path.write_text(json.dumps({
+            "schema": "design-agent/plan@1", "level": 1,
+            "storey": {"height": 3000, "height_status": "confirmed"},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000}],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": corners}], "openings": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        check("新建档案变更成功",
+              project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, "A")["ok"], True)
+        created_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        created_profile["decisions"].append({"text": "保留原木色", "source": "user", "date": "2026-12-18"})
+        profile_path.write_text(json.dumps(created_profile, ensure_ascii=False), encoding="utf-8")
+        rolled = project_change.rollback_change(root, "A")
+        profile_after = json.loads(profile_path.read_text(encoding="utf-8"))
+        plan_after = json.loads(plan_path.read_text(encoding="utf-8"))
+        import pipeline_status as pstat
+        check("新建档案回滚保留人工决策并撤销版本字段",
+              (rolled["ok"], any(item.get("text") == "保留原木色" for item in profile_after.get("decisions") or []),
+               any("变更版本 A" in str(item.get("text")) for item in profile_after.get("decisions") or []),
+               profile_after.get("storey_height_mm")),
+              (True, True, False, None))
+        check("新建档案回滚后平面与有效层高一致",
+              (plan_after["storey"]["height"], pstat._effective_height(plan_after, profile_after)),
+              (3000, (3000.0, "confirmed")))
+    finally:
+        tmp.cleanup()
+
+    # 应用前已有档案损坏时拒绝覆盖，不修改平面
+    tmp, root, plan_path, profile_path = setup_repeat()
+    try:
+        profile_path.write_bytes(b'{"name":"demo","decisions":[')
+        profile_before = profile_path.read_bytes()
+        plan_before = plan_path.read_bytes()
+        applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, "A")
+        check("已有档案损坏时拒绝应用并说明内容无效",
+              (applied["ok"], any("内容无效" in error for error in applied.get("errors") or [])), (False, True))
+        check("已有档案损坏时平面与档案均不改动",
+              (plan_path.read_bytes() == plan_before, profile_path.read_bytes() == profile_before), (True, True))
+    finally:
+        tmp.cleanup()
+
+    # 应用写入与补偿写入连续失败：保留版本备份目录供恢复，不清理
+    tmp, root, plan_path, profile_path = setup_repeat()
+    try:
+        versions_dir = root / ".design-agent" / "versions"
+        manifest_path = versions_dir / "A" / "manifest.json"
+        plan_before = plan_path.read_bytes()
+        original_write = project_change._write_json
+        original_write_bytes = Path.write_bytes
+
+        def fail_manifest(path, data):
+            if Path(path) == manifest_path:
+                raise OSError("manifest interrupted")
+            return original_write(path, data)
+
+        def fail_restore(path, data):
+            if Path(path) == plan_path and data == plan_before:
+                raise OSError("restoration interrupted")
+            return original_write_bytes(path, data)
+
+        with mock_patch.object(project_change, "_write_json", side_effect=fail_manifest), \
+                mock_patch.object(Path, "write_bytes", new=fail_restore):
+            applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, "A")
+        backup_files = list((versions_dir / "A").rglob("*.json")) if (versions_dir / "A").exists() else []
+        check("双故障时报告失败且列出无法恢复文件",
+              (applied["ok"], any("无法恢复" in error for error in applied.get("errors") or [])), (False, True))
+        check("双故障时保留含原始平面的版本备份目录",
+              ((versions_dir / "A").exists(), any(path.read_bytes() == plan_before for path in backup_files)), (True, True))
+    finally:
+        tmp.cleanup()
+
+    # 显式传入与默认层高相同的值：仍需确认平面层高状态，避免档案已确认而平面仍待确认
+    tmp, root, plan_path, profile_path = setup_repeat()
+    try:
+        plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
+        plan_data["storey"] = {"height": 2800, "height_source": "default", "height_status": "pending"}
+        for wall in plan_data["walls"]:
+            wall["height"] = 2800
+        plan_path.write_bytes((json.dumps(plan_data, ensure_ascii=False) + "\n").encode("utf-8"))
+        profile_data = json.loads(profile_path.read_text(encoding="utf-8"))
+        for key in ("storey_height_mm", "storey_height_source", "storey_height_status"):
+            profile_data.pop(key, None)
+        profile_data["plan_sha256"] = project_change._sha256(plan_path)
+        profile_path.write_bytes((json.dumps(profile_data, ensure_ascii=False) + "\n").encode("utf-8"))
+        applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 2800}, "v_confirm")
+        plan_after = json.loads(plan_path.read_text(encoding="utf-8"))
+        profile_after = json.loads(profile_path.read_text(encoding="utf-8"))
+        check("确认默认层高相同值同时写回平面与档案状态",
+              (applied["ok"],
+               "plan" in [entry.get("kind") for entry in applied.get("modified") or []],
+               plan_after["storey"]["height_source"], plan_after["storey"]["height_status"],
+               profile_after.get("storey_height_mm"), profile_after.get("storey_height_status"),
+               profile_after.get("plan_sha256") == project_change._sha256(plan_path)),
+              (True, True, "user", "confirmed", 2800, "confirmed", True))
+    finally:
+        tmp.cleanup()
 
 
 def test_opening_width_from_code():
@@ -2147,6 +4079,7 @@ def test_package_b():
         line((ox_e, y0_e + 4500), (ox_e + 8000, y0_e + 4500), "分隔线"),
     ]
     view = pe.analyze_elevation_frame(elev_recs, elev_texts, title="1-2 立面图")
+    view.update(source_file="南立面.dxf", source_frame="frame-3", source_frame_label="南立面图")
     pe.apply_elevations_to_building(building, [view])
 
     check("立面校准：首层层高 4500", building["floors"][0]["height"], 4500)
@@ -2162,8 +4095,42 @@ def test_package_b():
     left_win = next(o for o in f1_opens if o["type"] == "window" and o["offset"] < 3000)
     span_win = next(o for o in f1_opens if o["type"] == "window" and o["offset"] > 3000)
     check("外窗窗台按立面校准为 1600、高 1200", (left_win["sill"], left_win["height"], left_win.get("mullions")), (1600, 1200, 3))
+    check(
+        "立面校准记录来源文件/图幅/图名",
+        (left_win.get("elevation_source"), left_win.get("elevation_frame"), left_win.get("elevation_frame_label"), left_win.get("elevation_title")),
+        ("南立面.dxf", "frame-3", "南立面图", "1-2 立面图"),
+    )
     check("楼梯半层窗识别为跨层 lower (full_height=2200)", (span_win.get("spanning"), span_win["sill"], span_win["height"], span_win.get("full_height")), ("lower", 3200, 1300, 2200))
+    check("跨层窗同样记录立面来源文件", span_win.get("elevation_source"), "南立面.dxf")
     check("二层对应墙底自动补切跨层上半洞口 (900mm)", any(o.get("spanning") == "upper" and o["height"] == 900 for o in building["floors"][1]["plan"]["openings"]), True)
+    upper_span = next(o for o in building["floors"][1]["plan"]["openings"] if o.get("spanning") == "upper")
+    check("跨层上半洞口记录立面来源图幅", upper_span.get("elevation_frame"), "frame-3")
+    check("matched_views 记录来源文件与图幅", any(m.get("source_file") == "南立面.dxf" and m.get("source_frame") == "frame-3" for m in building["elevation_info"].get("matched_views", [])), True)
+
+    # 2.1 文件级入口把来源文件/图幅写进立面视图，供后续洞口证据回查
+    try:
+        import ezdxf
+    except ImportError:
+        ezdxf = None
+    if ezdxf is not None:
+        with tempfile.TemporaryDirectory() as td:
+            dxf_path = Path(td) / "南立面.dxf"
+            dxf_doc = ezdxf.new("R2010")
+            dxf_doc.units = ezdxf.units.MM
+            msp = dxf_doc.modelspace()
+            for rec in elev_recs:
+                if rec["type"] == "LINE":
+                    msp.add_line(rec["points"][0], rec["points"][1], dxfattribs={"layer": rec["layer"]})
+                elif rec["type"] == "LWPOLYLINE":
+                    msp.add_lwpolyline(rec["points"], close=rec.get("closed", False), dxfattribs={"layer": rec["layer"]})
+            for txt in elev_texts:
+                msp.add_text(txt["text"], dxfattribs={"layer": txt["layer"], "height": txt["height"]}).set_placement(txt["anchor"])
+            dxf_doc.saveas(str(dxf_path))
+            collected_views = pe.collect_elevation_views_from_file(dxf_path)
+            check("collect_elevation_views_from_file 解析出立面视图", len(collected_views) >= 1, True)
+            collected_view = collected_views[0]
+            check("立面视图记录来源文件", Path(collected_view.get("source_file", "")).name, "南立面.dxf")
+            check("立面视图记录图幅 id", collected_view.get("source_frame"), "full")
 
     # 3. Ruby 桩件验证立面勒脚、腰线、基座分色饰面与跨层半层窗，且不破坏 plan_verify 体积闭环
     if shutil.which("ruby"):
@@ -2374,6 +4341,7 @@ def test_calibration_workbench():
         # Frame 1：一层平面图（使用缩写图层 QT 测试未自动命中墙层提示 + 悬停高亮矢量）
         msp.add_lwpolyline([(0, 0), (12000, 0), (12000, 9000), (0, 9000)], close=True, dxfattribs={"layer": "FRAME"})
         msp.add_text("一层平面图", dxfattribs={"layer": "TITLE", "height": 500}).set_placement((4500, 500))
+        msp.add_text("图号：建施-01 比例 1:100 日期 2026-12-17", dxfattribs={"layer": "TITLE", "height": 200}).set_placement((500, 800))
         # 外墙双线（x=2000..8000, y=2000..6000, 墙厚 200，画在 QT 层）
         for pts in (
             [(1900, 1900), (8100, 1900)], [(2100, 2100), (7900, 2100)],
@@ -2399,6 +4367,16 @@ def test_calibration_workbench():
         ins = json.loads(r_ins.stdout)
         check("inspect 分出 2 个图幅", len(ins["frames"]), 2)
         check("图幅角色自动识别为 plan + elevation", [f["kind"] for f in ins["frames"]], ["plan", "elevation"])
+        check(
+            "inspect 输出图框元数据",
+            (
+                ins["frames"][0].get("floor_label"),
+                ins["frames"][0].get("drawing_no"),
+                ins["frames"][0].get("scale"),
+                ins["frames"][0].get("date"),
+            ),
+            ("1F", "建施-01", "1:100", "2026-12-17"),
+        )
         check("图幅缩略图文件已生成", all(f["thumb"] and Path(f["thumb"]).exists() for f in ins["frames"]), True)
         check("未命中常规 WALL 层时体检给出映射提示", any(c["code"] == "no_auto_wall" for c in ins["checks"]), True)
 
@@ -2464,6 +4442,8 @@ def test_calibration_workbench():
         diag = json.loads(r_diag.stdout)
         check("diagnose 输出 2 层墙线供 2D 叠图", [len(f["wall_segments"]) > 0 for f in diag["floors"]], [True, True])
         check("diagnose 识别窗台与女儿墙校准项", {c["category"] for c in diag["conflicts"]} >= {"window_sill", "parapet"}, True)
+        check("diagnose 报告携带逐层构件证据", sorted(c["component_id"] for c in diag.get("evidence", {}).get("components", [])), ["1/W1", "2/W1"])
+        check("diagnose 构件证据含定位与窗台来源", diag["evidence"]["components"][0]["location"]["wall"], f1_data["walls"][0]["id"])
 
         dec_path = td_p / "decisions.json"
         dec_path.write_text(json.dumps({
@@ -3031,6 +5011,29 @@ def test_glb_and_web_report():
         magic, ver, total_len = struct.unpack("<4sII", raw[:12])
         check("GLB 文件头为合法 glTF 2.0", (magic, ver, total_len == len(raw)), (b"glTF", 2, True))
         check("GLB 包含墙/玻璃/场地/饰面等多材质网格且三角面 > 150", glb_meta["meshes"] >= 5 and glb_meta["triangles"] > 150, True)
+        json_len = struct.unpack_from("<I", raw, 12)[0]
+        glb_doc = json.loads(raw[20:20 + json_len])
+        glb_objects = glb_doc.get("extras", {}).get("designAgent", {}).get("objects", [])
+        opening_objects = [obj for obj in glb_objects if obj.get("kind") == "opening"]
+        check(
+            "GLB 导出为门窗写入 opening 构件记录（逐层）",
+            sorted(obj.get("component_id") for obj in opening_objects),
+            ["1/C1", "1/D1", "2/C1", "2/D1"],
+        )
+        check(
+            "opening 构件带定位与宽高窗台元数据",
+            any(
+                obj.get("component_id") == "1/C1"
+                and obj.get("wall") == "W1"
+                and obj.get("opening_type") == "window"
+                and obj.get("width") == 2000
+                and obj.get("height") == 1800
+                and obj.get("sill") == 500
+                for obj in opening_objects
+            ),
+            True,
+        )
+        check("opening 构件带可拾取的材质三角面范围", all(obj.get("ranges") for obj in opening_objects), True)
 
         # 单层 plan.json 也必须带平屋面与女儿墙（曾因 is_top 只看 roofs 而漏掉）
         single = json.loads(json.dumps(f1))
@@ -4211,6 +6214,1309 @@ def test_pipeline_status():
         check("building_json 几何错误提示", "building_json" in moved_wall["nextHint"], True)
 
 
+def test_plan_budget():
+    section("限额设计：预算核对、替代项与缺价拦截")
+    import plan_budget
+
+    plan = bedroom_plan()
+    prices = {
+        "currency": "CNY",
+        "items": [
+            {"category": "地面", "code": "F01", "name": "木地板", "basis": "floor_area_all", "waste": 0, "price": 100}
+        ],
+        "fees": [],
+    }
+    over = plan_budget.check_budget(plan, prices, 1000, [
+        {"id": "A1", "name": "强化复合地板", "code": "F01", "price": 80, "waste": 0, "impact": "脚感略降，耐磨满足家用"}
+    ])
+    check("超预算状态", over["status"], "over_budget")
+    check("不宣称满足预算", over["satisfied"], False)
+    check("总价 12㎡×100", over["total"], 1200.0)
+    check("超预算金额", over["gap"], 200.0)
+    check("推荐替代项覆盖差额", over["remaining_gap"], 0.0)
+    check("替代项节省金额", over["recommended"][0]["saving"], 240.0)
+    check("替代项带影响说明", "耐磨" in over["recommended"][0]["impact"], True)
+
+    ok = plan_budget.check_budget(plan, prices, 1300)
+    check("预算充足状态", ok["status"], "satisfied")
+    check("预算充足 satisfied", ok["satisfied"], True)
+
+    zero_price = {"items": [{"code": "F01", "name": "木地板", "basis": "floor_area_all", "price": 0}]}
+    incomplete = plan_budget.check_budget(plan, zero_price, 999999)
+    check("零价报价不完整", incomplete["status"], "incomplete")
+    check("缺价不得宣称满足预算", incomplete["satisfied"], False)
+    check("缺价提示不能判定", "不能判定满足预算" in incomplete["message"], True)
+    check("列出待补单价", "木地板" in incomplete["unpriced"], True)
+
+    no_prices = plan_budget.check_budget(plan, None, 1000)
+    check("缺单价表状态", no_prices["status"], "incomplete")
+    check("缺单价表不满足预算", no_prices["satisfied"], False)
+
+    no_budget = plan_budget.check_budget(plan, prices, None)
+    check("未给预算不判定", no_budget["status"], "no_budget")
+    text = plan_budget.format_text(over)
+    check("文本含推荐替代项", "推荐替代项" in text and "强化复合地板" in text, True)
+
+    # 同一清单行的两个互斥替代项只能选一个，不能把两笔节省额叠加
+    exclusive = plan_budget.check_budget(plan, prices, 900, [
+        {"id": "A1", "name": "强化复合地板", "code": "F01", "price": 80, "waste": 0},
+        {"id": "A2", "name": "SPC 锁扣地板", "code": "F01", "price": 85, "waste": 0},
+    ])
+    check("互斥替代只推荐一项", [item["id"] for item in exclusive["recommended"]], ["A1"])
+    check("互斥替代按最终清单重算总价", exclusive["projected_total"], 960.0)
+    check("互斥替代不误报压回预算", exclusive["remaining_gap"], 60.0)
+    check("互斥替代提示仍差 60", "仍差 60" in exclusive["message"] and "可压回预算内" not in exclusive["message"], True)
+    check("替代项带报价行唯一标识", exclusive["alternatives"][0]["target"].get("line_index"), 0)
+
+    # 费用按最终直接费重算，不能直接用旧总价逐项扣节省额
+    with_fees = {
+        "currency": "CNY",
+        "items": [{"category": "地面", "code": "F01", "name": "木地板", "basis": "floor_area_all", "waste": 0, "price": 100}],
+        "fees": [{"name": "管理费", "rate": 0.1}],
+    }
+    fee_report = plan_budget.check_budget(plan, with_fees, 1000, [
+        {"id": "A1", "name": "强化复合地板", "code": "F01", "price": 80, "waste": 0},
+    ])
+    check("含费率时按最终清单重算", fee_report["projected_total"], 1056.0)
+    check("含费率时剩余差额准确", fee_report["remaining_gap"], 56.0)
+    check("含费率时仍超预算提示准确", "仍差 56" in fee_report["message"], True)
+
+    # 零价替代不能触发“可压回预算内”的结论，需确认有效单价
+    zero_alt = plan_budget.check_budget(plan, prices, 900, [
+        {"id": "Z1", "name": "免费升级地板", "code": "F01", "price": 0, "waste": 0},
+    ])
+    check("零价替代不可直接推荐", zero_alt["recommended"], [])
+    check("零价替代标记需确认", (zero_alt["alternatives"][0]["applicable"], zero_alt["alternatives"][0].get("requires_confirmation")), (False, True))
+    check("零价替代不宣称压回预算", "可压回预算内" not in zero_alt["message"], True)
+    check("零价替代保留原差额", zero_alt["remaining_gap"], 300.0)
+
+    # 替代项展示名不能当匹配目标；显式 code 必须匹配到正确报价行
+    two_line_prices = {
+        "currency": "CNY",
+        "items": [
+            {"category": "成品保护", "code": "F02", "name": "木地板保护", "basis": "lump_sum", "qty": 1, "waste": 0, "price": 360},
+            {"category": "地面", "code": "F01", "name": "木地板", "basis": "floor_area_all", "waste": 0, "price": 110},
+        ],
+        "fees": [],
+    }
+    matched = plan_budget.check_budget(plan, two_line_prices, 1500, [
+        {"id": "A1", "name": "木地板", "code": "F01", "price": 80, "waste": 0},
+    ])
+    rec = matched["recommended"][0]
+    check("替代项按显式 code 匹配正确报价行", (rec["target"]["code"], rec["target"]["old_amount"]), ("F01", 1320.0))
+    check("替代项匹配正确后重算新金额", rec["new_amount"], 960.0)
+    check("替代项匹配正确后预计总价", matched["projected_total"], 1320.0)
+    conflict_alt = plan_budget.evaluate_alternatives(
+        {"lines": [
+            {"code": "F02", "name": "木地板保护", "basis": "lump_sum", "qty": 1, "waste": 0, "price": 360, "amount": 360},
+            {"code": "F01", "name": "木地板", "basis": "floor_area_all", "qty": 12, "waste": 0, "price": 110, "amount": 1320},
+        ]},
+        [{"id": "A2", "name": "木地板改地砖", "applies_to": {"code": "F02", "basis": "floor_area_all"}, "price": 80, "waste": 0}],
+    )
+    check("显式条件冲突不匹配其他报价行", conflict_alt[0]["applicable"], False)
+
+
+def test_plan_schemes():
+    section("多方案自动生成与评估：硬约束、排序、取舍与淘汰原因")
+    import plan_schemes
+
+    base = bedroom_plan()
+    base["rooms"] = [
+        {"id": "R1", "name": "主卧", "area_m2": 12.0, "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]},
+        {"id": "R2", "name": "书房", "area_m2": 0.0, "polygon": [[0, 0], [1000, 0], [1000, 1000], [0, 1000]]},
+    ]
+    brief = {
+        "schema": "design-agent/scheme-brief@1",
+        "name": "主卧方案比选",
+        "constraints": {
+            "min_area_m2": 10, "max_area_m2": 20,
+            "required_functions": ["卧室"], "min_rooms": 1,
+            "storey_height_mm": 2800, "budget_max": 2000,
+        },
+        "objectives": {"area_fit": 0.3, "cost": 0.4, "function_match": 0.2, "room_count": 0.1},
+        "variants": [
+            {"id": "A", "name": "标准卧室", "overrides": {"room_functions": {"R1": "卧室"}}},
+            {"id": "B", "name": "改成书房", "overrides": {"room_functions": {"R1": "书房", "R2": "书房"}}},
+            {"id": "C", "name": "压缩层高", "overrides": {"room_functions": {"R1": "卧室"}, "storey_height_mm": 2400}},
+        ],
+        "prices": {
+            "currency": "CNY",
+            "items": [{"category": "地面", "code": "F01", "name": "木地板", "basis": "floor_area_all", "price": 100}],
+        },
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        out_dir = Path(tmp) / "schemes"
+        report = plan_schemes.evaluate(brief, base, Path(tmp), out_dir=str(out_dir))
+        check("评估成功", report["ok"], True)
+        check("自动生成三套候选", len(report["generated"]), 3)
+        check("候选文件已落盘", all(Path(path).is_file() for path in report["generated"]), True)
+        check("通过硬约束的方案", report["ranking"], ["A"])
+        check("推荐方案", report["recommended"], "A")
+        eliminated = {item["id"]: item["reasons"] for item in report["eliminated"]}
+        check("缺少必需功能被淘汰", any("缺少必需功能" in reason for reason in eliminated.get("B", [])), True)
+        check("层高不符被淘汰", any("层高" in reason for reason in eliminated.get("C", [])), True)
+        candidate = next(item for item in report["candidates"] if item["id"] == "A")
+        check("候选带成本", candidate["cost"], 1300.0)
+        check("候选带评分", candidate["score"] > 0, True)
+        check("候选带取舍说明", len(candidate["tradeoffs"]) > 0, True)
+        text = plan_schemes.format_text(report)
+        check("文本含淘汰原因", "淘汰方案及原因" in text and "缺少必需功能" in text, True)
+
+        # 缺价时预算上限不得通过
+        broken = json.loads(json.dumps(brief))
+        broken["prices"] = {"items": [{"code": "F01", "name": "木地板", "basis": "floor_area_all", "price": 0}]}
+        broken_report = plan_schemes.evaluate(broken, base, Path(tmp), out_dir=str(out_dir))
+        check("缺价时预算硬约束淘汰", broken_report["ranking"], [])
+        reasons = broken_report["eliminated"][0]["reasons"]
+        check("淘汰原因说明报价不完整", any("报价不完整" in reason for reason in reasons), True)
+
+    # 层高变体必须同步通高墙并保留独立矮墙，再重算工程量与成本
+    tall_base = bedroom_plan()
+    tall_base["openings"] = []
+    tall_base["storey"] = {"height": 3000}
+    for wall in tall_base["walls"]:
+        wall["height"] = 3000
+    tall_base["walls"].append(
+        {"id": "W5", "start": [1000, 1000], "end": [2000, 1000], "thickness": 200, "height": 1200}
+    )
+    tall_prices = {
+        "currency": "CNY",
+        "items": [{"category": "墙体", "code": "W01", "name": "砌体墙", "basis": "wall_volume", "price": 500}],
+    }
+    tall_brief = {
+        "schema": "design-agent/scheme-brief@1",
+        "name": "层高变体",
+        "constraints": {"storey_height_mm": 3900},
+        "variants": [{"id": "V", "name": "层高 3.9m", "overrides": {"storey_height_mm": 3900}}],
+        "prices": tall_prices,
+    }
+    expected_plan = plan_schemes._apply_overrides(tall_base, {"storey_height_mm": 3900})
+    expected_volume = pq.compute(expected_plan)["quantities"]["wall_volume"]
+    expected_cost = pq.price(pq.compute(expected_plan), tall_prices)["total"]
+    with tempfile.TemporaryDirectory() as tmp:
+        tall_report = plan_schemes.evaluate(tall_brief, tall_base, Path(tmp), out_dir=str(Path(tmp) / "tall"))
+        check("层高变体通过层高约束", tall_report["ranking"], ["V"])
+        generated_plan = json.loads(Path(tall_report["generated"][0]).read_text(encoding="utf-8"))
+        heights = {wall["id"]: wall["height"] for wall in generated_plan["walls"]}
+        check("通高墙随层高变体更新", [heights[key] for key in ("W1", "W2", "W3", "W4")], [3900, 3900, 3900, 3900])
+        check("独立矮墙保持原高", heights.get("W5"), 1200)
+        check("层高变体工程量同步重算", pq.compute(generated_plan)["quantities"]["wall_volume"], expected_volume)
+        full_only = json.loads(json.dumps(generated_plan))
+        full_only["walls"] = [wall for wall in full_only["walls"] if wall["id"] != "W5"]
+        check("四面通高墙体积按 3.9m 计算", round(pq.compute(full_only)["quantities"]["wall_volume"], 2), 10.92)
+        candidate_v = next(item for item in tall_report["candidates"] if item["id"] == "V")
+        check("层高变体成本按新工程量重算", candidate_v["cost"], expected_cost)
+
+
+def test_clash_check():
+    section("跨专业碰撞检查：梁/风管、管线/洞口、坐标视图与复检差异")
+    import clash_check
+
+    def model(duct_y=100, extra_opening=False):
+        components = [
+            {"id": "B-101", "discipline": "structure", "kind": "beam", "level": "1F",
+             "box": {"min_x": 0, "min_y": 0, "min_z": 2400, "max_x": 6000, "max_y": 300, "max_z": 2900}},
+            {"id": "D-201", "discipline": "hvac", "kind": "duct", "level": "1F",
+             "box": {"min_x": 1000, "min_y": duct_y, "min_z": 2500, "max_x": 3000, "max_y": duct_y + 300, "max_z": 2800}},
+            {"id": "P-301", "discipline": "plumbing", "kind": "pipe", "level": "1F",
+             "start": [1000, 1000, 2600], "end": [5000, 1000, 2600], "diameter": 100},
+            {"id": "O-401", "discipline": "architecture", "kind": "opening", "level": "1F",
+             "box": {"min_x": 3000, "min_y": 900, "min_z": 2500, "max_x": 3800, "max_y": 1200, "max_z": 2800}},
+        ]
+        if extra_opening:
+            components.append({
+                "id": "O-402", "discipline": "architecture", "kind": "opening", "level": "1F",
+                "box": {"min_x": 4200, "min_y": 900, "min_z": 2500, "max_x": 4600, "max_y": 1200, "max_z": 2800},
+            })
+        return {"schema": "design-agent/clash-model@1", "levels": [{"id": "1F", "elevation_mm": 0}], "components": components}
+
+    report = clash_check.check_model(model())
+    check("检出两处碰撞", report["summary"]["total"], 2)
+    beam = next(issue for issue in report["issues"] if issue["pair"] == "beam/duct")
+    check("梁风管构件编号", beam["components"], ["B-101", "D-201"])
+    check("冲突楼层", beam["level"], "1F")
+    check("冲突坐标中心", beam["location"]["x"], 2000.0)
+    check("冲突视图含楼层与中心", beam["view"]["level"], "1F")
+    check("冲突视图中心 Z", beam["view"]["center"][2], 2650.0)
+    check("重叠体积", beam["overlap_m3"], 0.12)
+    pipe = next(issue for issue in report["issues"] if issue["pair"] == "opening/pipe")
+    check("管线洞口构件编号", pipe["components"], ["P-301", "O-401"])
+    check("管线冲突视图标签", "P-301" in pipe["view"]["label"], True)
+
+    moved = clash_check.check_model(model(duct_y=2000))
+    diff = clash_check.recheck(moved, report)["diff"]
+    check("复检已消除梁风管", [issue["components"] for issue in diff["resolved"]], [["B-101", "D-201"]])
+    check("复检仍存在管线洞口", len(diff["existing"]), 1)
+    check("复检无新增", len(diff["new"]), 0)
+
+    more = clash_check.recheck(clash_check.check_model(model(duct_y=100, extra_opening=True)), moved)["diff"]
+    check("复检识别新增碰撞", sorted(issue["pair"] for issue in more["new"]), ["beam/duct", "opening/pipe"])
+    check("复检保留仍存在碰撞", len(more["existing"]), 1)
+
+    # 宿主 geometry_lint 导出的 components 可直接作为碰撞模型复检（discipline 自动补齐）
+    lint_report = {
+        "schema": "design-agent/geometry-lint@1",
+        "components": [
+            {"id": "B-101", "kind": "beam", "level": "1F", "box": model()["components"][0]["box"]},
+            {"id": "D-201", "kind": "duct", "level": "1F", "box": model()["components"][1]["box"]},
+        ],
+    }
+    from_lint = clash_check.check_model(lint_report)
+    check("geometry_lint 构件可直接碰撞检查", from_lint["summary"]["total"], 1)
+    check("缺少 discipline 时自动补齐", from_lint["issues"][0]["component_details"][0]["discipline"], "structure")
+
+    # 机电碰撞三维白模：构件带碰撞记录与复检状态，供 3D 点击回查
+    import struct
+    import clash_export_glb
+
+    with tempfile.TemporaryDirectory() as td:
+        glb_path = Path(td) / "clash.glb"
+        glb_result = clash_export_glb.export_clash_model_to_glb(model(), report, glb_path)
+        raw = glb_path.read_bytes()
+        check("碰撞 GLB 文件头为合法 glTF 2.0", raw[:4], b"glTF")
+        json_len = struct.unpack_from("<I", raw, 12)[0]
+        doc = json.loads(raw[20:20 + json_len])
+        meta = doc.get("extras", {}).get("designAgent", {})
+        objects = meta.get("objects", [])
+        check("碰撞 GLB 导出全部 MEP 构件", sorted(obj["id"] for obj in objects), ["B-101", "D-201", "O-401", "P-301"])
+        check("碰撞 GLB 标记模型类型", meta.get("modelKind"), "mep-clash")
+        beam_obj = next(obj for obj in objects if obj["id"] == "B-101")
+        check("构件记录为 mep 类型", beam_obj["kind"], "mep")
+        check(
+            "构件带类别/专业/楼层",
+            (beam_obj.get("mep_kind"), beam_obj.get("discipline"), beam_obj.get("level")),
+            ("beam", "structure", "1F"),
+        )
+        check(
+            "梁构件碰撞记录含对方编号与视图",
+            any(item["other"]["id"] == "D-201" and item["view"]["level"] == "1F" for item in beam_obj["clashes"]),
+            True,
+        )
+        duct_obj = next(obj for obj in objects if obj["id"] == "D-201")
+        check("风管构件同样记录碰撞", len(duct_obj["clashes"]), 1)
+        mesh_names = {mesh["name"] for mesh in doc.get("meshes", [])}
+        check("碰撞 GLB 按机电类别使用独立材质", {"DA_Beam", "DA_Duct", "DA_Pipe", "DA_MepOpening"} <= mesh_names, True)
+        check("GLB 导出统计构件与碰撞数", (glb_result["component_count"], glb_result["clash_count"]), (4, 2))
+
+        moved_report = clash_check.recheck(moved, report)
+        moved_glb = Path(td) / "clash-moved.glb"
+        clash_export_glb.export_clash_model_to_glb(model(duct_y=2000), moved_report, moved_glb)
+        raw_moved = moved_glb.read_bytes()
+        moved_json_len = struct.unpack_from("<I", raw_moved, 12)[0]
+        moved_doc = json.loads(raw_moved[20:20 + moved_json_len])
+        moved_beam = next(obj for obj in moved_doc["extras"]["designAgent"]["objects"] if obj["id"] == "B-101")
+        check("复检已消除碰撞在 GLB 中标为 resolved", any(item.get("diff_status") == "resolved" for item in moved_beam["clashes"]), True)
+        moved_pipe = next(obj for obj in moved_doc["extras"]["designAgent"]["objects"] if obj["id"] == "P-301")
+        check("复检仍存在碰撞在 GLB 中标为 existing", any(item.get("diff_status") == "existing" for item in moved_pipe["clashes"]), True)
+
+
+    # 复检范围与几何校验：缺失构件/漏导/空列表不能把旧碰撞判为已消除
+    def beam_duct(duct_y=100):
+        return {
+            "schema": "design-agent/clash-model@1",
+            "levels": [{"id": "1F", "elevation_mm": 0}],
+            "components": [
+                {"id": "B-101", "discipline": "structure", "kind": "beam", "level": "1F",
+                 "box": {"min_x": 0, "min_y": 0, "min_z": 2400, "max_x": 6000, "max_y": 300, "max_z": 2900}},
+                {"id": "D-201", "discipline": "hvac", "kind": "duct", "level": "1F",
+                 "box": {"min_x": 1000, "min_y": duct_y, "min_z": 2500, "max_x": 3000, "max_y": duct_y + 300, "max_z": 2800}},
+            ],
+        }
+
+    bd_prev = clash_check.check_model(beam_duct())
+
+    no_box = beam_duct()
+    del no_box["components"][1]["box"]
+    no_box_report = clash_check.check_model(no_box)
+    check("缺少包围盒构件被标记不完整", any(item["id"] == "D-201" for item in no_box_report["incomplete_components"]), True)
+    check("缺少包围盒时检查不通过", no_box_report["ok"], False)
+    no_box_recheck = clash_check.recheck(no_box_report, bd_prev)
+    check("移除包围盒不得判为已消除", no_box_recheck["diff"]["resolved"], [])
+    check("移除包围盒标记无法复核", len(no_box_recheck["diff"]["unverified"]), 1)
+    check("无法复核原因指明几何", "几何" in no_box_recheck["diff"]["unverified"][0]["unverified_reason"], True)
+    check("无法复核不返回 ok", no_box_recheck["ok"], False)
+
+    missing = beam_duct()
+    missing["components"] = [missing["components"][0]]
+    missing_report = clash_check.check_model(missing)
+    missing_recheck = clash_check.recheck(missing_report, bd_prev)
+    check("漏导风管不得判为已消除", missing_recheck["diff"]["resolved"], [])
+    check("漏导风管标记无法复核", len(missing_recheck["diff"]["unverified"]), 1)
+    check("漏导风管原因说明缺删除记录", "删除记录" in missing_recheck["diff"]["unverified"][0]["unverified_reason"], True)
+    check("漏导风管不返回 ok", missing_recheck["ok"], False)
+
+    empty_report = clash_check.check_model({"schema": "design-agent/clash-model@1", "components": []})
+    empty_recheck = clash_check.recheck(empty_report, bd_prev)
+    check("空构件列表不得判为已消除", empty_recheck["diff"]["resolved"], [])
+    check("空构件列表标记无法复核", len(empty_recheck["diff"]["unverified"]), 1)
+    check("空构件列表不返回 ok", empty_recheck["ok"], False)
+
+    deleted = beam_duct()
+    deleted["components"] = [deleted["components"][0]]
+    deleted["deleted_components"] = [{"id": "D-201", "reason": "风管改道取消"}]
+    deleted_report = clash_check.check_model(deleted)
+    check("模型记录删除构件", deleted_report["deleted_components"], ["D-201"])
+    deleted_recheck = clash_check.recheck(deleted_report, bd_prev)
+    check("有明确删除记录才关闭旧碰撞", [item["components"] for item in deleted_recheck["diff"]["resolved"]], [["B-101", "D-201"]])
+    check("明确删除不残留无法复核", deleted_recheck["diff"]["unverified"], [])
+    check("明确删除后复检通过", deleted_recheck["ok"], True)
+
+    narrow_rules = clash_check.check_model(beam_duct(duct_y=2000), rules=["pipe:opening"])
+    narrow_recheck = clash_check.recheck(narrow_rules, bd_prev)
+    check("规则未覆盖不得判为已消除", narrow_recheck["diff"]["resolved"], [])
+    check("规则未覆盖标记无法复核", len(narrow_recheck["diff"]["unverified"]), 1)
+
+    # 连续两轮漏导构件：上一轮无法复核必须带入下一轮，不能第二轮误返回通过
+    first_missing = clash_check.recheck(missing_report, bd_prev)
+    check("第一轮漏导标记无法复核", len(first_missing["diff"]["unverified"]), 1)
+    second_missing = clash_check.recheck(clash_check.check_model(missing), first_missing)
+    check("连续第二轮漏导仍标记无法复核", len(second_missing["diff"]["unverified"]), 1)
+    check("连续第二轮漏导不得判为已消除", second_missing["diff"]["resolved"], [])
+    check("连续第二轮漏导不返回 ok", second_missing["ok"], False)
+    recovered = clash_check.recheck(clash_check.check_model(beam_duct(duct_y=2000)), second_missing)
+    check("恢复构件几何后旧碰撞才关闭", len(recovered["diff"]["resolved"]), 1)
+    check("恢复构件几何后不再无法复核", recovered["diff"]["unverified"], [])
+    check("恢复构件几何后复检通过", recovered["ok"], True)
+
+
+    # 阈值变化：每条旧碰撞保留检出阈值，连续复检不能因上一轮报告阈值被覆盖而误判已消除
+    threshold_initial = clash_check.check_model(beam_duct(), min_volume_mm3=1.0)
+    high_min = 200_000_000.0
+    threshold_high = clash_check.check_model(beam_duct(), min_volume_mm3=high_min)
+    first_high = clash_check.recheck(threshold_high, threshold_initial)
+    check("阈值提高首轮标记无法复核", len(first_high["diff"]["unverified"]), 1)
+    check("阈值提高首轮不得判为已消除", first_high["diff"]["resolved"], [])
+    check("阈值提高首轮不返回 ok", first_high["ok"], False)
+    second_high = clash_check.recheck(
+        clash_check.check_model(beam_duct(), min_volume_mm3=high_min), first_high
+    )
+    check("连续复检阈值仍高不得判为已消除", second_high["diff"]["resolved"], [])
+    check("连续复检阈值仍高保持无法复核", len(second_high["diff"]["unverified"]), 1)
+    check("连续复检阈值仍高不返回 ok", second_high["ok"], False)
+    check("连续复检保留原检出阈值", second_high["diff"]["unverified"][0].get("detected_min_volume_mm3"), 1.0)
+    restored_threshold = clash_check.recheck(
+        clash_check.check_model(beam_duct(duct_y=2000), min_volume_mm3=1.0), second_high
+    )
+    check("恢复原阈值且构件确实分离才关闭旧碰撞", len(restored_threshold["diff"]["resolved"]), 1)
+    check("恢复原阈值后不再无法复核", restored_threshold["diff"]["unverified"], [])
+    check("恢复原阈值且分离后复检通过", restored_threshold["ok"], True)
+
+
+def test_client_feedback():
+    section("客户意见整改：来源解析、定位、重复合并、互斥要求与前后对照")
+    import client_feedback
+
+    plan = {
+        "schema": "design-agent/plan@1",
+        "rooms": [
+            {"id": "R1", "name": "客厅", "area_m2": 24.0, "polygon": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]},
+            {"id": "R2", "name": "主卧", "area_m2": 14.0, "polygon": [[6000, 0], [10000, 0], [10000, 3500], [6000, 3500]]},
+        ],
+    }
+    items = [
+        {"source": "chat_screenshot", "text": "[客厅] 把沙发背景墙换成木饰面", "file": "chat.png"},
+        {"source": "chat", "text": "客厅：把沙发背景墙换成木饰面", "file": "chat2.png"},
+        {"source": "minutes", "text": "主卧：保留衣柜"},
+        {"source": "minutes", "text": "主卧：拆除衣柜"},
+        {"source": "pdf_annotation", "text": "厨房门改为推拉门", "page": 4, "rect": [100, 120, 300, 180]},
+    ]
+    ledger = client_feedback.build_ledger(items, plan)
+    check("原始意见数", ledger["summary"]["total_raw"], 5)
+    check("重复意见合并后条数", ledger["summary"]["total_items"], 4)
+    check("合并重复数量", ledger["summary"]["merged_duplicates"], 1)
+    check("互斥要求组数", ledger["summary"]["conflicts"], 1)
+    check("可定位意见数", ledger["summary"]["locatable"], 3)
+    living = next(item for item in ledger["items"] if "木饰面" in item["raw_text"])
+    check("客厅定位到房间", living["location"]["room_name"], "客厅")
+    check("客厅定位坐标", living["location"]["center_mm"], [3000.0, 2000.0])
+    check("重复来源被合并记录", len(living["merged_from"]), 1)
+    conflict = ledger["conflicts"][0]
+    check("互斥要求涉及衣柜", conflict["target"], "衣柜")
+    check("互斥原因为保留与删除", "保留" in conflict["reason"] and "删除" in conflict["reason"], True)
+    check("冲突双方均标记", len(conflict["items"]), 2)
+    pdf = next(item for item in ledger["items"] if item["source"] == "pdf_annotation")
+    check("PDF 批注保留页码", pdf["source_ref"]["page"], 4)
+    check("PDF 批注保留矩形", pdf["source_ref"]["rect"], [100, 120, 300, 180])
+    check("未定位意见标记", pdf["locatable"], False)
+    report = client_feedback.render_report(ledger)
+    check("对照表含前后对照", "整改前后对照" in report and "| 编号 |" in report, True)
+    check("对照表单列互斥要求", "互斥要求" in report and "需客户确认" in report, True)
+    check("对照表含合并说明", "已合并的重复意见" in report, True)
+
+    # PDF 批注直接提取：页码、矩形、类型与作者
+    from pypdf import PdfWriter
+    from pypdf.annotations import FreeText
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf_path = Path(tmp) / "批注.pdf"
+        writer = PdfWriter()
+        writer.add_blank_page(width=400, height=300)
+        writer.add_annotation(
+            page_number=0,
+            annotation=FreeText(text="主卧：拆除衣柜", rect=(10, 20, 200, 60), font="Arial"),
+        )
+        with open(pdf_path, "wb") as stream:
+            writer.write(stream)
+        annotations = client_feedback.extract_pdf_annotations(pdf_path)
+        check("PDF 批注条数", len(annotations), 1)
+        check("PDF 批注页码从 1 起", annotations[0]["page"], 1)
+        check("PDF 批注类型", annotations[0]["annotation_type"], "FreeText")
+        check("PDF 批注矩形", annotations[0]["rect"], [10.0, 20.0, 200.0, 60.0])
+        pdf_ledger = client_feedback.build_ledger(annotations, plan)
+        check("PDF 批注定位到房间", pdf_ledger["items"][0]["location"]["room_name"], "主卧")
+        check("PDF 批注动作解析", pdf_ledger["items"][0]["action"], "remove")
+        check("PDF 批注保留来源文件", pdf_ledger["items"][0]["source_ref"]["file"].endswith("批注.pdf"), True)
+
+
+def test_project_delivery():
+    section("项目自动交付中心：缺件、旧版报价错配、命名归档与交付目录")
+    import hashlib
+    from PIL import Image
+    import project_delivery as pdel
+
+    def quote_payload(price=100):
+        total = round(8 * price, 2)
+        return {
+            "complete": True, "totalLabel": "合计", "currency": "CNY", "note": "",
+            "lines": [{
+                "category": "地面", "code": "F01", "name": "地砖铺贴", "spec": "600×600",
+                "unit": "㎡", "basis": "floor_area_all", "basisLabel": "全部地面面积",
+                "qty": 8, "waste": 0, "price": price, "amount": total, "gap": "",
+            }],
+            "subtotal": total, "fees": [], "total": total, "missing": [],
+            "coverage": {"total": 1, "priced": 1, "unpriced": [], "lumpSum": 0, "inferredBasis": 0},
+        }
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        report_dir = root / ".design-agent" / "report"
+        report_dir.mkdir(parents=True)
+        plan = {
+            "schema": "design-agent/plan@1",
+            "bounds": {"width": 4000, "depth": 3000},
+            "storey": {"height": 3000, "height_source": "plan", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000},
+                {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000},
+                {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000},
+                {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000},
+            ],
+            "rooms": [{"id": "R1", "name": "客厅", "area_m2": 8, "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]}],
+        }
+        plan_path = report_dir / "plan.json"
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        plan_hash = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+        profile = {
+            "schema": "design-agent/project@1", "name": "测试项目",
+            "plan_file": str(plan_path.resolve()), "plan_sha256": plan_hash,
+            "storey_height_mm": 3000, "storey_height_source": "plan", "storey_height_status": "confirmed",
+        }
+        (report_dir / "project.json").write_text(json.dumps(profile, ensure_ascii=False), encoding="utf-8")
+        (report_dir / "codecheck.json").write_text(json.dumps({
+            "plan": str(plan_path.resolve()), "planSha256": plan_hash,
+            "storeyHeight": 3000, "heightStatus": "confirmed", "findings": [{"status": "pass"}],
+        }, ensure_ascii=False), encoding="utf-8")
+        quote = quote_payload()
+        quantity = {
+            "schema": "design-agent/quantity@1",
+            "source": {"plan": str(plan_path.resolve()), "planSha256": plan_hash},
+            "parameters": {"storey_height": 3000, "storey_height_status": "confirmed"},
+            "quantities": {"floor_area_all": 8},
+            "quote": quote,
+        }
+        (report_dir / "quantity.json").write_text(json.dumps(quantity, ensure_ascii=False), encoding="utf-8")
+        result_for_xlsx = {
+            "rooms": [], "quantities": {"floor_area_all": 8}, "door_schedule": {}, "window_schedule": {},
+            "assumptions": [], "parameters": {"storey_height": 3000, "storey_height_status": "confirmed", "storey_height_source": "plan"},
+        }
+        pq.write_xlsx(report_dir / "quote.xlsx", str(plan_path), result_for_xlsx, quote)
+        Image.new("RGB", (5, 5)).save(report_dir / "moodboard.png")
+        (report_dir / "renders").mkdir()
+        Image.new("RGB", (5, 5)).save(report_dir / "renders" / "客厅.png")
+        import build_web_report
+        (report_dir / "deck.json").write_text(json.dumps({
+            "title": "测试", "project_profile": str((report_dir / "project.json").resolve()),
+            "quantity_json": str((report_dir / "quantity.json").resolve()),
+        }, ensure_ascii=False), encoding="utf-8")
+        build_web_report.build_html(report_dir / "deck.json", out_override=str(report_dir / "方案汇报.html"))
+
+        result = pdel.build_delivery(root, report_dir, with_quote=True, out_dir=root / "交付归档", name="测试项目")
+        check("完整交付包可归档", result["ready"], True)
+        check("交付目录已生成", bool(result["delivery_dir"] and (root / result["delivery_dir"]).is_dir()), True)
+        check("交付清单已生成", bool(result["index_path"] and (root / result["index_path"]).is_file()), True)
+        names = [item["delivery_name"] for item in result["files"]]
+        check("自动命名报价单", any(name.startswith("测试项目_报价单_") and name.endswith(".xlsx") for name in names), True)
+        check("自动命名效果图", any(name.startswith("测试项目_效果图_") for name in names), True)
+        manifest = json.loads((root / result["manifest_path"]).read_text(encoding="utf-8"))
+        check("交付清单 schema", manifest["schema"], "design-agent/delivery-manifest@1")
+        index_text = (root / result["index_path"]).read_text(encoding="utf-8")
+        check("交付目录含文件表", "交付文件" in index_text and "测试项目_报价单_" in index_text, True)
+
+        # 旧版报价替换当前文件：必须指出错配文件与重建步骤，且不归档
+        old_plan = root / "old.plan.json"
+        old_plan.write_text(json.dumps({**plan, "storey": {"height": 2800, "height_source": "plan", "height_status": "confirmed"}}, ensure_ascii=False), encoding="utf-8")
+        old_result = dict(result_for_xlsx)
+        old_result["parameters"] = {"storey_height": 2800, "storey_height_status": "confirmed", "storey_height_source": "plan"}
+        pq.write_xlsx(report_dir / "quote.xlsx", str(old_plan), old_result, quote)
+        bad = pdel.build_delivery(root, report_dir, with_quote=True, out_dir=root / "交付归档", name="测试项目", dry_run=True)
+        check("旧版报价导致不可交付", bad["ready"], False)
+        mismatch = next((item for item in bad["mismatched"] if item["path"].endswith("quote.xlsx")), None)
+        check("指出错配报价文件", mismatch is not None, True)
+        check("错配原因指向旧版/版本过期", bool(mismatch and ("旧版" in mismatch["reason"] or "过期" in mismatch["reason"])), True)
+        check("给出重建步骤", bool(mismatch and any("plan_quantity.py" in step for step in mismatch["rebuild_steps"])), True)
+        check("错配时不写归档目录", len(list((root / "交付归档").glob("*_v2"))) == 0, True)
+
+        # 缺件检查：空目录明确列出缺失阶段
+        empty = pdel.build_delivery(root, root / "empty-report", dry_run=True)
+        check("空目录缺件阻断", empty["ready"], False)
+        check("列出缺失阶段", len(empty["missing"]) > 0, True)
+        check("缺件给出下一步", bool(empty["next_steps"]), True)
+
+        # 变更后 stale 旧成果未重算时不得归档
+        (report_dir / "quote.xlsx").unlink()
+        pq.write_xlsx(report_dir / "quote.xlsx", str(plan_path), result_for_xlsx, quote)
+        manifest_dir = root / ".design-agent" / "versions" / "v_change"
+        manifest_dir.mkdir(parents=True)
+        stale_file = report_dir / "renders" / "客厅.png"
+        (manifest_dir / "manifest.json").write_text(json.dumps({
+            "schema": "design-agent/change-version@1", "version_id": "v_change",
+            "created_at": "2099-01-01T00:00:00", "stale": [str(stale_file)],
+        }, ensure_ascii=False), encoding="utf-8")
+        stale_result = pdel.build_delivery(root, report_dir, with_quote=True, out_dir=root / "交付归档", dry_run=True)
+        check("过期旧成果阻断交付", stale_result["ready"], False)
+        check("列出过期旧成果", any(item["path"].endswith("客厅.png") for item in stale_result["stale"]), True)
+
+
+
+def test_delivery_stale_versions():
+    section("交付中心：过期清单按活动版本与内容哈希判定，回滚后重算")
+    import hashlib
+    import project_change
+    import project_delivery as pdel
+
+    def setup():
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        plans_dir = root / ".design-agent" / "plans"
+        report_dir = root / ".design-agent" / "report"
+        plans_dir.mkdir(parents=True)
+        report_dir.mkdir(parents=True)
+        plan = {
+            "schema": "design-agent/plan@1", "level": 1,
+            "storey": {"height": 3000},
+            "walls": [{"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000}],
+            "openings": [], "rooms": [],
+        }
+        plan_path = plans_dir / "plan.plan.json"
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        plan_hash = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+        profile_path = root / ".design-agent" / "project.json"
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "storey_height_mm": 3000,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+            "plan_file": str(plan_path.resolve()),
+            "plan_sha256": plan_hash,
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        quantity_path = report_dir / "quantity.json"
+        quantity_path.write_text(json.dumps({
+            "schema": "design-agent/quantity@1",
+            "source": {"plan": str(plan_path.resolve()), "planSha256": plan_hash},
+            "parameters": {"storey_height": 3000, "storey_height_status": "confirmed"},
+            "quantities": {"floor_area_all": 8},
+        }, ensure_ascii=False), encoding="utf-8")
+        return tmp, root, profile_path, plan_path, quantity_path
+
+    # 1) 仅改 mtime 不能把过期清单归零；回滚后重新计算过期状态
+    tmp, root, profile_path, plan_path, quantity_path = setup()
+    try:
+        applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_one")
+        check("单次变更应用成功", applied["ok"], True)
+        new_hash = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+        stale = pdel._stale_from_versions(root, plan_path, new_hash)
+        check("变更后列出过期工程量", [item["path"] for item in stale], [".design-agent/report/quantity.json"])
+        future = time.time() + 5
+        os.utime(quantity_path, (future, future))
+        mtime_only = pdel._stale_from_versions(root, plan_path, new_hash)
+        check("仅修改时间不归零过期清单", len(mtime_only), 1)
+        check("过期原因指明内容未变", "内容与变更时一致" in mtime_only[0]["reason"], True)
+        rolled = project_change.rollback_change(root, "v_one")
+        check("回滚成功", rolled["ok"], True)
+        restored_hash = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+        after_rollback = pdel._stale_from_versions(root, plan_path, restored_hash)
+        check("回滚后过期清单重算归零", after_rollback, [])
+    finally:
+        tmp.cleanup()
+
+    # 2) 真正按当前平面重算后的成果不再判过期
+    tmp, root, profile_path, plan_path, quantity_path = setup()
+    try:
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_refresh")
+        new_hash = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+        check("重算前仍过期", len(pdel._stale_from_versions(root, plan_path, new_hash)), 1)
+        quantity_path.write_text(json.dumps({
+            "schema": "design-agent/quantity@1",
+            "source": {"plan": str(plan_path.resolve()), "planSha256": new_hash},
+            "parameters": {"storey_height": 3900, "storey_height_status": "confirmed"},
+            "quantities": {"floor_area_all": 8},
+            "recomputed": True,
+        }, ensure_ascii=False), encoding="utf-8")
+        check("按当前平面重算后不再过期", pdel._stale_from_versions(root, plan_path, new_hash), [])
+    finally:
+        tmp.cleanup()
+
+    # 3) 回滚旧版本时保留其他未撤销版本的影响
+    tmp, root, profile_path, plan_path, quantity_path = setup()
+    try:
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 3900}, version_id="v_first")
+        project_change.apply_change(root, profile_path, {"storey_height_mm": 4200}, version_id="v_second")
+        current_hash = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+        both = pdel._stale_from_versions(root, plan_path, current_hash)
+        check("多活动版本只列一项过期", len(both), 1)
+        check("过期归属最新活动版本", both[0]["version_id"], "v_second")
+        rolled_first = project_change.rollback_change(root, "v_first")
+        check("回滚旧版本不覆盖后续变更", json.loads(plan_path.read_text(encoding="utf-8"))["storey"]["height"], 4200)
+        check("回滚结果记录跳过项", any(item.endswith("plan.plan.json") for item in rolled_first.get("skipped") or []), True)
+        still = pdel._stale_from_versions(root, plan_path, current_hash)
+        check("回滚旧版本后保留新版本过期影响", [(item["version_id"], item["path"]) for item in still],
+              [("v_second", ".design-agent/report/quantity.json")])
+        project_change.rollback_change(root, "v_second")
+        final_hash = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+        check("全部撤销后过期清单归零", pdel._stale_from_versions(root, plan_path, final_hash), [])
+    finally:
+        tmp.cleanup()
+
+
+def test_plan_evidence():
+    section("构件证据台账：平面/门窗表/立面来源、定位与冲突")
+    import plan_evidence
+
+    plan = {
+        "schema": "design-agent/plan@1",
+        "source": {"file": "测试.dxf"},
+        "storey": {"height": 2800, "height_source": "plan", "height_status": "confirmed"},
+        "walls": [{"id": "W1", "start": [0, 0], "end": [10000, 0], "thickness": 200, "height": 2800}],
+        "openings": [
+            {"id": "O1", "type": "window", "code": "C1515", "wall": "W1", "offset": 1000,
+             "width": 1500, "height": 1500, "sill": 900, "sill_source": "elevation", "height_source": "elevation",
+             "elevation_source": "南立面.dxf", "elevation_frame": "frame-3", "elevation_frame_label": "南立面图",
+             "elevation_title": "1-2 立面图"},
+            {"id": "O2", "type": "door", "code": "M0921", "wall": "W1", "offset": 5000,
+             "width": 900, "height": 2100, "sill": 0},
+        ],
+    }
+    schedule_entries = [
+        {"code": "C1515", "width": 1800, "height": 1500, "count": 1},
+        {"code": "M0921", "width": 900, "height": 2100, "count": 1},
+        {"code": "C1212", "width": 1200, "height": 1200, "count": 1},
+    ]
+    report = plan_evidence.build_evidence(plan, schedule_entries=schedule_entries, source="测试.dxf")
+    check("证据台账 schema", report["schema"], "design-agent/component-evidence@1")
+    check("构件数量", report["summary"]["components"], 2)
+    check("已匹配构件数", report["summary"]["matched"], 1)
+    check("冲突构件数", report["summary"]["conflicts"], 1)
+    window = next(item for item in report["components"] if item["opening_id"] == "O1")
+    check("构件编号含楼层", window["component_id"], "1/O1")
+    check("定位到所在墙", window["location"]["wall"], "W1")
+    check("定位沿墙范围", window["location"]["span_mm"], [1000, 2500])
+    check("宽度冲突被记录", window["conflicts"][0]["field"], "width")
+    check("冲突给出平面与门窗表值", (window["conflicts"][0]["plan"], window["conflicts"][0]["schedule"]), (1500, 1800))
+    check("窗台来源为立面", window["values"]["sill"]["source"], "elevation")
+    check("窗台来源列表含 elevation", window["values"]["sill"]["sources"], ["plan", "elevation"])
+    check("高度来源列表含 elevation", window["values"]["height"]["sources"], ["plan", "schedule", "elevation"])
+    kinds = [entry["kind"] for entry in window["sources"]]
+    check("构件来源含平面/门窗表/立面", kinds, ["plan", "schedule", "elevation"])
+    elev_source = next(entry for entry in window["sources"] if entry["kind"] == "elevation")
+    check("立面来源记录文件/图幅/图名", (elev_source["file"], elev_source["frame"], elev_source["frame_label"], elev_source["title"]), ("南立面.dxf", "frame-3", "南立面图", "1-2 立面图"))
+    check("漏项进入 issues", any(issue["kind"] == "missing_in_plan" and issue["code"] == "C1212" for issue in report["issues"]), True)
+    check("存在冲突时 ok=False", report["ok"], False)
+    check("尺寸冲突不重复计数", len([issue for issue in report["issues"] if issue["kind"] == "size_mismatch"]), 1)
+    text = plan_evidence.format_text(report)
+    check("文本含来源明细", "来源明细" in text and "窗台" in text, True)
+    check("文本含冲突信息", "宽度冲突" in text, True)
+    check("文本含立面来源文件与图幅", "立面来源：南立面.dxf" in text and "南立面图" in text, True)
+
+    # 使用 plan 内嵌 opening_evidence（plan_extract 写入）时不传 source 也能还原来源
+    embedded = json.loads(json.dumps(plan))
+    embedded["opening_evidence"] = {
+        "schema": "design-agent/opening-evidence@1",
+        "evidence": [
+            {"code": "C1515", "floor": "1", "opening_id": "O1", "sources": [
+                {"kind": "plan", "width": 1500, "height": 1500, "sill": 900},
+                {"kind": "schedule", "code": "C1515", "width": 1500, "height": 1500, "count": 1},
+            ]},
+        ],
+        "issues": [],
+    }
+    embedded_report = plan_evidence.build_evidence(embedded)
+    embedded_window = next(item for item in embedded_report["components"] if item["opening_id"] == "O1")
+    check("内嵌证据还原门窗表来源", any(entry["kind"] == "schedule" for entry in embedded_window["sources"]), True)
+    check("内嵌证据无冲突时 matched", embedded_window["status"], "matched")
+    check("无门窗表来源的构件为 plan_only", next(item for item in embedded_report["components"] if item["opening_id"] == "O2")["status"], "plan_only")
+
+    # 整楼：按楼层区分构件编号
+    building = {
+        "schema": "design-agent/building@1",
+        "floors": [
+            {"level": 1, "plan": plan},
+            {"level": 2, "plan": {**plan, "openings": [dict(plan["openings"][0], id="O1")]}},
+        ],
+    }
+    building_report = plan_evidence.build_evidence(building)
+    ids = [item["component_id"] for item in building_report["components"]]
+    check("整楼构件按楼层编号", ids, ["1/O1", "1/O2", "2/O1"])
+
+
+def test_round9_height_stairs_columns():
+    section("第九轮：层高变更同步楼梯/柱高规则统一、默认层高待确认、标高冲突拦截与回滚保护")
+    import copy
+    import plan_building
+    import plan_elevation as pe
+    import plan_glb_verify as gv
+    import plan_model_pipeline as pmp
+    import plan_revise as pvr
+    import plan_storey
+    import plan_vertical
+    import project_change
+
+    def make_stair(height=2800, far=5600):
+        stair, _warnings = plan_vertical.layout_stair("y", 0, 2400, 0, far, 1, 280, height, sid="S1")
+        return json.loads(json.dumps(stair))
+
+    def stair_plan(height=2800, storey_status="pending", storey_source="default"):
+        corners = [[0, 0], [2400, 0], [2400, 5600], [0, 5600]]
+        return {
+            "schema": "design-agent/plan@1", "level": 1,
+            "storey": {"height": height, "height_source": storey_source, "height_status": storey_status},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": height} for i, pt in enumerate(corners)],
+            "columns": [
+                {"id": "C1", "center": [300, 300], "width": 200, "depth": 200, "height": height, "height_source": "storey"},
+                {"id": "C2", "center": [600, 300], "width": 200, "depth": 200, "height": height, "height_source": "manual"},
+                {"id": "C3", "center": [900, 300], "width": 200, "depth": 200, "height": 1500, "height_source": "storey"},
+                {"id": "C4", "center": [1200, 300], "width": 200, "depth": 200, "height": 1500},
+                {"id": "C5", "center": [1500, 300], "width": 200, "depth": 200, "height": height},
+                {"id": "C6", "center": [1800, 300], "width": 200, "depth": 200, "height": 1500, "height_source": "unknown"},
+            ],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": corners}],
+            "stairs": [make_stair(height)],
+            "openings": [],
+        }
+
+    # 1. 立面校准入口与变更工具共用柱高来源/冲突规则，并同步重排楼梯
+    plan = stair_plan(2800, "confirmed", "user")
+    warnings = []
+    pe.update_plan_storey_height(plan, 3000, warnings, source="user", status="confirmed")
+    cols = {column["id"]: column for column in plan["columns"]}
+    check("柱高统一：自动柱随层高同步", (cols["C1"]["height"], cols["C5"]["height"], cols["C5"].get("height_source")), (3000, 3000, "storey"))
+    check("柱高统一：显式来源柱保留", (cols["C2"]["height"], cols["C2"].get("height_source")), (2800, "manual"))
+    check("柱高统一：标 storey 但异高柱保留并提示", (cols["C3"]["height"], any("柱 C3" in item and "请核实" in item for item in warnings)), (1500, True))
+    check("柱高统一：无来源异高柱保留并提示", (cols["C4"]["height"], any("柱 C4" in item for item in warnings)), (1500, True))
+    check("柱高统一：未知来源异高柱保留并提示", (cols["C6"]["height"], any("柱 C6" in item for item in warnings)), (1500, True))
+    stair = plan["stairs"][0]
+    last_top = max(step["z1"] for flight in stair["flights"] for step in flight["steps"])
+    check("层高调整重排楼梯踏步", (stair["risers"], abs(stair["risers"] * stair["riser_height"] - 3000) < 1.5,
+                                  abs(last_top + stair["riser_height"] - 3000) < 1.0), (18, True, True))
+    check("层高调整同步房间楼梯洞", any(cut["stair"] == "S1" for cut in plan["rooms"][0].get("stair_cuts") or []), True)
+
+    # confirm=False 保留默认待确认状态，只改几何/数值
+    pending_plan = stair_plan(2800, "pending", "default")
+    plan_storey.apply_storey_height(pending_plan, 2800, confirm=False)
+    check("未确认入口保留默认待确认状态",
+          (pending_plan["storey"]["height_source"], pending_plan["storey"]["height_status"]), ("default", "pending"))
+    plan_storey.apply_storey_height(pending_plan, 3000, source="user", status="confirmed", confirm=True)
+    check("显式层高确认后来源为人工", (pending_plan["storey"]["height"], pending_plan["storey"]["height_source"],
+                                        pending_plan["storey"]["height_status"]), (3000, "user", "confirmed"))
+
+    # 2. 变更预览与应用都返回具体柱构件提示，并同步楼梯；撤销恢复原始字节
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        root = Path(tmp.name)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        plan_path = plans_dir / "active.L1.plan.json"
+        profile_path = root / ".design-agent" / "project.json"
+        base_plan = stair_plan(2800, "confirmed", "user")
+        plan_path.write_text(json.dumps(base_plan, ensure_ascii=False), encoding="utf-8")
+        original_bytes = plan_path.read_bytes()
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1", "plan_file": str(plan_path.resolve()),
+            "plan_sha256": project_change._sha256(plan_path),
+            "storey_height_mm": 2800, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        preview = project_change.compute_impact(root, profile_path, {"storey_height_mm": 3000})
+        check("预览返回具体柱构件提示", (any("柱 C3" in item for item in preview["warnings"]),
+                                          any("柱 C4" in item for item in preview["warnings"])), (True, True))
+        applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 3000}, "A_stair")
+        after_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        after_stair = after_plan["stairs"][0]
+        after_last = max(step["z1"] for flight in after_stair["flights"] for step in flight["steps"])
+        check("应用变更同步重排楼梯并返回柱提示",
+              (applied["ok"], after_stair["risers"], abs(after_last + after_stair["riser_height"] - 3000) < 1.0,
+               any("柱 C4" in item for item in applied["warnings"])), (True, 18, True, True))
+        rolled = project_change.rollback_change(root, "A_stair")
+        check("楼梯与柱高变更撤销恢复原始字节", (rolled["ok"], plan_path.read_bytes() == original_bytes), (True, True))
+    finally:
+        tmp.cleanup()
+
+    # 3. 显式层高优先时不引入被拒绝的立面层高/来源/汇总
+    f1 = stair_plan(3000, "confirmed", "user")
+    f2 = stair_plan(3000, "confirmed", "user")
+    for item in (f1, f2):
+        item["stairs"] = []
+        item["rooms"] = []
+    building = {
+        "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+        "floors": [
+            {"level": 1, "height": 3000, "elevation": 0.0, "plan": f1},
+            {"level": 2, "height": 3000, "elevation": 3000.0, "plan": f2},
+        ],
+        "assumptions": ["显式层高 3000"],
+    }
+    view = {"vertical": {"stack_levels": [0, 3600, 7200]}}
+    pe.apply_elevations_to_building(building, [view], apply_heights=False)
+    check("显式优先：不覆盖楼层标高/层高/汇总/来源",
+          (building["storey"], [(f["height"], f["elevation"], f.get("elevation_source")) for f in building["floors"]],
+           building["assumptions"]),
+          ({"height": 3000}, [(3000, 0.0, None), (3000, 3000.0, None)], ["显式层高 3000"]))
+    calibrated = copy.deepcopy(building)
+    pe.apply_elevations_to_building(calibrated, [view])
+    check("对照：有立面依据时才按标高链校准", (calibrated["storey"]["height"], calibrated["floors"][1]["height"],
+                                              calibrated["floors"][1].get("elevation_source")), (3600, 3600, "elevation"))
+
+    # 4. 楼层竖向连续性冲突：重叠/断开拦截，错层/非通高墙不强制
+    def example_plan(height):
+        corners = [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": 1,
+            "storey": {"height": height, "height_source": "user", "height_status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "height": height, "thickness": 200} for i, pt in enumerate(corners)],
+            "openings": [{"id": "D1", "wall": "W1", "type": "door", "offset": 700, "width": 900, "height": 2100, "sill": 0}],
+            "columns": [{"id": "C0", "center": [2000, 2000], "width": 400, "depth": 300, "height": height}],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[100, 100], [5900, 100], [5900, 3900], [100, 3900]], "area_m2": 22.04}],
+        }
+
+    def two_floor_building(h1, h2, elevation2):
+        return {
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": h1},
+            "floors": [
+                {"level": 1, "height": h1, "elevation": 0.0, "plan": example_plan(h1)},
+                {"level": 2, "height": h2, "elevation": elevation2, "plan": example_plan(h2)},
+            ],
+        }
+
+    overlap_building = two_floor_building(3900, 3000, 3000.0)
+    gap_building = two_floor_building(2600, 3000, 3000.0)
+    contiguous_building = two_floor_building(3900, 3000, 3900.0)
+    overlap_conflicts = plan_storey.building_elevation_conflicts(overlap_building)
+    gap_conflicts = plan_storey.building_elevation_conflicts(gap_building)
+    check("标高连续性：识别墙体重叠 900 mm", (len(overlap_conflicts), overlap_conflicts[0]["kind"], overlap_conflicts[0]["deviation_mm"]),
+          (1, "overlap", 900.0))
+    check("标高连续性：识别墙体断开 400 mm", (len(gap_conflicts), gap_conflicts[0]["kind"], gap_conflicts[0]["deviation_mm"]),
+          (1, "gap", -400.0))
+    check("标高连续性：连续楼层无冲突", plan_storey.building_elevation_conflicts(contiguous_building), [])
+    split_building = copy.deepcopy(overlap_building)
+    split_building["floors"][1]["elevation_source"] = "user"
+    check("标高连续性：明确错层来源不强制连续", plan_storey.building_elevation_conflicts(split_building), [])
+    partial_building = copy.deepcopy(overlap_building)
+    for wall in partial_building["floors"][0]["plan"]["walls"]:
+        wall["height"] = 1200
+    check("标高连续性：下层仅有非通高墙不强制连续", plan_storey.building_elevation_conflicts(partial_building), [])
+    _, _, blockers_overlap, _ = pmp.prepare_source(overlap_building)
+    check("建模验收：标高冲突进入 blockers", any("不连续" in item and "重叠 900" in item for item in blockers_overlap), True)
+    _, _, blockers_split, _ = pmp.prepare_source(split_building)
+    check("建模验收：明确错层不拦截", [item for item in blockers_split if "不连续" in item], [])
+
+    # 5. 验收核对楼梯总升高/末级/成品网格；旧踏步与新层高不一致必须拦截
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        root = Path(tmp.name)
+        plan = example_plan(3000)
+        plan["stairs"] = [make_stair(2800)]
+        stale_path = root / "stale.plan.json"
+        stale_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        stale_report = pmp.run_pipeline(stale_path, root / "stale_job")
+        check("楼梯未随层高重排时验收拦截", (stale_report["readyToDeliver"],
+                                              any("楼梯 S1" in item for item in stale_report["blockers"])), (False, True))
+        plan["stairs"] = [make_stair(2800)]
+        plan["storey"]["height"] = 2800
+        for wall in plan["walls"]:
+            wall["height"] = 2800
+        plan["storey"]["height_source"] = "user"
+        plan_storey.apply_storey_height(plan, 3000, source="user", status="confirmed")
+        fixed_path = root / "fixed.plan.json"
+        fixed_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        fixed_report = pmp.run_pipeline(fixed_path, root / "fixed_job")
+        check("楼梯重排后自动验收通过", (fixed_report["readyToDeliver"], fixed_report["blockers"]), (True, []))
+        _, _, _ = gv.read_meshes(root / "fixed_job" / "model.glb")
+        verified = gv.verify_model(json.loads((root / "fixed_job" / "source.plan.json").read_text(encoding="utf-8")),
+                                   root / "fixed_job" / "model.glb")
+        ids = {item["id"]: item["status"] for item in verified["results"]}
+        check("验收结果包含楼梯总升高/末级/网格顶点",
+              (ids.get("1:stair:S1:total_rise"), ids.get("1:stair:S1:last_step"), ids.get("1:stair:S1:mesh_last_step")),
+              ("pass", "pass", "pass"))
+    finally:
+        tmp.cleanup()
+
+    # 6. 回滚保留人工标高、旧版基准偏移完全恢复原始字节
+    def building_project(td, elevations):
+        root = Path(td)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        floors = []
+        for index, elevation in enumerate(elevations, start=1):
+            path = plans_dir / ("active.L%d.plan.json" % index)
+            plan_data = example_plan(3000)
+            plan_data["level"] = index
+            path.write_text(json.dumps(plan_data, ensure_ascii=False), encoding="utf-8")
+            floors.append({"level": index, "plan_path": str(path), "height": 3000,
+                           "elevation": float(elevation), "plan": json.loads(path.read_text(encoding="utf-8"))})
+        building_path = plans_dir / "house.building.json"
+        building_path.write_text(json.dumps({
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000}, "floors": floors,
+        }, ensure_ascii=False), encoding="utf-8")
+        profile_path = root / ".design-agent" / "project.json"
+        bound_plan = plans_dir / "active.L3.plan.json"
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1", "plan_file": str(bound_plan.resolve()),
+            "plan_sha256": project_change._sha256(bound_plan),
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        return building_path, profile_path
+
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        building_path, profile_path = building_project(tmp.name, [0, 3000, 6000])
+        check("人工标高回滚：变更应用成功", project_change.apply_change(root=Path(tmp.name), profile_path=profile_path,
+                                                                       change={"storey_height_mm": 3900, "level": 1}, version_id="A_man")["ok"], True)
+        data = json.loads(building_path.read_text(encoding="utf-8"))
+        data["floors"][2]["elevation"] = 7123
+        building_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        rolled = project_change.rollback_change(tmp.name, "A_man")
+        summary = [[f["height"], f["elevation"]] for f in json.loads(building_path.read_text(encoding="utf-8"))["floors"]]
+        check("回滚保留手工修改的楼层标高", (rolled["ok"], summary[2][1], any("人工编辑" in item for item in rolled["warnings"])),
+              (True, 7123, True))
+    finally:
+        tmp.cleanup()
+
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        building_path, profile_path = building_project(tmp.name, [40, 3040, 6040])
+        original_bytes = building_path.read_bytes()
+        check("旧版校准偏移回滚：变更应用成功", project_change.apply_change(root=Path(tmp.name), profile_path=profile_path,
+                                                                           change={"storey_height_mm": 3900, "level": 1}, version_id="A_leg")["ok"], True)
+        after_leg = json.loads(building_path.read_text(encoding="utf-8"))
+        check("旧版校准偏移变更后按新层高重算", [f["elevation"] for f in after_leg["floors"]], [0.0, 3900.0, 6900.0])
+        rolled = project_change.rollback_change(tmp.name, "A_leg")
+        restored = json.loads(building_path.read_text(encoding="utf-8"))
+        check("旧版校准偏移完全撤销恢复原标高与字节",
+              (rolled["ok"], [f["elevation"] for f in restored["floors"]], building_path.read_bytes() == original_bytes),
+              (True, [40.0, 3040.0, 6040.0], True))
+    finally:
+        tmp.cleanup()
+
+    # 7. 人工审核改柱高同步把来源标为人工
+    corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+    base = {
+        "schema": "design-agent/plan@1", "storey": {"height": 3000},
+        "walls": [{"id": "W%d" % i, "start": pt, "end": corners[(i + 1) % 4], "thickness": 200, "height": 3000}
+                  for i, pt in enumerate(corners)],
+        "columns": [{"id": "K1", "center": [1000, 1000], "width": 200, "depth": 200, "height": 3000, "height_source": "storey"}],
+        "openings": [], "rooms": [{"id": "R1", "name": "客厅", "polygon": corners}],
+    }
+    edited = copy.deepcopy(base)
+    edited["columns"][0]["height"] = 1500
+    revised, report = pvr.revise(base, edited)
+    check("人工审核改柱高记录修订并标记来源为人工",
+          (revised["columns"][0]["height"], revised["columns"][0].get("height_source"),
+           any(item["kind"] == "column" and "高度" in item["detail"] for item in report["revisions"])),
+          (1500, "user", True))
+
+
+def test_round10_verification_gaps():
+    section("第十轮：地下室/首层衔接、楼梯中间踏步验收、人工洞口与独立标高保护、校准台标高同步与同值确认")
+    import copy
+    import plan_model_pipeline as pmp
+    import plan_storey
+    import plan_vertical
+    import project_change
+
+    def example_plan(height=3000, level=1):
+        corners = [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": level,
+            "storey": {"height": height, "height_source": "user", "height_status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "height": height, "thickness": 200} for i, pt in enumerate(corners)],
+            "openings": [{"id": "D1", "wall": "W1", "type": "door", "offset": 700, "width": 900, "height": 2100, "sill": 0}],
+            "columns": [{"id": "C0", "center": [2000, 2000], "width": 400, "depth": 300, "height": height}],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[100, 100], [5900, 100], [5900, 3900], [100, 3900]], "area_m2": 22.04}],
+        }
+
+    def building_floors(specs):
+        floors = []
+        for spec in specs:
+            floors.append({
+                "level": spec["level"], "height": spec["height"], "elevation": spec["elevation"],
+                **({"elevation_source": spec["source"]} if spec.get("source") else {}),
+                "plan": example_plan(spec["height"], spec["level"]),
+            })
+        return {"schema": "design-agent/building@1", "units": "mm", "storey": {"height": specs[0]["height"]}, "floors": floors}
+
+    # 1. 地下一层与首层交界同样核对连续性；预览、应用与验收都给出拦截
+    below_overlap = building_floors([
+        {"level": -1, "height": 3900, "elevation": -3000.0, "source": "elevation"},
+        {"level": 1, "height": 3000, "elevation": 0.0, "source": "elevation"},
+    ])
+    below_gap = building_floors([
+        {"level": -1, "height": 2600, "elevation": -3000.0, "source": "elevation"},
+        {"level": 1, "height": 3000, "elevation": 0.0, "source": "elevation"},
+    ])
+    below_auto = building_floors([
+        {"level": -1, "height": 3900, "elevation": -3900.0},
+        {"level": 1, "height": 3000, "elevation": 0.0},
+    ])
+    overlap_conflicts = plan_storey.building_elevation_conflicts(below_overlap)
+    gap_conflicts = plan_storey.building_elevation_conflicts(below_gap)
+    check("地下室与首层：识别重叠 900 mm",
+          (len(overlap_conflicts), overlap_conflicts[0]["lower_level"], overlap_conflicts[0]["upper_level"],
+           overlap_conflicts[0]["kind"], overlap_conflicts[0]["deviation_mm"]), (1, -1, 1, "overlap", 900.0))
+    check("地下室与首层：识别断开 400 mm",
+          (len(gap_conflicts), gap_conflicts[0]["kind"], gap_conflicts[0]["deviation_mm"]), (1, "gap", -400.0))
+    check("地下室与首层：自动累加连续无冲突", plan_storey.building_elevation_conflicts(below_auto), [])
+    _, _, blockers_below, _ = pmp.prepare_source(below_overlap)
+    check("地下室与首层：验收 blockers 拦截", any("第 -1 层" in item and "不连续" in item for item in blockers_below), True)
+
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        root = Path(tmp.name)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        floors = []
+        for level, elevation in ((-1, -3000.0), (1, 0.0)):
+            path = plans_dir / ("active.L%d.plan.json" % level)
+            path.write_text(json.dumps(example_plan(3000, level), ensure_ascii=False), encoding="utf-8")
+            floors.append({"level": level, "plan_path": str(path), "height": 3000, "elevation": elevation,
+                           "elevation_source": "elevation", "plan": json.loads(path.read_text(encoding="utf-8"))})
+        building_path = plans_dir / "house.building.json"
+        building_path.write_text(json.dumps({
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000}, "floors": floors,
+        }, ensure_ascii=False), encoding="utf-8")
+        profile_path = root / ".design-agent" / "project.json"
+        bound = plans_dir / "active.L1.plan.json"
+        profile_path.write_text(json.dumps({
+            "schema": "design-agent/project@1", "plan_file": str(bound.resolve()),
+            "plan_sha256": project_change._sha256(bound),
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed", "decisions": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        preview = project_change.compute_impact(root, profile_path, {"storey_height_mm": 3900, "level": -1})
+        check("地下室与首层：预览返回不连续警告", any("第 -1 层" in item and "重叠 900" in item for item in preview["warnings"]), True)
+        applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 3900, "level": -1}, "A_below")
+        check("地下室与首层：应用返回不连续警告", (applied["ok"], any("第 -1 层" in item and "不连续" in item for item in applied["warnings"])), (True, True))
+        report = pmp.run_pipeline(building_path, root / "job")
+        check("地下室与首层：交付验收拦截", (report["readyToDeliver"], any("不连续" in item for item in report["blockers"])), (False, True))
+    finally:
+        tmp.cleanup()
+
+    # 2. 楼梯中间踏步缺失/异常/缺级数均不得通过验收
+    def make_stair(height, far=3800):
+        stair, _warnings = plan_vertical.layout_stair("y", 0, 2400, 0, far, 1, 280, height, sid="S1")
+        return json.loads(json.dumps(stair))
+
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        root = Path(tmp.name)
+
+        def stair_report(tag, plan_data):
+            path = root / (tag + ".plan.json")
+            path.write_text(json.dumps(plan_data, ensure_ascii=False), encoding="utf-8")
+            return pmp.run_pipeline(path, root / tag)
+
+        good = example_plan(3000)
+        good["stairs"] = [make_stair(3000)]
+        reference = stair_report("reference", good)
+        check("楼梯对照：合格踏步通过验收", (reference["readyToDeliver"], reference["blockers"]), (True, []))
+        missing = copy.deepcopy(good)
+        missing["stairs"][0]["flights"][0]["steps"].pop(2)
+        report_missing = stair_report("missing", missing)
+        check("楼梯缺级不得通过", (report_missing["readyToDeliver"],
+                                    any("踏步总数" in item or "第 1 跑踏步数" in item for item in report_missing["blockers"])), (False, True))
+        uneven = copy.deepcopy(good)
+        uneven["stairs"][0]["flights"][0]["steps"][2]["z1"] += 120
+        report_uneven = stair_report("uneven", uneven)
+        check("楼梯中间踏步异常不得通过", (report_uneven["readyToDeliver"],
+                                            any("步高序列" in item for item in report_uneven["blockers"])), (False, True))
+        stale = example_plan(3000)
+        stale["stairs"] = [make_stair(2800)]
+        report_stale = stair_report("stale", stale)
+        check("旧层高楼梯不得通过", (report_stale["readyToDeliver"], any("总升高" in item for item in report_stale["blockers"])), (False, True))
+        no_count = copy.deepcopy(stale)
+        no_count["stairs"][0].pop("risers")
+        report_no_count = stair_report("no_count", no_count)
+        check("缺级数信息视为未验收", (report_no_count["readyToDeliver"],
+                                        any("信息完整" in item for item in report_no_count["blockers"])), (False, True))
+    finally:
+        tmp.cleanup()
+
+    # 3. 人工/图纸来源洞口在降低层高时保留原尺寸、提示冲突并阻止交付
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        root = Path(tmp.name)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        plan_path = plans_dir / "active.L3.plan.json"
+        profile_path = root / ".design-agent" / "project.json"
+
+        def opening_plan(source):
+            plan_data = example_plan(3000, 3)
+            plan_data["openings"] = [{"id": "O1", "wall": "W1", "type": "window", "offset": 1200, "width": 1000,
+                                      "sill": 900, "height": 2000, "height_source": source}]
+            return plan_data
+
+        for source in ("user", "manual"):
+            plan_path.write_text(json.dumps(opening_plan(source), ensure_ascii=False), encoding="utf-8")
+            profile_path.write_text(json.dumps({
+                "schema": "design-agent/project@1", "plan_file": str(plan_path.resolve()),
+                "plan_sha256": project_change._sha256(plan_path),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed", "decisions": [],
+            }, ensure_ascii=False), encoding="utf-8")
+            preview = project_change.compute_impact(root, profile_path, {"storey_height_mm": 2600})
+            applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 2600}, "A_open_" + source)
+            after = json.loads(plan_path.read_text(encoding="utf-8"))
+            report = pmp.run_pipeline(plan_path, root / ("job_" + source))
+            check("人工洞口降低层高：保留原尺寸并提示冲突 " + source,
+                  (applied["ok"], after["openings"][0]["height"], any("洞口 O1" in item and "保留原尺寸" in item for item in preview["warnings"]),
+                   any("洞口 O1" in item and "保留原尺寸" in item for item in applied["warnings"]),
+                   report["readyToDeliver"], any("洞口顶超出层高" in item for item in report["blockers"])),
+                  (True, 2000, True, True, False, True))
+            raised = project_change.apply_change(root, profile_path, {"storey_height_mm": 3000}, "B_open_" + source)
+            final = json.loads(plan_path.read_text(encoding="utf-8"))
+            final_report = pmp.run_pipeline(plan_path, root / ("job_final_" + source))
+            check("人工洞口恢复层高后保留原尺寸并可交付 " + source,
+                  (raised["ok"], final["openings"][0]["height"], final_report["readyToDeliver"]), (True, 2000, True))
+        auto_plan = opening_plan("")
+        messages = []
+        plan_storey.apply_storey_height(auto_plan, 2600, source="user", status="confirmed", warnings=messages)
+        check("无来源洞口裁短时给出提示", (auto_plan["openings"][0]["height"], any("洞口 O1" in item and "裁短" in item for item in messages)), (1700, True))
+    finally:
+        tmp.cleanup()
+
+    # 4. 独立/错层/人工标高在变更与回滚中统一保护
+    for source in ("manual", "split", "independent"):
+        tmp = tempfile.TemporaryDirectory()
+        try:
+            root = Path(tmp.name)
+            plans_dir = root / ".design-agent" / "plans"
+            plans_dir.mkdir(parents=True)
+            floors = []
+            for level, elevation in ((1, 0.0), (2, 3500.0)):
+                path = plans_dir / ("active.L%d.plan.json" % level)
+                path.write_text(json.dumps(example_plan(3000, level), ensure_ascii=False), encoding="utf-8")
+                floor = {"level": level, "plan_path": str(path), "height": 3000, "elevation": elevation,
+                         "plan": json.loads(path.read_text(encoding="utf-8"))}
+                if level == 2:
+                    floor["elevation_source"] = source
+                floors.append(floor)
+            building_path = plans_dir / "house.building.json"
+            building_path.write_text(json.dumps({
+                "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000}, "floors": floors,
+            }, ensure_ascii=False), encoding="utf-8")
+            original_bytes = building_path.read_bytes()
+            profile_path = root / ".design-agent" / "project.json"
+            bound = plans_dir / "active.L1.plan.json"
+            profile_path.write_text(json.dumps({
+                "schema": "design-agent/project@1", "plan_file": str(bound.resolve()),
+                "plan_sha256": project_change._sha256(bound),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed", "decisions": [],
+            }, ensure_ascii=False), encoding="utf-8")
+            applied = project_change.apply_change(root, profile_path, {"storey_height_mm": 3900, "level": 1}, "A_" + source)
+            after = json.loads(building_path.read_text(encoding="utf-8"))
+            check("独立标高保护 " + source, (applied["ok"], after["floors"][1]["elevation"], after["floors"][1].get("elevation_source")),
+                  (True, 3500.0, source))
+            rolled = project_change.rollback_change(root, "A_" + source)
+            check("独立标高回滚恢复原始整楼 " + source, (rolled["ok"], building_path.read_bytes() == original_bytes), (True, True))
+        finally:
+            tmp.cleanup()
+
+    # 5. 校准台：水平平移不改标高、改层高同步汇总并报冲突、同值确认生效
+    def calibrate_cli(path, payload):
+        decisions_path = path.parent / "decisions.json"
+        decisions_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(SCRIPTS / "plan_calibrate.py"), "apply-decisions",
+             "--building", str(path), "--decisions", str(decisions_path)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        if proc.returncode:
+            raise RuntimeError(proc.stderr or proc.stdout)
+        return json.loads(proc.stdout)
+
+    def calibration_building(td):
+        root = Path(td)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        floors = []
+        for level, elevation in ((1, 0.0), (2, 3000.0)):
+            path = plans_dir / ("active.L%d.plan.json" % level)
+            plan_data = example_plan(3000, level)
+            plan_data["storey"] = {"height": 3000, "height_source": "calibrated", "height_status": "confirmed"}
+            path.write_text(json.dumps(plan_data, ensure_ascii=False), encoding="utf-8")
+            floors.append({"level": level, "plan_path": str(path), "height": 3000, "elevation": elevation,
+                           "elevation_source": "elevation", "plan": json.loads(path.read_text(encoding="utf-8"))})
+        building_path = plans_dir / "house.building.json"
+        building_path.write_text(json.dumps({
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000, "per_floor": {"1": 3000, "2": 3000}},
+            "floors": floors,
+        }, ensure_ascii=False), encoding="utf-8")
+        return building_path
+
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        building_path = calibration_building(tmp.name)
+        data = json.loads(building_path.read_text(encoding="utf-8"))
+        data["floors"][1]["elevation"] = 3500.0
+        data["floors"][1]["elevation_source"] = "manual"
+        building_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        calibrate_cli(building_path, {"floor_offsets": {"1": [50, 0]}})
+        moved = json.loads(building_path.read_text(encoding="utf-8"))
+        check("校准台水平平移不覆盖手工标高", (moved["floors"][1]["elevation"], moved["floors"][1].get("elevation_source"),
+                                               moved["floors"][0]["plan"]["walls"][0]["start"][0]), (3500.0, "manual", 50.0))
+    finally:
+        tmp.cleanup()
+
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        building_path = calibration_building(tmp.name)
+        report = calibrate_cli(building_path, {"floor_heights": {"1": 3900}})
+        updated = json.loads(building_path.read_text(encoding="utf-8"))
+        check("校准台改层高同步整楼汇总", (updated["storey"].get("per_floor", {}).get("1"), updated["floors"][0]["height"],
+                                          updated["floors"][0]["plan"]["storey"]["height"]), (3900.0, 3900.0, 3900))
+        check("校准台改层高不静默改写校准标高",
+              (updated["floors"][1]["elevation"], updated["floors"][1].get("elevation_source")), (3000.0, "elevation"))
+        check("校准台改层高报告标高冲突", any("不连续" in str(item.get("detail")) for item in report.get("conflicts") or []), True)
+    finally:
+        tmp.cleanup()
+
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        root = Path(tmp.name)
+        plan_path = root / "single.plan.json"
+        plan_data = example_plan(2800, 1)
+        plan_data["storey"] = {"height": 2800, "height_source": "default", "height_status": "pending"}
+        plan_path.write_text(json.dumps(plan_data, ensure_ascii=False), encoding="utf-8")
+        calibrate_cli(plan_path, {"floor_heights": {"1": 2800}})
+        confirmed = json.loads(plan_path.read_text(encoding="utf-8"))
+        check("校准入口同值确认生效", (confirmed["storey"]["height"], confirmed["storey"]["height_source"],
+                                      confirmed["storey"]["height_status"],
+                                      pmp.pending_height_confirmations(confirmed)), (2800, "user", "confirmed", []))
+    finally:
+        tmp.cleanup()
+
+
 def main():
     test_mixed_wall_heights()
     test_quantity_bedroom()
@@ -4234,6 +7540,18 @@ def main():
     test_extract_two_rooms()
     test_extract_roundtrip()
     test_extract_multi_frame()
+    test_frame_metadata()
+    test_drawing_catalog()
+    test_opening_schedule()
+    test_original_check()
+    test_project_change()
+    test_plan_budget()
+    test_plan_schemes()
+    test_clash_check()
+    test_client_feedback()
+    test_project_delivery()
+    test_delivery_stale_versions()
+    test_plan_evidence()
     test_extract_columns_and_codes()
     test_opening_width_from_code()
     test_room_confidence()
@@ -4280,6 +7598,30 @@ def main():
     test_p3_host_normalization()
     test_p3_revit_measure_loop()
     test_pipeline_status()
+    test_round9_height_stairs_columns()
+    test_round10_verification_gaps()
+    test_round11_opening_protection_and_diagnosis()
+    test_round12_edit_order_and_partial_confirmation()
+    test_round13_review_height_sync_and_history()
+    test_round14_new_column_height_source()
+    test_round15_deleted_column_id_reuse()
+    test_round16_height_source_edge_cases()
+    test_round17_redraw_opening_and_source_reset()
+    test_round18_reversed_wall_opening_offset()
+    test_round19_opening_one_to_one_matching()
+    test_round21_multifloor_budget_sync_and_delivery()
+    test_round22_partial_empty_budget_sync_conflict_and_xlsx_meta()
+    test_round23_multifloor_report_and_delivery_unification()
+    test_round24_delivery_quote_pairing_building_validity_and_clash_sync()
+    test_round25_opening_sync_missing_contour_height_conflict_and_excluded_floor()
+    test_round26_single_floor_contour_pricing_and_column_sync()
+    test_round27_legacy_xlsx_pure_qty_and_manual_qty_consistency()
+    test_round28_large_quote_meta_chunking_and_whitespace()
+    test_round29_excel_waste_formula_and_invalid_price_guard()
+    test_round30_json_numeric_validation_alt_waste_and_auto_qty()
+    test_round31_unified_quote_completeness_total_and_legacy_auto_qty()
+    test_round32_html_provenance_currency_and_premeta_legacy()
+    test_round33_html_media_provenance_history_and_no_abs_paths()
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")
     if FAIL:
@@ -4287,6 +7629,3444 @@ def main():
             print(f"  ❌ {name}：得到 {got!r}，期望 {want!r}")
         return 1
     return 0
+
+
+def test_round11_opening_protection_and_diagnosis():
+    section("第十一轮：房间改名保护人工窗高、洞口字段来源与旧数据迁移、校准诊断实时化")
+    import copy
+    import plan_calibrate
+    import plan_model_pipeline as pmp
+    import plan_revise as rev
+    import plan_storey
+
+    def opening_plan(height=3000, level=1, opening=None):
+        corners = [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": level,
+            "storey": {"height": height, "height_source": "user", "height_status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "height": height, "thickness": 200} for i, pt in enumerate(corners)],
+            "openings": [opening or {"id": "C1", "wall": "W1", "type": "window", "offset": 700,
+                                     "width": 1000, "sill": 900, "height": 1500}],
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[100, 100], [5900, 100], [5900, 3900], [100, 3900]], "area_m2": 22.04}],
+        }
+
+    # 1. 无关编辑（仅房间改名）不得改变受保护洞口；超高继续保留并阻止交付
+    protected = opening_plan(2600, opening={
+        "id": "C1", "wall": "W1", "type": "window", "offset": 700, "width": 1000,
+        "sill": 900, "height": 2000, "height_source": "user", "manual": True,
+    })
+    protected["review"] = {"status": "confirmed", "revisions": ["修改门窗 C1：高 1500 → 2000"]}
+    renamed = copy.deepcopy(protected)
+    renamed["rooms"][0]["name"] = "卧室A"
+    revised, report = rev.revise(protected, renamed)
+    c1 = revised["openings"][0]
+    check("房间改名保留受保护窗高并提示", (c1["height"], any("保留原尺寸" in w for w in report["warnings"])), (2000, True))
+    check("房间改名修订记录不含洞口高度变化",
+          [item for item in report["revisions"] if item["kind"] == "opening" and "高" in item.get("detail", "")], [])
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        path = Path(tmp.name) / "renamed.plan.json"
+        path.write_text(json.dumps(revised, ensure_ascii=False), encoding="utf-8")
+        pipeline = pmp.run_pipeline(path, Path(tmp.name) / "job")
+        check("改名后受保护洞口超高仍阻止交付",
+              (pipeline["readyToDeliver"], any("洞口顶超出层高" in item for item in pipeline["blockers"])), (False, True))
+    finally:
+        tmp.cleanup()
+
+    # 2. 旧数据仅 manual 标记时，按人工修订记录识别需要保护的尺寸
+    legacy = opening_plan(3000, opening={
+        "id": "C1", "wall": "W1", "type": "window", "offset": 700, "width": 1000,
+        "sill": 900, "height": 2000, "manual": True,
+    })
+    legacy["review"] = {"status": "confirmed", "revisions": ["修改门窗 C1：高 1500 → 2000"]}
+    messages = []
+    plan_storey.apply_storey_height(legacy, 2600, source="user", status="confirmed", warnings=messages)
+    check("旧数据修订记录识别人工窗高并保留", (legacy["openings"][0]["height"], any("保留原尺寸" in w for w in messages)), (2000, True))
+    legacy_edited = copy.deepcopy(legacy)
+    legacy_edited["rooms"][0]["name"] = "卧室"
+    legacy_revised, _legacy_report = rev.revise(legacy, legacy_edited)
+    check("旧数据修订记录迁移为字段来源", (legacy_revised["openings"][0]["height"], legacy_revised["openings"][0].get("height_source")), (2000, "user"))
+
+    # 3. 只改过宽度的洞口不得锁住高度；重建裁短进入修订记录
+    width_only = opening_plan(3000, opening={
+        "id": "C1", "wall": "W1", "type": "window", "offset": 700, "width": 1200,
+        "sill": 900, "height": 2000, "manual": True,
+    })
+    width_only["review"] = {"status": "confirmed", "revisions": ["修改门窗 C1：宽 1000 → 1200"]}
+    width_messages = []
+    plan_storey.apply_storey_height(width_only, 2600, source="user", status="confirmed", warnings=width_messages)
+    check("只改宽度的洞口高度仍按层高裁短", (width_only["openings"][0]["height"], any("裁短" in w for w in width_messages)), (1700, True))
+    width_edited = copy.deepcopy(width_only)
+    width_edited["openings"][0]["sill"] = 1800
+    width_edited["rooms"][0]["name"] = "卧室"
+    width_revised, width_report = rev.revise(width_only, width_edited)
+    check("重建裁短进入修订记录",
+          (width_revised["openings"][0]["height"],
+           width_revised["openings"][0].get("height_source"),
+           any(item["kind"] == "opening" and "重建" in item.get("detail", "") for item in width_report["revisions"])),
+          (800, None, True))
+
+    # 4. 精修改高度/窗台分别记录字段来源；只改宽度不锁定尺寸
+    base = opening_plan(3000)
+    height_edit = copy.deepcopy(base)
+    height_edit["openings"][0]["height"] = 2000
+    height_doc, _ = rev.revise(base, height_edit)
+    check("精修改高度记录 height_source", (height_doc["openings"][0].get("height_source"), height_doc["openings"][0].get("sill_source")), ("user", None))
+    sill_edit = copy.deepcopy(base)
+    sill_edit["openings"][0]["sill"] = 1000
+    sill_doc, _ = rev.revise(base, sill_edit)
+    check("精修改窗台记录 sill_source", (sill_doc["openings"][0].get("sill_source"), sill_doc["openings"][0].get("height_source")), ("user", None))
+    width_edit = copy.deepcopy(base)
+    width_edit["openings"][0]["width"] = 1200
+    width_doc, _ = rev.revise(base, width_edit)
+    check("精修只改宽度不锁定高度/窗台来源", (width_doc["openings"][0].get("height_source"), width_doc["openings"][0].get("sill_source")), (None, None))
+
+    # 5. 校准台只改洞口高度时记录来源，降层高时保留并拦截
+    def calibrate(path, payload):
+        decisions_path = path.parent / "decisions.json"
+        decisions_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(SCRIPTS / "plan_calibrate.py"), "apply-decisions",
+             "--building", str(path), "--decisions", str(decisions_path)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        if proc.returncode:
+            raise RuntimeError(proc.stderr or proc.stdout)
+        return json.loads(proc.stdout)
+
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        plan_path = Path(tmp.name) / "single.plan.json"
+        plan_path.write_text(json.dumps(opening_plan(3000), ensure_ascii=False), encoding="utf-8")
+        calibrate(plan_path, {"opening_overrides": [{"level": 1, "id": "C1", "height": 2000}]})
+        calibrated = json.loads(plan_path.read_text(encoding="utf-8"))
+        check("校准台改洞口高度记录来源", calibrated["openings"][0].get("height_source"), "manual")
+        plan_storey.apply_storey_height(calibrated, 2600, source="user", status="confirmed")
+        check("校准台改过的洞口降层高保留原尺寸", calibrated["openings"][0]["height"], 2000)
+    finally:
+        tmp.cleanup()
+
+    # 6. 校准诊断：冲突解除后不残留；已确认层高不再提示默认值
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        root = Path(tmp.name)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        building_path = plans_dir / "house.building.json"
+
+        def write_building(default_pending=False):
+            floors = []
+            for level, elevation in ((1, 0.0), (2, 3000.0)):
+                plan_data = opening_plan(3000, level)
+                plan_data["storey"] = {"height": 3000, "height_source": "calibrated", "height_status": "confirmed"}
+                if default_pending:
+                    plan_data["storey"] = {"height": 2800, "height_source": "default", "height_status": "pending"}
+                path = plans_dir / ("active.L%d.plan.json" % level)
+                path.write_text(json.dumps(plan_data, ensure_ascii=False), encoding="utf-8")
+                floors.append({"level": level, "plan_path": str(path), "height": 2800 if default_pending else 3000,
+                               "elevation": elevation, "elevation_source": "elevation", "plan": plan_data})
+            building_path.write_text(json.dumps({
+                "schema": "design-agent/building@1", "units": "mm",
+                "storey": {"height": 2800 if default_pending else 3000}, "floors": floors,
+            }, ensure_ascii=False), encoding="utf-8")
+
+        write_building()
+        conflict_doc = calibrate(building_path, {"floor_heights": {"1": 3900}})
+        check("标高冲突时诊断给出告警", any("不连续" in str(c) for c in conflict_doc["conflicts"]), True)
+        resolved_doc = calibrate(building_path, {"floor_heights": {"1": 3000}})
+        check("冲突解除后诊断不残留", any("不连续" in str(c) for c in resolved_doc["conflicts"]), False)
+        shift_doc = calibrate(building_path, {"floor_offsets": {"2": [10, 0]}})
+        check("平移后诊断不残留旧冲突", any("不连续" in str(c) for c in shift_doc["conflicts"]), False)
+        stale = json.loads(building_path.read_text(encoding="utf-8"))
+        stale.setdefault("warnings", []).append("第 1 层墙顶 3900 mm 与第 2 层楼面 3000 mm 不连续（重叠 900 mm），请调整层高或楼层标高后重新核对")
+        stale_diag = plan_calibrate._build_diagnosis(stale)
+        check("历史动态告警不当作实时冲突展示", any("不连续" in str(c) for c in stale_diag["conflicts"]), False)
+
+        write_building(default_pending=True)
+        pending_doc = calibrate(building_path, {})
+        check("默认层高待确认时给出提示", any("默认层高" in str(c) for c in pending_doc["conflicts"]), True)
+        confirmed_doc = calibrate(building_path, {"floor_heights": {"1": 2800, "2": 2800}})
+        check("同值确认后不再提示默认层高", any("默认层高" in str(c) for c in confirmed_doc["conflicts"]), False)
+    finally:
+        tmp.cleanup()
+
+
+def test_round12_edit_order_and_partial_confirmation():
+    section("第十二轮：窗高编辑顺序一致、只改窗台不锁窗高、部分楼层确认诊断")
+    import copy
+    import plan_calibrate
+    import plan_model_pipeline as pmp
+    import plan_revise as rev
+
+    def opening_plan(height=2600, level=1, opening=None):
+        corners = [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": level,
+            "storey": {"height": height, "height_source": "user", "height_status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "height": height, "thickness": 200} for i, pt in enumerate(corners)],
+            "openings": [opening or {"id": "C1", "wall": "W1", "type": "window", "offset": 700,
+                                     "width": 1000, "sill": 900, "height": 1500}],
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[100, 100], [5900, 100], [5900, 3900], [100, 3900]], "area_m2": 22.04}],
+        }
+
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        root = Path(tmp.name)
+        plan_path = root / "active.L3.plan.json"
+
+        def run_pipeline(plan_doc, tag):
+            plan_path.write_text(json.dumps(plan_doc, ensure_ascii=False), encoding="utf-8")
+            return pmp.run_pipeline(plan_path, root / tag)
+
+        # 1. 先降层高再首次输入超高窗高：保留用户请求值并阻断，重复提交结果一致
+        base = opening_plan(2600)
+        edited = copy.deepcopy(base)
+        edited["openings"][0].update(height=2000, manual=True)
+        first_doc, first_report = rev.revise(base, edited)
+        first_pipeline = run_pipeline(first_doc, "first")
+        check("首次输入超高窗高保留请求值并记录人工来源",
+              (first_doc["openings"][0]["height"], first_doc["openings"][0].get("height_source"),
+               any("保留原尺寸" in w for w in first_report["warnings"]),
+               any("重建" in item.get("detail", "") and "高" in item.get("detail", "") for item in first_report["revisions"])),
+              (2000, "user", True, False))
+        check("首次输入超高窗高阻止交付",
+              (first_pipeline["readyToDeliver"], any("洞口顶超出层高" in item for item in first_pipeline["blockers"])), (False, True))
+        repeat_edited = copy.deepcopy(first_doc)
+        repeat_edited["openings"][0].update(height=2000, manual=True)
+        repeat_doc, _repeat_report = rev.revise(first_doc, repeat_edited)
+        repeat_pipeline = run_pipeline(repeat_doc, "repeat")
+        check("同值重复提交与首次输入结果一致",
+              (repeat_doc["openings"][0]["height"], repeat_pipeline["readyToDeliver"],
+               repeat_pipeline["readyToDeliver"] == first_pipeline["readyToDeliver"]), (2000, False, True))
+
+        # 2. 净高足够的新尺寸正常保存并放行
+        within_base = opening_plan(2600)
+        within_edited = copy.deepcopy(within_base)
+        within_edited["openings"][0].update(height=1600, manual=True)
+        within_doc, _ = rev.revise(within_base, within_edited)
+        within_pipeline = run_pipeline(within_doc, "within")
+        check("净高足够的窗高正常保存并放行",
+              (within_doc["openings"][0]["height"], within_doc["openings"][0].get("height_source"), within_pipeline["readyToDeliver"]),
+              (1600, "user", True))
+
+        # 3. 只改窗台导致自动裁短：记录窗台来源，自动裁出的窗高不标成人工
+        sill_base = opening_plan(3000)
+        sill_edited = copy.deepcopy(sill_base)
+        sill_edited["openings"][0].update(sill=1700, manual=True)
+        sill_doc, sill_report = rev.revise(sill_base, sill_edited)
+        check("只改窗台记录窗台来源且自动裁短窗高不标人工",
+              (sill_doc["openings"][0]["sill"], sill_doc["openings"][0]["height"],
+               sill_doc["openings"][0].get("sill_source"), sill_doc["openings"][0].get("height_source"),
+               any("重建" in item.get("detail", "") and "高 1500 → 1300" in item.get("detail", "") for item in sill_report["revisions"])),
+              (1700, 1300, "user", None, True))
+    finally:
+        tmp.cleanup()
+
+    # 4. 部分楼层待确认时按具体层号提示；全部默认仍用全楼提示
+    def calibrate(path, payload):
+        decisions_path = path.parent / "decisions.json"
+        decisions_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(SCRIPTS / "plan_calibrate.py"), "apply-decisions",
+             "--building", str(path), "--decisions", str(decisions_path)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        if proc.returncode:
+            raise RuntimeError(proc.stderr or proc.stdout)
+        return json.loads(proc.stdout)
+
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        root = Path(tmp.name)
+        plans_dir = root / ".design-agent" / "plans"
+        plans_dir.mkdir(parents=True)
+        building_path = plans_dir / "house.building.json"
+        floors = []
+        for level, elevation in ((1, 0.0), (2, 2800.0)):
+            plan_data = opening_plan(2800, level)
+            plan_data["storey"] = {"height": 2800, "height_source": "default", "height_status": "pending"}
+            path = plans_dir / ("active.L%d.plan.json" % level)
+            path.write_text(json.dumps(plan_data, ensure_ascii=False), encoding="utf-8")
+            floors.append({"level": level, "plan_path": str(path), "height": 2800, "elevation": elevation, "plan": plan_data})
+        building_path.write_text(json.dumps({
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 2800}, "floors": floors,
+        }, ensure_ascii=False), encoding="utf-8")
+
+        all_pending = calibrate(building_path, {})
+        check("两层均待确认时使用全楼默认提示",
+              any("所有楼层均使用默认层高" in str(c) for c in all_pending["conflicts"]), True)
+        partial = calibrate(building_path, {"floor_heights": {"1": 2800}})
+        partial_text = str(partial["conflicts"])
+        check("仅二层待确认时提示具体层号而非全部楼层",
+              ("第 2 层" in partial_text and "所有楼层" not in partial_text), True)
+        different = calibrate(building_path, {"floor_heights": {"1": 3000}})
+        check("层高不同时仍提示待确认楼层",
+              ("第 2 层" in str(different["conflicts"]) and "待确认" in str(different["conflicts"])), True)
+        confirmed = calibrate(building_path, {"floor_heights": {"1": 2800, "2": 2800}})
+        check("全部确认后默认提示清除", any("默认层高" in str(c) for c in confirmed["conflicts"]), False)
+    finally:
+        tmp.cleanup()
+
+
+def test_round13_review_height_sync_and_history():
+    section("第十三轮：精修改层高联动墙柱、验收独立比对、自动重建记录不误认人工")
+    import copy
+    import plan_model_pipeline as pmp
+    import plan_revise as rev
+    import plan_storey
+
+    def height_plan(height=3000, opening=None):
+        corners = [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": 1,
+            "storey": {"height": height, "height_source": "explicit", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": corners[0], "end": corners[1], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W2", "start": corners[1], "end": corners[2], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W3", "start": corners[2], "end": corners[3], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W4", "start": corners[3], "end": corners[0], "thickness": 200, "height": height, "height_source": "storey"},
+            ],
+            "openings": [opening] if opening else [],
+            "columns": [
+                {"id": "K1", "center": [1000, 1000], "width": 300, "depth": 300, "height": height, "height_source": "storey"},
+                {"id": "K2", "center": [5000, 1000], "width": 300, "depth": 300, "height": 1500, "height_source": "user"},
+                {"id": "K3", "center": [1000, 3000], "width": 300, "depth": 300, "height": 2800},
+            ],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[100, 100], [5900, 100], [5900, 3900], [100, 3900]], "area_m2": 22.04}],
+        }
+
+    # 1. 精修改层高同步跟随层高的墙柱，保留独立矮墙、显式异高柱并提示来源不明柱
+    base = height_plan(3000)
+    base["walls"].append({"id": "W5", "start": [3000, 0], "end": [3000, 1000], "thickness": 100, "height": 1200})
+    edited = copy.deepcopy(base)
+    edited["storey"]["height"] = 2700
+    revised, report = rev.revise(base, edited)
+    walls = {wall["id"]: wall for wall in revised["walls"]}
+    columns = {column["id"]: column for column in revised["columns"]}
+    check("精修改层高同步通高墙并保留独立矮墙",
+          ([walls["W%d" % i]["height"] for i in range(1, 5)], walls["W5"]["height"]),
+          ([2700, 2700, 2700, 2700], 1200))
+    check("精修改层高同步自动柱并保留显式异高柱",
+          (columns["K1"]["height"], columns["K1"].get("height_source"), columns["K2"]["height"], columns["K2"].get("height_source")),
+          (2700, "storey", 1500, "user"))
+    check("精修改层高对来源不明异高柱提示核实",
+          (columns["K3"]["height"], any("K3" in item and "请核实" in item for item in report["warnings"])), (2800, True))
+    check("精修修订记录包含层高变化", any(item["kind"] == "storey" for item in report["revisions"]), True)
+    _prepared, _repairs, blockers, _assumptions = pmp.prepare_source(revised)
+    check("精修联动后的墙柱通过验收源检查", blockers, [])
+
+    # 2. 验收独立核对来源 storey 的墙柱高度与目标层高
+    mismatch_wall = copy.deepcopy(revised)
+    next(wall for wall in mismatch_wall["walls"] if wall["id"] == "W1")["height"] = 3000
+    _, _, wall_blockers, _ = pmp.prepare_source(mismatch_wall)
+    check("验收拦截来源 storey 但与层高不符的墙",
+          any("W1" in item and "与层高 2700 mm 不一致" in item for item in wall_blockers), True)
+    mismatch_column = copy.deepcopy(revised)
+    next(column for column in mismatch_column["columns"] if column["id"] == "K1")["height"] = 3000
+    _, _, column_blockers, _ = pmp.prepare_source(mismatch_column)
+    check("验收拦截来源 storey 但与层高不符的柱",
+          any("K1" in item and "与层高 2700 mm 不一致" in item for item in column_blockers), True)
+
+    # 3. 同次手工改过的墙高不被层高联动覆盖，并记录人工来源
+    manual_wall = copy.deepcopy(base)
+    manual_wall["storey"]["height"] = 2700
+    next(wall for wall in manual_wall["walls"] if wall["id"] == "W1")["height"] = 2400
+    manual_doc, _ = rev.revise(base, manual_wall)
+    wall_w1 = next(wall for wall in manual_doc["walls"] if wall["id"] == "W1")
+    check("同次手工改墙高保留并标人工来源", (wall_w1["height"], wall_w1.get("height_source")), (2400, "user"))
+
+    # 4. 自动重建裁短记录不当作人工改高；只改窗台/改名/降高与对照一致
+    opening = {"id": "C1", "wall": "W1", "type": "window", "offset": 700, "width": 1000, "sill": 900, "height": 1500}
+    base_open = height_plan(3000, opening=copy.deepcopy(opening))
+    sill_edit = copy.deepcopy(base_open)
+    next(item for item in sill_edit["openings"] if item["id"] == "C1").update(sill=1700, manual=True)
+    first, _first_report = rev.revise(base_open, sill_edit)
+    first_c1 = first["openings"][0]
+    check("只改窗台后自动裁短不标人工来源",
+          (first_c1["height"], first_c1.get("sill_source"), first_c1.get("height_source"),
+           plan_storey.opening_protection(first_c1, first)), (1300, "user", None, (False, True)))
+    renamed = copy.deepcopy(first)
+    renamed["rooms"][0]["name"] = "卧室B"
+    second, _ = rev.revise(first, renamed)
+    second_c1 = second["openings"][0]
+    check("改名后不把自动裁短高度迁移成人工值",
+          (second_c1["height"], second_c1.get("height_source"), plan_storey.opening_protection(second_c1, second)),
+          (1300, None, (False, True)))
+    messages = []
+    plan_storey.apply_storey_height(second, 2600, source="user", status="confirmed", warnings=messages)
+    check("自动裁短窗高后续降层高按普通规则继续裁短",
+          (second["openings"][0]["height"], any("裁短" in item for item in messages)), (900, True))
+    legacy = height_plan(3000, opening={**opening, "height": 2000, "manual": True})
+    legacy["review"] = {"status": "confirmed", "revisions": ["修改门窗 C1：高 1500 → 2000"]}
+    check("旧版人工改高记录仍迁移为人工来源",
+          plan_storey.opening_protection(legacy["openings"][0], legacy), (True, False))
+    explicit = copy.deepcopy(base_open)
+    next(item for item in explicit["openings"] if item["id"] == "C1").update(height=2000, manual=True)
+    explicit_doc, _ = rev.revise(base_open, explicit)
+    check("用户明确输入窗高仍标人工来源",
+          (explicit_doc["openings"][0]["height"], explicit_doc["openings"][0].get("height_source")), (2000, "user"))
+
+
+def test_round14_new_column_height_source():
+    section("第十四轮：精修新增柱自动补高跟随层高、明确指定高度保持人工")
+    import copy
+    import plan_revise as rev
+    import plan_storey
+
+    def base_plan(height=3000):
+        corners = [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": 3,
+            "storey": {"height": height, "height_source": "explicit", "height_status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": height, "height_source": "storey"} for i, pt in enumerate(corners)],
+            "openings": [], "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[100, 100], [5900, 100], [5900, 3900], [100, 3900]], "area_m2": 22.04}],
+        }
+
+    def add_column(doc, column_id="new-K-1", **extra):
+        edited = copy.deepcopy(doc)
+        edited.setdefault("columns", []).append({"id": column_id, "center": [3200, 3600], "width": 600, "depth": 600, "manual": True, **extra})
+        return edited
+
+    # 1. 仅放置位置/截面、未输入柱高的新增柱：自动补高记为跟随层高，后续升降高同步
+    base = base_plan(3000)
+    saved, report = rev.revise(base, add_column(base))
+    column = saved["columns"][0]
+    check("新增柱未输入高度时自动补高并记为跟随层高",
+          (column["id"], column["height"], column.get("height_source"), column.get("manual"),
+           any(item["kind"] == "column" and item["action"] == "added" for item in report["revisions"])),
+          ("K1", 3000, "storey", True, True))
+    messages = []
+    plan_storey.apply_storey_height(saved, 2700, source="user", status="confirmed", warnings=messages)
+    check("默认新增柱随层高降低同步", saved["columns"][0]["height"], 2700)
+    plan_storey.apply_storey_height(saved, 3300, source="user", status="confirmed", warnings=messages)
+    check("默认新增柱随层高升高同步", saved["columns"][0]["height"], 3300)
+
+    # 2. 明确指定柱高的新增柱保持人工来源，不随层高变化
+    custom_base = base_plan(3000)
+    custom_saved, _ = rev.revise(custom_base, add_column(custom_base, height=2400))
+    check("明确指定高度的新增柱记为人工来源", (custom_saved["columns"][0]["height"], custom_saved["columns"][0].get("height_source")), (2400, "user"))
+    plan_storey.apply_storey_height(custom_saved, 2700, source="user", status="confirmed")
+    check("明确指定的异高柱不随层高改变", custom_saved["columns"][0]["height"], 2400)
+
+    # 3. 新增柱与修改层高同时保存：自动补入新层高并保持跟随来源
+    same_base = base_plan(3000)
+    same_edited = add_column(same_base)
+    same_edited["storey"]["height"] = 2700
+    same_saved, _ = rev.revise(same_base, same_edited)
+    check("新增柱与降高同时保存时补入新层高并保持跟随来源",
+          (same_saved["columns"][0]["height"], same_saved["columns"][0].get("height_source")), (2700, "storey"))
+
+    # 4. 新增柱明确高度与降高同时保存：保留指定高度
+    custom_same = add_column(base_plan(3000), height=2400)
+    custom_same["storey"]["height"] = 2700
+    custom_same_saved, _ = rev.revise(base_plan(3000), custom_same)
+    check("新增柱明确高度与降高同时保存时保留指定高度",
+          (custom_same_saved["columns"][0]["height"], custom_same_saved["columns"][0].get("height_source")), (2400, "user"))
+
+
+def test_round15_deleted_column_id_reuse():
+    section("第十五轮：删除柱后重画不复用旧编号，默认柱高继续跟随层高")
+    import copy
+    import plan_revise as rev
+    import plan_storey
+
+    def base_plan(height=3000, column_ids=("K1",)):
+        corners = [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": 3,
+            "storey": {"height": height, "height_source": "explicit", "height_status": "confirmed"},
+            "review": {"status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": height, "height_source": "storey"} for i, pt in enumerate(corners)],
+            "openings": [],
+            "columns": [{"id": cid, "center": [1000 + 800 * i, 1000], "width": 300, "depth": 300,
+                         "height": height, "height_source": "storey"} for i, cid in enumerate(column_ids)],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[100, 100], [5900, 100], [5900, 3900], [100, 3900]], "area_m2": 22.04}],
+        }
+
+    def redraw(doc, remove_ids, **extra):
+        edited = copy.deepcopy(doc)
+        edited["columns"] = [c for c in edited["columns"] if c["id"] not in remove_ids]
+        edited["columns"].append({"id": "new-K-1", "center": [4600, 3200], "width": 600, "depth": 600, "manual": True, **extra})
+        return edited
+
+    def selected(plan):
+        return next(c for c in plan["columns"] if c["center"] == [4600, 3200])
+
+    # 1. 删除最大号柱并同次重画：新柱取得新编号，按新增柱跟随层高，删除与新增分别进修订记录
+    base = base_plan(3000)
+    saved, report = rev.revise(base, redraw(base, {"K1"}))
+    new_col = selected(saved)
+    check("删除最大号柱后一次保存重画使用新编号",
+          (new_col["id"], [c["id"] for c in saved["columns"]], new_col.get("height_source")),
+          ("K2", ["K2"], "storey"))
+    check("删除与重画分别进入修订记录",
+          (any(x["kind"] == "column" and x["id"] == "K1" and x["action"] == "removed" for x in report["revisions"]),
+           any(x["kind"] == "column" and x["id"] == "K2" and x["action"] == "added" for x in report["revisions"])),
+          (True, True))
+    messages = []
+    plan_storey.apply_storey_height(saved, 2700, source="user", status="confirmed", warnings=messages)
+    check("重画柱降层高同步", selected(saved)["height"], 2700)
+    plan_storey.apply_storey_height(saved, 3300, source="user", status="confirmed", warnings=messages)
+    check("重画柱升层高同步", selected(saved)["height"], 3300)
+
+    # 2. 删除非最大号 / 最大号（多柱场景）后重画都不复用旧编号
+    base_two = base_plan(3000, ("K1", "K2"))
+    nonmax, _ = rev.revise(base_two, redraw(base_two, {"K1"}))
+    check("删除非最大号柱后重画不复用旧编号并跟随层高",
+          (selected(nonmax)["id"], selected(nonmax).get("height_source"), selected(nonmax)["height"]), ("K3", "storey", 3000))
+    maxremoved, _ = rev.revise(base_two, redraw(base_two, {"K2"}))
+    check("删除最大号柱（多柱）后重画不复用旧编号并跟随层高",
+          (selected(maxremoved)["id"], selected(maxremoved).get("height_source")), ("K3", "storey"))
+
+    # 3. 重画柱明确指定高度：等于旧柱高也必须记为人工来源，升高后保留原高
+    equal, _ = rev.revise(base_two, redraw(base_two, {"K2"}, height=3000))
+    check("重画柱指定高度等于旧柱高仍记为人工来源",
+          (selected(equal)["id"], selected(equal).get("height_source"), selected(equal)["height"]), ("K3", "user", 3000))
+    plan_storey.apply_storey_height(equal, 3300, source="user", status="confirmed")
+    check("指定同旧高重画柱升高后保留高度", selected(equal)["height"], 3000)
+    custom, _ = rev.revise(base_two, redraw(base_two, {"K2"}, height=2400))
+    check("重画柱明确指定异高保持人工来源",
+          (selected(custom)["id"], selected(custom).get("height_source"), selected(custom)["height"]), ("K3", "user", 2400))
+
+    # 4. 分两次保存（先删后画）与删除重画同次降层高
+    base_one = base_plan(3000)
+    empty = copy.deepcopy(base_one)
+    empty["columns"] = []
+    deleted, _ = rev.revise(base_one, empty)
+    redrawn, _ = rev.revise(deleted, redraw(deleted, set()))
+    check("分两次保存先删后画仍按新增柱跟随层高",
+          (selected(redrawn)["id"], selected(redrawn).get("height_source")), ("K1", "storey"))
+    combined = redraw(base_one, {"K1"})
+    combined["storey"]["height"] = 2700
+    combined_saved, _ = rev.revise(base_one, combined)
+    check("删除重画与降层高同次保存时补入新层高并跟随",
+          (selected(combined_saved)["id"], selected(combined_saved)["height"], selected(combined_saved).get("height_source")),
+          ("K2", 2700, "storey"))
+
+    # 5. 墙与门窗同样保留原编号，删除后重画不复用旧编号
+    wall_edited = copy.deepcopy(base_one)
+    wall_edited["walls"] = [w for w in wall_edited["walls"] if w["id"] != "W4"]
+    wall_edited["walls"].append({"id": "new-W-1", "start": [0, 4000], "end": [0, 0], "thickness": 200, "manual": True})
+    wall_saved, wall_report = rev.revise(base_one, wall_edited)
+    check("删除最大号墙后重画不复用旧编号",
+          (any(w["id"] == "W5" for w in wall_saved["walls"]),
+           any(x["kind"] == "wall" and x["id"] == "W4" and x["action"] == "removed" for x in wall_report["revisions"]),
+           any(x["kind"] == "wall" and x["id"] == "W5" and x["action"] == "added" for x in wall_report["revisions"])),
+          (True, True, True))
+    door_base = base_plan(3000)
+    door_base["openings"] = [{"id": "D1", "wall": "W1", "type": "door", "offset": 1000, "width": 900, "height": 2100, "sill": 0}]
+    door_edited = copy.deepcopy(door_base)
+    door_edited["openings"] = [{"id": "new-D-1", "wall": "W1", "type": "door", "offset": 2000, "width": 900, "height": 2100, "sill": 0, "manual": True}]
+    door_saved, door_report = rev.revise(door_base, door_edited)
+    check("删除最大号门后重画不复用旧编号",
+          ([o["id"] for o in door_saved["openings"]],
+           any(x["kind"] == "opening" and x["id"] == "D1" and x["action"] == "removed" for x in door_report["revisions"]),
+           any(x["kind"] == "opening" and x["id"] == "D2" and x["action"] == "added" for x in door_report["revisions"])),
+          (["D2"], True, True))
+
+
+
+def test_round16_height_source_edge_cases():
+    section("第十六轮：缺省高度不误判人工、新增柱保留 storey 来源、墙柱删除重画来源对称")
+    import copy
+    import plan_revise as rev
+    import plan_storey
+    import plan_model_pipeline as pmp
+
+    def base_plan(height=3000):
+        corners = [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": 3,
+            "storey": {"height": height, "height_source": "explicit", "height_status": "confirmed"},
+            "review": {"status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": height, "height_source": "storey"} for i, pt in enumerate(corners)],
+            "openings": [],
+            "columns": [{"id": "K1", "center": [1000, 1000], "width": 300, "depth": 300,
+                         "height": height, "height_source": "storey"}],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[100, 100], [5900, 100], [5900, 3900], [100, 3900]], "area_m2": 22.04}],
+        }
+
+    # 1. 已有柱/墙/洞口省略 height（或同时省略来源）时按原平面继承，不误判为人工改高
+    base = base_plan(3000)
+    edited = copy.deepcopy(base)
+    edited["columns"][0]["center"] = [1200, 1200]
+    edited["columns"][0].pop("height")
+    edited["columns"][0].pop("height_source")
+    saved, report = rev.revise(base, edited)
+    col = saved["columns"][0]
+    check("已有柱省略高度不被误判人工改高",
+          (col["height"], col.get("height_source"),
+           any(x["kind"] == "column" and "高度" in x.get("detail", "") for x in report["revisions"])),
+          (3000, "storey", False))
+    plan_storey.apply_storey_height(saved, 2700, source="user", status="confirmed")
+    check("省略高度的已有柱降层高仍跟随", saved["columns"][0]["height"], 2700)
+
+    edited_wall = copy.deepcopy(base)
+    edited_wall["walls"][0]["thickness"] = 250
+    edited_wall["walls"][0].pop("height")
+    edited_wall["walls"][0].pop("height_source")
+    saved_wall, report_wall = rev.revise(base, edited_wall)
+    w1 = next(w for w in saved_wall["walls"] if w["id"] == "W1")
+    check("已有墙省略高度不被误判人工改高",
+          (w1["height"], w1.get("height_source"),
+           any(x["kind"] == "wall" and "高度" in x.get("detail", "") for x in report_wall["revisions"])),
+          (3000, "storey", False))
+    plan_storey.apply_storey_height(saved_wall, 2700, source="user", status="confirmed")
+    w1 = next(w for w in saved_wall["walls"] if w["id"] == "W1")
+    check("省略高度的已有墙降层高仍跟随", w1["height"], 2700)
+
+    user_base = base_plan(3000)
+    user_base["walls"][0].update(height=2400, height_source="user")
+    user_base["columns"][0].update(height=2400, height_source="user")
+    user_edited = copy.deepcopy(user_base)
+    user_edited["walls"][0]["thickness"] = 250
+    user_edited["walls"][0].pop("height")
+    user_edited["walls"][0].pop("height_source")
+    user_edited["columns"][0]["center"] = [1200, 1200]
+    user_edited["columns"][0].pop("height")
+    user_edited["columns"][0].pop("height_source")
+    user_saved, _ = rev.revise(user_base, user_edited)
+    uw1 = next(w for w in user_saved["walls"] if w["id"] == "W1")
+    uk1 = user_saved["columns"][0]
+    check("省略高度的已有异高墙柱保留原高度与人工来源",
+          ((uw1["height"], uw1.get("height_source")), (uk1["height"], uk1.get("height_source"))),
+          ((2400, "user"), (2400, "user")))
+
+    open_base = base_plan(3000)
+    open_base["openings"] = [{"id": "C1", "wall": "W1", "type": "window", "offset": 700, "width": 1000,
+                              "sill": 900, "height": 1500}]
+    open_edited = copy.deepcopy(open_base)
+    open_edited["openings"][0]["width"] = 1200
+    open_edited["openings"][0].pop("height")
+    open_edited["openings"][0].pop("sill")
+    open_saved, open_report = rev.revise(open_base, open_edited)
+    c1 = open_saved["openings"][0]
+    check("已有洞口省略高度窗台不被误判人工改高且保留原尺寸",
+          (c1["height"], c1["sill"], c1.get("height_source"), c1.get("sill_source"),
+           any(x["kind"] == "opening" and "高" in x.get("detail", "") for x in open_report["revisions"])),
+          (1500, 900, None, None, False))
+
+    storey_edited = copy.deepcopy(base)
+    storey_edited["storey"]["height"] = 2700
+    storey_edited["walls"][0].pop("height")
+    storey_edited["walls"][0].pop("height_source")
+    storey_edited["columns"][0].pop("height")
+    storey_edited["columns"][0].pop("height_source")
+    storey_saved, _ = rev.revise(base, storey_edited)
+    sw1 = next(w for w in storey_saved["walls"] if w["id"] == "W1")
+    sk1 = storey_saved["columns"][0]
+    check("省略高度的已有墙柱与降层高同次保存仍跟随新层高",
+          ((sw1["height"], sw1.get("height_source")), (sk1["height"], sk1.get("height_source"))),
+          ((2700, "storey"), (2700, "storey")))
+
+    height_base = base_plan(3000)
+    height_edited = copy.deepcopy(height_base)
+    height_edited["walls"][0]["height"] = 2400
+    height_saved, height_report = rev.revise(height_base, height_edited)
+    hw1 = next(w for w in height_saved["walls"] if w["id"] == "W1")
+    check("已有墙改高记录修订并标人工来源",
+          (hw1["height"], hw1.get("height_source"),
+           any(x["kind"] == "wall" and x["id"] == "W1" and "高度 3000 → 2400" in x.get("detail", "") for x in height_report["revisions"])),
+          (2400, "user", True))
+
+    # 2. 新增柱自带 height_source=storey 时保留跟随来源，不强行改成 user
+    new_col_base = base_plan(3000)
+    new_col_edited = copy.deepcopy(new_col_base)
+    new_col_edited["columns"].append({"id": "new-K-1", "center": [3200, 3600], "width": 600, "depth": 600,
+                                      "height": 3000, "height_source": "storey", "manual": True})
+    new_col_saved, _ = rev.revise(new_col_base, new_col_edited)
+    added = next(c for c in new_col_saved["columns"] if c["center"] == [3200, 3600])
+    check("新增柱自带 storey 来源不被改成人工来源",
+          (added["id"], added["height"], added.get("height_source")), ("K2", 3000, "storey"))
+    plan_storey.apply_storey_height(new_col_saved, 2700, source="user", status="confirmed")
+    added = next(c for c in new_col_saved["columns"] if c["center"] == [3200, 3600])
+    check("新增柱 storey 来源后续降层高跟随", added["height"], 2700)
+
+    same_edited = copy.deepcopy(new_col_base)
+    same_edited["columns"].append({"id": "new-K-1", "center": [3200, 3600], "width": 600, "depth": 600,
+                                   "height": 3000, "height_source": "storey", "manual": True})
+    same_edited["storey"]["height"] = 2700
+    same_saved, _ = rev.revise(new_col_base, same_edited)
+    same_added = next(c for c in same_saved["columns"] if c["center"] == [3200, 3600])
+    check("新增柱 storey 来源与降层高同次保存时跟随新层高",
+          (same_added["height"], same_added.get("height_source")), (2700, "storey"))
+
+    # 3. 删除重画墙：未传高度自动补高记 storey，显式传高度记 user，自带 storey 保留跟随
+    wall_base = base_plan(3000)
+
+    def redraw_wall(**extra):
+        edited_doc = copy.deepcopy(wall_base)
+        edited_doc["walls"] = [w for w in edited_doc["walls"] if w["id"] != "W4"]
+        edited_doc["walls"].append({"id": "new-W-1", "start": [0, 4000], "end": [0, 0], "thickness": 200, "manual": True, **extra})
+        return edited_doc
+
+    wall_saved, _ = rev.revise(wall_base, redraw_wall())
+    w5 = next(w for w in wall_saved["walls"] if w["id"] == "W5")
+    check("删除重画墙未传高度自动补高并记为跟随来源", (w5["height"], w5.get("height_source")), (3000, "storey"))
+    plan_storey.apply_storey_height(wall_saved, 2700, source="user", status="confirmed")
+    w5 = next(w for w in wall_saved["walls"] if w["id"] == "W5")
+    check("重画墙跟随来源降层高同步", w5["height"], 2700)
+    mismatch = copy.deepcopy(wall_saved)
+    next(w for w in mismatch["walls"] if w["id"] == "W5")["height"] = 3000
+    _, _, blockers, _ = pmp.prepare_source(mismatch)
+    check("重画墙 storey 来源与层高不一致时验收拦截",
+          any("W5" in item and "与层高 2700 mm 不一致" in item for item in blockers), True)
+
+    explicit_saved, _ = rev.revise(wall_base, redraw_wall(height=3000))
+    w5 = next(w for w in explicit_saved["walls"] if w["id"] == "W5")
+    check("删除重画墙明确指定高度记为人工来源", (w5["height"], w5.get("height_source")), (3000, "user"))
+    plan_storey.apply_storey_height(explicit_saved, 2700, source="user", status="confirmed")
+    w5 = next(w for w in explicit_saved["walls"] if w["id"] == "W5")
+    check("明确指定高度的重画墙降层高保留原高", w5["height"], 3000)
+
+    storey_wall_saved, _ = rev.revise(wall_base, redraw_wall(height=3000, height_source="storey"))
+    w5 = next(w for w in storey_wall_saved["walls"] if w["id"] == "W5")
+    check("重画墙自带 storey 来源保留跟随", (w5["height"], w5.get("height_source")), (3000, "storey"))
+    plan_storey.apply_storey_height(storey_wall_saved, 2700, source="user", status="confirmed")
+    w5 = next(w for w in storey_wall_saved["walls"] if w["id"] == "W5")
+    check("重画墙 storey 来源降层高同步", w5["height"], 2700)
+
+    same_wall_edited = redraw_wall(height=3000, height_source="storey")
+    same_wall_edited["storey"]["height"] = 2700
+    same_wall_saved, _ = rev.revise(wall_base, same_wall_edited)
+    w5 = next(w for w in same_wall_saved["walls"] if w["id"] == "W5")
+    check("重画墙 storey 来源与降层高同次保存时跟随新层高",
+          (w5["height"], w5.get("height_source")), (2700, "storey"))
+
+    # 4. 已有 user 异高墙柱显式重置为 storey 来源：不被改回 user，后续随层高同步
+    reset_base = base_plan(3000)
+    reset_base["walls"][0].update(height=2400, height_source="user")
+    reset_base["columns"][0].update(height=2400, height_source="user")
+    reset_edited = copy.deepcopy(reset_base)
+    reset_edited["walls"][0].update(height=3000, height_source="storey")
+    reset_edited["columns"][0].update(height=3000, height_source="storey")
+    reset_saved, _ = rev.revise(reset_base, reset_edited)
+    rw1 = next(w for w in reset_saved["walls"] if w["id"] == "W1")
+    rk1 = reset_saved["columns"][0]
+    check("已有异高墙柱显式重置为 storey 来源不被改回人工",
+          ((rw1["height"], rw1.get("height_source")), (rk1["height"], rk1.get("height_source"))),
+          ((3000, "storey"), (3000, "storey")))
+    plan_storey.apply_storey_height(reset_saved, 2700, source="user", status="confirmed")
+    rw1 = next(w for w in reset_saved["walls"] if w["id"] == "W1")
+    rk1 = reset_saved["columns"][0]
+    check("重置为 storey 来源的墙柱后续降层高同步", (rw1["height"], rk1["height"]), (2700, 2700))
+
+    reset_same = copy.deepcopy(reset_base)
+    reset_same["walls"][0].update(height=3000, height_source="storey")
+    reset_same["columns"][0].update(height=3000, height_source="storey")
+    reset_same["storey"]["height"] = 2700
+    reset_same_saved, _ = rev.revise(reset_base, reset_same)
+    rsw1 = next(w for w in reset_same_saved["walls"] if w["id"] == "W1")
+    rsk1 = reset_same_saved["columns"][0]
+    check("重置为 storey 来源与降层高同次保存时跟随新层高",
+          ((rsw1["height"], rsw1.get("height_source")), (rsk1["height"], rsk1.get("height_source"))),
+          ((2700, "storey"), (2700, "storey")))
+
+
+
+def test_round17_redraw_opening_and_source_reset():
+    section("第十七轮：原位重画墙门不误报漏门、重置跟随来源清除旧独立高度")
+    import copy
+    from unittest import mock
+    import plan_original_check
+    import plan_revise as rev
+    import plan_model_pipeline as pmp
+
+    # 1. 原位重画墙与门：墙编号 W11→W12、门编号 D8→D9，位置尺寸完全一致时允许配对
+    baseline = {
+        "walls": [{"id": "W11", "start": [6600, 3480], "end": [11280, 3480], "thickness": 120, "height": 3000}],
+        "openings": [{"id": "D8", "type": "door", "wall": "W11", "offset": 3000, "width": 900, "height": 2100, "sill": 0, "style": "swing"}],
+    }
+    base_plan = {
+        "schema": "design-agent/plan@1",
+        "source": {"file": str(Path(__file__).resolve()), "frame": "frame-1"},
+        "walls": [{"id": "W11", "start": [6600, 3480], "end": [11280, 3480], "thickness": 120, "height": 3000}],
+        "openings": [{"id": "D8", "type": "door", "wall": "W11", "offset": 3000, "width": 900, "height": 2100, "sill": 0, "style": "swing"}],
+        "rooms": [],
+    }
+
+    def make_plan(wall_id="W12", opening_id="D9", wall_start=None, wall_end=None, thickness=120, offset=3000,
+                  include_opening=True, duplicate_wall=False, keep_old_wall=False):
+        plan = copy.deepcopy(base_plan)
+        wall = {"id": wall_id, "start": wall_start or [6600, 3480], "end": wall_end or [11280, 3480],
+                "thickness": thickness, "height": 3000}
+        plan["walls"] = [wall]
+        if keep_old_wall:
+            plan["walls"].append({"id": "W11", "start": [6600, 3480], "end": [11280, 3480], "thickness": 120, "height": 3000})
+        if duplicate_wall:
+            plan["walls"].append(dict(wall, id="W13"))
+        plan["openings"] = []
+        if include_opening:
+            plan["openings"].append({"id": opening_id, "type": "door", "wall": wall_id, "offset": offset,
+                                     "width": 900, "height": 2100, "sill": 0, "style": "swing"})
+        return plan
+
+    with mock.patch.object(plan_original_check, "_extract_baseline", return_value=baseline):
+        redraw_pair = plan_original_check.check_plan(make_plan())
+        check("原位重画墙门不误报漏门", (redraw_pair["ok"], redraw_pair["status"]), (True, "passed"))
+        reversed_wall = plan_original_check.check_plan(make_plan(wall_start=[11280, 3480], wall_end=[6600, 3480], offset=780))
+        check("反向绘制的原位重画墙门仍可配对", (reversed_wall["ok"], reversed_wall["status"]), (True, "passed"))
+        reversed_shifted = plan_original_check.check_plan(make_plan(wall_start=[11280, 3480], wall_end=[6600, 3480], offset=3000))
+        check("反向绘制墙上沿用旧偏移量（实际移位 2220mm）拦截漏门",
+              (reversed_shifted["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in reversed_shifted["issues"])),
+              (False, True))
+
+        missing = plan_original_check.check_plan(make_plan(include_opening=False))
+        check("真正删除门仍拦截漏门",
+              (missing["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in missing["issues"])),
+              (False, True))
+        moved_wall = plan_original_check.check_plan(make_plan(wall_start=[6600, 3680], wall_end=[11280, 3680]))
+        check("墙移位后仍拦截漏门",
+              (moved_wall["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in moved_wall["issues"])),
+              (False, True))
+        moved_door = plan_original_check.check_plan(make_plan(offset=2400))
+        check("门移位后仍拦截漏门",
+              (moved_door["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in moved_door["issues"])),
+              (False, True))
+        thick_changed = plan_original_check.check_plan(make_plan(thickness=150))
+        check("墙厚变化后不按原位重画配对",
+              (thick_changed["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in thick_changed["issues"])),
+              (False, True))
+        ambiguous = plan_original_check.check_plan(make_plan(duplicate_wall=True))
+        check("多段重合新墙时不猜测配对",
+              (ambiguous["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in ambiguous["issues"])),
+              (False, True))
+        old_wall_kept = plan_original_check.check_plan(make_plan(keep_old_wall=True))
+        check("原墙编号仍在时不按新墙配对",
+              (old_wall_kept["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == "D8" for issue in old_wall_kept["issues"])),
+              (False, True))
+
+    # 2. 异高墙柱只重置为跟随来源且省略高度：不继承旧独立高度，按目标层高补齐
+    def height_plan():
+        corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+        return {
+            "schema": "design-agent/plan@1", "level": 3,
+            "storey": {"height": 3000, "height_source": "explicit", "height_status": "confirmed"},
+            "review": {"status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": 3000, "height_source": "storey"} for i, pt in enumerate(corners)],
+            "openings": [],
+            "columns": [{"id": "K1", "center": [1600, 1300], "width": 300, "depth": 300, "height": 3000, "height_source": "storey"}],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": corners, "area_m2": 12.0}],
+        }
+
+    for source in ("storey", "auto", "default"):
+        for lowered in (False, True):
+            base = height_plan()
+            base["walls"][0].update(height=2400, height_source="user")
+            base["columns"][0].update(height=2400, height_source="user")
+            edited = copy.deepcopy(base)
+            if lowered:
+                edited["storey"]["height"] = 2700
+            edited["walls"][0]["height_source"] = source
+            edited["walls"][0].pop("height")
+            edited["columns"][0]["height_source"] = source
+            edited["columns"][0].pop("height")
+            saved, _ = rev.revise(base, edited)
+            expected = 2700 if lowered else 3000
+            w1, k1 = saved["walls"][0], saved["columns"][0]
+            check("仅重置来源省略高度 %s %s" % (source, "降层高" if lowered else "同层高"),
+                  (w1["height"], w1.get("height_source"), k1["height"], k1.get("height_source"), pmp.prepare_source(saved)[2]),
+                  (expected, "storey", expected, "storey", []))
+
+    base = height_plan()
+    base["walls"][0].update(height=2400, height_source="user")
+    base["columns"][0].update(height=2400, height_source="user")
+    omitted = copy.deepcopy(base)
+    omitted["storey"]["height"] = 2700
+    for item in (omitted["walls"][0], omitted["columns"][0]):
+        item.pop("height")
+        item.pop("height_source")
+    saved, _ = rev.revise(base, omitted)
+    check("高度和来源都省略仍保留人工独立高度",
+          (saved["walls"][0]["height"], saved["walls"][0].get("height_source"),
+           saved["columns"][0]["height"], saved["columns"][0].get("height_source"), pmp.prepare_source(saved)[2]),
+          (2400, "user", 2400, "user", []))
+
+    auto_base = height_plan()
+    auto_edited = copy.deepcopy(auto_base)
+    auto_edited["storey"]["height"] = 2700
+    for item in (auto_edited["walls"][0], auto_edited["columns"][0]):
+        item.pop("height")
+        item.pop("height_source")
+    auto_saved, _ = rev.revise(auto_base, auto_edited)
+    check("跟随构件高度和来源都省略仍跟随新层高",
+          (auto_saved["walls"][0]["height"], auto_saved["walls"][0].get("height_source"),
+           auto_saved["columns"][0]["height"], auto_saved["columns"][0].get("height_source"), pmp.prepare_source(auto_saved)[2]),
+          (2700, "storey", 2700, "storey", []))
+
+    for label, given_height in (("原层高", 3000), ("目标层高", 2700)):
+        edited = copy.deepcopy(base)
+        edited["storey"]["height"] = 2700
+        for item in (edited["walls"][0], edited["columns"][0]):
+            item["height"] = given_height
+            item["height_source"] = "storey"
+        saved, _ = rev.revise(base, edited)
+        check("重置来源并传入%s仍按跟随处理" % label,
+              (saved["walls"][0]["height"], saved["walls"][0].get("height_source"),
+               saved["columns"][0]["height"], saved["columns"][0].get("height_source"), pmp.prepare_source(saved)[2]),
+              (2700, "storey", 2700, "storey", []))
+
+
+def test_round18_reversed_wall_opening_offset():
+    section("第十八轮：反向绘制墙体洞口偏移量换算（横/竖/斜墙、门/窗/过道、同 ID 墙）")
+    import copy
+    import math
+    from unittest import mock
+    import plan_original_check
+
+    # 1. 横墙门、竖墙窗、斜墙过道：反向重画原位通过，未换算偏移量（实际移位）拦截
+    cases = [
+        ("横墙门", "W11", "W12", [6600, 3480], [11280, 3480], "D8", "D9", "door", 3000, 900, 2100, 0),
+        ("竖墙窗", "W2", "W9", [2000, 1000], [2000, 5800], "C1", "C5", "window", 1200, 1500, 1500, 900),
+        ("斜墙过道", "W5", "W10", [0, 0], [3000, 4000], "P1", "P3", "passage", 1000, 1200, 2200, 0),
+    ]
+    for label, old_wid, new_wid, start, end, old_oid, new_oid, kind, orig_off, width, height, sill in cases:
+        length = math.hypot(end[0] - start[0], end[1] - start[1])
+        rev_off = round(length - orig_off - width, 1)
+        baseline = {
+            "walls": [{"id": old_wid, "start": start, "end": end, "thickness": 200, "height": 3000}],
+            "openings": [{"id": old_oid, "type": kind, "wall": old_wid, "offset": orig_off, "width": width, "height": height, "sill": sill}],
+        }
+        plan_rev_ok = {
+            "schema": "design-agent/plan@1",
+            "source": {"file": str(Path(__file__).resolve()), "frame": "frame-1"},
+            "walls": [{"id": new_wid, "start": end, "end": start, "thickness": 200, "height": 3000}],
+            "openings": [{"id": new_oid, "type": kind, "wall": new_wid, "offset": rev_off, "width": width, "height": height, "sill": sill}],
+            "rooms": [],
+        }
+        plan_rev_bad = copy.deepcopy(plan_rev_ok)
+        plan_rev_bad["openings"][0]["offset"] = orig_off
+        with mock.patch.object(plan_original_check, "_extract_baseline", return_value=baseline):
+            res_ok = plan_original_check.check_plan(plan_rev_ok)
+            check("%s反向原位重画通过" % label, (res_ok["ok"], res_ok["status"]), (True, "passed"))
+            res_bad = plan_original_check.check_plan(plan_rev_bad)
+            check("%s反向沿用旧偏移（移位）拦截" % label,
+                  (res_bad["ok"], any(issue["kind"] == "missing_opening" and issue["opening_id"] == old_oid for issue in res_bad["issues"])),
+                  (False, True))
+
+    # 2. 同 ID 洞口挂在反向墙（原地起止点互换或重画新墙）：原位通过、移位拦截
+    baseline_same = {
+        "walls": [{"id": "W11", "start": [6600, 3480], "end": [11280, 3480], "thickness": 120, "height": 3000}],
+        "openings": [{"id": "D8", "type": "door", "wall": "W11", "offset": 3000, "width": 900, "height": 2100, "sill": 0}],
+    }
+    for label, wall_id in (("原墙原地反向", "W11"), ("重画新墙反向保留原门号", "W12")):
+        same_ok = {
+            "schema": "design-agent/plan@1",
+            "source": {"file": str(Path(__file__).resolve()), "frame": "frame-1"},
+            "walls": [{"id": wall_id, "start": [11280, 3480], "end": [6600, 3480], "thickness": 120, "height": 3000}],
+            "openings": [{"id": "D8", "type": "door", "wall": wall_id, "offset": 780, "width": 900, "height": 2100, "sill": 0}],
+            "rooms": [],
+        }
+        same_shifted = copy.deepcopy(same_ok)
+        same_shifted["openings"][0]["offset"] = 3000
+        with mock.patch.object(plan_original_check, "_extract_baseline", return_value=baseline_same):
+            res_ok = plan_original_check.check_plan(same_ok)
+            check("%s同 ID 洞口原位无差异" % label, (res_ok["ok"], res_ok["issues"]), (True, []))
+            res_shifted = plan_original_check.check_plan(same_shifted)
+            check("%s同 ID 洞口移位拦截" % label,
+                  (res_shifted["ok"], any(issue["kind"] == "opening_changed" and issue["opening_id"] == "D8" for issue in res_shifted["issues"])),
+                  (False, True))
+
+
+def test_round19_opening_one_to_one_matching():
+    section("第十九轮：洞口一对一独立核对（删门移邻门拦截、补回新门通过、顺序无关）")
+    import copy
+    import itertools
+    from unittest import mock
+    import plan_original_check
+
+    wall = {"id": "W1", "start": [0, 0], "end": [8000, 0], "thickness": 200, "height": 3000}
+    d4 = {"id": "D4", "type": "door", "wall": "W1", "offset": 1000, "width": 900, "height": 2100, "sill": 0}
+    d5 = {"id": "D5", "type": "door", "wall": "W1", "offset": 3000, "width": 900, "height": 2100, "sill": 0}
+    d6 = {"id": "D6", "type": "door", "wall": "W1", "offset": 5000, "width": 900, "height": 2100, "sill": 0}
+
+    def run_check(base_ops, plan_ops, *, confirmed=True, walls=None):
+        baseline = {"walls": [wall], "openings": copy.deepcopy(base_ops)}
+        plan = {
+            "schema": "design-agent/plan@1",
+            "source": {"file": str(Path(__file__).resolve()), "frame": "frame-1"},
+            "review": {"status": "confirmed"} if confirmed else {},
+            "walls": copy.deepcopy(walls or [wall]),
+            "openings": copy.deepcopy(plan_ops),
+            "rooms": [],
+        }
+        with mock.patch.object(plan_original_check, "_extract_baseline", return_value=baseline):
+            return plan_original_check.check_plan(plan)
+
+    # 1. 删 D4 并将 D5 移到原 D4 位置：无论基线顺序如何都拦截漏门，核对证据数不超过实际洞口数
+    moved_d5 = dict(d5, offset=1000, manual=True)
+    for order_label, base_ops in (("正序 [D4,D5]", [d4, d5]), ("反序 [D5,D4]", [d5, d4])):
+        res = run_check(base_ops, [moved_d5], confirmed=True)
+        check("删 D4 移 D5 占位拦截漏门（%s）" % order_label,
+              (res["ok"], len(res["evidence"]), any(i["kind"] == "missing_opening" for i in res["issues"])),
+              (False, 1, True))
+
+    # 2. 补回新门在 D5 原位（或 D4 原位）：所有基线/平面排列顺序均正常通过
+    restored_d7 = {"id": "D7", "type": "door", "wall": "W1", "offset": 3000, "width": 900, "height": 2100, "sill": 0, "manual": True}
+    all_restored_ok = all(
+        run_check(list(bo), list(po), confirmed=True)["ok"]
+        for bo in itertools.permutations([d4, d5])
+        for po in itertools.permutations([moved_d5, restored_d7])
+    )
+    check("删 D4 移 D5 并在空位补回 D7：全部排列顺序通过", all_restored_ok, True)
+
+    # 3. 同墙三门链式移位漏一门：全部 12 组（3!×2!）基线/平面顺序互换结果一致且全部拦截
+    chain_plan = [dict(d5, offset=1000, manual=True), dict(d6, offset=3000, manual=True)]
+    chain_results = [
+        (r["ok"], len(r["evidence"]), sum(1 for i in r["issues"] if i["kind"] == "missing_opening"))
+        for bo in itertools.permutations([d4, d5, d6])
+        for po in itertools.permutations(chain_plan)
+        for r in (run_check(list(bo), list(po), confirmed=True),)
+    ]
+    check("三门链式移位漏一门：12 组顺序互换全部一致拦截",
+          all(item == (False, 2, 1) for item in chain_results), True)
+
+    # 4. 三门链式移位后在末位补回新门 D7：所有顺序通过
+    chain_restored = chain_plan + [{"id": "D7", "type": "door", "wall": "W1", "offset": 5000, "width": 900, "height": 2100, "sill": 0, "manual": True}]
+    check("三门链式移位补回新门 D7：通过且证据数=3",
+          all((r["ok"], len(r["evidence"])) == (True, 3)
+              for bo in ([d4, d5, d6], [d6, d5, d4])
+              for po in ([chain_restored[0], chain_restored[1], chain_restored[2]], list(reversed(chain_restored)))
+              for r in (run_check(bo, po, confirmed=True),)),
+          True)
+
+    # 5. 未删门、两门同时人工右移（D4→3000 占原 D5 位，D5→5000）：confirmed 通过、未确认拦截
+    both_shifted = [dict(d4, offset=3000, manual=True), dict(d5, offset=5000, manual=True)]
+    res_shifted_confirmed = run_check([d4, d5], both_shifted, confirmed=True)
+    check("两门同时人工移位（已确认）不误报漏门",
+          (res_shifted_confirmed["ok"], len(res_shifted_confirmed["evidence"]),
+           any(i["kind"] == "missing_opening" for i in res_shifted_confirmed["issues"])),
+          (True, 2, False))
+    res_shifted_unconfirmed = run_check([d4, d5], [dict(d4, offset=3000), dict(d5, offset=5000)], confirmed=False)
+    check("两门同时未确认移位仍拦截",
+          (res_shifted_unconfirmed["ok"], sum(1 for i in res_shifted_unconfirmed["issues"] if i["kind"] == "opening_changed")),
+          (False, 2))
+
+    # 6. 反向重画墙 + 多门漏一门拦截、补回通过
+    rev_wall = [{"id": "W9", "start": [8000, 0], "end": [0, 0], "thickness": 200, "height": 3000}]
+    # W1(len=8000): D4@1000(w=900) -> rev offset 6100; D5@3000(w=900) -> rev offset 4100
+    rev_missing = run_check([d4, d5], [dict(d5, wall="W9", offset=6100, manual=True)], confirmed=True, walls=rev_wall)
+    check("反向重画墙上删 D4 移 D5 占位仍拦截漏门",
+          (rev_missing["ok"], len(rev_missing["evidence"]), any(i["kind"] == "missing_opening" for i in rev_missing["issues"])),
+          (False, 1, True))
+    rev_restored = run_check(
+        [d4, d5],
+        [dict(d5, wall="W9", offset=6100, manual=True), {"id": "D7", "type": "door", "wall": "W9", "offset": 4100, "width": 900, "height": 2100, "sill": 0, "manual": True}],
+        confirmed=True,
+        walls=rev_wall,
+    )
+    check("反向重画墙上补回新门后正常通过", (rev_restored["ok"], len(rev_restored["evidence"])), (True, 2))
+
+
+def test_round21_multifloor_budget_sync_and_delivery():
+    section("第二十一轮：整楼限额预算汇总、精修同步上层标高、分楼层交付过期判定")
+    import copy
+    import hashlib
+    import json
+    import tempfile
+    import plan_budget
+    import plan_calibrate
+    import plan_model_pipeline as pmp
+    import plan_quantity as pq
+    import plan_storey
+    import project_change
+    import project_delivery
+
+    # 1. P1 #1：整楼 building@1 限额预算按全部楼层汇总，空/无效整楼不得按 0 元判满足
+    floor1 = bedroom_plan()
+    floor1["schema"] = "design-agent/plan@1"
+    floor1["level"] = 1
+    floor2 = copy.deepcopy(floor1)
+    floor2["level"] = 2
+    building = {
+        "schema": "design-agent/building@1",
+        "units": "mm",
+        "storey": {"height": 2800},
+        "floors": [
+            {"level": 1, "name": "首层", "elevation": 0.0, "height": 2800, "plan": floor1},
+            {"level": 2, "name": "二层", "elevation": 2800.0, "height": 2800, "plan": floor2},
+        ],
+    }
+    prices = {
+        "currency": "CNY",
+        "items": [
+            {"category": "地面", "code": "F01", "name": "木地板", "basis": "floor_area_all", "waste": 0, "price": 100},
+            {"category": "其他", "code": "O01", "name": "垃圾清运", "basis": "lump_sum", "waste": 0, "price": 500},
+        ],
+        "fees": [],
+    }
+    single = plan_budget.check_budget(floor1, prices, 2000)
+    whole_over = plan_budget.check_budget(building, prices, 2000)
+    whole_ok = plan_budget.check_budget(building, prices, 3000)
+    check("单层预算总价 = 1200 + 500", (single["status"], single["total"]), ("satisfied", 1700.0))
+    check("整楼预算汇总两层工程量（包干项计 1 次）并识别超预算",
+          (whole_over["status"], whole_over["satisfied"], whole_over["total"], len(whole_over.get("floors") or [])),
+          ("over_budget", False, 2900.0, 2))
+    check("整楼预算充足时通过", (whole_ok["status"], whole_ok["satisfied"], whole_ok["total"]), ("satisfied", True, 2900.0))
+    empty_b = plan_budget.check_budget({"schema": "design-agent/building@1", "floors": []}, prices, 100000)
+    check("空整楼文件不得按 0 元宣称满足预算", (empty_b["status"], empty_b["satisfied"], empty_b["total"]), ("incomplete", False, None))
+    empty_p = plan_budget.check_budget({"schema": "design-agent/plan@1", "walls": [], "openings": [], "rooms": []}, prices, 100000)
+    check("无有效几何工程量的平面不得按 0 元宣称满足预算", (empty_p["status"], empty_p["satisfied"]), ("incomplete", False))
+
+    # 2. P1 #2：桌面精修同步二层层高回 building.json 时联动三层标高与连续性警告
+    def simple_floor(level, h=3000):
+        corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": level,
+            "storey": {"height": h, "height_source": "explicit", "height_status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": h, "height_source": "storey"} for i, pt in enumerate(corners)],
+            "openings": [], "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[100, 100], [3900, 100], [3900, 2900], [100, 2900]], "area_m2": 10.64}],
+        }
+
+    with tempfile.TemporaryDirectory() as td:
+        tdir = Path(td)
+        p2 = tdir / "floor2.plan.json"
+        bpath = tdir / "building.json"
+        bdoc = {
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+            "floors": [
+                {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan": simple_floor(1, 3000)},
+                {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3000, "plan_path": str(p2), "plan": simple_floor(2, 3000)},
+                {"level": 3, "name": "三层", "elevation": 6000.0, "height": 3000, "plan": simple_floor(3, 3000)},
+            ],
+        }
+        bpath.write_text(json.dumps(bdoc, ensure_ascii=False), encoding="utf-8")
+        p2.write_text(json.dumps(simple_floor(2, 3300), ensure_ascii=False), encoding="utf-8")
+        sync_up = plan_calibrate.sync_floor_into_building(bpath, p2, level=2)
+        b_after_up = json.loads(bpath.read_text(encoding="utf-8"))
+        elevs_up = [fl["elevation"] for fl in b_after_up["floors"]]
+        _, _, blockers_up, _ = pmp.prepare_source(b_after_up)
+        check("精修升二层层高至 3300 同步三层标高至 6300 且无冲突",
+              (sync_up["synced"], sync_up["heights_changed"], elevs_up, sync_up["conflicts"], blockers_up),
+              (True, True, [0.0, 3000.0, 6300.0], [], []))
+
+        p2.write_text(json.dumps(simple_floor(2, 2700), ensure_ascii=False), encoding="utf-8")
+        sync_dn = plan_calibrate.sync_floor_into_building(bpath, p2, level=2)
+        b_after_dn = json.loads(bpath.read_text(encoding="utf-8"))
+        elevs_dn = [fl["elevation"] for fl in b_after_dn["floors"]]
+        check("精修降二层层高至 2700 同步三层标高至 5700 且无冲突",
+              (elevs_dn, sync_dn["conflicts"]), ([0.0, 3000.0, 5700.0], []))
+
+        # 三层标高为立面校准来源时保留 6000 并写入冲突告警；二层改回 3000 后自动清除告警
+        b_after_dn["floors"][2]["elevation"] = 6000.0
+        b_after_dn["floors"][2]["elevation_source"] = "elevation"
+        bpath.write_text(json.dumps(b_after_dn, ensure_ascii=False), encoding="utf-8")
+        p2.write_text(json.dumps(simple_floor(2, 3300), ensure_ascii=False), encoding="utf-8")
+        sync_conf = plan_calibrate.sync_floor_into_building(bpath, p2, level=2)
+        b_conf = json.loads(bpath.read_text(encoding="utf-8"))
+        check("三层立面校准标高保留并报连续性冲突",
+              (b_conf["floors"][2]["elevation"], len(sync_conf["conflicts"]) > 0,
+               any(plan_storey.is_elevation_conflict_warning(w) for w in b_conf.get("warnings") or [])),
+              (6000.0, True, True))
+        p2.write_text(json.dumps(simple_floor(2, 3000), ensure_ascii=False), encoding="utf-8")
+        sync_clear = plan_calibrate.sync_floor_into_building(bpath, p2, level=2)
+        b_clear = json.loads(bpath.read_text(encoding="utf-8"))
+        check("二层改回 3000 后清除动态连续性冲突告警",
+              (sync_clear["conflicts"], any(plan_storey.is_elevation_conflict_warning(w) for w in b_clear.get("warnings") or [])),
+              ([], False))
+
+    # 3. P1 #3：仅修改二层时，一层工程量不再被误判为过期（含旧版 manifest 兜底）
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        plans_dir = root / ".design-agent" / "plans" / "build-1"
+        plans_dir.mkdir(parents=True)
+        rep_dir = root / ".design-agent" / "report"
+        rep_dir.mkdir(parents=True)
+        f1_path = plans_dir / "floor1.plan.json"
+        f2_path = plans_dir / "floor2.plan.json"
+        b_path = plans_dir / "demo.building.json"
+        prof_path = rep_dir / "project.json"
+        f1_doc, f2_doc = simple_floor(1, 3000), simple_floor(2, 3000)
+        f1_path.write_text(json.dumps(f1_doc, ensure_ascii=False), encoding="utf-8")
+        f2_path.write_text(json.dumps(f2_doc, ensure_ascii=False), encoding="utf-8")
+        b_doc = {
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+            "floors": [
+                {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan_path": str(f1_path), "plan": f1_doc},
+                {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3000, "plan_path": str(f2_path), "plan": f2_doc},
+            ],
+        }
+        b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+        prof_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "plan_file": str(f1_path),
+            "storey_height_mm": 3000,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+
+        def write_qty(out_path, src_path, src_doc):
+            res = pq.compute(src_doc)
+            out_path.write_text(json.dumps({
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(src_path.resolve()), "planSha256": hashlib.sha256(src_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+                "quote": None,
+            }, ensure_ascii=False), encoding="utf-8")
+
+        q1 = rep_dir / "quantity.json"
+        q2 = rep_dir / "quantity_f2.json"
+        qb = rep_dir / "quantity_building.json"
+        write_qty(q1, f1_path, f1_doc)
+        write_qty(q2, f2_path, f2_doc)
+        write_qty(qb, b_path, b_doc)
+
+        applied = project_change.apply_change(root, prof_path, {"storey_height_mm": 3300, "level": 2}, version_id="v-f2")
+        stale_set = set(applied.get("stale") or [])
+        check("仅改二层时一层工程量不进 stale，二层与整楼工程量进 stale",
+              (applied["ok"],
+               ".design-agent/report/quantity.json" not in stale_set,
+               ".design-agent/report/quantity_f2.json" in stale_set,
+               ".design-agent/report/quantity_building.json" in stale_set),
+              (True, True, True, True))
+
+        # 即使历史版本清单里曾把一层工程量标入 stale，重算后内容哈希未变也不得再误判过期
+        m_path = root / ".design-agent" / "versions" / "v-f2" / "manifest.json"
+        manifest = json.loads(m_path.read_text(encoding="utf-8"))
+        manifest["stale"].append(".design-agent/report/quantity.json")
+        manifest["stale_details"].append({
+            "path": ".design-agent/report/quantity.json",
+            "kind": "quantity",
+            "sha256": hashlib.sha256(q1.read_bytes()).hexdigest(),
+        })
+        m_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        write_qty(q1, f1_path, f1_doc)
+        f1_sha = hashlib.sha256(f1_path.read_bytes()).hexdigest()
+        stale_items = project_delivery._stale_from_versions(root, f1_path, f1_sha)
+        stale_paths = {item["path"] for item in stale_items}
+        check("仅改二层且重算一层工程量后不误判一层过期（二层/整楼仍判过期）",
+              (".design-agent/report/quantity.json" not in stale_paths,
+               ".design-agent/report/quantity_f2.json" in stale_paths,
+               ".design-agent/report/quantity_building.json" in stale_paths),
+              (True, True, True))
+
+        # 改一层层高时，一层工程量在未重算前必须仍被判定过期
+        applied_f1 = project_change.apply_change(root, prof_path, {"storey_height_mm": 2700, "level": 1}, version_id="v-f1")
+        f1_sha_new = hashlib.sha256(f1_path.read_bytes()).hexdigest()
+        stale_after_f1 = {item["path"] for item in project_delivery._stale_from_versions(root, f1_path, f1_sha_new)}
+        check("修改一层层高后未重算的一层工程量仍拦截过期",
+              (applied_f1["ok"], ".design-agent/report/quantity.json" in stale_after_f1),
+              (True, True))
+
+
+def test_round22_partial_empty_budget_sync_conflict_and_xlsx_meta():
+    section("第二十二轮：漏层预算拦截、整楼不覆盖异层高、精修参数冲突拦截、Excel _version 识别")
+    import copy
+    import json
+    import tempfile
+    import plan_budget
+    import plan_calibrate
+    import plan_quantity as pq
+    import project_change
+    import project_delivery
+
+    def make_floor(level, h=3000):
+        corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": level,
+            "storey": {"height": h, "height_source": "explicit", "height_status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": h, "height_source": "storey"} for i, pt in enumerate(corners)],
+            "openings": [], "columns": [],
+            "rooms": [{"id": "R1", "name": "卧室", "polygon": corners, "area_m2": 12.0}],
+        }
+
+    prices = {
+        "currency": "CNY",
+        "items": [
+            {"category": "墙面", "code": "W01", "name": "乳胶漆", "basis": "wall_area_dry", "waste": 0, "price": 100},
+        ],
+        "fees": [],
+    }
+
+    # 1. P1 #1：三层整楼中二层数据为空时，不得按剩余两层金额判满足预算
+    empty_f2 = {"schema": "design-agent/plan@1", "units": "mm", "level": 2, "storey": {"height": 3000}, "walls": [], "openings": [], "rooms": []}
+    partial_empty = {
+        "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+        "floors": [
+            {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan": make_floor(1, 3000)},
+            {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3000, "plan": empty_f2},
+            {"level": 3, "name": "三层", "elevation": 6000.0, "height": 3000, "plan": make_floor(3, 3000)},
+        ],
+    }
+    res_empty = plan_budget.check_budget(partial_empty, prices, 999999)
+    check("部分楼层为空时不得判满足预算且指出空层号",
+          (res_empty["status"], res_empty["satisfied"], res_empty["total"],
+           any("第 2 层" in item for item in res_empty["missing"])),
+          ("incomplete", False, None, True))
+
+    # 2. P1 #2：整楼不同楼层（1F=3000, 2F=3300）即使传入单一 storey_height 也不覆盖各层层高
+    diff_heights = {
+        "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+        "floors": [
+            {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan": make_floor(1, 3000)},
+            {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3300, "plan": make_floor(2, 3300)},
+        ],
+    }
+    q_direct = pq.compute(diff_heights)
+    q_with_override = pq.compute(diff_heights, storey_height=3000, height_status="confirmed", height_source="user")
+    check("整楼不同楼层层高不被单一 storey_height 覆盖",
+          (q_direct["quantities"]["wall_area_dry"], q_with_override["quantities"]["wall_area_dry"],
+           q_with_override["parameters"]["per_floor_heights"]),
+          (q_direct["quantities"]["wall_area_dry"], q_direct["quantities"]["wall_area_dry"], {"1": 3000, "2": 3300}))
+    check("二层 3300 墙面面积大于一层 3000",
+          q_with_override["floors"][1]["quantities"]["wall_area_dry"] > q_with_override["floors"][0]["quantities"]["wall_area_dry"],
+          True)
+
+    # 3. P2 #3：sync_floor_into_building 遇到路径与楼层号冲突时拒绝写入，绝不同时改写两层
+    with tempfile.TemporaryDirectory() as td:
+        tdir = Path(td)
+        p1 = tdir / "floor1.plan.json"
+        p2 = tdir / "floor2.plan.json"
+        p_other = tdir / "other.plan.json"
+        bpath = tdir / "demo.building.json"
+        f1, f2 = make_floor(1, 3000), make_floor(2, 3000)
+        p1.write_text(json.dumps(make_floor(1, 3600)), encoding="utf-8")
+        p2.write_text(json.dumps(f2), encoding="utf-8")
+        p_other.write_text(json.dumps(make_floor(2, 3600)), encoding="utf-8")
+        bdoc = {
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+            "floors": [
+                {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan_path": str(p1), "plan": f1},
+                {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3000, "plan_path": str(p2), "plan": f2},
+            ],
+        }
+        before_bytes = json.dumps(bdoc, ensure_ascii=False)
+        bpath.write_text(before_bytes, encoding="utf-8")
+        rejected_conflict = False
+        try:
+            plan_calibrate.sync_floor_into_building(bpath, p1, level=2)
+        except ValueError:
+            rejected_conflict = True
+        check("路径属 1 层但 level=2 冲突时拒绝写入且原文件不动",
+              (rejected_conflict, bpath.read_text(encoding="utf-8") == before_bytes), (True, True))
+
+        rejected_unbound = False
+        try:
+            plan_calibrate.sync_floor_into_building(bpath, p_other, level=2)
+        except ValueError:
+            rejected_unbound = True
+        check("目标层已绑定其他平面路径时拒绝覆盖",
+              (rejected_unbound, bpath.read_text(encoding="utf-8") == before_bytes), (True, True))
+
+    # 4. P2 #4：Excel 报价单隐藏表 _version 被 project_change 正确识别，改二层时不误报一层 quote.xlsx 过期
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        plans_dir = root / ".design-agent" / "plans" / "build-1"
+        plans_dir.mkdir(parents=True)
+        rep_dir = root / ".design-agent" / "report"
+        rep_dir.mkdir(parents=True)
+        f1_path = plans_dir / "floor1.plan.json"
+        f2_path = plans_dir / "floor2.plan.json"
+        b_path = plans_dir / "demo.building.json"
+        prof_path = rep_dir / "project.json"
+        f1_doc, f2_doc = make_floor(1, 3000), make_floor(2, 3000)
+        f1_path.write_text(json.dumps(f1_doc, ensure_ascii=False), encoding="utf-8")
+        f2_path.write_text(json.dumps(f2_doc, ensure_ascii=False), encoding="utf-8")
+        b_doc = {
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000},
+            "floors": [
+                {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan_path": str(f1_path), "plan": f1_doc},
+                {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3000, "plan_path": str(f2_path), "plan": f2_doc},
+            ],
+        }
+        b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+        prof_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "plan_file": str(f1_path),
+            "storey_height_mm": 3000,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+
+        q1_xlsx = rep_dir / "quote.xlsx"
+        q2_xlsx = rep_dir / "quote_f2.xlsx"
+        qb_xlsx = rep_dir / "quote_building.xlsx"
+        r1 = pq.compute(f1_doc)
+        pq.write_xlsx(q1_xlsx, f1_path, r1, pq.price(r1, prices))
+        r2 = pq.compute(f2_doc)
+        pq.write_xlsx(q2_xlsx, f2_path, r2, pq.price(r2, prices))
+        rb = pq.compute(b_doc)
+        pq.write_xlsx(qb_xlsx, b_path, rb, pq.price(rb, prices))
+
+        applied = project_change.apply_change(root, prof_path, {"storey_height_mm": 3300, "level": 2}, version_id="v-xlsx-f2")
+        stale_set = set(applied.get("stale") or [])
+        delivery_stale = {item["path"] for item in project_delivery._stale_from_versions(root, f1_path, None)}
+        check("Excel _version 识别一致：仅改二层时一层 quote.xlsx 不标过期，二层与整楼 quote.xlsx 标过期",
+              (applied["ok"],
+               ".design-agent/report/quote.xlsx" not in stale_set,
+               ".design-agent/report/quote_f2.xlsx" in stale_set,
+               ".design-agent/report/quote_building.xlsx" in stale_set,
+               ".design-agent/report/quote.xlsx" not in delivery_stale),
+              (True, True, True, True, True))
+
+
+def test_round23_multifloor_report_and_delivery_unification():
+    section("第二十三轮：多楼层跨入口口径统一（整楼/分楼层工程量、报价、网页汇报与交付验收协同）")
+    import hashlib
+    import json
+    import shutil
+    import tempfile
+    import time
+    import build_web_report
+    import pipeline_status as ps
+    import plan_quantity as pq
+    import project_change
+    import project_delivery
+
+    def make_floor(level, h=3000):
+        corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": level,
+            "storey": {"height": h, "height_source": "user", "height_status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": h, "height_source": "storey"} for i, pt in enumerate(corners)],
+            "openings": [], "columns": [],
+            "rooms": [{"id": "R1", "name": "卧室" if level == 1 else "书房", "polygon": corners, "area_m2": 12.0}],
+        }
+
+    prices = {
+        "currency": "CNY",
+        "items": [
+            {"category": "墙面", "code": "W01", "name": "乳胶漆", "basis": "wall_area_dry", "waste": 0, "price": 100},
+        ],
+        "fees": [],
+    }
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        plans_dir = root / ".design-agent" / "plans" / "build-1"
+        plans_dir.mkdir(parents=True)
+        rep_dir = root / ".design-agent" / "report"
+        rep_dir.mkdir(parents=True)
+        f1_path = plans_dir / "floor1.plan.json"
+        f2_path = plans_dir / "floor2.plan.json"
+        b_path = plans_dir / "demo.building.json"
+        prof_path = rep_dir / "project.json"
+
+        f1_doc, f2_doc = make_floor(1, 3000), make_floor(2, 3300)
+        f1_path.write_text(json.dumps(f1_doc, ensure_ascii=False), encoding="utf-8")
+        f2_path.write_text(json.dumps(f2_doc, ensure_ascii=False), encoding="utf-8")
+        b_doc = {
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000, "per_floor": {"1": 3000, "2": 3300}},
+            "floors": [
+                {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan_path": str(f1_path), "plan": f1_doc},
+                {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3300, "plan_path": str(f2_path), "plan": f2_doc},
+            ],
+        }
+        b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+        prof_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "name": "多层住宅",
+            "plan_file": str(f1_path),
+            "plan_sha256": hashlib.sha256(f1_path.read_bytes()).hexdigest(),
+            "storey_height_mm": 3000,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+
+        def emit_qty_and_xlsx(src_path, json_out, xlsx_out):
+            doc = json.loads(src_path.read_text(encoding="utf-8"))
+            res = pq.compute(doc)
+            quote = pq.price(res, prices)
+            json_out.write_text(json.dumps({
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(src_path.resolve()), "planSha256": hashlib.sha256(src_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+                "quote": quote,
+            }, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(xlsx_out, src_path, res, quote)
+            return res, quote
+
+        q1_json, q1_xlsx = rep_dir / "quantity.json", rep_dir / "quote.xlsx"
+        q2_json, q2_xlsx = rep_dir / "quantity_f2.json", rep_dir / "quote_f2.xlsx"
+        qb_json, qb_xlsx = rep_dir / "quantity_building.json", rep_dir / "quote_building.xlsx"
+        emit_qty_and_xlsx(f1_path, q1_json, q1_xlsx)
+        emit_qty_and_xlsx(f2_path, q2_json, q2_xlsx)
+        _res_b, quote_b = emit_qty_and_xlsx(b_path, qb_json, qb_xlsx)
+
+        # 校验整楼 xlsx 隐藏表记录 perFloorHeights 与 floorCount
+        b_meta = ps._quote_version(qb_xlsx)
+        check("整楼报价单 _version 写入逐层层高与楼层数",
+              (b_meta.get("floorCount"), ps._per_floor_heights_match(b_meta.get("perFloorHeights"), {"1": 3000, "2": 3300})),
+              (2, True))
+
+        deck_path = rep_dir / "deck.json"
+        html_path = rep_dir / "report.html"
+        deck_path.write_text(json.dumps({
+            "title": "多层住宅方案汇报",
+            "project_profile": str(prof_path),
+            "plan_json": str(f1_path),
+            "building_json": str(b_path),
+            "quantity_json": str(qb_json),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        html_text = html_path.read_text(encoding="utf-8")
+        check("离线网页汇报展示 plan_quantity 整楼面积与分楼层明细",
+              ("24.0 ㎡" in html_text, "首层" in html_text, "二层" in html_text, "3300 mm" in html_text),
+              (True, True, True, True))
+
+        # 1. 整楼 + 一层 + 二层工程量与报价共存时，阶段检查与交付中心全部通过
+        status = ps.inspect(rep_dir, f1_path, prof_path, skip={3, 5, 6}, with_quote=True)
+        delivery_ok = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=f1_path, profile=prof_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        check("多层项目整楼与分楼层工程量/报价共存通过阶段检查与交付中心",
+              (status["nextStage"], delivery_ok["ready"], delivery_ok["mismatched"], delivery_ok["stale"]),
+              (None, True, [], []))
+
+        # 2. 仅修改二层层高 3300→3600：重算前阻断二层与整楼，重算二层+整楼+汇报后全部通过（不误判需绑定一层哈希）
+        old_qb_xlsx = root / "old_quote_building.xlsx"
+        shutil.copy2(qb_xlsx, old_qb_xlsx)
+        applied = project_change.apply_change(root, prof_path, {"storey_height_mm": 3600, "level": 2}, version_id="v-r23")
+        delivery_before = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=f1_path, profile=prof_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        before_stale = {item["path"] for item in delivery_before["stale"]}
+        check("改二层后重算前阻断二层与整楼成果，一层成果不误报过期",
+              (applied["ok"], delivery_before["ready"],
+               ".design-agent/report/quantity.json" not in before_stale,
+               ".design-agent/report/quantity_f2.json" in before_stale,
+               ".design-agent/report/quantity_building.json" in before_stale),
+              (True, False, True, True, True))
+
+        # 重算二层与整楼工程量/报价 + 重建网页汇报
+        time.sleep(0.02)
+        emit_qty_and_xlsx(f2_path, q2_json, q2_xlsx)
+        emit_qty_and_xlsx(b_path, qb_json, qb_xlsx)
+        deck_path.write_text(json.dumps({
+            "title": "多层住宅方案汇报（二层 3600）",
+            "project_profile": str(prof_path),
+            "plan_json": str(f1_path),
+            "building_json": str(b_path),
+            "quantity_json": str(qb_json),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        delivery_after = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=f1_path, profile=prof_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        check("重算二层与整楼工程量/报价并重建汇报后交付通过",
+              (delivery_after["ready"], delivery_after["mismatched"], delivery_after["stale"]),
+              (True, [], []))
+
+        # 3. 用旧版整楼报价单替换当前文件：必须被错配检查拦截
+        shutil.copy2(old_qb_xlsx, qb_xlsx)
+        delivery_tampered = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=f1_path, profile=prof_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        check("旧版整楼报价单替换当前文件时仍被交付中心拦截",
+              (delivery_tampered["ready"], any("quote_building.xlsx" in item["path"] for item in delivery_tampered["mismatched"])),
+              (False, True))
+
+        # 4. 混入无关外部平面的工程量 JSON：必须被错配检查拦截
+        emit_qty_and_xlsx(b_path, qb_json, qb_xlsx)
+        foreign_plan = root / "other.plan.json"
+        foreign_doc = make_floor(1, 2900)
+        foreign_plan.write_text(json.dumps(foreign_doc, ensure_ascii=False), encoding="utf-8")
+        foreign_qty = rep_dir / "quantity_foreign.json"
+        emit_qty_and_xlsx(foreign_plan, foreign_qty, root / "unused.xlsx")
+        delivery_foreign = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=f1_path, profile=prof_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        check("混入无关外部平面工程量时仍被拦截",
+              (delivery_foreign["ready"], any("quantity_foreign.json" in item["path"] for item in delivery_foreign["mismatched"])),
+              (False, True))
+        foreign_qty.unlink()
+
+        # 5. 直接以 building.json 作为 --plan 入口验收与交付（档案绑定 building.json）
+        prof_b_path = rep_dir / "project.json"
+        prof_b_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "name": "多层住宅",
+            "plan_file": str(b_path),
+            "plan_sha256": hashlib.sha256(b_path.read_bytes()).hexdigest(),
+            "storey_height_mm": 3000,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        status_b = ps.inspect(rep_dir, b_path, prof_b_path, skip={3, 5, 6}, with_quote=True)
+        delivery_b = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=b_path, profile=prof_b_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        check("直接传入 building.json 作为 --plan 入口时阶段检查与交付中心通过",
+              (status_b["nextStage"], delivery_b["ready"], delivery_b["mismatched"], delivery_b["stale"]),
+              (None, True, [], []))
+
+        # 6. 二层层高未确认（pending）时，即使一层已确认，整楼与二层工程量/报价也不得按正式版放行
+        f2_pending = json.loads(f2_path.read_text(encoding="utf-8"))
+        f2_pending["storey"]["height_source"] = "default"
+        f2_pending["storey"]["height_status"] = "pending"
+        f2_path.write_text(json.dumps(f2_pending, ensure_ascii=False), encoding="utf-8")
+        b_pending = json.loads(b_path.read_text(encoding="utf-8"))
+        b_pending["floors"][1]["plan"] = f2_pending
+        b_path.write_text(json.dumps(b_pending, ensure_ascii=False), encoding="utf-8")
+        prof_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "name": "多层住宅",
+            "plan_file": str(f1_path),
+            "plan_sha256": hashlib.sha256(f1_path.read_bytes()).hexdigest(),
+            "storey_height_mm": 3000,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        emit_qty_and_xlsx(f2_path, q2_json, q2_xlsx)
+        emit_qty_and_xlsx(b_path, qb_json, qb_xlsx)
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        delivery_pending = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=f1_path, profile=prof_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        check("任一楼层层高未确认时整楼与该层成果被交付中心拦截",
+              (delivery_pending["ready"],
+               any("quantity_building.json" in item["path"] for item in delivery_pending["mismatched"]),
+               any("quote_building.xlsx" in item["path"] for item in delivery_pending["mismatched"])),
+              (False, True, True))
+
+
+def test_round24_delivery_quote_pairing_building_validity_and_clash_sync():
+    section("第二十四轮：整楼报价防顶替、双入口整楼有效性统一、精修同步告警与碰撞删除口径统一")
+    import hashlib
+    import json
+    import shutil
+    import struct
+    import time
+    import build_web_report
+    import clash_check
+    import clash_export_glb
+    import pipeline_status as ps
+    import plan_calibrate
+    import project_delivery
+
+    def make_floor(level, height, width=4000, depth=3000, status="confirmed"):
+        return {
+            "schema": "design-agent/plan@1",
+            "units": "mm",
+            "level": level,
+            "storey": {
+                "level": level,
+                "height": height,
+                "height_source": "user" if status == "confirmed" else "default",
+                "height_status": status,
+            },
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [width, 0], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W2", "start": [width, 0], "end": [width, depth], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W3", "start": [width, depth], "end": [0, depth], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W4", "start": [0, depth], "end": [0, 0], "thickness": 200, "height": height, "height_source": "storey"},
+            ],
+            "openings": [],
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[0, 0], [width, 0], [width, depth], [0, depth]], "area_m2": round(width * depth / 1e6, 2), "confidence": "high"}],
+        }
+
+    prices = {
+        "currency": "CNY",
+        "items": [{"code": "W1", "name": "墙面乳胶漆", "basis": "wall_area_dry", "price": 100, "waste": 0.0}],
+        "fees": [],
+    }
+
+    def emit_q(src_path, json_out, xlsx_out):
+        doc = json.loads(src_path.read_text(encoding="utf-8"))
+        res = pq.compute(doc)
+        quote = pq.price(res, prices)
+        if json_out is not None:
+            json_out.write_text(json.dumps({
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(src_path.resolve()), "planSha256": hashlib.sha256(src_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+                "quote": quote,
+            }, ensure_ascii=False), encoding="utf-8")
+        if xlsx_out is not None:
+            pq.write_xlsx(xlsx_out, src_path, res, quote)
+        return res, quote
+
+    def setup_project(root, b_doc=None, f1_doc=None, f2_doc=None):
+        plans_dir = root / ".design-agent" / "plans"
+        rep_dir = root / ".design-agent" / "report"
+        plans_dir.mkdir(parents=True, exist_ok=True)
+        rep_dir.mkdir(parents=True, exist_ok=True)
+        f1 = f1_doc if f1_doc is not None else make_floor(1, 3000)
+        f2 = f2_doc if f2_doc is not None else make_floor(2, 3300)
+        f1_path = plans_dir / "floor1.plan.json"
+        f2_path = plans_dir / "floor2.plan.json"
+        b_path = plans_dir / "demo.building.json"
+        f1_path.write_text(json.dumps(f1, ensure_ascii=False), encoding="utf-8")
+        f2_path.write_text(json.dumps(f2, ensure_ascii=False), encoding="utf-8")
+        if b_doc is None:
+            b_doc = {
+                "schema": "design-agent/building@1",
+                "units": "mm",
+                "floors": [
+                    {"level": 1, "name": "首层", "elevation": 0, "height": 3000, "plan_path": str(f1_path.resolve()), "plan": f1},
+                    {"level": 2, "name": "二层", "elevation": 3000, "height": 3300, "plan_path": str(f2_path.resolve()), "plan": f2},
+                ],
+            }
+        b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+        prof_f1 = rep_dir / "project.json"
+        prof_b = rep_dir / "project_building.json"
+        prof_f1.write_text(json.dumps({
+            "schema": "design-agent/project@1", "name": "两层住宅",
+            "plan_file": str(f1_path), "plan_sha256": hashlib.sha256(f1_path.read_bytes()).hexdigest(),
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+        prof_b.write_text(json.dumps({
+            "schema": "design-agent/project@1", "name": "两层住宅",
+            "plan_file": str(b_path), "plan_sha256": hashlib.sha256(b_path.read_bytes()).hexdigest(),
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+        return plans_dir, rep_dir, f1_path, f2_path, b_path, prof_f1, prof_b
+
+    # 1. P1：整楼报价不能被一层报价顶替（仅一层 Excel / 改名顶替 -> 拦截；同名冲突但正确整楼表存在 -> 选入整楼表）
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _, rep_dir, f1_path, _f2_path, b_path, prof_f1, prof_b = setup_project(root)
+        qb_json = rep_dir / "quantity_building.json"
+        q1_xlsx = rep_dir / "quote.xlsx"
+        emit_q(b_path, qb_json, None)
+        emit_q(f1_path, None, q1_xlsx)
+        deck_path = rep_dir / "deck.json"
+        html_path = rep_dir / "report.html"
+        deck_path.write_text(json.dumps({
+            "title": "两层住宅汇报", "project_profile": str(prof_f1),
+            "plan_json": str(f1_path), "building_json": str(b_path), "quantity_json": str(qb_json),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        d_only_f1_from_f1 = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+        deck_path.write_text(json.dumps({
+            "title": "两层住宅汇报", "project_profile": str(prof_b),
+            "plan_json": str(b_path), "building_json": str(b_path), "quantity_json": str(qb_json),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        d_only_f1_from_b = project_delivery.build_delivery(root, report_dir=rep_dir, plan=b_path, profile=prof_b, skip=[3, 5, 6], with_quote=True, dry_run=True)
+        check("仅保留一层 quote.xlsx 时，整楼汇报从单层与整楼双入口均被拦截",
+              (d_only_f1_from_f1["ready"], d_only_f1_from_b["ready"]),
+              (False, False))
+
+        # 把一层工作簿改名为 quote_building.xlsx：双入口同样必须拦截
+        fake_qb_xlsx = rep_dir / "quote_building.xlsx"
+        shutil.move(str(q1_xlsx), str(fake_qb_xlsx))
+        d_renamed_b = project_delivery.build_delivery(root, report_dir=rep_dir, plan=b_path, profile=prof_b, skip=[3, 5, 6], with_quote=True, dry_run=True)
+        deck_path.write_text(json.dumps({
+            "title": "两层住宅汇报", "project_profile": str(prof_f1),
+            "plan_json": str(f1_path), "building_json": str(b_path), "quantity_json": str(qb_json),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        d_renamed_f1 = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+        check("一层工作簿改名为 quote_building.xlsx 时双入口均拦截",
+              (d_renamed_f1["ready"], d_renamed_b["ready"]),
+              (False, False))
+
+        # 整楼 JSON 命名为 quantity.json、一层表为 quote.xlsx、正确整楼表 quote_building.xlsx 同在目录 -> 通过且归档含整楼表
+        qb_json.unlink()
+        fake_qb_xlsx.unlink()
+        q_main_json = rep_dir / "quantity.json"
+        emit_q(b_path, q_main_json, rep_dir / "quote_building.xlsx")
+        emit_q(f1_path, rep_dir / "quantity_f1.json", rep_dir / "quote.xlsx")
+        deck_path.write_text(json.dumps({
+            "title": "两层住宅汇报", "project_profile": str(prof_f1),
+            "plan_json": str(f1_path), "building_json": str(b_path), "quantity_json": str(q_main_json),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        d_coexist = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+        archived_sources = [Path(item["source"]).name for item in d_coexist["files"]]
+        check("整楼 JSON 名为 quantity.json 且正确整楼表在目录中时通过并纳入 quote_building.xlsx",
+              (d_coexist["ready"], "quote_building.xlsx" in archived_sources),
+              (True, True))
+
+    # 2. P1：整楼有效性双入口统一（空二层 / 外层与内嵌层高冲突 / 盘上二层平面改层高、改轮廓、变 pending）
+    def check_invalid_building_both_entries(label, mutate_fn):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, rep_dir, f1_path, f2_path, b_path, prof_f1, prof_b = setup_project(root)
+            qb_json = rep_dir / "quantity_building.json"
+            qb_xlsx = rep_dir / "quote_building.xlsx"
+            mutate_fn(f1_path, f2_path, b_path)
+            # 刷新档案哈希以排除过期干扰，专注验证有效性
+            prof_b.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "两层住宅",
+                "plan_file": str(b_path), "plan_sha256": hashlib.sha256(b_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            emit_q(b_path, qb_json, qb_xlsx)
+            deck_path = rep_dir / "deck.json"
+            html_path = rep_dir / "report.html"
+            deck_path.write_text(json.dumps({
+                "title": "两层住宅汇报", "project_profile": str(prof_f1),
+                "plan_json": str(f1_path), "building_json": str(b_path), "quantity_json": str(qb_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck_path, out_override=str(html_path))
+            res_f1 = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            deck_path.write_text(json.dumps({
+                "title": "两层住宅汇报", "project_profile": str(prof_b),
+                "plan_json": str(b_path), "building_json": str(b_path), "quantity_json": str(qb_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck_path, out_override=str(html_path))
+            res_b = project_delivery.build_delivery(root, report_dir=rep_dir, plan=b_path, profile=prof_b, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            check(label, (res_f1["ready"], res_b["ready"]), (False, False))
+
+    def _empty_f2(_f1, _f2, b_path):
+        b = json.loads(b_path.read_text(encoding="utf-8"))
+        b["floors"][1].pop("plan_path", None)
+        b["floors"][1]["plan"]["rooms"] = []
+        b["floors"][1]["plan"]["walls"] = []
+        b_path.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    def _outer_embed_conflict(_f1, _f2, b_path):
+        b = json.loads(b_path.read_text(encoding="utf-8"))
+        b["floors"][1]["height"] = 3800
+        b_path.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    def _disk_height_drift(_f1, f2_path, _b):
+        f2 = json.loads(f2_path.read_text(encoding="utf-8"))
+        f2["storey"]["height"] = 3600
+        for w in f2["walls"]:
+            w["height"] = 3600
+        f2_path.write_text(json.dumps(f2, ensure_ascii=False), encoding="utf-8")
+
+    def _disk_geom_drift(_f1, f2_path, _b):
+        f2 = make_floor(2, 3300, width=5000, depth=3000)
+        f2_path.write_text(json.dumps(f2, ensure_ascii=False), encoding="utf-8")
+
+    def _disk_pending_drift(_f1, f2_path, _b):
+        f2 = make_floor(2, 3300, status="pending")
+        f2_path.write_text(json.dumps(f2, ensure_ascii=False), encoding="utf-8")
+
+    check_invalid_building_both_entries("二层为空且无外部引用时双入口均拦截", _empty_f2)
+    check_invalid_building_both_entries("二层外层 height=3800 与内嵌 3300 冲突时双入口均拦截", _outer_embed_conflict)
+    check_invalid_building_both_entries("二层盘上 plan_path 层高改为 3600 与整楼内嵌不同步时双入口均拦截", _disk_height_drift)
+    check_invalid_building_both_entries("二层盘上 plan_path 轮廓改动与整楼内嵌不同步时双入口均拦截", _disk_geom_drift)
+    check_invalid_building_both_entries("二层盘上 plan_path 状态变为 pending 与整楼内嵌不同步时双入口均拦截", _disk_pending_drift)
+
+    # 独立一层交付不受目录中损坏的整楼文件影响
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _, rep_dir, f1_path, _f2_path, b_path, prof_f1, _prof_b = setup_project(root)
+        _empty_f2(f1_path, _f2_path, b_path)
+        emit_q(f1_path, rep_dir / "quantity.json", rep_dir / "quote.xlsx")
+        deck_path = rep_dir / "deck.json"
+        html_path = rep_dir / "report.html"
+        deck_path.write_text(json.dumps({
+            "title": "首层独立汇报", "project_profile": str(prof_f1),
+            "plan_json": str(f1_path), "quantity_json": str(rep_dir / "quantity.json"),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        d_f1_solo = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+        check("独立一层交付不受无关损坏整楼文件影响",
+              (d_f1_solo["ready"], d_f1_solo["mismatched"]),
+              (True, []))
+
+    # 3. P2：plan_calibrate sync_floor_into_building 前置冲突校验与未匹配明确原因
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _, _, _f1_path, f2_path, b_path, _, _ = setup_project(root)
+        conflict_raised = False
+        try:
+            plan_calibrate.sync_floor_into_building(b_path, f2_path, level=3, check_only=True)
+        except ValueError:
+            conflict_raised = True
+        extra_path = root / "floor9.plan.json"
+        extra_path.write_text(json.dumps(make_floor(9, 3400), ensure_ascii=False), encoding="utf-8")
+        unmatched = plan_calibrate.sync_floor_into_building(b_path, extra_path, level=9)
+        check("sync-floor 前置校验拦截路径与楼层冲突，未匹配时返回明确原因",
+              (conflict_raised, unmatched["synced"], bool(unmatched.get("reason"))),
+              (True, False, True))
+
+    # 4. P2：deleted_components / deletions 与原构件同在数组时，碰撞检查与 GLB 导出一致剔除
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        base_model = {
+            "schema": "design-agent/clash-model@1",
+            "components": [
+                {"id": "B1", "kind": "beam", "level": "1F", "box": {"min_x": 0, "min_y": 0, "min_z": 2500, "max_x": 4000, "max_y": 300, "max_z": 3000}},
+                {"id": "D1", "kind": "duct", "level": "1F", "box": {"min_x": 1500, "min_y": -500, "min_z": 2600, "max_x": 2000, "max_y": 800, "max_z": 2900}},
+            ],
+        }
+        prev_rep = clash_check.check_model(base_model)
+        for field_name, payload in (("deleted_components", ["D1"]), ("deletions", [{"component_id": "D1"}])):
+            del_model = {**base_model, field_name: payload}
+            cur_rep = clash_check.recheck(clash_check.check_model(del_model), prev_rep)
+            glb_path = root / f"{field_name}.glb"
+            clash_export_glb.export_clash_model_to_glb(del_model, report=cur_rep, out_path=glb_path)
+            raw = glb_path.read_bytes()
+            clen, _ = struct.unpack_from("<II", raw, 12)
+            glb_json = json.loads(raw[20 : 20 + clen].decode("utf-8"))
+            obj_ids = {o.get("component_id") or o.get("id") for o in ((glb_json.get("extras") or {}).get("designAgent") or {}).get("objects") or []}
+            check(f"{field_name} 与原构件同在数组时碰撞检查与 GLB 均剔除 D1 并关闭旧碰撞",
+                  (cur_rep["ok"], len(cur_rep["issues"]), len(cur_rep["diff"]["resolved"]), "D1" not in obj_ids, "B1" in obj_ids),
+                  (True, 0, 1, True, True))
+
+
+def test_round25_opening_sync_missing_contour_height_conflict_and_excluded_floor():
+    section("第二十五轮：门窗同步校验、缺失房间轮廓拦截、层高冲突预算不误判、外部损坏文件与排除楼层统一")
+    import hashlib
+    import json
+    import time
+    import build_web_report
+    import plan_budget
+    import project_delivery
+
+    def make_floor(level, height, openings=None, polygon=None):
+        poly = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]] if polygon is None else polygon
+        return {
+            "schema": "design-agent/plan@1",
+            "units": "mm",
+            "level": level,
+            "storey": {"level": level, "height": height, "height_source": "user", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": height, "height_source": "storey"},
+            ],
+            "openings": list(openings or []),
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": poly, "area_m2": 12.0, "confidence": "high"}],
+        }
+
+    prices = {
+        "currency": "CNY",
+        "items": [{"code": "W1", "name": "墙面乳胶漆", "basis": "wall_area_dry", "price": 100, "waste": 0.0}],
+        "fees": [],
+    }
+
+    def run_case(mutate_fn, emit_f2=True):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            f1 = make_floor(1, 3000)
+            f2 = make_floor(2, 3300)
+            f1_path = plans_dir / "floor1.plan.json"
+            f2_path = plans_dir / "floor2.plan.json"
+            b_path = plans_dir / "demo.building.json"
+            f1_path.write_text(json.dumps(f1, ensure_ascii=False), encoding="utf-8")
+            f2_path.write_text(json.dumps(f2, ensure_ascii=False), encoding="utf-8")
+            b_doc = {
+                "schema": "design-agent/building@1",
+                "units": "mm",
+                "floors": [
+                    {"level": 1, "name": "首层", "elevation": 0, "height": 3000, "plan_path": str(f1_path.resolve()), "plan": f1},
+                    {"level": 2, "name": "二层", "elevation": 3000, "height": 3300, "plan_path": str(f2_path.resolve()), "plan": f2},
+                ],
+            }
+            b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+            mutate_fn(f1_path, f2_path, b_path)
+
+            prof_f1 = rep_dir / "project.json"
+            prof_b = rep_dir / "project_building.json"
+            prof_f1.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "两层住宅",
+                "plan_file": str(f1_path), "plan_sha256": hashlib.sha256(f1_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            prof_b.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "两层住宅",
+                "plan_file": str(b_path), "plan_sha256": hashlib.sha256(b_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+
+            def emit(src_path, j_out, x_out):
+                doc = json.loads(src_path.read_text(encoding="utf-8"))
+                res = pq.compute(doc)
+                qt = pq.price(res, prices)
+                j_out.write_text(json.dumps({
+                    "schema": "design-agent/quantity@1",
+                    "source": {"plan": str(src_path.resolve()), "planSha256": hashlib.sha256(src_path.read_bytes()).hexdigest()},
+                    "parameters": res["parameters"], "quantities": res, "quote": qt,
+                }, ensure_ascii=False), encoding="utf-8")
+                pq.write_xlsx(x_out, src_path, res, qt)
+                return res, qt
+
+            emit(f1_path, rep_dir / "quantity_f1.json", rep_dir / "quote.xlsx")
+            if emit_f2:
+                emit(f2_path, rep_dir / "quantity_f2.json", rep_dir / "quote_f2.xlsx")
+            b_res, b_qt = emit(b_path, rep_dir / "quantity_building.json", rep_dir / "quote_building.xlsx")
+            bud = plan_budget.check_budget(json.loads(b_path.read_text(encoding="utf-8")), prices=prices, budget=9000)
+
+            deck = rep_dir / "deck.json"
+            html = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "两层住宅", "project_profile": str(prof_f1),
+                "plan_json": str(f1_path), "building_json": str(b_path), "quantity_json": str(rep_dir / "quantity_building.json"),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            d_f1 = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+
+            deck.write_text(json.dumps({
+                "title": "两层住宅", "project_profile": str(prof_b),
+                "plan_json": str(b_path), "building_json": str(b_path), "quantity_json": str(rep_dir / "quantity_building.json"),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            d_b = project_delivery.build_delivery(root, report_dir=rep_dir, plan=b_path, profile=prof_b, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            return d_f1["ready"], d_b["ready"], b_qt["total"], bud
+
+    # 1. P1：仅在二层盘上文件加门/加窗未同步到 building.json -> 双入口拦截；同步后 -> 通过且金额准确
+    door_op = {"id": "D1", "type": "door", "style": "swing", "wall": "W1", "offset": 1000, "width": 1000, "height": 2100, "sill": 0}
+    win_op = {"id": "C1", "type": "window", "wall": "W1", "offset": 1000, "width": 1000, "height": 1300, "sill": 900}
+
+    def _add_door_disk(_f1, f2p, _bp):
+        d = json.loads(f2p.read_text(encoding="utf-8"))
+        d["openings"].append(door_op)
+        f2p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+
+    def _add_door_sync(_f1, f2p, bp):
+        _add_door_disk(_f1, f2p, bp)
+        b = json.loads(bp.read_text(encoding="utf-8"))
+        b["floors"][1]["plan"]["openings"].append(door_op)
+        bp.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    def _add_win_disk(_f1, f2p, _bp):
+        d = json.loads(f2p.read_text(encoding="utf-8"))
+        d["openings"].append(win_op)
+        f2p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+
+    def _add_win_sync(_f1, f2p, bp):
+        _add_win_disk(_f1, f2p, bp)
+        b = json.loads(bp.read_text(encoding="utf-8"))
+        b["floors"][1]["plan"]["openings"].append(win_op)
+        bp.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    r_dd = run_case(_add_door_disk)
+    r_ds = run_case(_add_door_sync)
+    r_wd = run_case(_add_win_disk)
+    r_ws = run_case(_add_win_sync)
+    check("二层盘上新增门未同步到整楼时双入口拦截，同步后通过且整楼 8610 元",
+          (r_dd[0], r_dd[1], r_ds[0], r_ds[1], r_ds[2]),
+          (False, False, True, True, 8610.0))
+    check("二层盘上新增窗未同步到整楼时双入口拦截，同步后通过且整楼 8690 元",
+          (r_wd[0], r_wd[1], r_ws[0], r_ws[1], r_ws[2]),
+          (False, False, True, True, 8690.0))
+
+    # 2. P1：二层房间 polygon 清空但保留 area_m2=12 -> 预算 incomplete 且双入口拦截归档
+    def _no_contour(_f1, f2p, bp):
+        f2 = make_floor(2, 3300, polygon=[])
+        f2p.write_text(json.dumps(f2, ensure_ascii=False), encoding="utf-8")
+        b = json.loads(bp.read_text(encoding="utf-8"))
+        b["floors"][1]["plan"] = f2
+        bp.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    r_nc = run_case(_no_contour)
+    check("二层房间缺有效轮廓仅留 area_m2 时预算判 incomplete 且双入口拦截",
+          (r_nc[0], r_nc[1], r_nc[3]["status"], r_nc[3]["satisfied"]),
+          (False, False, "incomplete", False))
+
+    # 3. P1：二层外层 height=3800 与内嵌 3300 冲突 -> 预算保留试算值 8820 但判 incomplete 且列出两处高度
+    def _height_conflict(_f1, _f2p, bp):
+        b = json.loads(bp.read_text(encoding="utf-8"))
+        b["floors"][1]["height"] = 3800
+        bp.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    r_hc = run_case(_height_conflict)
+    check("层高冲突时预算保留试算值 8820 且判 incomplete 并列出 3800/3300 两处高度",
+          (r_hc[0], r_hc[1], r_hc[3]["status"], r_hc[3]["satisfied"], r_hc[3]["total"],
+           "3800" in r_hc[3]["message"] and "3300" in r_hc[3]["message"]),
+          (False, False, "incomplete", False, 8820.0, True))
+
+    # 4. P2：显式绑定的外部 plan_path 不存在 / JSON 截断 / 零字节 / 空对象 -> 双入口拦截；显式移除引用 -> 通过
+    r_miss = run_case(lambda _f1, f2p, _bp: f2p.unlink(), emit_f2=False)
+    r_bad = run_case(lambda _f1, f2p, _bp: f2p.write_text("{broken", encoding="utf-8"), emit_f2=False)
+    r_zero = run_case(lambda _f1, f2p, _bp: f2p.write_bytes(b""), emit_f2=False)
+    r_empty = run_case(lambda _f1, f2p, _bp: f2p.write_text("{}", encoding="utf-8"), emit_f2=False)
+
+    def _detach(_f1, _f2p, bp):
+        b = json.loads(bp.read_text(encoding="utf-8"))
+        b["floors"][1].pop("plan_path", None)
+        bp.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    r_det = run_case(_detach, emit_f2=False)
+    check("显式外部 plan_path 缺失/截断/零字节/空对象均拦截，移除引用后自包含整楼通过",
+          (r_miss[0], r_miss[1], r_bad[0], r_bad[1], r_zero[0], r_zero[1], r_empty[0], r_empty[1], r_det[0], r_det[1]),
+          (False, False, False, False, False, False, False, False, True, True))
+
+    # 5. P2：二层标记 excluded=true -> 工程量、预算与双入口交付口径完全统一（仅计首层 4200 元并通过）
+    def _exclude_f2(_f1, _f2p, bp):
+        b = json.loads(bp.read_text(encoding="utf-8"))
+        b["floors"][1]["excluded"] = True
+        bp.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    r_exc = run_case(_exclude_f2, emit_f2=False)
+    check("二层 excluded=true 时工程量、预算与双入口交付口径统一（仅计首层 4200 元并通过）",
+          (r_exc[0], r_exc[1], r_exc[2], r_exc[3]["satisfied"]),
+          (True, True, 4200.0, True))
+
+
+def test_round26_single_floor_contour_pricing_and_column_sync():
+    section("第二十六轮：独立单层缺轮廓计价/交付拦截与柱子扣量同步校验")
+    import copy
+    import hashlib
+    import json
+    import time
+    import build_web_report
+    import plan_budget
+    import project_delivery
+
+    wall_prices = {
+        "currency": "CNY",
+        "items": [{"code": "W1", "name": "墙面乳胶漆", "basis": "wall_area_dry", "price": 100, "waste": 0.0}],
+        "fees": [],
+    }
+    door_only_prices = {
+        "currency": "CNY",
+        "items": [{"code": "D1", "name": "平开门", "basis": "door_swing_count", "price": 1200, "waste": 0.0}],
+        "fees": [],
+    }
+
+    def run_single(rooms, prices_cfg, openings=None, forge_complete=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = {
+                "schema": "design-agent/plan@1",
+                "units": "mm",
+                "level": 1,
+                "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+                "walls": [
+                    {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                ],
+                "openings": list(openings or []),
+                "columns": [],
+                "rooms": rooms,
+            }
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "单层住宅",
+                "plan_file": str(p_path), "plan_sha256": hashlib.sha256(p_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices_cfg)
+            bud = plan_budget.check_budget(plan, prices=prices_cfg, budget=10000)
+            qt_out = copy.deepcopy(qt)
+            if forge_complete:
+                qt_out["complete"] = True
+                qt_out["totalLabel"] = "合计"
+                qt_out["missing"] = []
+            q_json = rep_dir / "quantity.json"
+            q_xlsx = rep_dir / "quote.xlsx"
+            q_json.write_text(json.dumps({
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": hashlib.sha256(p_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"], "quantities": res, "quote": qt_out,
+            }, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(q_xlsx, p_path, res, qt_out)
+            deck = rep_dir / "deck.json"
+            html = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "单层住宅", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            return qt["complete"], bud["status"], deliv["ready"], qt["total"]
+
+    ok_room = {"id": "R1", "name": "卧室", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}
+    empty_poly = {"id": "R1", "name": "卧室", "polygon": [], "area_m2": 12.0, "confidence": "high"}
+    no_poly = {"id": "R1", "name": "卧室", "area_m2": 12.0, "confidence": "high"}
+    collinear_poly = {"id": "R1", "name": "卧室", "polygon": [[0, 0], [2000, 0], [4000, 0]], "area_m2": 12.0, "confidence": "high"}
+    void_room = {"id": "R2", "name": "挑空区", "type": "void", "polygon": [], "area_m2": 0.0}
+    partial_missing = {"id": "R2", "name": "书房", "polygon": [], "area_m2": 8.0, "confidence": "high"}
+
+    check("独立单层正常卧室报价完整且交付通过（4200 元）",
+          run_single([ok_room], wall_prices),
+          (True, "satisfied", True, 4200.0))
+    check("独立单层空 polygon 报价不完整且交付拦截",
+          run_single([empty_poly], wall_prices)[:3],
+          (False, "incomplete", False))
+    check("独立单层删 polygon 字段报价不完整且交付拦截",
+          run_single([no_poly], wall_prices)[:3],
+          (False, "incomplete", False))
+    check("独立单层正常卧室+缺轮廓书房报价不完整且交付拦截",
+          run_single([ok_room, partial_missing], wall_prices)[:3],
+          (False, "incomplete", False))
+    check("独立单层三点共线退化轮廓报价不完整且交付拦截",
+          run_single([collinear_poly], wall_prices)[:3],
+          (False, "incomplete", False))
+    check("独立单层正常卧室+挑空区 void 报价完整且交付通过（4200 元）",
+          run_single([ok_room, void_room], wall_prices),
+          (True, "satisfied", True, 4200.0))
+    check("独立单层缺轮廓房间但仅按门数计价（不依赖轮廓）时报价完整且交付通过",
+          run_single([empty_poly], door_only_prices, openings=[
+              {"id": "D1", "type": "door", "style": "swing", "wall": "W1", "offset": 1000, "width": 900, "height": 2100, "sill": 0}
+          ]),
+          (True, "satisfied", True, 1200.0))
+    check("旧/伪造 JSON 强行写 complete=True 时按当前盘上平面复核仍拦截",
+          run_single([empty_poly], wall_prices, forge_complete=True)[2],
+          False)
+
+    # 2. P1：二层柱子及 column_cuts/exposed_mm 变更未同步 -> 双入口拦截；同步与纯平移 -> 双入口通过
+    def make_col_floor(level, height, with_col=False, shift=(0.0, 0.0)):
+        dx, dy = shift
+        walls = [
+            {"id": "W1", "start": [0 + dx, 0 + dy], "end": [4000 + dx, 0 + dy], "thickness": 200, "height": height, "height_source": "storey"},
+            {"id": "W2", "start": [4000 + dx, 0 + dy], "end": [4000 + dx, 3000 + dy], "thickness": 200, "height": height, "height_source": "storey"},
+            {"id": "W3", "start": [4000 + dx, 3000 + dy], "end": [0 + dx, 3000 + dy], "thickness": 200, "height": height, "height_source": "storey"},
+            {"id": "W4", "start": [0 + dx, 3000 + dy], "end": [0 + dx, 0 + dy], "thickness": 200, "height": height, "height_source": "storey"},
+        ]
+        room = {
+            "id": "R1", "name": "办公室",
+            "polygon": [[0 + dx, 0 + dy], [4000 + dx, 0 + dy], [4000 + dx, 3000 + dy], [0 + dx, 3000 + dy]],
+            "area_m2": 12.0, "confidence": "high",
+        }
+        cols = []
+        if with_col:
+            cols.append({"id": "K1", "center": [250 + dx, 250 + dy], "width": 500, "depth": 500, "height": height, "height_source": "storey"})
+            room["column_cuts"] = [{"polygon": [[0 + dx, 0 + dy], [500 + dx, 0 + dy], [500 + dx, 500 + dy], [0 + dx, 500 + dy]], "exposed_mm": 1000.0}]
+            room["area_m2"] = 11.75
+            walls[0]["column_spans"] = [[0.0, 500.0]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": level,
+            "storey": {"level": level, "height": height, "height_source": "user", "height_status": "confirmed"},
+            "walls": walls, "openings": [], "columns": cols, "rooms": [room],
+        }
+
+    def run_col_case(disk_with_col, embed_with_col, embed_shift=(0.0, 0.0)):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            f1 = make_col_floor(1, 3000, with_col=False)
+            f2_disk = make_col_floor(2, 3300, with_col=disk_with_col)
+            f2_embed = make_col_floor(2, 3300, with_col=embed_with_col, shift=embed_shift)
+            f1_path = plans_dir / "floor1.plan.json"
+            f2_path = plans_dir / "floor2.plan.json"
+            b_path = plans_dir / "demo.building.json"
+            f1_path.write_text(json.dumps(f1, ensure_ascii=False), encoding="utf-8")
+            f2_path.write_text(json.dumps(f2_disk, ensure_ascii=False), encoding="utf-8")
+            b_doc = {
+                "schema": "design-agent/building@1", "units": "mm",
+                "floors": [
+                    {"level": 1, "name": "首层", "elevation": 0, "height": 3000, "plan_path": str(f1_path.resolve()), "plan": f1},
+                    {"level": 2, "name": "二层", "elevation": 3000, "height": 3300, "plan_path": str(f2_path.resolve()), "plan": f2_embed},
+                ],
+            }
+            b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+            prof_f1 = rep_dir / "project.json"
+            prof_b = rep_dir / "project_building.json"
+            prof_f1.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "柱子测试",
+                "plan_file": str(f1_path), "plan_sha256": hashlib.sha256(f1_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            prof_b.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "柱子测试",
+                "plan_file": str(b_path), "plan_sha256": hashlib.sha256(b_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+
+            def emit(src_path, j_out, x_out):
+                doc = json.loads(src_path.read_text(encoding="utf-8"))
+                r = pq.compute(doc)
+                q = pq.price(r, wall_prices)
+                j_out.write_text(json.dumps({
+                    "schema": "design-agent/quantity@1",
+                    "source": {"plan": str(src_path.resolve()), "planSha256": hashlib.sha256(src_path.read_bytes()).hexdigest()},
+                    "parameters": r["parameters"], "quantities": r, "quote": q,
+                }, ensure_ascii=False), encoding="utf-8")
+                pq.write_xlsx(x_out, src_path, r, q)
+
+            emit(f1_path, rep_dir / "quantity_f1.json", rep_dir / "quote.xlsx")
+            emit(f2_path, rep_dir / "quantity_f2.json", rep_dir / "quote_f2.xlsx")
+            emit(b_path, rep_dir / "quantity_building.json", rep_dir / "quote_building.xlsx")
+            deck = rep_dir / "deck.json"
+            html = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "柱子测试", "project_profile": str(prof_f1),
+                "plan_json": str(f1_path), "building_json": str(b_path), "quantity_json": str(rep_dir / "quantity_building.json"),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            d_f1 = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            deck.write_text(json.dumps({
+                "title": "柱子测试", "project_profile": str(prof_b),
+                "plan_json": str(b_path), "building_json": str(b_path), "quantity_json": str(rep_dir / "quantity_building.json"),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            d_b = project_delivery.build_delivery(root, report_dir=rep_dir, plan=b_path, profile=prof_b, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            return d_f1["ready"], d_b["ready"]
+
+    check("仅二层盘上新增柱子未同步到整楼时双入口均拦截", run_col_case(True, False), (False, False))
+    check("仅二层盘上撤除柱子未同步到整楼时双入口均拦截", run_col_case(False, True), (False, False))
+    check("二层与整楼同步为有柱时双入口均通过", run_col_case(True, True), (True, True))
+    check("同步有柱后整层纯平移（+5000,+3000）仍通过双入口校验", run_col_case(True, True, embed_shift=(5000.0, 3000.0)), (True, True))
+
+
+def test_round27_legacy_xlsx_pure_qty_and_manual_qty_consistency():
+    section("第二十七轮：旧版 Excel 配纯工程量 JSON 缺轮廓拦截与手工数量口径统一")
+    import copy
+    import hashlib
+    import json
+    import time
+    from openpyxl import load_workbook
+    import build_web_report
+    import plan_budget
+    import project_delivery
+
+    wall_prices = {
+        "currency": "CNY",
+        "items": [{"code": "W1", "name": "墙面乳胶漆", "basis": "wall_area_dry", "price": 100, "waste": 0.0}],
+        "fees": [],
+    }
+    door_prices = {
+        "currency": "CNY",
+        "items": [{"code": "D1", "name": "平开门", "basis": "door_swing_count", "price": 500, "waste": 0.0}],
+        "fees": [],
+    }
+    manual_prices = {
+        "currency": "CNY",
+        "items": [{"code": "W1", "name": "墙面乳胶漆", "basis": "wall_area_dry", "qty": 42, "price": 100, "waste": 0.0}],
+        "fees": [],
+    }
+
+    def strip_new_meta(xlsx_path: Path, force_complete_label: bool = False):
+        """模拟 0c80ddc 旧版工作簿：移除 _version 中的 quoteComplete/quoteLineMeta。"""
+        wb = load_workbook(xlsx_path)
+        ws = wb["_version"]
+        keep = [
+            (r[0], r[1])
+            for r in ws.iter_rows(values_only=True)
+            if r and r[0] not in ("quoteComplete", "quoteLineMeta")
+        ]
+        ws.delete_rows(1, ws.max_row)
+        for row in keep:
+            ws.append(list(row))
+        ws.sheet_state = "hidden"
+        if force_complete_label and "报价单" in wb.sheetnames:
+            qws = wb["报价单"]
+            for row in qws.iter_rows():
+                for cell in row:
+                    if isinstance(cell.value, str) and "报价不完整" in cell.value:
+                        cell.value = "合计"
+        wb.save(xlsx_path)
+
+    def run_compat(rooms, prices_cfg, *, priced_json: bool, legacy_xlsx: bool = False, openings=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = {
+                "schema": "design-agent/plan@1",
+                "units": "mm",
+                "level": 1,
+                "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+                "walls": [
+                    {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                ],
+                "openings": list(openings or []),
+                "columns": [],
+                "rooms": rooms,
+            }
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "兼容测试",
+                "plan_file": str(p_path), "plan_sha256": hashlib.sha256(p_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices_cfg)
+            bud = plan_budget.check_budget(plan, prices=prices_cfg, budget=10000)
+            q_json = rep_dir / "quantity.json"
+            q_xlsx = rep_dir / "quote.xlsx"
+            payload = {
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": hashlib.sha256(p_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+            }
+            if priced_json:
+                qt_copy = copy.deepcopy(qt)
+                if legacy_xlsx:
+                    for ln in qt_copy["lines"]:
+                        ln.pop("qtySource", None)
+                payload["quote"] = qt_copy
+            q_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(q_xlsx, p_path, res, qt)
+            if legacy_xlsx:
+                strip_new_meta(q_xlsx, force_complete_label=True)
+            deck = rep_dir / "deck.json"
+            html = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "兼容测试", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            return qt["complete"], bud["status"], deliv["ready"], qt["total"]
+
+    ok_room = {"id": "R1", "name": "卧室", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}
+    empty_room = {"id": "R1", "name": "卧室", "polygon": [], "area_m2": 12.0, "confidence": "high"}
+    missing_study = {"id": "R2", "name": "书房", "polygon": [], "area_m2": 8.0, "confidence": "high"}
+    door_op = [{"id": "D1", "type": "door", "style": "swing", "wall": "W1", "offset": 1000, "width": 900, "height": 2100, "sill": 0}]
+
+    # 1. P1：旧版无 quoteLineMeta Excel：纯工程量路径因缺少行级来源与导出数量统一拦截，带价 JSON 路径按轮廓与明细核对放行合法项
+    check("旧版 Excel 配纯工程量 JSON（唯一卧室缺轮廓）被拦截",
+          run_compat([empty_room], wall_prices, priced_json=False, legacy_xlsx=True)[2],
+          False)
+    check("旧版 Excel 配纯工程量 JSON（正常卧室+缺轮廓书房）被拦截",
+          run_compat([ok_room, missing_study], wall_prices, priced_json=False, legacy_xlsx=True)[2],
+          False)
+    check("旧版无 quoteLineMeta Excel 配纯工程量 JSON（缺轮廓平开门与正常卧室）均要求新版重建或带价 JSON",
+          (run_compat([empty_room], door_prices, priced_json=False, legacy_xlsx=True, openings=door_op)[2],
+           run_compat([ok_room], wall_prices, priced_json=False, legacy_xlsx=True)[2]),
+          (False, False))
+    check("旧版 Excel 配带价 JSON（缺轮廓仅按平开门计价与正常卧室）均正常通过",
+          (run_compat([empty_room], door_prices, priced_json=True, legacy_xlsx=True, openings=door_op),
+           run_compat([ok_room], wall_prices, priced_json=True, legacy_xlsx=True)),
+          ((True, "satisfied", True, 500.0), (True, "satisfied", True, 4200.0)))
+
+    # 2. P2：当前版本手工指定 qty=42 时，计价/预算/带报价 JSON/纯工程量 JSON 四端口径完全一致（均通过 4200 元）
+    new_priced_manual = run_compat([empty_room], manual_prices, priced_json=True, legacy_xlsx=False)
+    new_pure_manual = run_compat([empty_room], manual_prices, priced_json=False, legacy_xlsx=False)
+    check("手工指定 qty=42 时计价/预算/带价与纯量双入口口径一致（均通过 4200 元）",
+          (new_priced_manual, new_pure_manual),
+          ((True, "satisfied", True, 4200.0), (True, "satisfied", True, 4200.0)))
+
+    # 旧版缺少 qtySource 与 quoteLineMeta 的手工表：带价与纯量双入口均一致拦截要求按新版重建
+    old_priced_manual = run_compat([empty_room], manual_prices, priced_json=True, legacy_xlsx=True)
+    old_pure_manual = run_compat([empty_room], manual_prices, priced_json=False, legacy_xlsx=True)
+    check("旧版无来源标记的手工数量在带价与纯量双入口一致拦截",
+          (old_priced_manual[2], old_pure_manual[2]),
+          (False, False))
+
+
+def test_round28_large_quote_meta_chunking_and_whitespace():
+    section("第二十八轮：大报价表数量来源分块防截断与项目名称首尾空白兼容")
+    import hashlib
+    import json
+    import time
+    from openpyxl import load_workbook
+    import build_web_report
+    import pipeline_status as ps
+    import project_delivery
+
+    def build_and_deliver(prices_cfg, *, priced_json: bool, mutate_xlsx=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = {
+                "schema": "design-agent/plan@1",
+                "units": "mm",
+                "level": 1,
+                "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+                "walls": [
+                    {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                ],
+                "openings": [],
+                "columns": [],
+                "rooms": [{"id": "R1", "name": "卧室", "polygon": [], "area_m2": 12.0, "confidence": "high"}],
+            }
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "大报价表测试",
+                "plan_file": str(p_path), "plan_sha256": hashlib.sha256(p_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices_cfg)
+            q_json = rep_dir / "quantity.json"
+            q_xlsx = rep_dir / "quote.xlsx"
+            payload = {
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": hashlib.sha256(p_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+            }
+            if priced_json:
+                payload["quote"] = qt
+            q_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(q_xlsx, p_path, res, qt)
+            if mutate_xlsx:
+                mutate_xlsx(q_xlsx)
+            meta = ps._quote_version(q_xlsx) or {}
+            wb = load_workbook(q_xlsx, read_only=True, data_only=True)
+            max_cell_len = max(
+                (len(v) for row in wb["_version"].iter_rows(values_only=True) for v in row if isinstance(v, str)),
+                default=0,
+            )
+            wb.close()
+            parsed_meta = json.loads(meta["quoteLineMeta"]) if isinstance(meta.get("quoteLineMeta"), str) else None
+            deck = rep_dir / "deck.json"
+            html = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "大报价表测试", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            return deliv["ready"], qt["total"], max_cell_len, len(parsed_meta) if isinstance(parsed_meta, list) else -1, meta.get("quoteLineMetaChunks")
+
+    # 1. P2：420 项大报价表（远超 32,767 字符上限）分块写入、完整读回且双交付路径均通过
+    large_items = [{"code": "W01", "name": "干区墙面乳胶漆", "basis": "wall_area_dry", "qty": 42, "price": 100, "waste": 0.0}]
+    for i in range(1, 420):
+        large_items.append({"code": f"AUX-{i:04d}", "name": f"定制辅材包干项目编号{i:04d}", "basis": "lump_sum", "price": 1, "waste": 0.0})
+    large_prices = {"currency": "CNY", "items": large_items, "fees": []}
+
+    r_large_pure = build_and_deliver(large_prices, priced_json=False)
+    r_large_priced = build_and_deliver(large_prices, priced_json=True)
+    check("420 项大报价表分块写入（单格 <= 24000 字符）、完整读回 420 项且纯量/带价双路径通过",
+          (r_large_pure[0], r_large_priced[0], r_large_pure[1], r_large_pure[2] <= 24000,
+           r_large_pure[3], (r_large_pure[4] or 0) >= 2),
+          (True, True, 4619.0, True, 420, True))
+
+    # 篡改某个分块内容破坏 SHA-256 完整性 -> 缺轮廓平面必须拦截
+    def _corrupt_chunk(xlsx_path: Path):
+        wb = load_workbook(xlsx_path)
+        ws = wb["_version"]
+        for row in ws.iter_rows():
+            if row[0].value == "quoteLineMeta_0" and isinstance(row[1].value, str):
+                row[1].value = row[1].value + " "
+        wb.save(xlsx_path)
+
+    r_corrupt = build_and_deliver(large_prices, priced_json=False, mutate_xlsx=_corrupt_chunk)
+    check("大报价表分块元数据被篡改导致校验失败时拦截交付",
+          (r_corrupt[0], r_corrupt[3]),
+          (False, -1))
+
+    # 2. P2：项目名带尾部/首部空格时，纯量与带价双路径均正常通过（4200 元）
+    space_prices = {
+        "currency": "CNY",
+        "items": [{"code": " W01 ", "name": " 乳胶漆 ", "basis": "wall_area_dry", "qty": 42, "price": 100, "waste": 0.0}],
+        "fees": [],
+    }
+    r_sp_pure = build_and_deliver(space_prices, priced_json=False)
+    r_sp_priced = build_and_deliver(space_prices, priced_json=True)
+    check("项目名称与编号带首尾空格时纯量与带价双路径均正常通过（4200 元）",
+          (r_sp_pure[0], r_sp_priced[0], r_sp_pure[1], r_sp_priced[1]),
+          (True, True, 4200.0, 4200.0))
+
+    # 真实项目名称差异仍严格拦截（不能因去空格而放宽名称校验）
+    def _rename_item(xlsx_path: Path):
+        wb = load_workbook(xlsx_path)
+        ws = wb["报价单"]
+        for row in ws.iter_rows():
+            for cell in row:
+                if isinstance(cell.value, str) and cell.value.strip() == "乳胶漆":
+                    cell.value = "腻子"
+        wb.save(xlsx_path)
+
+    r_renamed = build_and_deliver(space_prices, priced_json=True, mutate_xlsx=_rename_item)
+    check("工作簿中真实项目名称被改动（乳胶漆→腻子）时仍严格拦截",
+          r_renamed[0],
+          False)
+
+    # 3. P2：规格含 '吊杆长度L=1200mm' 且 '=' 恰好落在第 24,001 字符（quoteLineMeta_1 开头）时不得误判为公式
+    eq_items = [{"code": "W01", "name": "干区墙面乳胶漆", "basis": "wall_area_dry", "qty": 42, "price": 100, "waste": 0.0}]
+    for i in range(1, 312):
+        eq_items.append({"code": f"A{i:03d}", "name": f"吊顶包干辅材项目{i:03d}", "basis": "lump_sum", "price": 1, "waste": 0.0})
+    # 计算前置长度，精确把 '=' 对齐到索引 24000（第 24,001 个字符，即第 2 个分块的第一个字符）
+    probe_meta = [
+        {
+            "code": it["code"],
+            "name": it["name"],
+            "basis": it["basis"],
+            "qtySource": "manual" if "qty" in it else "lump_sum",
+            "qty": float(it.get("qty", 1)),
+        }
+        for it in eq_items
+    ]
+    prefix_len = len(json.dumps(probe_meta, ensure_ascii=False, separators=(",", ":"))) - 1  # 去掉末尾 ']'
+    # 下一项序列化形态：,{"code":"E312","name":"<pad>吊杆长度L=1200mm","basis":"lump_sum","qtySource":"lump_sum"}
+    entry_prefix = ',{"code":"E312","name":"'
+    target_before_eq = "吊杆长度L"
+    pad_len = 24000 - (prefix_len + len(entry_prefix) + len(target_before_eq))
+    while pad_len < 0:
+        eq_items.pop()
+        probe_meta.pop()
+        prefix_len = len(json.dumps(probe_meta, ensure_ascii=False, separators=(",", ":"))) - 1
+        pad_len = 24000 - (prefix_len + len(entry_prefix) + len(target_before_eq))
+    eq_items.append({"code": "E312", "name": ("甲" * pad_len) + "吊杆长度L=1200mm", "basis": "lump_sum", "price": 1, "waste": 0.0})
+    while len(eq_items) < 400:
+        idx = len(eq_items)
+        eq_items.append({"code": f"B{idx:03d}", "name": f"常规辅材包干{idx:03d}", "basis": "lump_sum", "price": 1, "waste": 0.0})
+    eq_prices = {"currency": "CNY", "items": eq_items, "fees": []}
+
+    eq_cell_check = {}
+    def _inspect_eq_chunk(xlsx_path: Path):
+        wb_f = load_workbook(xlsx_path, read_only=False, data_only=False)
+        ws_f = wb_f["_version"]
+        for row in ws_f.iter_rows():
+            if row[0].value == "quoteLineMeta_1":
+                eq_cell_check["data_type"] = row[1].data_type
+                eq_cell_check["raw_prefix"] = str(row[1].value or "")[:7]
+        wb_f.close()
+        wb_d = load_workbook(xlsx_path, read_only=True, data_only=True)
+        for row in wb_d["_version"].iter_rows(values_only=True):
+            if row and row[0] == "quoteLineMeta_1":
+                eq_cell_check["data_only_prefix"] = str(row[1] or "")[:7] if isinstance(row[1], str) else None
+        wb_d.close()
+
+    r_eq_pure = build_and_deliver(eq_prices, priced_json=False, mutate_xlsx=_inspect_eq_chunk)
+    r_eq_priced = build_and_deliver(eq_prices, priced_json=True)
+    check("规格中 '=' 恰好位于 quoteLineMeta_1 开头时以纯文本写入、data_only 可读回且纯量/带价双路径通过",
+          (eq_cell_check.get("data_type"), eq_cell_check.get("raw_prefix"), eq_cell_check.get("data_only_prefix"),
+           r_eq_pure[0], r_eq_priced[0], r_eq_pure[3], r_eq_pure[1]),
+          ("s", "=1200mm", "=1200mm", True, True, 400, 4599.0))
+
+
+def test_round29_excel_waste_formula_and_invalid_price_guard():
+    section("第二十九轮：Excel 损耗率公式/文本拦截与纯量路径零价/负单价逐行拦截")
+    import hashlib
+    import json
+    import time
+    from openpyxl import load_workbook
+    import build_web_report
+    import project_delivery
+
+    base_prices = {
+        "currency": "CNY",
+        "items": [
+            {"code": "W01", "name": "乳胶漆", "basis": "wall_area_dry", "price": 100, "waste": 0.0},
+            {"code": "A01", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0},
+        ],
+        "fees": [{"name": "管理费", "rate": 0.05}],
+    }
+
+    def run_cell_edit(cell_addr, new_val, *, priced_json: bool, prices_cfg=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = {
+                "schema": "design-agent/plan@1",
+                "units": "mm",
+                "level": 1,
+                "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+                "walls": [
+                    {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                ],
+                "openings": [],
+                "columns": [],
+                "rooms": [{"id": "R1", "name": "卧室", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}],
+            }
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "报价核验",
+                "plan_file": str(p_path), "plan_sha256": hashlib.sha256(p_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices_cfg or base_prices)
+            q_json = rep_dir / "quantity.json"
+            q_xlsx = rep_dir / "quote.xlsx"
+            payload = {
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": hashlib.sha256(p_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+            }
+            if priced_json:
+                payload["quote"] = qt
+            q_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(q_xlsx, p_path, res, qt)
+            if cell_addr is not None:
+                wb = load_workbook(q_xlsx)
+                wb["报价单"][cell_addr] = new_val
+                wb.save(q_xlsx)
+            deck = rep_dir / "deck.json"
+            html = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "报价核验", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            reasons = "；".join(m.get("reason", "") for m in deliv.get("mismatched") or [])
+            return deliv["ready"], reasons
+
+    # 1. P1：损耗率单元格 G4 为公式 '=0.05' / 文本 '待核' / 负数 -0.05 -> 带价与纯量双路径均拦截并指明行号与列
+    r_wf_pr = run_cell_edit("G4", "=0.05", priced_json=True)
+    r_wf_pu = run_cell_edit("G4", "=0.05", priced_json=False)
+    r_wt_pr = run_cell_edit("G4", "待核", priced_json=True)
+    r_wt_pu = run_cell_edit("G4", "待核", priced_json=False)
+    r_wn_pu = run_cell_edit("G4", -0.05, priced_json=False)
+    r_wblank_pu = run_cell_edit("G4", None, priced_json=False)
+    r_wnum_pu = run_cell_edit("G4", 0.05, priced_json=False)
+    r_wnum_pr = run_cell_edit("G4", 0.05, priced_json=True)
+    check("损耗率为公式 '=0.05' 或文本 '待核' 或负数时双路径均拦截并指出报价单行号与损耗率列",
+          (r_wf_pr[0], r_wf_pu[0], r_wt_pr[0], r_wt_pu[0], r_wn_pu[0],
+           "第 4 行" in r_wf_pr[1] and "损耗率" in r_wf_pr[1],
+           "第 4 行" in r_wt_pu[1] and "损耗率" in r_wt_pu[1]),
+          (False, False, False, False, False, True, True))
+    check("损耗率真正空白沿用 0 放行；纯量路径合法改数值 0.05 放行，带价路径不一致拦截",
+          (r_wblank_pu[0], r_wnum_pu[0], r_wnum_pr[0]),
+          (True, True, False))
+
+    # 2. P1：纯量路径下部分单价为 0 / 负单价 -10 / 清空均拦截并指明异常行；合法改大正单价放行
+    r_p0_pu = run_cell_edit("H4", 0, priced_json=False)
+    r_pneg_pu = run_cell_edit("H4", -10, priced_json=False)
+    r_pblank_pu = run_cell_edit("H4", None, priced_json=False)
+    r_ppos_pu = run_cell_edit("H4", 120, priced_json=False)
+    check("纯量路径单价为 0 / -10 / 空白时均拦截并指出行号与项目，合法正单价 120 放行",
+          (r_p0_pu[0], r_pneg_pu[0], r_pblank_pu[0], r_ppos_pu[0],
+           "第 4 行" in r_pneg_pu[1] and "乳胶漆" in r_pneg_pu[1],
+           "第 4 行" in r_p0_pu[1] and "乳胶漆" in r_p0_pu[1]),
+          (False, False, False, True, True, True))
+
+    # 3. 费用行费率为未求值公式或负数时同样拦截（G7 为管理费行）
+    r_fee_formula = run_cell_edit("G7", "=0.08", priced_json=False)
+    r_fee_neg = run_cell_edit("G7", -0.05, priced_json=False)
+    check("费用行费率为公式或负数时同样拦截",
+          (r_fee_formula[0], r_fee_neg[0]),
+          (False, False))
+
+
+def test_round30_json_numeric_validation_alt_waste_and_auto_qty():
+    section("第三十轮：JSON 报价统一数值校验、替代项负损耗拦截与纯量手改 auto 数量检测")
+    import hashlib
+    import json
+    import time
+    from openpyxl import load_workbook
+    import build_web_report
+    import plan_budget
+    import project_delivery
+
+    def make_plan():
+        return {
+            "schema": "design-agent/plan@1",
+            "units": "mm",
+            "level": 1,
+            "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+            ],
+            "openings": [],
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}],
+        }
+
+    def run_case(prices_cfg, *, with_quote: bool, priced_json: bool = True, cell_edit=None, forge_quote=None, alternatives=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = make_plan()
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "数值一致性核验",
+                "plan_file": str(p_path), "plan_sha256": hashlib.sha256(p_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices_cfg)
+            if forge_quote is not None:
+                forge_quote(qt)
+            budget_res = plan_budget.check_budget(plan, prices_cfg, budget=1500, alternatives=alternatives)
+            q_json = rep_dir / "quantity.json"
+            payload = {
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": hashlib.sha256(p_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+            }
+            if priced_json:
+                payload["quote"] = qt
+            q_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            if with_quote:
+                q_xlsx = rep_dir / "quote.xlsx"
+                pq.write_xlsx(q_xlsx, p_path, res, qt)
+                if cell_edit is not None:
+                    wb = load_workbook(q_xlsx)
+                    sheet_name, addr, val = cell_edit
+                    if sheet_name == "_version" and addr == "quoteLineMeta":
+                        ws_v = wb["_version"]
+                        for r_idx in range(1, ws_v.max_row + 1):
+                            if ws_v.cell(r_idx, 1).value == "quoteLineMeta":
+                                ws_v.cell(r_idx, 2).value = val
+                                break
+                    else:
+                        wb[sheet_name][addr] = val
+                    wb.save(q_xlsx)
+            deck = rep_dir / "deck.json"
+            html_path = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "数值一致性核验", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html_path))
+            html_text = html_path.read_text(encoding="utf-8")
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=with_quote, dry_run=True)
+            reasons = "；".join(m.get("reason", "") for m in deliv.get("mismatched") or [])
+            return qt, budget_res, html_text, deliv["ready"], reasons
+
+    base_prices = {
+        "currency": "CNY",
+        "items": [
+            {"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0},
+            {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0},
+        ],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+
+    # 1. P1：源价表负手工量 / 负系数 / 负损耗 / 负费率在生成、预算、网页、JSON-only 交付和 XLSX 交付全面拦截
+    bad_variants = [
+        ("neg_qty", {"currency": "CNY", "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "qty": -12, "price": 100, "waste": 0.0}, {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0}], "fees": [{"name": "管理费", "rate": 0.08}]}),
+        ("neg_factor", {"currency": "CNY", "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "factor": -1, "price": 100, "waste": 0.0}, {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0}], "fees": [{"name": "管理费", "rate": 0.08}]}),
+        ("neg_waste", {"currency": "CNY", "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": -0.2}, {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0}], "fees": [{"name": "管理费", "rate": 0.08}]}),
+        ("neg_fee", {"currency": "CNY", "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0}, {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0}], "fees": [{"name": "管理费", "rate": -0.08}]}),
+    ]
+    for label, cfg in bad_variants:
+        qt, b_res, html_txt, ready_json, reasons_json = run_case(cfg, with_quote=False)
+        _qt2, _b2, _h2, ready_xlsx, _rx = run_case(cfg, with_quote=True)
+        check(f"异常源输入 {label}：报价不完整、预算不判满足、网页不标估算总造价且双交付路径均拦截",
+              (qt["complete"], b_res["status"], b_res["satisfied"],
+               "估算总造价" in html_txt, "¥ -972" in html_txt,
+               ready_json, ready_xlsx, bool(reasons_json)),
+              (False, "incomplete", False, False, False, False, False, True))
+
+    # 2. 伪造旧版 JSON（强行置 complete=True 但存在负数量/负合计或篡改合计）仍被 JSON-only 交付和网页拦截
+    def forge_neg(q):
+        q["complete"] = True
+        q["missing"] = []
+        q["lines"][0]["qty"] = -12
+        q["lines"][0]["amount"] = -1200.0
+        q["subtotal"] = -900.0
+        q["total"] = -972.0
+
+    def forge_total(q):
+        q["total"] = 100.0
+
+    _fq1, _fb1, html_forged, ready_forged_neg, reasons_forged_neg = run_case(base_prices, with_quote=False, forge_quote=forge_neg)
+    _fq2, _fb2, _h_ft, ready_forged_tot, reasons_forged_tot = run_case(base_prices, with_quote=False, forge_quote=forge_total)
+    check("伪造 complete=True 负值或篡改合计的旧 JSON 仍被 JSON-only 交付拦截且网页不显示负造价",
+          (ready_forged_neg, ready_forged_tot, "估算总造价" in html_forged, "¥ -972" in html_forged,
+           "异常数值" in reasons_forged_neg, "不一致" in reasons_forged_tot),
+          (False, False, False, False, True, True))
+
+    # 3. P2：替代方案负损耗率被标记不可用且不推荐；合法降价替代项正常推荐
+    alt_neg = [{"id": "A_NEG", "name": "负损耗伪替代", "code": "F01", "price": 100, "waste": -0.2, "impact": "测试"}]
+    alt_ok = [{"id": "A_OK", "name": "降价合规替代", "code": "F01", "price": 90, "waste": 0.0, "impact": "达标"}]
+    _q_an, b_neg, _h_an, ready_an, _r_an = run_case(base_prices, with_quote=False, alternatives=alt_neg)
+    _q_ao, b_ok, _h_ao, ready_ao, _r_ao = run_case(base_prices, with_quote=False, alternatives=alt_ok)
+    check("替代方案负损耗率不可用且不压减预算缺口，合法降价替代项正常推荐",
+          (b_neg["alternatives"][0]["applicable"], b_neg["alternatives"][0].get("requires_confirmation"),
+           len(b_neg["recommended"]), b_neg["remaining_gap"], ready_an,
+           b_ok["recommended"][0]["price"], b_ok["projected_total"], b_ok["remaining_gap"], ready_ao),
+          (False, True, 0, 120.0, True, 90, 1490.4, 0.0, True))
+
+    # 4. P2：纯工程量 + 工作簿交付时手改 auto 工程量被拦截；合法 factor=2 和 manual qty=5 均放行
+    _q5, _b5, _h5, ready_edit5, reason_edit5 = run_case(base_prices, with_quote=True, priced_json=False, cell_edit=("报价单", "F4", 5))
+    _q0, _b0, _h0, ready_edit0, reason_edit0 = run_case(base_prices, with_quote=True, priced_json=False, cell_edit=("报价单", "F4", 0))
+    _qm, _bm, _hm, ready_bad_meta, reason_bad_meta = run_case(base_prices, with_quote=True, priced_json=False, cell_edit=("_version", "quoteLineMeta", "broken-json"))
+    factor_prices = {"currency": "CNY", "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "factor": 2, "price": 100, "waste": 0.0}, {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0}], "fees": [{"name": "管理费", "rate": 0.08}]}
+    manual_prices = {"currency": "CNY", "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "qty": 5, "price": 100, "waste": 0.0}, {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0}], "fees": [{"name": "管理费", "rate": 0.08}]}
+    _qf, _bf, _hf, ready_factor, _rf = run_case(factor_prices, with_quote=True, priced_json=False)
+    _qu, _bu, _hu, ready_manual, _ru = run_case(manual_prices, with_quote=True, priced_json=False)
+    check("纯量工作簿手改 auto 工程量（5/0）或损坏 quoteLineMeta 均拦截，合法 factor=2 与 manual=5 均放行",
+          (ready_edit5, ready_edit0, "auto" in reason_edit5, "auto" in reason_edit0,
+           ready_bad_meta, "quoteLineMeta" in reason_bad_meta, ready_factor, ready_manual),
+          (False, False, True, True, False, True, True, True))
+
+
+def test_round31_unified_quote_completeness_total_and_legacy_auto_qty():
+    section("第三十一轮：报价完整性跨模块统一、缺合计拦截与旧版无导出数量工作簿防绕过")
+    import hashlib
+    import json
+    import time
+    from openpyxl import load_workbook
+    import build_web_report
+    import pipeline_status as ps
+    import project_delivery
+
+    def make_plan():
+        return {
+            "schema": "design-agent/plan@1",
+            "units": "mm",
+            "level": 1,
+            "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+            ],
+            "openings": [],
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}],
+        }
+
+    def run_doc_case(prices_cfg, mutate_quote=None, *, with_quote=False, priced_json=True, mutate_xlsx=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = make_plan()
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "一致性核验",
+                "plan_file": str(p_path), "plan_sha256": hashlib.sha256(p_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices_cfg)
+            if mutate_quote is not None:
+                mutate_quote(qt)
+            q_json = rep_dir / "quantity.json"
+            payload = {
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": hashlib.sha256(p_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+            }
+            if priced_json:
+                payload["quote"] = qt
+            q_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            if with_quote:
+                q_xlsx = rep_dir / "quote.xlsx"
+                pq.write_xlsx(q_xlsx, p_path, res, qt)
+                if mutate_xlsx is not None:
+                    mutate_xlsx(q_xlsx)
+            deck = rep_dir / "deck.json"
+            html_path = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "一致性核验", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html_path))
+            html_txt = html_path.read_text(encoding="utf-8")
+            insp = ps.inspect(rep_dir, p_path, prof, skip={3, 5, 6}, with_quote=with_quote)
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=with_quote, dry_run=True)
+            reasons = "；".join(m.get("reason", "") for m in deliv.get("mismatched") or [])
+            return {
+                "stage4": insp["stages"][3]["done"],
+                "ready": deliv["ready"],
+                "has_est": "估算总造价" in html_txt,
+                "has_partial": "已计价小计（报价不完整）" in html_txt,
+                "reasons": reasons,
+            }
+
+    clean_prices = {
+        "currency": "CNY",
+        "items": [
+            {"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0},
+            {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0},
+        ],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+    unknown_basis_prices = {
+        "currency": "CNY",
+        "items": [
+            {"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0},
+            {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0},
+            {"code": "F02", "name": "地面找平", "basis": "floor_areas_all", "price": 50, "waste": 0.0},
+        ],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+
+    # 1. P1：缺项报价改 complete 为 True / "false" / 删除标记，阶段 4、网页与最终交付全部一致拦截
+    def set_true(q): q["complete"] = True
+    def set_str_false(q): q["complete"] = "false"
+    def del_complete(q): q.pop("complete", None)
+
+    for label, mut in [("orig_false", None), ("flag_true", set_true), ("flag_str_false", set_str_false), ("no_flag", del_complete)]:
+        r = run_doc_case(unknown_basis_prices, mut)
+        check(f"缺项报价 {label}：阶段 4、网页标题与最终归档统一判定不完整并拦截",
+              (r["stage4"], r["ready"], r["has_est"], r["has_partial"]),
+              (False, False, False, True))
+
+    # 2. P2：带价 JSON 删除 total / total=None / 删除全部金额字段均拦截且网页标示不完整；合法字符串数字 total='1620' 正常放行
+    def del_total(q): q.pop("total", None)
+    def null_total(q): q["total"] = None
+    def del_all_amounts(q):
+        for ln in q["lines"] + q["fees"]:
+            ln.pop("amount", None)
+        q.pop("subtotal", None)
+        q.pop("total", None)
+    def str_total(q): q["total"] = "1620"
+
+    r_no_tot = run_doc_case(clean_prices, del_total)
+    r_null_tot = run_doc_case(clean_prices, null_total)
+    r_no_amts = run_doc_case(clean_prices, del_all_amounts)
+    r_str_tot = run_doc_case(clean_prices, str_total)
+    check("缺失/空值合计 JSON 在阶段 4、网页与归档均拦截，合法字符串数值 '1620' 正常放行",
+          (r_no_tot["stage4"], r_no_tot["ready"], r_no_tot["has_partial"],
+           r_null_tot["stage4"], r_null_tot["ready"], r_null_tot["has_partial"],
+           r_no_amts["stage4"], r_no_amts["ready"], r_no_amts["has_partial"],
+           r_str_tot["stage4"], r_str_tot["ready"], r_str_tot["has_est"]),
+          (False, False, True, False, False, True, False, False, True, True, True, True))
+
+    # 3. P2：旧版工作簿（quoteLineMeta 缺少 qty）配纯工程量 JSON 时拦截 auto 行，配带价 JSON 或纯手工行正常校验放行
+    def make_legacy_xlsx(edit_f4=None):
+        def _mut(xlsx_path: Path):
+            wb = load_workbook(xlsx_path)
+            ws_v = wb["_version"]
+            for r_idx in range(1, ws_v.max_row + 1):
+                if ws_v.cell(r_idx, 1).value == "quoteLineMeta":
+                    meta_list = json.loads(ws_v.cell(r_idx, 2).value)
+                    for item in meta_list:
+                        item.pop("qty", None)
+                    c = ws_v.cell(r_idx, 2)
+                    c.value = json.dumps(meta_list, ensure_ascii=False, separators=(",", ":"))
+                    c.data_type = "s"
+                    break
+            if edit_f4 is not None:
+                wb["报价单"]["F4"] = edit_f4
+            wb.save(xlsx_path)
+        return _mut
+
+    manual_prices = {
+        "currency": "CNY",
+        "items": [
+            {"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "qty": 5, "price": 100, "waste": 0.0},
+            {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0},
+        ],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+    r_leg_pure_qty = run_doc_case(clean_prices, with_quote=True, priced_json=False, mutate_xlsx=make_legacy_xlsx(edit_f4=0))
+    r_leg_pure_clean = run_doc_case(clean_prices, with_quote=True, priced_json=False, mutate_xlsx=make_legacy_xlsx())
+    r_leg_pure_manual = run_doc_case(manual_prices, with_quote=True, priced_json=False, mutate_xlsx=make_legacy_xlsx())
+    r_leg_priced_clean = run_doc_case(clean_prices, with_quote=True, priced_json=True, mutate_xlsx=make_legacy_xlsx())
+    r_leg_priced_qty = run_doc_case(clean_prices, with_quote=True, priced_json=True, mutate_xlsx=make_legacy_xlsx(edit_f4=5))
+    check("旧版缺 qty 工作簿在纯量路径拦截 auto 行、放行 manual 行，在带价路径精确放行一致表并拦截手改表",
+          (r_leg_pure_qty["ready"], r_leg_pure_qty["stage4"],
+           r_leg_pure_clean["ready"], "quoteLineMeta.qty" in r_leg_pure_clean["reasons"],
+           r_leg_pure_manual["ready"], r_leg_priced_clean["ready"], r_leg_priced_qty["ready"]),
+          (False, False, False, True, True, True, False))
+
+
+def test_round32_html_provenance_currency_and_premeta_legacy():
+    section("第三十二轮：网页来源摘要防重存绕过、多币种显示与跨文件币种核验及无元数据旧表拦截")
+    import hashlib
+    import json
+    import re
+    import time
+    from openpyxl import load_workbook
+    import build_web_report
+    import pipeline_status as ps
+    import project_delivery
+
+    def make_plan():
+        return {
+            "schema": "design-agent/plan@1",
+            "units": "mm",
+            "level": 1,
+            "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+            ],
+            "openings": [],
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}],
+        }
+
+    def run_flow(prices_json_cfg, prices_xlsx_cfg=None, *, html_mode="rebuild", priced_json=True, strip_line_meta=False, edit_f4=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = make_plan()
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            p_sha = hashlib.sha256(p_path.read_bytes()).hexdigest()
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "跨文件一致性",
+                "plan_file": str(p_path), "plan_sha256": p_sha,
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            q_json = rep_dir / "quantity.json"
+            q_xlsx = rep_dir / "quote.xlsx"
+            deck = rep_dir / "deck.json"
+            html_path = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "跨文件一致性", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+
+            res = pq.compute(plan)
+            if html_mode in ("earlier", "resaved", "rebuilt_after_change"):
+                old_prices = {
+                    "currency": "CNY",
+                    "items": [
+                        {"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0},
+                        {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0},
+                    ],
+                    "fees": [{"name": "管理费", "rate": 0.08}],
+                }
+                old_qt = pq.price(res, old_prices)
+                q_json.write_text(json.dumps({
+                    "schema": "design-agent/quantity@1",
+                    "source": {"plan": str(p_path.resolve()), "planSha256": p_sha},
+                    "parameters": res["parameters"], "quantities": res, "quote": old_qt,
+                }, ensure_ascii=False), encoding="utf-8")
+                build_web_report.build_html(deck, out_override=str(html_path))
+                old_html_bytes = html_path.read_bytes()
+                time.sleep(0.03)
+
+            qt_json = pq.price(res, prices_json_cfg)
+            qt_xlsx = pq.price(res, prices_xlsx_cfg or prices_json_cfg)
+            payload = {
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": p_sha},
+                "parameters": res["parameters"], "quantities": res,
+            }
+            if priced_json:
+                payload["quote"] = qt_json
+            q_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(q_xlsx, p_path, res, qt_xlsx)
+            if strip_line_meta or edit_f4 is not None:
+                wb = load_workbook(q_xlsx)
+                if strip_line_meta:
+                    ws_v = wb["_version"]
+                    keep = [
+                        (r[0], r[1])
+                        for r in ws_v.iter_rows(values_only=True)
+                        if r and r[0] not in ("quoteLineMeta", "quoteLineMetaChunks", "quoteLineMetaCount", "quoteLineMetaSha256")
+                    ]
+                    ws_v.delete_rows(1, ws_v.max_row)
+                    for row in keep:
+                        ws_v.append(list(row))
+                    ws_v.sheet_state = "hidden"
+                if edit_f4 is not None:
+                    wb["报价单"]["F4"] = edit_f4
+                wb.save(q_xlsx)
+                wb.close()
+
+            if html_mode == "resaved":
+                time.sleep(0.02)
+                html_path.write_bytes(old_html_bytes)
+            elif html_mode != "earlier":
+                time.sleep(0.02)
+                build_web_report.build_html(deck, out_override=str(html_path))
+
+            html_txt = html_path.read_text(encoding="utf-8")
+            m = re.search(r'估算总造价</div><div class="kpi-val">([^<]+)', html_txt)
+            label = m.group(1) if m else None
+            insp = ps.inspect(rep_dir, p_path, prof, skip={3, 5, 6}, with_quote=True)
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            reasons = "；".join(item.get("reason", "") for item in deliv.get("mismatched") or [])
+            return {
+                "ready": deliv["ready"],
+                "stage4": insp["stages"][3]["done"],
+                "stage7": insp["stages"][6]["done"],
+                "label": label,
+                "reasons": reasons,
+            }
+
+    p_cny_100 = {
+        "currency": "CNY",
+        "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0},
+                  {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0}],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+    p_cny_200 = {
+        "currency": "CNY",
+        "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 200, "waste": 0.0},
+                  {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0}],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+    p_usd = {**p_cny_100, "currency": "USD"}
+    p_eur = {**p_cny_100, "currency": "EUR"}
+
+    # 1. P1：旧网页重存（mtime 更新但内容摘要仍是旧报价 1620）在阶段 7 与交付均拦截；重建网页放行
+    r_earlier = run_flow(p_cny_200, html_mode="earlier")
+    r_resaved = run_flow(p_cny_200, html_mode="resaved")
+    r_rebuilt = run_flow(p_cny_200, html_mode="rebuilt_after_change")
+    check("旧网页不重存与原样重存均被内容摘要拦截，按新报价重建网页后正常放行",
+          (r_earlier["ready"], r_earlier["stage7"],
+           r_resaved["ready"], r_resaved["stage7"], "工程量/报价 JSON 已变更" in r_resaved["reasons"],
+           r_rebuilt["ready"], r_rebuilt["stage7"], r_rebuilt["label"]),
+          (False, False, False, False, True, True, True, "¥ 2,916"))
+
+    # 2. P1：多币种网页显示正确符号且跨文件混币种（USD vs CNY）拦截
+    r_cny = run_flow(p_cny_100)
+    r_usd = run_flow(p_usd)
+    r_eur = run_flow(p_eur)
+    r_usd_cny = run_flow(p_usd, p_cny_100)
+    r_cny_usd = run_flow(p_cny_100, p_usd)
+    check("CNY/USD/EUR 网页分别显示 ¥/$ /€ 并正常归档，JSON 与 XLSX 混币种时均拦截",
+          (r_cny["ready"], r_cny["label"], r_usd["ready"], r_usd["label"], r_eur["ready"], r_eur["label"],
+           r_usd_cny["ready"], "币种" in r_usd_cny["reasons"],
+           r_cny_usd["ready"], "币种" in r_cny_usd["reasons"]),
+          (True, "¥ 1,620", True, "$ 1,620", True, "€ 1,620", False, True, False, True))
+
+    # 3. P2：完全缺少 quoteLineMeta 的早期工作簿在纯量路径拦截（含手改 0㎡），带价路径放行一致表并拦截手改表
+    r_old_pure_zero = run_flow(p_cny_100, priced_json=False, strip_line_meta=True, edit_f4=0)
+    r_old_pure_clean = run_flow(p_cny_100, priced_json=False, strip_line_meta=True)
+    r_old_priced_clean = run_flow(p_cny_100, priced_json=True, strip_line_meta=True)
+    r_old_priced_zero = run_flow(p_cny_100, priced_json=True, strip_line_meta=True, edit_f4=0)
+    check("无 quoteLineMeta 的早期工作簿在纯量路径要求重建或带价 JSON，带价路径精确放行一致表并拦截手改表",
+          (r_old_pure_zero["ready"], r_old_pure_clean["ready"], "quoteLineMeta" in r_old_pure_clean["reasons"],
+           r_old_priced_clean["ready"], r_old_priced_zero["ready"]),
+          (False, False, True, True, False))
+
+
+def test_round33_html_media_provenance_history_and_no_abs_paths():
+    section("第三十三轮：网页内嵌图片摘要一致、历史备份网页不阻断与对外网页零本机绝对路径")
+    import hashlib
+    import json
+    import os
+    import re
+    import shutil
+    import time
+    from PIL import Image
+    import build_web_report
+    import pipeline_status as ps
+    import project_delivery
+    import validate_web_report
+
+    def make_png_bytes(color):
+        import io
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), color).save(buf, format="PNG")
+        return buf.getvalue()
+
+    img_a = make_png_bytes((220, 180, 120))
+    img_b = make_png_bytes((90, 140, 200))
+
+    def make_plan():
+        return {
+            "schema": "design-agent/plan@1",
+            "units": "mm",
+            "level": 1,
+            "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+            ],
+            "openings": [],
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}],
+        }
+
+    prices = {
+        "currency": "CNY",
+        "items": [
+            {"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0},
+            {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0},
+        ],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+
+    def run_media_case(mode):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            renders_dir = rep_dir / "renders"
+            plans_dir.mkdir(parents=True)
+            renders_dir.mkdir(parents=True)
+            plan = make_plan()
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            p_sha = hashlib.sha256(p_path.read_bytes()).hexdigest()
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "图片摘要核验",
+                "plan_file": str(p_path), "plan_sha256": p_sha,
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices)
+            q_json = rep_dir / "quantity.json"
+            q_xlsx = rep_dir / "quote.xlsx"
+            q_json.write_text(json.dumps({
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": p_sha},
+                "parameters": res["parameters"], "quantities": res, "quote": qt,
+            }, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(q_xlsx, p_path, res, qt)
+
+            mood = rep_dir / "moodboard.png"
+            render = renders_dir / "view.png"
+            analysis_img = rep_dir / "analysis.png"
+            mood.write_bytes(img_a)
+            render.write_bytes(img_a)
+            analysis_img.write_bytes(img_a)
+
+            deck = rep_dir / "deck.json"
+            html_path = rep_dir / "report.html"
+            deck_doc = {
+                "title": "图片摘要核验",
+                "project_profile": os.path.relpath(prof, rep_dir),
+                "plan_json": os.path.relpath(p_path, rep_dir),
+                "quantity_json": os.path.relpath(q_json, rep_dir),
+                "moodboard": "moodboard.png",
+                "renders": [{"path": "renders/view.png", "caption": "客厅"}],
+                "analysis": [{"title": "动线分析", "bullets": ["动线清晰"], "image": "analysis.png"}],
+            }
+            deck.write_text(json.dumps(deck_doc, ensure_ascii=False), encoding="utf-8")
+            build_web_report.build_html(deck, out_override=str(html_path))
+            initial_html = html_path.read_bytes()
+
+            older_src = root / "older_new_img.png"
+            older_src.write_bytes(img_b)
+            old_ts = html_path.stat().st_mtime - 60
+            os.utime(older_src, (old_ts, old_ts))
+
+            time.sleep(0.03)
+            if mode == "render_resave":
+                render.write_bytes(img_b)
+                time.sleep(0.02)
+                html_path.write_bytes(initial_html)
+            elif mode == "render_copy2":
+                shutil.copy2(older_src, render)
+            elif mode == "mood_resave":
+                mood.write_bytes(img_b)
+                time.sleep(0.02)
+                html_path.write_bytes(initial_html)
+            elif mode == "mood_copy2":
+                shutil.copy2(older_src, mood)
+            elif mode == "analysis_copy2":
+                shutil.copy2(older_src, analysis_img)
+            elif mode == "render_rebuild":
+                render.write_bytes(img_b)
+                time.sleep(0.02)
+                build_web_report.build_html(deck, out_override=str(html_path))
+            elif mode in ("history_old", "history_latest"):
+                backup = rep_dir / "report_previous.html"
+                backup.write_bytes(initial_html)
+                time.sleep(0.03)
+                deck_doc["subtitle"] = "新版汇报"
+                deck.write_text(json.dumps(deck_doc, ensure_ascii=False), encoding="utf-8")
+                build_web_report.build_html(deck, out_override=str(html_path))
+                if mode == "history_latest":
+                    time.sleep(0.02)
+                    backup.write_bytes(initial_html)
+
+            val_errs = validate_web_report.validate(deck, html_path)
+            insp = ps.inspect(rep_dir, p_path, prof, skip={3}, with_quote=True)
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3], with_quote=True, dry_run=True)
+            html_txt = html_path.read_text(encoding="utf-8")
+            prov = ps._html_provenance(html_path) or {}
+            archived_sources = [f["source"] for f in deliv.get("files") or []]
+            reasons = "；".join(item.get("reason", "") for item in deliv.get("mismatched") or [])
+            return {
+                "ready": deliv["ready"],
+                "stage7": insp["stages"][6]["done"],
+                "val_ok": not val_errs,
+                "val_errs": "；".join(val_errs),
+                "reasons": reasons,
+                "html_txt": html_txt,
+                "prov": prov,
+                "archived_sources": archived_sources,
+                "tmp_root": str(root.resolve()),
+            }
+
+    # 1. P1：替换效果图/意向图/分析图后重存旧网页或保留旧时间戳复制，网页校验、阶段 7 与归档三端统一拦截
+    r_rr = run_media_case("render_resave")
+    r_rc = run_media_case("render_copy2")
+    r_mr = run_media_case("mood_resave")
+    r_mc = run_media_case("mood_copy2")
+    r_ac = run_media_case("analysis_copy2")
+    r_ok = run_media_case("render_rebuild")
+    check("替换效果图/意向图/分析图后重存旧网页或保留旧时间复制，校验/阶段7/交付全部拦截，重建后放行",
+          (r_rr["ready"], r_rr["stage7"], r_rr["val_ok"], "效果图" in r_rr["reasons"],
+           r_rc["ready"], r_rc["stage7"], r_rc["val_ok"], "效果图" in r_rc["reasons"],
+           r_mr["ready"], r_mr["stage7"], r_mr["val_ok"], "风格意向图" in r_mr["reasons"],
+           r_mc["ready"], r_mc["stage7"], r_mc["val_ok"], "风格意向图" in r_mc["reasons"],
+           r_ac["ready"], r_ac["stage7"], r_ac["val_ok"], "分析图" in r_ac["reasons"],
+           r_ok["ready"], r_ok["stage7"], r_ok["val_ok"]),
+          (False, False, False, True,
+           False, False, False, True,
+           False, False, False, True,
+           False, False, False, True,
+           False, False, False, True,
+           True, True, True))
+
+    # 2. P2：目录内存在旧备份网页（早于新清单或晚于新网页重存）时，阶段 7 与归档统一放行正式网页且不归档备份
+    r_ho = run_media_case("history_old")
+    r_hl = run_media_case("history_latest")
+    check("存在历史备份网页时阶段 7 与归档统一放行当前网页且不收入备份文件",
+          (r_ho["ready"], r_ho["stage7"], any("report_previous.html" in s for s in r_ho["archived_sources"]),
+           r_hl["ready"], r_hl["stage7"], any("report_previous.html" in s for s in r_hl["archived_sources"])),
+          (True, True, False, True, True, False))
+
+    # 3. P2：对外交付 HTML 的 daReportProvenance 不包含任何本机绝对路径
+    prov_json = json.dumps(r_ok["prov"], ensure_ascii=False)
+    has_abs_in_prov = bool(re.search(r'[A-Za-z]:[/\\]', prov_json)) or any(
+        k in r_ok["prov"] for k in ("deck", "projectProfile", "plan", "codecheck", "quantity")
+    )
+    has_tmp_in_html = r_ok["tmp_root"] in r_ok["html_txt"] or r_ok["tmp_root"].replace("\\", "/") in r_ok["html_txt"]
+    check("相对路径生成网页的来源摘要与源码均不暴露本机绝对路径",
+          (has_abs_in_prov, has_tmp_in_html, len(r_ok["prov"].get("images") or [])),
+          (False, False, 3))
 
 
 if __name__ == "__main__":

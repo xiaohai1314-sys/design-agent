@@ -19,6 +19,15 @@ import type { AgentAttachment, ModelAnnotationRef } from '@shared/protocol'
 import type { ModelPointAnnotation, TreeNodeItem } from './modelViewerTypes'
 import { ModelViewerToolbar } from './ModelViewerToolbar'
 import { ModelViewerOverlays } from './ModelViewerOverlays'
+import { ModelViewerSelectionOverlay } from './ModelViewerSelectionOverlay'
+import {
+  buildGlbObjectIndex,
+  resolveGlbObject,
+  resolveGlbSelection,
+  type GlbDesignAgentObject,
+  type GlbObjectRange
+} from './glbObjectIndex'
+import type { CalibrationEvidenceComponent } from '@shared/ipc'
 
 interface ModelViewerPanelProps {
   filePath: string
@@ -26,6 +35,8 @@ interface ModelViewerPanelProps {
   rootDir?: string
   onAttachAnnotations: (ref: ModelAnnotationRef) => void
   onAttachScreenshot?: (att: AgentAttachment) => void
+  /** 构件证据台账：点击 GLB 中的门窗构件时显示来源卡 */
+  evidence?: CalibrationEvidenceComponent[]
 }
 
 export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
@@ -33,7 +44,8 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   title,
   rootDir,
   onAttachAnnotations,
-  onAttachScreenshot
+  onAttachScreenshot,
+  evidence
 }) => {
   const [loading, setLoading] = useState(true)
   const [sceneLoading, setSceneLoading] = useState(false)
@@ -58,6 +70,8 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   const [treeOpen, setTreeOpen] = useState(false)
   const [treeSearch, setTreeSearch] = useState('')
   const [selectedUuid, setSelectedUuid] = useState<string | null>(null)
+  const [selectedEvidence, setSelectedEvidence] = useState<CalibrationEvidenceComponent | null>(null)
+  const [selectedMep, setSelectedMep] = useState<GlbDesignAgentObject | null>(null)
   const [infoOpen, setInfoOpen] = useState(false)
   const [capturingShot, setCapturingShot] = useState(false)
 
@@ -80,6 +94,9 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
   const envTexRef = useRef<{ texture: THREE.Texture; dispose: () => void } | null>(null)
   const sceneObjectsMapRef = useRef<Map<string, THREE.Object3D>>(new Map())
+  const glbObjectIndexRef = useRef<Map<string, GlbObjectRange[]>>(new Map())
+  const evidenceRef = useRef<CalibrationEvidenceComponent[] | undefined>(evidence)
+  evidenceRef.current = evidence
   const gridRef = useRef<THREE.GridHelper | null>(null)
   const resetCamRef = useRef<((preset?: ModelViewPreset) => void) | null>(null)
   const focusObjRef = useRef<((uuid: string) => void) | null>(null)
@@ -113,6 +130,9 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
     setAnnotations([])
     setPendingPin(null)
     setMeasurePts([])
+    setSelectedEvidence(null)
+    setSelectedMep(null)
+    glbObjectIndexRef.current = new Map()
     setWireframe(false)
     setClipEnabled(false)
     setShowGrid(true)
@@ -242,13 +262,17 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       return renderer.domElement.toDataURL('image/png')
     }
 
-    const onLoaded = (gltf: { scene: THREE.Group }) => {
+    const onLoaded = (gltf: {
+      scene: THREE.Group
+      parser?: { json?: { extras?: { designAgent?: { objects?: unknown } } } }
+    }) => {
       if (disposed) {
         disposeSceneResources(gltf.scene)
         return
       }
       modelRoot = gltf.scene
       scene.add(modelRoot)
+      glbObjectIndexRef.current = buildGlbObjectIndex(gltf.parser?.json?.extras?.designAgent?.objects)
 
       const box = new THREE.Box3().setFromObject(modelRoot)
       const size = box.getSize(new THREE.Vector3())
@@ -410,10 +434,20 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
         } else if (annotateModeRef.current) {
           setPendingPin({ objectName: hit.object.name || '未命名构件', point: pt })
         } else {
-          setSelectedUuid(hit.object.uuid)
+          const record: GlbDesignAgentObject | null = resolveGlbObject(
+            glbObjectIndexRef.current,
+            (hit.object as THREE.Mesh).name || hit.object.parent?.name || '',
+            hit.faceIndex ?? -1
+          )
+          const selection = resolveGlbSelection(record, evidenceRef.current)
+          setSelectedEvidence(selection?.kind === 'opening' ? selection.evidence : null)
+          setSelectedMep(selection?.kind === 'mep' ? selection.record : null)
+          setSelectedUuid(selection ? null : hit.object.uuid)
         }
       } else if (!measureModeRef.current && !annotateModeRef.current) {
         setSelectedUuid(null)
+        setSelectedEvidence(null)
+        setSelectedMep(null)
       }
     }
 
@@ -680,6 +714,13 @@ export const ModelViewerPanel: React.FC<ModelViewerPanelProps> = ({
       {/* Three.js 视口 */}
       <div className="relative flex-1 min-h-[320px] rounded-xl overflow-hidden border border-zinc-800 bg-[#181a1f]">
         <div ref={mountRef} className={clsx('w-full h-full', annotateMode ? 'cursor-crosshair' : 'cursor-grab')} />
+
+        <ModelViewerSelectionOverlay
+          evidence={selectedEvidence}
+          mep={selectedMep}
+          onCloseEvidence={() => setSelectedEvidence(null)}
+          onCloseMep={() => setSelectedMep(null)}
+        />
 
       <ModelViewerOverlays
         sceneLoading={sceneLoading}

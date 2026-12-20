@@ -10,9 +10,11 @@ const bundled = join(root, 'resources', 'runtime', 'python', 'python.exe')
 const python = existsSync(bundled) ? bundled : process.platform === 'win32' ? 'python' : 'python3'
 const env = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
 
-const suites = [
+const stressOnly = process.argv.includes('--stress')
+const allSuites = [
   ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'cad', 'scripts'), '-p', 'test_plan_model_pipeline.py'],
   [join(root, 'scripts', 'test_plan_scripts.py')],
+  [join(root, 'scripts', 'test_stress_complex_drawings.py')],
   ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'rhino', 'scripts'), '-p', 'test_plan_to_rhino.py'],
   ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'blender', 'scripts'), '-p', 'test_plan_to_blender_measure.py'],
   ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'blender', 'scripts'), '-p', 'test_plan_to_blender_build.py'],
@@ -23,6 +25,7 @@ const suites = [
   ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'blender', 'scripts'), '-p', 'test_register_mesh_draft.py'],
   ['-m', 'unittest', 'discover', '-s', join(root, 'resources', 'skills', 'blender', 'scripts'), '-p', 'test_register_mesh_draft_host.py']
 ]
+const suites = stressOnly ? [[join(root, 'scripts', 'test_stress_complex_drawings.py')]] : allSuites
 
 for (const args of suites) {
   const label = args.join(' ')

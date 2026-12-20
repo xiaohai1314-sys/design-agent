@@ -45,6 +45,8 @@ import type {
   RecentFileEntry,
   SkillInfo,
   SkillSyncStateInfo,
+  StorageClearResult,
+  StorageSummary,
   WorkspaceEntry
 } from './ipcApp'
 import type {
@@ -100,6 +102,10 @@ export interface DesignAgentBridgeApi {
     close: () => void
     isMaximized: () => Promise<boolean>
     onMaximizeChanged: (listener: (maximized: boolean) => void) => () => void
+    /** 在独立窗口（双屏）打开指定任务 */
+    openTask: (taskId: string, title?: string) => Promise<{ ok: boolean; error?: string }>
+    /** 把主窗口带到前台（独立窗口「回到主窗口」用） */
+    focusMain: () => Promise<{ ok: boolean }>
   }
   taskNotifications: {
     onOpenRequested: (listener: (threadId: string) => void) => () => void
@@ -275,8 +281,10 @@ export interface DesignAgentBridgeApi {
     getState: () => Promise<UpdateState>
     /** 手动检查更新（启动时也会自动检查一次，那条失败不弹错） */
     check: () => Promise<UpdateState>
-    /** 用户确认后才开始下载，安装包很大，不在后台偷偷拉 */
+    /** 用户确认后才开始下载，安装包很大，不在后台偷偷拉；网络/超时/校验失败自动退避重试 */
     download: () => Promise<UpdateState>
+    /** 取消正在下载（含退避等待中的自动重试） */
+    cancelDownload: () => Promise<UpdateState>
     /** 退出并安装已下载的更新；有后台任务时先返回 active-jobs，确认后带 force 再调 */
     install: (options?: { force?: boolean }) => Promise<UpdateInstallResult>
     onChanged: (cb: (state: UpdateState) => void) => () => void
@@ -285,6 +293,11 @@ export interface DesignAgentBridgeApi {
   net: {
     listOutbound: () => Promise<OutboundRecord[]>
     clearOutbound: () => Promise<{ ok: boolean }>
+  }
+  /** 存储 / 缓存管理：查看 userData 下各缓存与数据目录占用并清理可重建缓存 */
+  storage: {
+    summary: () => Promise<StorageSummary>
+    clear: (id: string) => Promise<StorageClearResult>
   }
   /** 项目数据备份：打包 / 恢复工作区与本地会话数据 */
   backup: {

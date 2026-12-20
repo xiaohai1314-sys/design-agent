@@ -418,6 +418,24 @@ export const CalibrationStep1: React.FC<
                     <div className="text-xs text-subtle-ink truncate mt-0.5">
                       {item.fileName} · 图元 {item.info.entities} · 文字 {item.info.texts}
                     </div>
+                    {(item.info.floor_label ||
+                      item.info.drawing_no ||
+                      item.info.revision ||
+                      item.info.scale ||
+                      item.info.date) && (
+                      <div className="text-[11px] text-subtle-ink mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
+                        {item.info.floor_label && <span>楼层 {item.info.floor_label}</span>}
+                        {item.info.drawing_no && <span>图号 {item.info.drawing_no}</span>}
+                        {item.info.revision && <span>修订 {item.info.revision}</span>}
+                        {item.info.scale && <span>比例 {item.info.scale}</span>}
+                        {item.info.date && <span>日期 {item.info.date}</span>}
+                      </div>
+                    )}
+                    {item.info.auto_selected && item.info.selection_reason && (
+                      <div className="text-[11px] text-brand-deep mt-1 truncate" title={item.info.selection_reason}>
+                        自动选择：{item.info.selection_reason}
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5">
                     <select

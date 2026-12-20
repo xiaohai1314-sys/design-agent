@@ -86,6 +86,20 @@ def span(points, axis):
     return max(values) - min(values) if values else None
 
 
+def polygon_area_xy(poly):
+    if not isinstance(poly, list) or len(poly) < 3:
+        return 0.0
+    area = 0.0
+    for i in range(len(poly)):
+        try:
+            x1, y1 = float(poly[i][0]), float(poly[i][1])
+            x2, y2 = float(poly[(i + 1) % len(poly)][0]), float(poly[(i + 1) % len(poly)][1])
+        except (TypeError, ValueError, IndexError):
+            return 0.0
+        area += x1 * y2 - x2 * y1
+    return abs(area) / 2.0
+
+
 def empty_span(triangles, origin, direction, sample, lower, upper):
     """Find the actual wall-free interval containing sample using triangle/ray intersections."""
     hits = [lower, upper]
@@ -285,6 +299,104 @@ def verify_model(data, model_path):
                 check('%s:column:%s:%s' % (level, column['id'], name),
                       '柱 %s %s' % (column['id'], name), target, value)
             structural_points.extend(points)
+        for stair in plan.get('stairs', []):
+            sid = str(stair.get('id'))
+            risers, riser_height = stair.get('risers'), stair.get('riser_height')
+            storey_height = (plan.get('storey') or {}).get('height')
+            flights = stair.get('flights') if isinstance(stair.get('flights'), list) else []
+            steps = [step for flight in flights if isinstance(flight, dict) for step in (flight.get('steps') or []) if isinstance(step, dict)]
+            landings = [landing for landing in (stair.get('landings') or []) if isinstance(landing, dict)]
+            numeric = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+            info_ok = (
+                numeric(risers) and float(risers) > 0
+                and numeric(riser_height) and float(riser_height) > 0
+                and numeric(storey_height) and float(storey_height) > 0
+                and bool(steps)
+            )
+            check('%s:stair:%s:structure' % (level, sid), '楼梯 %s 级数/级高/踏步信息完整' % sid,
+                  1, 1 if info_ok else None, 0)
+            tris = records.get((level, 'stair', sid), {}).get('DA_Stair', [])
+            points = [point for tri in tris for point in tri]
+            check('%s:stair:%s:mesh_present' % (level, sid), '楼梯 %s 成品网格存在' % sid,
+                  1, 1 if points else None, 0)
+            if not info_ok:
+                continue
+            risers = int(round(float(risers)))
+            riser_height = float(riser_height)
+            storey_height = float(storey_height)
+            check('%s:stair:%s:total_rise' % (level, sid), '楼梯 %s 总升高（级数×级高）' % sid,
+                  storey_height, float(risers) * riser_height, 3.0)
+            stair_type = stair.get('type')
+            if stair_type not in ('double', 'straight'):
+                stair_type = 'double' if len(flights) >= 2 else 'straight'
+            if stair_type == 'double':
+                if risers % 2:
+                    check('%s:stair:%s:risers_even' % (level, sid), '楼梯 %s 双跑级数为偶数' % sid, 1, 0, 0)
+                per = risers // 2
+                expected_flights = 2
+                expected_counts = [max(0, per - 1), max(0, per - 1)]
+                expected_tops = [riser_height * i for i in range(1, per)] + [riser_height * i for i in range(per + 1, risers)]
+            else:
+                expected_flights = 1
+                expected_counts = [max(0, risers - 1)]
+                expected_tops = [riser_height * i for i in range(1, risers)]
+            check('%s:stair:%s:flight_count' % (level, sid), '楼梯 %s 梯段数量' % sid,
+                  expected_flights, len(flights), 0)
+            check('%s:stair:%s:step_count' % (level, sid), '楼梯 %s 踏步总数' % sid,
+                  sum(expected_counts), len(steps), 0)
+            offset = 0
+            for flight_index in range(expected_flights):
+                actual_steps = []
+                if flight_index < len(flights) and isinstance(flights[flight_index], dict):
+                    actual_steps = [step for step in (flights[flight_index].get('steps') or []) if isinstance(step, dict)]
+                expected_count = expected_counts[flight_index]
+                check('%s:stair:%s:flight%s_count' % (level, sid, flight_index + 1),
+                      '楼梯 %s 第 %d 跑踏步数' % (sid, flight_index + 1), expected_count, len(actual_steps), 0)
+                expected_slice = expected_tops[offset:offset + expected_count]
+                offset += expected_count
+                if expected_slice and len(actual_steps) == len(expected_slice):
+                    deviation = max(abs(float(step.get('z1', 0)) - expected) for step, expected in zip(actual_steps, expected_slice))
+                    measured = round(deviation, 1)
+                else:
+                    measured = None
+                check('%s:stair:%s:flight%s_sequence' % (level, sid, flight_index + 1),
+                      '楼梯 %s 第 %d 跑步高序列' % (sid, flight_index + 1), 0, measured, 2.0)
+            invalid_steps = [
+                step for step in steps
+                if polygon_area_xy(step.get('polygon')) < 100.0
+                or float(step.get('z1', 0)) <= float(step.get('z0', 0)) + 1.0
+            ]
+            check('%s:stair:%s:steps_valid' % (level, sid), '楼梯 %s 踏步几何有效' % sid,
+                  1, 1 if not invalid_steps else 0, 0)
+            if stair_type == 'double':
+                per = risers // 2
+                expected_landing_top = riser_height * per
+                landing_top = float(landings[0].get('z1', 0)) if landings else None
+                check('%s:stair:%s:landing_count' % (level, sid), '楼梯 %s 中间平台数量' % sid,
+                      1, len(landings), 0)
+                check('%s:stair:%s:landing_top' % (level, sid), '楼梯 %s 中间平台标高' % sid,
+                      expected_landing_top, landing_top, 3.0)
+                landing_valid = bool(landings) and all(
+                    polygon_area_xy(landing.get('polygon')) >= 100.0
+                    and float(landing.get('z1', 0)) > float(landing.get('z0', 0)) + 1.0
+                    for landing in landings
+                )
+                check('%s:stair:%s:landing_valid' % (level, sid), '楼梯 %s 中间平台几何有效' % sid,
+                      1, 1 if landing_valid else 0, 0)
+            last_top = max(float(step.get('z1', 0)) for step in steps)
+            check('%s:stair:%s:last_step' % (level, sid), '楼梯 %s 末级踏步距楼面' % sid,
+                  storey_height, last_top + riser_height, 3.0)
+            if points:
+                check('%s:stair:%s:mesh_last_step' % (level, sid), '楼梯 %s 成品网格最高踏步' % sid,
+                      last_top, max(point[2] for point in points) - z_base, 2.0)
+                expected_levels = [float(step.get('z1', 0)) for step in steps] + [float(landing.get('z1', 0)) for landing in landings]
+                horizontal_levels = []
+                for a, b, c in tris:
+                    if abs(a[2] - b[2]) <= 0.5 and abs(b[2] - c[2]) <= 0.5:
+                        horizontal_levels.append(a[2] - z_base)
+                matched = sum(1 for top in expected_levels if any(abs(face - top) <= 1.0 for face in horizontal_levels))
+                check('%s:stair:%s:mesh_top_faces' % (level, sid), '楼梯 %s 成品网格踏面/平台顶面' % sid,
+                      len(expected_levels), matched, 0)
         for room in plan.get('rooms', []):
             if room.get('type') in ('void', 'stair'):
                 continue

@@ -58,6 +58,24 @@ class PipelineTests(unittest.TestCase):
     def write(self, plan=None):
         self.source.write_text(json.dumps(plan or self.plan), encoding='utf-8')
 
+    def test_pending_default_height_is_preview_only_until_confirmed(self):
+        self.plan['storey'] = {'height': 2800, 'height_source': 'default', 'height_status': 'pending'}
+        self.write()
+        result = run_pipeline(self.source, self.job)
+        self.assertFalse(result['readyToDeliver'])
+        self.assertTrue(result['previewReady'])
+        self.assertTrue(result['previewOnly'])
+        self.assertEqual(result['nextStep'], 'confirm_height')
+        self.assertTrue(any('层高' in item and '仅可预览' in item for item in result['pendingConfirmations']))
+        self.assertTrue((self.job / 'model.glb').exists())
+        confirmed = copy.deepcopy(self.plan)
+        confirmed['storey'] = {'height': 2800, 'height_source': 'user', 'height_status': 'confirmed'}
+        self.write(confirmed)
+        rebuilt = run_pipeline(self.source, self.root / 'confirmed')
+        self.assertTrue(rebuilt['readyToDeliver'], rebuilt['blockers'])
+        self.assertFalse(rebuilt['previewOnly'])
+        self.assertEqual(rebuilt['pendingConfirmations'], [])
+
     def test_build_actual_mesh_and_revalidate(self):
         self.write()
         result = run_pipeline(self.source, self.job)
@@ -215,8 +233,9 @@ class PipelineTests(unittest.TestCase):
 
     def test_single_storey_stair_starts_on_intact_floor(self):
         hole = [[100, 100], [1500, 100], [1500, 2600], [100, 2600]]
-        self.plan['stairs'] = [{'id': 'S', 'box': hole, 'hole': hole,
-                                'flights': [{'steps': [{'polygon': hole, 'z0': 0, 'z1': 150}]}]}]
+        self.plan['stairs'] = [{'id': 'S', 'type': 'straight', 'box': hole, 'hole': hole,
+                                'risers': 2, 'riser_height': 1500, 'tread': 250,
+                                'flights': [{'steps': [{'polygon': hole, 'z0': 0, 'z1': 1500}]}]}]
         self.plan['rooms'][0]['stair_cuts'] = [{'stair': 'S', 'polygon': hole}]
         self.write()
         report = run_pipeline(self.source, self.job)

@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { appLog, logRuntimePipe } from './appLogger'
+import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import type {
   McpQuarantineEntry,
   ModelProviderProfile,
@@ -34,6 +35,8 @@ export class AgentRuntimeHost extends EventEmitter {
       workspacesDir: string
       runtimeDir: string
       userDataDir?: string
+      /** 主进程解析出的代理环境变量（NODE_USE_ENV_PROXY / HTTP(S)_PROXY / NO_PROXY） */
+      proxyEnv?: Record<string, string>
     }
   ) {
     super()
@@ -54,8 +57,8 @@ export class AgentRuntimeHost extends EventEmitter {
     const proc = utilityProcess.fork(runtimeEntry, [], {
       serviceName: 'design-agent-runtime',
       stdio: 'pipe',
-      env: {
-        ...process.env,
+      // 密钥隔离：runtime 只通过消息拿模型配置，进程环境里不保留任何 API Key / Token
+      env: buildChildEnv(process.env, {
         LANG: 'C.UTF-8',
         LC_ALL: 'C.UTF-8',
         PYTHONIOENCODING: 'utf-8',
@@ -70,20 +73,21 @@ export class AgentRuntimeHost extends EventEmitter {
           : '',
         DESIGN_AGENT_PRICE_LIBRARY: this.options.userDataDir
           ? join(this.options.userDataDir, 'price-library.json')
-          : ''
-      }
+          : '',
+        ...(this.options.proxyEnv ?? {})
+      })
     })
 
     this.child = proc
     this.ready = false
 
     proc.stdout?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8')
+      const text = redactSecrets(chunk.toString('utf8'))
       process.stdout.write(`[runtime] ${text}`)
       logRuntimePipe('stdout', text)
     })
     proc.stderr?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8')
+      const text = redactSecrets(chunk.toString('utf8'))
       process.stderr.write(`[runtime:err] ${text}`)
       logRuntimePipe('stderr', text)
     })
@@ -212,20 +216,27 @@ export class AgentRuntimeHost extends EventEmitter {
     })
   }
 
-  /** 画布直连出图（与 mcp_check 同款请求-回执）；超时 5 分钟后发取消 */
+  /** 画布直连出图（与 mcp_check 同款请求-回执）；超时后发取消（批量生成模式放宽到 10 分钟） */
   directImage(
     payload: Omit<Extract<RuntimeInbound, { type: 'direct_image' }>, 'type' | 'requestId'>,
     threadId: string
   ): Promise<DirectImageResult> {
     const requestId = randomUUID()
     this.directImageInFlight.set(threadId, requestId)
+    const batchMode =
+      payload.mode === 'layerSplit' ||
+      payload.mode === 'multiAngle' ||
+      payload.mode === 'storyboard' ||
+      payload.mode === 'furnitureThreeView'
+    const timeoutMs = batchMode ? 600000 : 300000
+    const timeoutMin = Math.round(timeoutMs / 60000)
     return new Promise((resolveReply) => {
       const timer = setTimeout(() => {
         this.pendingReplies.delete(requestId)
         this.directImageInFlight.delete(threadId)
         this.send({ type: 'direct_image_cancel', requestId })
-        resolveReply({ ok: false, error: '直连出图超时（5 分钟）' })
-      }, 300000)
+        resolveReply({ ok: false, error: `直连出图超时（${timeoutMin} 分钟）` })
+      }, timeoutMs)
       this.pendingReplies.set(requestId, (msg) => {
         clearTimeout(timer)
         this.directImageInFlight.delete(threadId)
@@ -237,6 +248,7 @@ export class AgentRuntimeHost extends EventEmitter {
             model: msg.model,
             usedRefCount: msg.usedRefCount,
             requestedRefCount: msg.requestedRefCount,
+            note: msg.note,
             error: msg.error
           })
         } else {

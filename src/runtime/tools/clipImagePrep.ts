@@ -1,6 +1,7 @@
 import jpeg from 'jpeg-js'
 import { PNG } from 'pngjs'
 import { execFile } from 'node:child_process'
+import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import { promisify } from 'node:util'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -73,7 +74,7 @@ im.save(sys.argv[2], "PNG")
       timeout: 30000,
       windowsHide: true,
       maxBuffer: 8 * 1024 * 1024,
-      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
+      env: buildChildEnv(process.env, { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' })
     })
     return readFileSync(dst)
   } finally {

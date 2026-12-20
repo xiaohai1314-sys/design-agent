@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { SkillSyncStateInfo } from '@shared/ipc'
+import { mainFetch } from './netFetch'
 
 export interface RemoteSkillFileEntry {
   size: number
@@ -183,7 +184,7 @@ export class SkillSyncService {
     }
 
     try {
-      const manifestRes = await fetch(manifestUrl, {
+      const manifestRes = await mainFetch(manifestUrl, {
         signal: AbortSignal.timeout(timeoutMs),
         headers: { Accept: 'application/json' }
       })
@@ -227,7 +228,7 @@ export class SkillSyncService {
 
         for (const item of toDownload) {
           const fileUrl = resolveFileDownloadUrl(manifestUrl, manifest, item.relPath, item.entry)
-          const res = await fetch(fileUrl, { signal: AbortSignal.timeout(timeoutMs) })
+          const res = await mainFetch(fileUrl, { signal: AbortSignal.timeout(timeoutMs) })
           if (!res.ok) {
             throw new Error(`下载技能文件失败 (${item.relPath}): HTTP ${res.status}`)
           }

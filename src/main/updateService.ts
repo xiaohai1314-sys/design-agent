@@ -1,7 +1,7 @@
 // 自动更新：查版本、按用户确认下载、退出后安装。
 // main 进程持有唯一状态，界面通过 updates:changed 拿快照。
 import { app, BrowserWindow } from 'electron'
-import { autoUpdater } from 'electron-updater'
+import { autoUpdater, CancellationToken } from 'electron-updater'
 import type { UpdateInfo, ProgressInfo } from 'electron-updater'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,9 +9,13 @@ import type { UpdateState } from '@shared/protocol'
 import { IPC_CHANNELS } from '@shared/ipc'
 import { recordOutbound } from './outboundLog'
 import {
+  MAX_UPDATE_DOWNLOAD_ATTEMPTS,
+  classifyUpdateError,
   decideUpdateInstall,
   evaluatePendingUpdate,
   parsePendingUpdateMarker,
+  planUpdateRetry,
+  updateErrorHint,
   type PendingUpdateMarker,
   type UpdateInstallResult
 } from '@shared/updatePolicy'
@@ -48,6 +52,16 @@ export class UpdateService {
   private readonly countActiveJobs?: () => number
   /** 上次安装未生效的提示：保留到发现新版本或用户主动处理 */
   private markerError: string | null = null
+  /** 下载在飞标记：electron-updater 的 error 事件先于 Promise reject 触发，由 download catch 统一决策重试 */
+  private downloadInFlight = false
+  private downloadToken: CancellationToken | null = null
+  /**
+   * 下载世代号：每次开始下载 / 取消下载 / 退出都会自增。
+   * 所有进度回调、catch、finally 与重试定时器都只在 gen === downloadGen 时生效，
+   * 避免取消后残留事件把界面拉回 downloading，或旧一轮 finally 清掉新一轮的句柄。
+   */
+  private downloadGen = 0
+  private retryTimer: NodeJS.Timeout | null = null
 
   constructor(options: { countActiveJobs?: () => number } = {}) {
     this.countActiveJobs = options.countActiveJobs
@@ -73,7 +87,12 @@ export class UpdateService {
         status: 'available',
         version: info.version,
         releaseNotes: notesToText(info),
-        error: undefined
+        error: undefined,
+        errorCategory: undefined,
+        errorHint: undefined,
+        retrying: false,
+        retryAttempt: undefined,
+        lastError: undefined
       })
     })
     autoUpdater.on('update-not-available', () => {
@@ -85,25 +104,53 @@ export class UpdateService {
       }
       this.set({ status: 'up-to-date', version: undefined, error: undefined })
     })
-    autoUpdater.on('download-progress', (p: ProgressInfo) =>
+    autoUpdater.on('download-progress', (p: ProgressInfo) => {
+      // 已取消 / 没有在飞下载时，残留的进度包不得把状态重新拉回 downloading
+      if (!this.downloadInFlight) return
       this.set({
         status: 'downloading',
         percent: p.percent,
         bytesPerSecond: p.bytesPerSecond,
         transferred: p.transferred,
-        total: p.total
+        total: p.total,
+        // 收到新进度说明重试已真正开始传输
+        retrying: false,
+        lastError: undefined
       })
-    )
-    autoUpdater.on('update-downloaded', (info) =>
-      this.set({ status: 'downloaded', version: info.version, percent: 100, error: undefined })
-    )
+    })
+    autoUpdater.on('update-downloaded', (info) => {
+      if (!this.downloadInFlight) return
+      this.set({
+        status: 'downloaded',
+        version: info.version,
+        percent: 100,
+        error: undefined,
+        errorCategory: undefined,
+        errorHint: undefined,
+        retrying: false,
+        retryAttempt: undefined,
+        lastError: undefined
+      })
+    })
     autoUpdater.on('error', (err) => {
+      // 下载阶段（含退避重试等待）的错误由 attemptDownload 统一分类与决定是否重试，避免先弹错误再自动重试
+      if (this.downloadInFlight) return
+      if (this.state.status === 'downloading') return
+      // 取消下载后底层流残留的 error 事件不得覆盖「可下载」状态
+      if (this.state.status === 'available') return
       if (this.silentCheck) {
         this.silentCheck = false
         this.set({ status: 'idle', error: undefined })
         return
       }
-      this.set({ status: 'error', error: err?.message ?? String(err) })
+      const message = err?.message ?? String(err)
+      this.set({
+        status: 'error',
+        error: message,
+        errorCategory: classifyUpdateError(message),
+        errorHint: updateErrorHint(message),
+        retrying: false
+      })
     })
     this.wired = true
   }
@@ -145,20 +192,154 @@ export class UpdateService {
         this.silentCheck = false
         this.set({ status: 'idle', error: undefined })
       } else {
-        this.set({ status: 'error', error: error instanceof Error ? error.message : String(error) })
+        const message = error instanceof Error ? error.message : String(error)
+        this.set({
+          status: 'error',
+          error: message,
+          errorCategory: classifyUpdateError(message),
+          errorHint: updateErrorHint(message)
+        })
       }
     }
     return this.getState()
   }
 
+  /** 开始（或重新开始）下载：网络/超时/校验失败自动退避重试，最多 MAX_UPDATE_DOWNLOAD_ATTEMPTS 次 */
   async download(): Promise<UpdateState> {
-    if (!this.wired || this.state.status !== 'available') return this.getState()
+    if (!this.wired || this.state.status === 'downloading') return this.getState()
+    const canStart =
+      this.state.status === 'available' ||
+      (this.state.status === 'error' && Boolean(this.state.version))
+    if (!canStart) return this.getState()
     this.recordUpdateRequest()
-    this.set({ status: 'downloading', percent: 0, transferred: 0, error: undefined })
+    this.clearRetryTimer()
+    const gen = ++this.downloadGen
+    this.set({
+      status: 'downloading',
+      percent: 0,
+      transferred: 0,
+      total: undefined,
+      bytesPerSecond: undefined,
+      error: undefined,
+      errorCategory: undefined,
+      errorHint: undefined,
+      lastError: undefined,
+      retryAttempt: 1,
+      maxAttempts: MAX_UPDATE_DOWNLOAD_ATTEMPTS,
+      retrying: false
+    })
+    await this.attemptDownload(1, gen)
+    return this.getState()
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
+  }
+
+  private async attemptDownload(attempt: number, gen: number): Promise<void> {
+    if (!this.wired || gen !== this.downloadGen) return
+    this.clearRetryTimer()
+    this.downloadInFlight = true
+    const token = new CancellationToken()
+    this.downloadToken = token
+    this.set({
+      status: 'downloading',
+      retrying: false,
+      retryAttempt: attempt,
+      maxAttempts: MAX_UPDATE_DOWNLOAD_ATTEMPTS
+    })
     try {
-      await autoUpdater.downloadUpdate()
+      await autoUpdater.downloadUpdate(token)
+      if (gen !== this.downloadGen) return
+      if (this.state.status !== 'downloaded') {
+        this.set({
+          status: 'downloaded',
+          percent: 100,
+          error: undefined,
+          errorCategory: undefined,
+          errorHint: undefined,
+          retrying: false,
+          retryAttempt: undefined,
+          lastError: undefined
+        })
+      }
     } catch (error) {
-      this.set({ status: 'error', error: error instanceof Error ? error.message : String(error) })
+      // 已取消或被新一轮下载取代：旧一轮的失败不得改写当前状态
+      if (gen !== this.downloadGen) return
+      const message = error instanceof Error ? error.message : String(error)
+      const plan = planUpdateRetry({
+        attempt,
+        maxAttempts: MAX_UPDATE_DOWNLOAD_ATTEMPTS,
+        error: message
+      })
+      if (plan.retry) {
+        this.set({
+          status: 'downloading',
+          retrying: true,
+          retryAttempt: plan.nextAttempt,
+          maxAttempts: MAX_UPDATE_DOWNLOAD_ATTEMPTS,
+          lastError: message,
+          error: undefined,
+          errorCategory: plan.category,
+          errorHint: updateErrorHint(message),
+          bytesPerSecond: 0
+        })
+        this.retryTimer = setTimeout(() => {
+          this.retryTimer = null
+          if (gen !== this.downloadGen) return
+          void this.attemptDownload(plan.nextAttempt, gen)
+        }, plan.delayMs)
+        this.retryTimer.unref?.()
+        return
+      }
+      this.set({
+        status: 'error',
+        error: message,
+        errorCategory: plan.category,
+        errorHint: plan.hint,
+        retrying: false,
+        retryAttempt: attempt,
+        maxAttempts: MAX_UPDATE_DOWNLOAD_ATTEMPTS,
+        lastError: message
+      })
+    } finally {
+      // 只有当前世代才能清理句柄：取消后立刻重下时，旧一轮 finally 不得清掉新一轮的 inFlight/token
+      if (gen === this.downloadGen) {
+        this.downloadInFlight = false
+        this.downloadToken = null
+      }
+    }
+  }
+
+  /** 取消正在进行的下载（含退避等待中的重试），回到「可下载」状态 */
+  cancelDownload(): UpdateState {
+    if (!this.wired || this.state.status !== 'downloading') return this.getState()
+    // 自增世代号：旧一轮的进度 / 失败 / finally / 重试定时器全部失效
+    this.downloadGen += 1
+    this.clearRetryTimer()
+    const token = this.downloadToken
+    this.downloadToken = null
+    this.downloadInFlight = false
+    this.set({
+      status: 'available',
+      percent: undefined,
+      transferred: undefined,
+      total: undefined,
+      bytesPerSecond: undefined,
+      retrying: false,
+      retryAttempt: undefined,
+      lastError: undefined,
+      error: undefined,
+      errorCategory: undefined,
+      errorHint: undefined
+    })
+    try {
+      token?.cancel()
+    } catch {
+      // 取消失败不影响状态已回到可重新下载
     }
     return this.getState()
   }
@@ -187,7 +368,8 @@ export class UpdateService {
     }
   }
 
-  private pendingMarkerPath(): string | null {    try {
+  private pendingMarkerPath(): string | null {
+    try {
       return join(app.getPath('userData'), 'update-pending.json')
     } catch {
       return null
@@ -246,6 +428,16 @@ export class UpdateService {
     if (this.autoCheckTimer) {
       clearTimeout(this.autoCheckTimer)
       this.autoCheckTimer = null
+    }
+    this.clearRetryTimer()
+    this.downloadGen += 1
+    this.downloadInFlight = false
+    const token = this.downloadToken
+    this.downloadToken = null
+    try {
+      token?.cancel()
+    } catch {
+      // 退出阶段忽略
     }
     this.listeners.clear()
   }

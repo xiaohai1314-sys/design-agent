@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv } from '@shared/childEnv'
 import { createHash } from 'node:crypto'
 import {
   closeSync,
@@ -158,7 +159,7 @@ export class CadPreviewService {
       execFile(
         converter,
         ['-y', '-o', tmpDxf, sourcePath],
-        { timeout: 60000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+        { timeout: 60000, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: buildChildEnv(process.env) },
         (err, _stdout, stderr) => {
           if (this.isValidDxfCache(tmpDxf)) resolveConv()
           else rejectConv(new Error(`dwg2dxf：${err?.message || String(stderr).slice(-200)}`))
@@ -184,15 +185,14 @@ export class CadPreviewService {
           timeout: 180000,
           windowsHide: true,
           maxBuffer: 8 * 1024 * 1024,
-          env: {
-            ...process.env,
+          env: buildChildEnv(process.env, {
             PYTHONIOENCODING: 'utf-8',
             PYTHONUTF8: '1',
             // cad_core 的 WASM 回退通过 node 跑 dwg_to_dxf.mjs：打包环境没有独立 node，
             // 用 Electron 自带二进制以 ELECTRON_RUN_AS_NODE 方式执行
             ELECTRON_RUN_AS_NODE: '1',
             DESIGN_AGENT_NODE: process.execPath
-          }
+          })
         },
         (err, _stdout, stderr) => {
           if (this.isValidDxfCache(tmpDxf)) resolveConv()

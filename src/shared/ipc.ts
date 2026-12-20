@@ -22,6 +22,10 @@ export type {
   RecentFileEntry,
   SkillInfo,
   SkillSyncStateInfo,
+  StorageClearResult,
+  StorageEntryInfo,
+  StorageEntryKind,
+  StorageSummary,
   WorkspaceEntry
 } from './ipcApp'
 export type {
@@ -54,6 +58,11 @@ export type {
   CalibrationCheck,
   CalibrationConflictItem,
   CalibrationDecisionPayload,
+  CalibrationEvidenceComponent,
+  CalibrationEvidenceConflict,
+  CalibrationEvidenceReport,
+  CalibrationEvidenceSource,
+  CalibrationEvidenceValue,
   CalibrationExportDxfResult,
   CalibrationExportGlbResult,
   CalibrationFloorSummary,

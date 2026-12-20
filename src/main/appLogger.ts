@@ -1,6 +1,7 @@
 import { copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, WriteStream, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
+import { redactData, redactSecrets } from '@shared/childEnv'
 
 /**
  * A+ 可观测性：主进程结构化日志（JSONL）+ 环形内存缓冲 + 日志包导出。
@@ -80,13 +81,15 @@ function ensureStream(): void {
 }
 
 export function logApp(level: LogLevel, scope: string, msg: string, data?: unknown): void {
+  const safeMsg = redactSecrets(msg)
+  const safeData = data !== undefined ? redactData(data) : undefined
   const entry: AppLogEntry = {
     t: new Date().toISOString(),
     level,
     scope,
-    msg
+    msg: safeMsg
   }
-  if (data !== undefined) entry.data = data
+  if (safeData !== undefined) entry.data = safeData
   buffer.push(entry)
   if (buffer.length > MAX_BUFFER) buffer.shift()
   try {
@@ -95,8 +98,8 @@ export function logApp(level: LogLevel, scope: string, msg: string, data?: unkno
   } catch {
     // 日志写入失败不拖垮业务
   }
-  if (level === 'error') console.error(`[${scope}]`, msg, data ?? '')
-  else if (level === 'warn') console.warn(`[${scope}]`, msg, data ?? '')
+  if (level === 'error') console.error(`[${scope}]`, safeMsg, safeData ?? '')
+  else if (level === 'warn') console.warn(`[${scope}]`, safeMsg, safeData ?? '')
 }
 
 export const appLog = {

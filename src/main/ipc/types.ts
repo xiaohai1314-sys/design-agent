@@ -37,6 +37,10 @@ export interface MainIpcDeps {
   liveRequestIds: Map<string, string>
   threadModelChoice: Map<string, { profileId: string; thinking?: boolean }>
   getMainWindow: () => BrowserWindow | null
+  /** 在独立窗口（双屏）打开指定任务 */
+  openTaskWindow: (taskId: string, title?: string) => { ok: boolean; error?: string }
+  /** 把主窗口带到前台 */
+  focusMainWindow: () => void
   workspaceRoots: () => string[]
   guards: () => WorkspaceGuards
   assertAuthorizedReadPath: (targetPath: string) => string

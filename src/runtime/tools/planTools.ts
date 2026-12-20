@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv, redactSecrets } from '@shared/childEnv'
 import { promisify } from 'node:util'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { DynamicStructuredTool } from '../modelAdapter'
 import { z } from 'zod'
 import { editedPlanPath, planStem } from '@shared/planPaths'
@@ -68,7 +69,7 @@ export function createPlanTools(params: {
       maxBuffer: 24 * 1024 * 1024,
       timeout: 300000,
       signal: params.signal,
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+      env: buildChildEnv(process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' })
     }
     try {
       const { stdout, stderr } = await execFileAsync(params.pythonExe, [join(scriptDir, script), ...args], options)
@@ -77,7 +78,7 @@ export function createPlanTools(params: {
       const failure = error as { code?: number | string; stdout?: string; stderr?: string; message?: string }
       const text = [failure.stdout ?? '', failure.stderr ?? ''].filter(Boolean).join('\n').trim()
       // 非数字退出码（ENOENT/ETIMEDOUT 等）不能伪装成 1：1 在部分工具里是「有结果但不满足」的合法码
-      return { code: typeof failure.code === 'number' ? failure.code : -1, text: text || failure.message || '执行失败' }
+      return { code: typeof failure.code === 'number' ? failure.code : -1, text: redactSecrets(text) || failure.message || '执行失败' }
     }
   }
 
@@ -141,8 +142,27 @@ export function createPlanTools(params: {
     }
   }
 
-  const resolveHeightFor = (plan: Record<string, any> | null) => {
+  const isSameFilePath = (a: string, b: string): boolean => {
+    const na = resolve(a)
+    const nb = resolve(b)
+    return process.platform === 'win32' ? na.toLowerCase() === nb.toLowerCase() : na === nb
+  }
+
+  const resolveHeightFor = (targetPath: string, plan: Record<string, any> | null) => {
+    // 整楼 building.json 各层自带独立层高，不得用项目档案里的单值层高统一覆盖所有楼层
+    if (String(plan?.schema ?? '').startsWith('design-agent/building@')) {
+      return { status: 'confirmed' as const, planStatus: 'confirmed' as const, conflict: false }
+    }
     const profile = params.projectProfileFile ? loadProjectProfile(params.projectProfileFile) : null
+    if (profile?.plan_file && params.projectProfileFile) {
+      const boundPath = isAbsolute(profile.plan_file)
+        ? profile.plan_file
+        : resolve(dirname(params.projectProfileFile), profile.plan_file)
+      // 多层项目档案只绑定某一单层平面时，对其他楼层的 plan.json 按该层自身层高计算，不得套用绑定层层高
+      if (!isSameFilePath(boundPath, targetPath)) {
+        return resolveStoreyHeight(null, plan)
+      }
+    }
     return resolveStoreyHeight(profile, plan)
   }
 
@@ -331,7 +351,7 @@ export function createPlanTools(params: {
         return '规范初查只接受单层 plan.json。building.json 里每层的平面在 floors[].plan，请先用 plan_extract 按层提取（或从 building.json 拆出），再逐层调用 plan_check。'
       }
       // 不再硬编码 --no-image：report-pack 约定需要初查标注图，默认让脚本自行产出
-      const resolvedHeight = resolveHeightFor(loadJsonForDigest(target))
+      const resolvedHeight = resolveHeightFor(target, loadJsonForDigest(target))
       const args = ['--plan', target]
       appendHeightArgs(args, resolvedHeight)
       if (building_type) args.push('--building-type', building_type)
@@ -355,7 +375,7 @@ export function createPlanTools(params: {
       '默认写 .xlsx（报价单 / 房间明细 / 工程量汇总三张表，金额是公式）；out 用 .quote.json 结尾时返回结构化工程量。' +
       '不传 prices 时会自动套用用户在设置里维护的全局单价库；全局库也没有时只算工程量，并在回复里说明没有可用单价表。',
     schema: z.object({
-      plan: z.string().describe('plan.json 路径（工作区内）'),
+      plan: z.string().describe('plan.json 或 building.json 路径（工作区内）'),
       prices: z.string().optional().describe('单价表 JSON 路径（工作区内）；不传则用全局造价单价库'),
       ceiling_height: z.number().optional().describe('吊顶后净高 mm，默认按层高计'),
       out: z
@@ -365,13 +385,11 @@ export function createPlanTools(params: {
     }),
     func: async ({ plan, prices, ceiling_height, out }) => {
       const target = inside(plan, 'plan')
-      if (/\.building\.json$/i.test(target)) {
-        return '工程量只接受单层 plan.json，请对每层的 plan.json 分别调用。'
-      }
       const outPath = out
         ? outPathOf(out, ['.xlsx', '.quote.json'])
-        : defaultOut(target.replace(/\.plan\.json$/, ''), '.quote.xlsx')
-      const resolvedHeight = resolveHeightFor(loadJsonForDigest(target))
+        : defaultOut(target.replace(/\.(?:plan|building)\.json$/i, ''), '.quote.xlsx')
+      const targetDoc = loadJsonForDigest(target)
+      const resolvedHeight = resolveHeightFor(target, targetDoc)
       const args = ['--plan', target, '--out', outPath]
       appendHeightArgs(args, resolvedHeight)
       let priceSource: string | undefined
@@ -441,7 +459,67 @@ export function createPlanTools(params: {
     func: async ({ plan, edited }) => revisePlan(inside(plan, 'plan'), inside(edited, 'edited'))
   })
 
-  const tools: DynamicStructuredTool[] = [extractTool, buildingTool, checkTool, quantityTool, furnishTool, reviseTool]
+  const catalogTool = new DynamicStructuredTool({
+    name: TOOL_NAMES.PLAN_CATALOG,
+    description:
+      '扫描一个或多个图纸文件/项目目录，按文件内容去重并生成项目图纸目录：列出每个图框的来源、图名、图种（平面/立面剖面/目录说明/未知）、楼层、修订号、图号、比例、日期与自动选择理由。' +
+      '用户提供项目文件夹或多份 DWG/DXF 时，先调用它建立目录，再按目录中的平面图框逐张 plan_extract；单张损坏图纸只记入目录错误，不中断整批扫描。',
+    schema: z.object({
+      paths: z.array(z.string()).min(1).describe('图纸文件或目录路径（工作区内，或用户附件文件；支持 DWG/DXF）'),
+      with_entities: z.boolean().optional().describe('统计每个图框的图元数与主要图层（大图较慢）'),
+      recursive: z.boolean().optional().describe('目录是否递归扫描，默认 true'),
+      out: z.string().optional().describe('目录 JSON 输出路径，默认 .design-agent/plans/drawing-catalog.json；必须以 .json 结尾')
+    }),
+    func: async ({ paths, with_entities, recursive, out }) => {
+      const inputs = paths.map((path) => inside(path, 'paths', true))
+      const outPath = out ? outPathOf(out, ['.json']) : join(plansDir, 'drawing-catalog.json')
+      const args = [...inputs, '--out', outPath]
+      if (with_entities) args.push('--with-entities')
+      if (recursive === false) args.push('--no-recursive')
+      const result = await run('plan_catalog.py', args)
+      const catalog = loadJsonForDigest(outPath)
+      if (result.code === 0 && catalog && (catalog.summary as Record<string, any> | undefined)?.files_found === 0) {
+        return `未在指定路径找到 DWG/DXF 图纸：${inputs.join('、')}`
+      }
+      const data = catalog
+        ? {
+            schema: catalog.schema,
+            summary: catalog.summary,
+            files: (catalog.files as any[] | undefined)?.map((file) => ({
+              path: file.path,
+              name: file.name,
+              duplicate_of: file.duplicate_of,
+              error: file.error,
+              units: file.units,
+              selection: file.selection,
+              frames: (file.frames as any[] | undefined)?.map((frame) => ({
+                index: frame.index,
+                frame: frame.frame,
+                label: frame.label,
+                kind: frame.kind,
+                floor: frame.floor,
+                revision: frame.revision,
+                drawing_no: frame.drawing_no,
+                scale: frame.scale,
+                date: frame.date,
+                auto_selected: frame.auto_selected
+              }))
+            }))
+          }
+        : null
+      return render(result, outPath, data)
+    }
+  })
+
+  const tools: DynamicStructuredTool[] = [
+    extractTool,
+    buildingTool,
+    catalogTool,
+    checkTool,
+    quantityTool,
+    furnishTool,
+    reviseTool
+  ]
 
   const waitForPlanReview = params.waitForPlanReview
   if (waitForPlanReview) {

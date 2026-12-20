@@ -82,6 +82,9 @@ export interface ProjectProfile {
   brief?: string
   building_type?: string
   location?: string
+  /** 客户标识：用于客户作用域规则隔离，避免客户偏好跨项目误用 */
+  client_id?: string
+  client_name?: string
   total_area_m2?: number
   /** 无法解析成数字的面积原文（如「约 280㎡ 含阳台」），与 total_area_m2 二选一 */
   area_text?: string

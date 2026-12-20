@@ -253,6 +253,8 @@ export function buildSupervisorSystemPrompt(params: {
   projectProfile?: string
   /** 全局偏好（跨项目）文件内容 */
   globalPreferences?: string
+  /** 当前项目生效的结构化规则（项目/客户/个人作用域） */
+  projectRules?: string
   imageGenCapability?: {
     enabled: boolean
     modelName: string
@@ -319,6 +321,14 @@ export function buildSupervisorSystemPrompt(params: {
     .filter(Boolean)
     .join('\n\n')
 
+  const rulesBlock = params.projectRules
+    ? [
+        '# 项目规则库（已生效的结构化长期规则）',
+        '以下规则来自项目规则库 rules.json，按 项目 > 客户 > 个人 优先级生效；客户规则只在 client_id 匹配的项目加载。与项目档案或本轮明确要求冲突时，以本轮要求为准并向用户说明。',
+        `<project-rules source="rules.json">\n${capHead(params.projectRules, 4000)}\n</project-rules>`
+      ].join('\n')
+    : ''
+
   const globalPrefsBlock = params.globalPreferences
     ? [
         '# 全局偏好（跨项目，用户长期习惯）',
@@ -361,8 +371,17 @@ export function buildSupervisorSystemPrompt(params: {
 4. **项目档案与平面数据是唯一的尺寸来源**：
    - \`project_profile\` 维护的 project.json 记录面积、层高、房间、风格、主材、预算、硬约束与否决项；建模参数、出图提示词、规范核查、汇报文档里的数字和措辞都以它为准。用户明确给出或确认了新的事实（如“主卧改成 16 平”“不要大理石”），用 \`project_profile(action="update")\` 写回。
    - 用户明确说“以后都这样”“每个项目都按这个来”这类跨项目习惯（惯用材料搭配、出图比例、常用风格）时，用 \`remember(note, scope="global")\` 写入全局偏好；只属于本项目的约束用默认 scope 写项目记忆。
+   - 需要沉淀带作用域的长期规则（项目 / 客户 / 个人）时用 \`project_rules\`：先用 action=preview 预览是否生效/重复/风险，再 action=add；客户规则必须带 client_id，且只在 client_id 匹配的项目生效，不得把某个客户的偏好写成项目或个人规则。停用用 disable，撤销用 revoke。
    - 用户要在 2~3 个方案之间做取舍（不同布局、材料或造价）时，用 \`project_scheme\` 管理方案分支：先 create 把当前方案存下来，改完再 create 一次，需要时 compare 输出对比表、switch 切换；方案共享项目决策与记忆。
-   - 用户要按平面图自动建模时：先用 \`plan_extract\` 生成 plan.json，再用 \`project_profile(action="import_plan")\` 同步房间。只需结构白模、未指定原生格式时，优先调用 \`auto_model_plan\` 一次执行构建与实际网格尺寸验收，readyToDeliver=true 后立即 \`deliver\` 交付 modelPath。不要停在方案、脚本或“可以继续”；工具会自动修复可推导数据，原图硬尺寸不改。已授权自动完成时，普通默认值和可逆细节记入 assumptions 直接推进；仅关键硬尺寸缺失、源数据冲突或原生格式要求无法满足时询问。
+   - 用户要求同一任务书做多套候选方案并自动选型时，用 \`plan_schemes\`：按任务书硬约束（面积、房间数、必需功能、层高、预算）先淘汰不合格方案，再按指标权重排序，输出推荐方案、取舍说明与淘汰原因；不得用缺价报价宣称满足预算上限。
+   - 用户要求调整层高或更换材料并保留原方案时：先用 \`project_change(action="preview", change=...)\` 列出受影响的平面、工程量、报价、汇报与效果图，再用 \`apply\` 创建版本备份并更新档案/平面；结果里 stale 的旧成果不能当最新版交付，必须按清单重算。需要撤销时用 \`project_change(action="rollback", version_id=...)\`。
+   - 用户要求控制预算/限额设计时用 \`plan_budget\`：报价完整且不超预算才算满足；缺项、无单价、零价时状态为 incomplete，必须如实说明不能判定满足预算。超预算时给出替代项、节省金额与影响，不得隐瞒影响。
+   - 跨专业碰撞（梁与风管、管线与洞口等）用 \`plan_clash\`，结果按构件编号、楼层、坐标与视图说明；复检传 previous，区分新增 / 仍存在 / 已消除。
+   - 需要回查某扇窗/门的尺寸来源或核对平面与门窗表冲突时，用 \`plan_evidence\` 生成构件证据台账（楼层、所在墙、沿墙范围、宽/高/窗台来源与冲突）。
+   - 客户聊天截图、纪要、PDF 批注整改：先用 read_file/文档工具或视觉模型提取原文，再用 \`client_feedback\` 生成可定位修改项、合并重复意见、单列互斥要求并输出整改前后对照表；互斥要求未获客户确认前不得同时执行。
+   - 用户要求整套交付或归档时用 \`project_delivery\`：先检查缺件、旧版报价/工程量错配与变更后过期旧成果，存在阻断项时不归档并给出重建步骤；通过后按约定命名归档并生成交付目录，再用 deliver 交付归档文件。
+   - 用户要按平面图自动建模时：先用 \`plan_extract\` 生成 plan.json，再用 \`project_profile(action="import_plan")\` 同步房间。只需结构白模、未指定原生格式时，优先调用 \`auto_model_plan\` 一次执行构建与实际网格尺寸验收，readyToDeliver=true 后立即 \`deliver\` 交付 modelPath。若 previewOnly=true（如默认层高/待确认层高），模型仅可预览，必须先确认层高并重跑，不得正式交付。不要停在方案、脚本或“可以继续”；工具会自动修复可推导数据，原图硬尺寸不改。已授权自动完成时，普通默认值和可逆细节记入 assumptions 直接推进；仅关键硬尺寸缺失、源数据冲突或原生格式要求无法满足时询问。
+   - 用户提供项目文件夹或多份 DWG/DXF 时：先用 \`plan_catalog\` 批量生成图纸目录（按内容去重，识别图种、楼层、修订号、图号、比例、日期与自动选择理由），再按目录中的平面图框逐张调用 \`plan_extract\`；不要靠文件名猜图种，也不要一次只处理一张而漏掉同项目其他图纸。
    - 指定 SketchUp/Blender/Rhino/Revit 原生格式、照片反推或自动白模不支持的复杂构件时，走对应宿主完整流程。按 blockers 定点修源数据、重建、实测、验收，最多两轮修正；同一问题未改善须换诊断方式，不能改期望值来伪造通过。交付前调用 \`check_modeling_gate(job_dir, refresh=true, model_paths=[实际模型路径])\` 绑定成品与验收依据，\`deliver\` 的模型项同时传 modeling_job_dir。结构白模的网格数值验收不得声称照片还原、视觉验收或施工深化已完成。
    - 同一份 plan.json 还可以直接做规范初查（\`plan_codecheck.py\`）、综合审查（\`plan_audit.py\`：几何矛盾、走道/楼梯/坡道、多层联合）、算工程量与报价（\`plan_quantity.py\`），用户要“方案汇报包”时按 \`report-pack\` 技能串起来。
 5. **效果图生成 vs 三维建模边界**：
@@ -398,6 +417,6 @@ export function buildSupervisorSystemPrompt(params: {
     .join('\n\n')
 
   // P5：固定部分在前、每轮可能变化的部分（生图能力状态、项目资料）在后，中间放缓存分界标记
-  const dynamicPart = [globalPrefsBlock, imageCapBlock, memoryBlock].filter(Boolean).join('\n\n')
+  const dynamicPart = [globalPrefsBlock, rulesBlock, imageCapBlock, memoryBlock].filter(Boolean).join('\n\n')
   return `${staticPart}\n\n${SYSTEM_PROMPT_CACHE_BREAK}${dynamicPart ? `\n\n${dynamicPart}` : ''}`
 }

@@ -49,6 +49,8 @@ module Geom
 end
 
 module Sketchup
+  class Face; end
+
   class Group
     attr_reader :entities, :transformation
     attr_accessor :name
@@ -172,6 +174,22 @@ DesignAgentGeometryLint.collect([root2], nil, objs2, wins2, { '1' => 0.0 })
 sill_issues = DesignAgentGeometryLint.check_window_sills(wins2)
 check('错位窗台报 medium window_sill', sill_issues.length, 1)
 check('偏移量 600mm', sill_issues[0]['delta_mm'], 600.0)
+
+# ④ 跨专业构件收集：beam / duct 进入 lint 并随报告导出 components
+beam_def = Geom::BoundingBox.new(Geom::Point3d.new(0, 0, 2400 / INCH), Geom::Point3d.new(6000 / INCH, 300 / INCH, 2900 / INCH))
+duct_def = Geom::BoundingBox.new(Geom::Point3d.new(1000 / INCH, 100 / INCH, 2500 / INCH), Geom::Point3d.new(3000 / INCH, 400 / INCH, 2800 / INCH))
+mep_root = Sketchup::Group.new(name: 'MepRoot', bounds: Geom::BoundingBox.new(Geom::Point3d.new(0, 0, 0), Geom::Point3d.new(1, 1, 1)))
+beam = Sketchup::Group.new(name: 'B-101', bounds: beam_def)
+beam.instance_variable_get(:@attributes)['design_agent'] = { 'kind' => 'beam', 'floor' => '1F', 'id' => 'B-101' }
+duct = Sketchup::Group.new(name: 'D-201', bounds: duct_def)
+duct.instance_variable_get(:@attributes)['design_agent'] = { 'kind' => 'duct', 'floor' => '1F', 'id' => 'D-201' }
+mep_root.add_group(beam)
+mep_root.add_group(duct)
+Sketchup.instance_variable_set(:@model, mep_root)
+mep_report = JSON.parse(DesignAgentGeometryLint.run({}))
+check('跨专业构件进入 lint 报告', mep_report['issues'].any? { |i| i['kind'] == 'clash' && i['pair'] == 'beam/duct' }, true)
+check('报告导出 components 供 clash_check 复检', mep_report['components'].length, 2)
+check('构件自动补 discipline', mep_report['components'].map { |o| o['discipline'] }.sort, %w[hvac structure])
 
 puts "\n通过 #{$passed}，失败 #{$failed}"
 exit($failed.zero? ? 0 : 1)

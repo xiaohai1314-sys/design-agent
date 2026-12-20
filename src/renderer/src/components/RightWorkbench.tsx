@@ -15,6 +15,7 @@ import type {
   PptWorkbenchSelection
 } from '@shared/protocol'
 import { isReviewResultPath } from '@shared/reviewStatus'
+import { isClashReportPath } from '@shared/clashReport'
 import { looksLikePanorama } from '../panorama'
 import { buildPerspectiveCalibrationPrompt } from './modeling/calibrationPrompt'
 import { DeliverablesTab } from './rightWorkbench/DeliverablesTab'
@@ -334,6 +335,7 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   const isPptxTarget = targetExt === 'pptx' || targetExt === 'potx'
   /** 规范初查 / 综合审查结果（*.codecheck.json / *.audit.json）用专门的审图面板打开 */
   const isCodecheckTarget = isReviewResultPath(normalizedPreviewPath)
+  const isClashCheckTarget = isClashReportPath(normalizedPreviewPath)
   const isHtmlTarget = targetExt === 'html' || targetExt === 'htm'
   const isVideoTarget = ['mp4', 'webm', 'mov', 'm4v'].includes(targetExt)
   // 浏览器内核不支持容器格式：给明确说明，而不是退化成「专业二进制格式」占位
@@ -676,6 +678,8 @@ export const RightWorkbench: React.FC<RightWorkbenchProps> = ({
             isDocxTarget={isDocxTarget}
             isPptxTarget={isPptxTarget}
             isCodecheckTarget={isCodecheckTarget}
+            isClashCheckTarget={isClashCheckTarget}
+            onSelectPreview={onSelectPreview}
             isHtmlTarget={isHtmlTarget}
             isVideoTarget={isVideoTarget}
             isUnplayableVideoTarget={isUnplayableVideoTarget}

@@ -7,6 +7,8 @@
 - 坐标系按 glTF 2.0 规范转为米制、Y 向上（右手系：(x, z, -y) / 1000），水平居中且室内 ±0.000 落于 Y=0；
 - 墙体按洞口拆段（墙段 + 窗台 + 过梁），支持精细门窗/飘窗、柱、楼地面（扣挑空）、楼板、楼梯、四样式栏杆、
   平/坡屋顶、外立面勒脚腰线与首层室外台阶/斜楔无障碍坡道/散水/雨篷/壁柱；
+- 门窗精细几何在 extras.designAgent.objects 中单独记为 kind=opening 构件（含 component_id、楼层、所在墙、
+  宽/高/窗台、材质三角面范围），供 3D 预览点击门窗回查构件证据台账；
 - 输出文件可直接在桌面端 3D 预览器、Windows 3D 查看器、Blender、Rhino、D5 中打开。
 
 用法：
@@ -39,6 +41,10 @@ MATERIALS = [
     ("DA_Railing", [0.275, 0.282, 0.298, 1.0], 0.40, 0.48, "OPAQUE"),
     ("DA_Slab", [0.871, 0.863, 0.847, 1.0], 0.0, 0.90, "OPAQUE"),
     ("DA_Roof", [0.690, 0.520, 0.440, 1.0], 0.0, 0.84, "OPAQUE"),
+    ("DA_Beam", [0.550, 0.580, 0.630, 1.0], 0.0, 0.72, "OPAQUE"),
+    ("DA_Duct", [0.250, 0.550, 0.850, 1.0], 0.10, 0.55, "OPAQUE"),
+    ("DA_Pipe", [0.900, 0.420, 0.200, 1.0], 0.15, 0.50, "OPAQUE"),
+    ("DA_MepOpening", [0.620, 0.640, 0.680, 0.55], 0.0, 0.70, "BLEND"),
 ]
 MAT_INDEX = {m[0]: idx for idx, m in enumerate(MATERIALS)}
 
@@ -136,12 +142,17 @@ class GlbMeshBuilder:
         self.buckets = {m[0]: [] for m in MATERIALS}  # mat_name -> [(p0, p1, p2), ...] in CAD mm
         self.objects = []
         self.level = 1
+        self.meta = {}
 
-    def begin_object(self, kind, object_id):
-        self.objects.append({
+    def begin_object(self, kind, object_id, **meta):
+        record = {
             'kind': kind, 'id': str(object_id), 'level': self.level,
             'ranges': {name: [len(tris), len(tris)] for name, tris in self.buckets.items()},
-        })
+        }
+        for key, value in meta.items():
+            if value is not None:
+                record[key] = value
+        self.objects.append(record)
 
     def end_object(self):
         record = self.objects[-1]
@@ -369,7 +380,7 @@ class GlbMeshBuilder:
 
         gltf_json = {
             "asset": {"version": "2.0", "generator": "DesignAgent plan_export_glb.py"},
-            "extras": {"designAgent": {"originMm": [cx, cy, 0], "objects": self.objects}},
+            "extras": {"designAgent": {"originMm": [cx, cy, 0], "objects": self.objects, **self.meta}},
             "scene": 0,
             "scenes": [{"name": "DesignAgentModel", "nodes": list(range(len(nodes)))}],
             "nodes": nodes,
@@ -426,12 +437,10 @@ def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
 
     # 1. 墙体（按洞口拆段 + 窗台 + 过梁）与精细门窗
     for w in walls:
-        mb.begin_object('wall', w.get('id'))
         sx, sy = float(w["start"][0]), float(w["start"][1])
         ex, ey = float(w["end"][0]), float(w["end"][1])
         length = math.hypot(ex - sx, ey - sy)
         if length < 10.0:
-            mb.end_object()
             continue
         t = float(w.get("thickness") or 200.0)
         wh = float(w.get("height") or storey_h)
@@ -445,7 +454,9 @@ def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
             ops.extend({"offset": a, "width": b - a, "type": "column_cut"} for a, b in w["column_spans"])
         ops.sort(key=lambda x: float(x.get("offset", 0)))
 
+        mb.begin_object('wall', w.get('id'))
         cursor = 0.0
+        opening_ops = []
         for o in ops:
             u0 = max(cursor, float(o.get("offset", 0)))
             u1 = min(length, u0 + float(o.get("width", 0)))
@@ -463,10 +474,29 @@ def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
                 mb.add_wall_box("DA_Wall", (sx, sy), d, n, u0, u1, z_base, z_base + sill, -half, half)
             if wh - head > 1.0:
                 mb.add_wall_box("DA_Wall", (sx, sy), d, n, u0, u1, z_base + head, z_base + wh, -half, half)
+            opening_ops.append((o, u0, u1, sill, head, u1 - u0))
+            cursor = u1
+        if length - cursor > 1.0:
+            mb.add_wall_box("DA_Wall", (sx, sy), d, n, cursor, length, z_base, z_base + wh, -half, half)
+        mb.end_object()
 
-            # 门窗精细几何
+        # 门窗精细几何单独记成 opening 构件，3D 拾取时可回查构件证据
+        for o, u0, u1, sill, head, ow in opening_ops:
             otype = o.get("type")
-            ow = u1 - u0
+            if otype not in ("door", "window"):
+                continue
+            mb.begin_object(
+                'opening', o.get('id'),
+                component_id='%s/%s' % (mb.level, o.get('id')),
+                opening_type=otype,
+                code=o.get('code'),
+                wall=w.get('id'),
+                offset=round(float(o.get('offset', 0)), 1),
+                width=round(float(o.get('width', 0)), 1),
+                height=round(float(o.get('height', 0)), 1),
+                sill=round(float(o.get('sill', 0)), 1),
+                spanning=o.get('spanning'),
+            )
             if otype == "door":
                 d_style = o.get("style") or "swing"
                 jamb = 45.0
@@ -509,10 +539,7 @@ def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
                         mu = u0 + ow * ci / cols
                         mb.add_wall_box("DA_Frame", (sx, sy), d, n, mu - 22, mu + 22, z_base + sill + fw, z_base + head - fw, -28, 28)
                     mb.add_wall_box("DA_Glass", (sx, sy), d, n, u0 + fw, u1 - fw, z_base + sill + fw, z_base + head - fw, -10, 10)
-            cursor = u1
-        if length - cursor > 1.0:
-            mb.add_wall_box("DA_Wall", (sx, sy), d, n, cursor, length, z_base, z_base + wh, -half, half)
-        mb.end_object()
+            mb.end_object()
 
     # 2. 结构柱
     for col in columns:
@@ -543,11 +570,13 @@ def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
 
     # 5. 室内楼梯
     for st in stairs:
+        mb.begin_object('stair', st.get('id'))
         for flt in st.get("flights") or []:
             for step in flt.get("steps") or []:
                 mb.add_prism("DA_Stair", step.get("polygon"), z_base + float(step.get("z0", 0)), z_base + float(step.get("z1", 150)))
         for ld in st.get("landings") or []:
             mb.add_prism("DA_Stair", ld.get("polygon"), z_base + float(ld.get("z0", 0)), z_base + float(ld.get("z1", 150)))
+        mb.end_object()
 
     # 6. 栏杆 / 栏板
     for rl in railings:
@@ -581,11 +610,15 @@ def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
     if roofs:
         for rf in roofs:
             for face in rf.get("faces") or []:
-                pts3 = [(p[0], p[1], z_base + storey_h + float(p[2])) for p in face.get("polygon") or []]
-                mb.add_sloped_panel("DA_Roof", pts3, 120.0)
+                raw_poly = face.get("polygon") if isinstance(face, dict) else face
+                pts3 = [(p[0], p[1], z_base + storey_h + float(p[2])) for p in (raw_poly or [])]
+                if len(pts3) >= 3:
+                    mb.add_sloped_panel("DA_Roof", pts3, 120.0)
             for gb in rf.get("gables") or []:
-                pts3 = [(p[0], p[1], z_base + storey_h + float(p[2])) for p in gb or []]
-                mb.add_sloped_panel("DA_Wall", pts3, 200.0)
+                raw_poly = gb.get("polygon") if isinstance(gb, dict) else gb
+                pts3 = [(p[0], p[1], z_base + storey_h + float(p[2])) for p in (raw_poly or [])]
+                if len(pts3) >= 3:
+                    mb.add_sloped_panel("DA_Wall", pts3, 200.0)
     elif is_top and roof and len(outline) >= 3:
         rthick = float(roof.get("thickness") or 120.0)
         mb.add_prism("DA_Slab", outline, z_base + storey_h, z_base + storey_h + rthick)

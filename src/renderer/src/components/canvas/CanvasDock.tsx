@@ -1,17 +1,32 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
+  ArrowLeftRight,
+  Blend,
   Box,
+  Boxes,
+  ChevronDown,
   Clapperboard,
+  Combine,
+  Eraser,
+  Film,
+  Images,
+  Layers,
   LayoutGrid,
   Maximize,
+  Maximize2,
   MoreHorizontal,
+  Orbit,
+  PaintBucket,
+  Palette,
   Play,
   Plus,
   Search,
   Sparkles,
-  StickyNote
+  StickyNote,
+  Zap
 } from 'lucide-react'
 import clsx from 'clsx'
+import { GENERATE_MODE_LIST, type GenerateMode } from '@shared/imageTaskPresets'
 import type { ImageRecipe } from '../../imageRecipes'
 import type { ViewportCaptureHostId } from '../../viewportCapture'
 import { RecipeHistoryButton } from '../ImageRecipeHistory'
@@ -26,9 +41,15 @@ import {
 import type { CanvasNodeType } from './canvasModel'
 
 export interface CanvasDockProps {
+  /** 素材面板是否已展开 */
+  assetPanelOpen?: boolean
+  onToggleAssets?: () => void
   onAddFromTask: () => void
   onAddNote: () => void
-  onAddActionNode: (type: Extract<CanvasNodeType, 'generate' | 'agent' | 'videoGen'>) => void
+  onAddActionNode: (
+    type: Extract<CanvasNodeType, 'generate' | 'agent' | 'videoGen'>,
+    generateMode?: GenerateMode
+  ) => void
   onReuseRecipe: (recipe: ImageRecipe) => Promise<string>
   onCaptureHost: (hostId: ViewportCaptureHostId) => void
   onOpenSearch: () => void
@@ -104,6 +125,8 @@ const MoreMenuItem: React.FC<{
  * 应用 lift，小地图的 lift 经 onMinimapLiftChange 报给 Board 转交。
  */
 export const CanvasDock: React.FC<CanvasDockProps> = ({
+  assetPanelOpen = false,
+  onToggleAssets,
   onAddFromTask,
   onAddNote,
   onAddActionNode,
@@ -120,6 +143,22 @@ export const CanvasDock: React.FC<CanvasDockProps> = ({
   const [viewportWidth, setViewportWidth] = useState(0)
   const [dockSize, setDockSize] = useState({ w: 0, h: 0 })
   const [moreOpen, setMoreOpen] = useState(false)
+  const [genMenuOpen, setGenMenuOpen] = useState(false)
+  const modeIcon: Record<GenerateMode, React.ReactNode> = {
+    image: <Sparkles className="w-3.5 h-3.5" />,
+    upscale: <Maximize2 className="w-3.5 h-3.5" />,
+    layerSplit: <Layers className="w-3.5 h-3.5" />,
+    styleTransfer: <Palette className="w-3.5 h-3.5" />,
+    multiAngle: <Orbit className="w-3.5 h-3.5" />,
+    storyboard: <Film className="w-3.5 h-3.5" />,
+    fusion: <Combine className="w-3.5 h-3.5" />,
+    blend: <Blend className="w-3.5 h-3.5" />,
+    channelTransfer: <ArrowLeftRight className="w-3.5 h-3.5" />,
+    modelPurify: <Eraser className="w-3.5 h-3.5" />,
+    quickRender: <Zap className="w-3.5 h-3.5" />,
+    planColorize: <PaintBucket className="w-3.5 h-3.5" />,
+    furnitureThreeView: <Boxes className="w-3.5 h-3.5" />
+  }
 
   // 实测定位宿主（视口）宽度驱动收纳；坞自身宽度不影响视口，无反馈环
   useEffect(() => {
@@ -244,12 +283,67 @@ export const CanvasDock: React.FC<CanvasDockProps> = ({
               onClick={onAddNote}
             />
           )}
-          <DockButton
-            primary
-            icon={<Sparkles className="w-3.5 h-3.5" />}
-            label="生图节点"
-            onClick={() => onAddActionNode('generate')}
-          />
+          {onToggleAssets && (
+            <button
+              type="button"
+              onClick={onToggleAssets}
+              title="素材面板：从本地资料库把图片加入画布或发到对话"
+              className={clsx(
+                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs whitespace-nowrap cursor-pointer transition-colors',
+                assetPanelOpen
+                  ? 'bg-brand-soft text-brand-deep font-medium'
+                  : 'text-secondary-ink hover:text-ink hover:bg-surface-hover'
+              )}
+            >
+              <Images className="w-3.5 h-3.5" />
+              <span>素材</span>
+            </button>
+          )}
+          <div className="relative flex items-center">
+            <DockButton
+              primary
+              icon={<Sparkles className="w-3.5 h-3.5" />}
+              label="生图节点"
+              onClick={() => onAddActionNode('generate', 'image')}
+            />
+            <button
+              type="button"
+              onClick={() => setGenMenuOpen((v) => !v)}
+              title="更多生成节点（高清放大 / 图层分解 / 风格迁移 / 多角度 / 分镜拼图 / 多图融合 / 叠加混合 / 通道迁移 / 模型净化 / 一键渲染 / 平面填色 / 家具三视图）"
+              className="inline-flex items-center p-1 -ml-1 rounded-full text-white/85 hover:text-white hover:bg-brand-hover cursor-pointer transition-colors"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+            {genMenuOpen && (
+              <>
+                <button
+                  type="button"
+                  aria-label="关闭生成节点菜单"
+                  className="fixed inset-0 z-30 cursor-default"
+                  onClick={() => setGenMenuOpen(false)}
+                />
+                <div className="absolute left-0 bottom-full z-40 mb-2 w-64 max-h-[60vh] overflow-y-auto rounded-card border border-line bg-elevated py-1 shadow-xl">
+                  {GENERATE_MODE_LIST.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setGenMenuOpen(false)
+                        onAddActionNode('generate', m.id)
+                      }}
+                      className="w-full flex items-start gap-2 px-3 py-1.5 text-left text-xs text-secondary-ink hover:bg-surface-hover hover:text-ink cursor-pointer"
+                    >
+                      <span className="mt-0.5 text-brand-deep shrink-0">{modeIcon[m.id]}</span>
+                      <span className="min-w-0">
+                        <span className="block font-medium">{m.label}</span>
+                        <span className="block text-[11px] text-muted-ink leading-snug">{m.hint}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
           <DockButton
             icon={<Box className="w-3.5 h-3.5" />}
             label="建模节点"

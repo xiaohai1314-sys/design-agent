@@ -31,6 +31,20 @@ export interface PackageRecipe {
   templateName?: string
   panorama?: boolean
   renderSelection?: CanvasNode['renderSelection']
+  /** 第二批生成节点模式与参数（整板打包时保留配方语义） */
+  generateMode?: CanvasNode['generateMode']
+  upscaleFactor?: number
+  upscaleSharpen?: boolean
+  stylePreset?: string
+  angles?: string[]
+  storyboardShots?: number
+  storyboardCollage?: boolean
+  /** 可选项 6：叠加混合 / 通道迁移 / 平面填色参数 */
+  blendMode?: CanvasNode['blendMode']
+  blendOpacity?: number
+  channelMode?: CanvasNode['channelMode']
+  channelStrength?: number
+  planPalette?: string
 }
 
 export interface PackagePlan {
@@ -102,7 +116,19 @@ export function buildPackagePlan(state: CanvasState): PackagePlan {
       prompt: n.prompt,
       templateName: n.templateName,
       panorama: n.panorama,
-      renderSelection: n.renderSelection
+      renderSelection: n.renderSelection,
+      ...(n.generateMode ? { generateMode: n.generateMode } : {}),
+      ...(n.upscaleFactor !== undefined ? { upscaleFactor: n.upscaleFactor } : {}),
+      ...(n.upscaleSharpen !== undefined ? { upscaleSharpen: n.upscaleSharpen } : {}),
+      ...(n.stylePreset ? { stylePreset: n.stylePreset } : {}),
+      ...(n.angles ? { angles: [...n.angles] } : {}),
+      ...(n.storyboardShots !== undefined ? { storyboardShots: n.storyboardShots } : {}),
+      ...(n.storyboardCollage !== undefined ? { storyboardCollage: n.storyboardCollage } : {}),
+      ...(n.blendMode !== undefined ? { blendMode: n.blendMode } : {}),
+      ...(n.blendOpacity !== undefined ? { blendOpacity: n.blendOpacity } : {}),
+      ...(n.channelMode !== undefined ? { channelMode: n.channelMode } : {}),
+      ...(n.channelStrength !== undefined ? { channelStrength: n.channelStrength } : {}),
+      ...(n.planPalette ? { planPalette: n.planPalette } : {})
     }))
 
   return {

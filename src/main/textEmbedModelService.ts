@@ -8,6 +8,7 @@ import {
   textEmbedDownloadUrl,
   textEmbedModelPaths
 } from '@shared/textEmbedModel'
+import { mainFetch } from './netFetch'
 
 /** 模型放在用户数据目录，不随安装包分发 */
 export function resolveTextEmbedModelDir(userData: string): string {
@@ -51,7 +52,7 @@ async function downloadOne(
   if (existsSync(dest) && statSync(dest).size === spec.expectedBytes) return
   const url = textEmbedDownloadUrl(spec.url, mirror ? TEXT_EMBED_HF_MIRROR_BASE : undefined)
   downloadState = { file: spec.name, downloadedBytes: 0, totalBytes: spec.expectedBytes }
-  const resp = await fetch(url)
+  const resp = await mainFetch(url)
   if (!resp.ok) throw new Error(`下载 ${spec.name} 失败（HTTP ${resp.status}）`)
   const finalUrl = resp.url || url
   if (!/^https:/i.test(finalUrl)) throw new Error(`下载 ${spec.name} 被重定向到非 https 地址`)

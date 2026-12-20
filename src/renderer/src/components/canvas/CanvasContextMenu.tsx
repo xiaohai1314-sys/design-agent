@@ -1,19 +1,32 @@
 import React from 'react'
 import clsx from 'clsx'
 import {
+  ArrowLeftRight,
+  Blend,
+  Boxes,
   Columns2,
+  Combine,
   Copy,
+  Eraser,
   ExternalLink,
+  Film,
   FolderOpen,
   Group as GroupIcon,
+  Layers,
   LayoutGrid,
   Lock,
+  Maximize2,
+  Orbit,
+  PaintBucket,
+  Palette,
   Send,
   Trash2,
   Ungroup,
   Unlock,
-  Wand2
+  Wand2,
+  Zap
 } from 'lucide-react'
+import type { GenerateMode } from '@shared/imageTaskPresets'
 import { baseName, type CanvasNode } from './canvasModel'
 import { openLocalEditSession } from './CanvasLocalEdit'
 
@@ -52,6 +65,13 @@ const MenuItem: React.FC<{
   </button>
 )
 
+/** 右键菜单分组小标题：细分割线 + 低对比度文字，便于在一屏多选项里快速扫读 */
+const MenuSectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="mt-1 border-t border-line px-3 pt-2 pb-1 text-[11px] font-medium leading-none text-muted-ink select-none">
+    {children}
+  </div>
+)
+
 export interface CanvasContextMenuProps {
   menu: { x: number; y: number; nodeId?: string } | null
   menuNode: CanvasNode | undefined
@@ -68,6 +88,17 @@ export interface CanvasContextMenuProps {
   makeCompare: () => void
   canCompare: boolean
   selection: Set<string>
+  /** 右键图片快捷生成：新建对应模式的生成节点并自动连入本图 */
+  onQuickGenerate?: (mode: GenerateMode) => void
+  /** 多选了至少两张图片时可用：风格复刻（第 1 张底图 + 第 2 张风格参考） */
+  canStyleClone?: boolean
+  onStyleClone?: () => void
+  /** 多选图片：多图融合（底图 + 其余参考图融合） */
+  onFusion?: () => void
+  /** 多选图片：叠加混合（第 1 张底图，后续依次叠加） */
+  onBlend?: () => void
+  /** 多选图片：通道迁移（第 1 张底图 + 第 2 张通道源） */
+  onChannelTransfer?: () => void
 }
 
 /** 画布右键菜单（自 CanvasBoard 原样外移） */
@@ -77,12 +108,13 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = (props) => {
     closeMenu: setMenu,
     onOpenPreview, sendSelected, deleteSelected, duplicateSelected,
     toggleLockSelected, groupSelected, ungroupSelected, bringToFront, makeCompare,
-    canCompare, selection
+    canCompare, selection, onQuickGenerate, canStyleClone, onStyleClone,
+    onFusion, onBlend, onChannelTransfer
   } = props
   if (!menu) return null
   return (
           <div
-            className="absolute z-50 min-w-44 rounded-card border border-line bg-surface shadow-modal py-1 text-xs"
+            className="absolute z-50 min-w-44 max-h-[70vh] overflow-y-auto rounded-card border border-line bg-surface shadow-modal py-1 text-xs"
             style={{ left: menu.x, top: menu.y }}
             onPointerDown={(event) => event.stopPropagation()}
           >
@@ -105,6 +137,131 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = (props) => {
                   setMenu(null)
                 }}
               />
+            )}
+            {menuNode?.type === 'image' && menuNode.path && !menuNode.compare && onQuickGenerate && (
+              <>
+                <MenuSectionLabel>本地处理</MenuSectionLabel>
+                <MenuItem
+                  icon={<Maximize2 className="w-3.5 h-3.5" />}
+                  label="高清放大（2×/4×）"
+                  onClick={() => {
+                    onQuickGenerate('upscale')
+                    setMenu(null)
+                  }}
+                />
+                {canStyleClone && onBlend && (
+                  <MenuItem
+                    icon={<Blend className="w-3.5 h-3.5" />}
+                    label="叠加混合（选中图片）"
+                    onClick={() => {
+                      onBlend()
+                      setMenu(null)
+                    }}
+                  />
+                )}
+                {canStyleClone && onChannelTransfer && (
+                  <MenuItem
+                    icon={<ArrowLeftRight className="w-3.5 h-3.5" />}
+                    label="通道迁移（第 1 张底图 + 第 2 张源）"
+                    onClick={() => {
+                      onChannelTransfer()
+                      setMenu(null)
+                    }}
+                  />
+                )}
+
+                <MenuSectionLabel>AI 渲染</MenuSectionLabel>
+                <MenuItem
+                  icon={<Layers className="w-3.5 h-3.5" />}
+                  label="图层分解（主体层 + 背景层）"
+                  onClick={() => {
+                    onQuickGenerate('layerSplit')
+                    setMenu(null)
+                  }}
+                />
+                <MenuItem
+                  icon={<Palette className="w-3.5 h-3.5" />}
+                  label="灯光 / 风格迁移"
+                  onClick={() => {
+                    onQuickGenerate('styleTransfer')
+                    setMenu(null)
+                  }}
+                />
+                <MenuItem
+                  icon={<Orbit className="w-3.5 h-3.5" />}
+                  label="多角度一致性"
+                  onClick={() => {
+                    onQuickGenerate('multiAngle')
+                    setMenu(null)
+                  }}
+                />
+                <MenuItem
+                  icon={<Film className="w-3.5 h-3.5" />}
+                  label="作为分镜参考图"
+                  onClick={() => {
+                    onQuickGenerate('storyboard')
+                    setMenu(null)
+                  }}
+                />
+                <MenuItem
+                  icon={<Eraser className="w-3.5 h-3.5" />}
+                  label="模型净化（去标注 / 杂物）"
+                  onClick={() => {
+                    onQuickGenerate('modelPurify')
+                    setMenu(null)
+                  }}
+                />
+                <MenuItem
+                  icon={<Zap className="w-3.5 h-3.5" />}
+                  label="一键渲染（白模 / 线稿 → 效果图）"
+                  onClick={() => {
+                    onQuickGenerate('quickRender')
+                    setMenu(null)
+                  }}
+                />
+                <MenuItem
+                  icon={<PaintBucket className="w-3.5 h-3.5" />}
+                  label="平面填色"
+                  onClick={() => {
+                    onQuickGenerate('planColorize')
+                    setMenu(null)
+                  }}
+                />
+                <MenuItem
+                  icon={<Boxes className="w-3.5 h-3.5" />}
+                  label="家具三视图"
+                  onClick={() => {
+                    onQuickGenerate('furnitureThreeView')
+                    setMenu(null)
+                  }}
+                />
+
+                {canStyleClone && (onStyleClone || onFusion) && (
+                  <>
+                    <MenuSectionLabel>多图合成</MenuSectionLabel>
+                    {onStyleClone && (
+                      <MenuItem
+                        icon={<Palette className="w-3.5 h-3.5" />}
+                        label="风格复刻（底图 + 风格参考）"
+                        onClick={() => {
+                          onStyleClone()
+                          setMenu(null)
+                        }}
+                      />
+                    )}
+                    {onFusion && (
+                      <MenuItem
+                        icon={<Combine className="w-3.5 h-3.5" />}
+                        label="多图融合（选中图片）"
+                        onClick={() => {
+                          onFusion()
+                          setMenu(null)
+                        }}
+                      />
+                    )}
+                  </>
+                )}
+              </>
             )}
             {menuNode?.path && (
               <MenuItem

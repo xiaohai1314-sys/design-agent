@@ -22,6 +22,7 @@ import {
 import { getVideoVendorMeta } from '@shared/videoPresets'
 import { assertSafeResultUrl } from '../runtime/tools/resultDownloadGuard'
 import { isMaskedKey } from './security'
+import { mainFetch } from './netFetch'
 
 /**
  * 生图渠道连通性测试（设置页渠道卡片「测试」/「真实出图测试」按钮的后端）。
@@ -106,7 +107,7 @@ async function probeImageChannel(channel: ImageGenChannel): Promise<ImageChannel
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
     try {
-      const resp = await fetch(`${baseUrl}/system_stats`, { signal: controller.signal })
+      const resp = await mainFetch(`${baseUrl}/system_stats`, { signal: controller.signal })
       if (!resp.ok) {
         return done({ ok: false, warning: `ComfyUI 未响应 /system_stats（HTTP ${resp.status}）` })
       }
@@ -127,7 +128,7 @@ async function probeImageChannel(channel: ImageGenChannel): Promise<ImageChannel
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
   let resp: Response
   try {
-    resp = await fetch(`${baseUrl}/models`, {
+    resp = await mainFetch(`${baseUrl}/models`, {
       headers: { Authorization: `Bearer ${apiKey}` },
       signal: controller.signal
     })
@@ -335,7 +336,7 @@ async function probeVideoOrMeshProtocol(
         headers['Content-Type'] = 'application/json'
         body.JobId = 'probe-check'
       }
-      const resp = await fetch(targetUrl, {
+      const resp = await mainFetch(targetUrl, {
         method: level === 'mesh' && protoMethod === 'POST' ? 'POST' : 'GET',
         headers,
         ...(protoMethod === 'POST' ? { body: JSON.stringify(body) } : {}),

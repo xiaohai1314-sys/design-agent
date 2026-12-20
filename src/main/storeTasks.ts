@@ -288,6 +288,8 @@ export class TasksDomain {
       this.updateTaskTitle(threadId, event.title)
       return
     }
+    // 侧问插话由 AgentSteer 直接写入 transcript，运行时不回传，这里不参与归约
+    if (event.type === 'steer_turn') return
 
     const items = this.readTranscript(threadId)
     if (items.length === 0) return

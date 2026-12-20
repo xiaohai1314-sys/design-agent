@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { join, resolve, sep } from 'node:path'
 import {
   createWorkspaceGuards,
+  findDebugSwitches,
   isBlockedOpenExtension,
+  isDevToolsShortcut,
   isMaskedKey,
   isSafeExternalUrl,
   maskKey,
@@ -200,5 +202,45 @@ describe('join consistency', () => {
   it('resolve 后大小写不敏感的盘符仍可通过（Windows 盘符语义）', () => {
     const g = makeGuards()
     expect(g.assertWorkspaceRoot(resolve('/WS'))).toBeTruthy()
+  })
+})
+
+
+describe('生产环境调试防护', () => {
+  it('isDevToolsShortcut 拦截 F12 与常见 DevTools 组合键', () => {
+    expect(isDevToolsShortcut({ key: 'F12' })).toBe(true)
+    expect(isDevToolsShortcut({ key: 'I', control: true, shift: true })).toBe(true)
+    expect(isDevToolsShortcut({ key: 'j', control: true, shift: true })).toBe(true)
+    expect(isDevToolsShortcut({ key: 'C', meta: true, shift: true })).toBe(true)
+    expect(isDevToolsShortcut({ key: 'i', meta: true, alt: true })).toBe(true)
+    expect(isDevToolsShortcut({ key: 'u', control: true })).toBe(true)
+    expect(isDevToolsShortcut({ key: 'U', meta: true, alt: true })).toBe(true)
+    // 普通快捷键不拦截
+    expect(isDevToolsShortcut({ key: 'C', control: true })).toBe(false)
+    expect(isDevToolsShortcut({ key: 'I', control: true })).toBe(false)
+    expect(isDevToolsShortcut({ key: 'u', control: true, shift: true })).toBe(false)
+    expect(isDevToolsShortcut({ key: 'F5' })).toBe(false)
+  })
+
+  it('findDebugSwitches 识别 --inspect / --remote-debugging-*', () => {
+    expect(findDebugSwitches(['electron', '.'])).toEqual([])
+    expect(findDebugSwitches(['electron', '--inspect=9229'])).toEqual(['--inspect=9229'])
+    expect(findDebugSwitches(['electron', '--inspect-brk', '--remote-debugging-port=9222'])).toEqual([
+      '--inspect-brk',
+      '--remote-debugging-port=9222'
+    ])
+    expect(findDebugSwitches(['electron', '--remote-debugging-address=0.0.0.0'])).toEqual([
+      '--remote-debugging-address=0.0.0.0'
+    ])
+    expect(findDebugSwitches(['electron', '--inspect-port=9230', '--inspect-wait'])).toEqual([
+      '--inspect-port=9230',
+      '--inspect-wait'
+    ])
+    expect(findDebugSwitches(['electron', '--debug', '--debug-brk', '--debug-port=5858'])).toEqual([
+      '--debug',
+      '--debug-brk',
+      '--debug-port=5858'
+    ])
+    expect(findDebugSwitches(['electron', '--enable-logging'])).toEqual([])
   })
 })

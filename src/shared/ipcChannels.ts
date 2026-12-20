@@ -29,6 +29,8 @@ export const IPC_CHANNELS = {
   WindowClose: 'window:close',
   WindowIsMaximized: 'window:is-maximized',
   WindowMaximizeChanged: 'window:maximize-changed',
+  WindowOpenTask: 'window:open-task',
+  WindowFocusMain: 'window:focus-main',
 
   TasksList: 'tasks:list',
   TasksCreate: 'tasks:create',
@@ -76,8 +78,12 @@ export const IPC_CHANNELS = {
   UpdatesGetState: 'updates:get-state',
   UpdatesCheck: 'updates:check',
   UpdatesDownload: 'updates:download',
+  UpdatesCancelDownload: 'updates:cancel-download',
   UpdatesInstall: 'updates:install',
   UpdatesChanged: 'updates:changed',
+
+  StorageSummary: 'storage:summary',
+  StorageClear: 'storage:clear',
 
   JobsList: 'jobs:list',
   JobsCancel: 'jobs:cancel',

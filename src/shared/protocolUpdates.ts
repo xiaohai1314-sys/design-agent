@@ -26,4 +26,14 @@ export interface UpdateState {
   transferred?: number
   total?: number
   error?: string
+  /** 下载自动重试：当前第几次尝试（1 起）与最大尝试次数 */
+  retryAttempt?: number
+  maxAttempts?: number
+  /** 正在等待下一次自动重试（退避中） */
+  retrying?: boolean
+  /** 最近一次下载错误（自动重试期间保留，最终失败时写入 error） */
+  lastError?: string
+  /** 错误分类与可操作提示（由 updatePolicy 统一生成） */
+  errorCategory?: import('./updatePolicy').UpdateErrorCategory
+  errorHint?: string
 }

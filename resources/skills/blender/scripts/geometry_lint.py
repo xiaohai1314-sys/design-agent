@@ -46,7 +46,14 @@ KIND_MAP = {
     'door': 'door', 'window': 'window', 'column': 'column',
     'furniture': 'furniture', 'step': 'step', 'stair': 'stair',
     'wall': 'wall', 'floor': 'floor', 'room': None,
+    # 跨专业碰撞（P1-04）：梁、风管、管线与洞口
+    'beam': 'beam', 'duct': 'duct', 'pipe': 'pipe', 'opening': 'opening',
 }
+
+DISCIPLINE_BY_KIND = {
+    'beam': 'structure', 'duct': 'hvac', 'pipe': 'plumbing', 'opening': 'architecture',
+}
+MEP_KINDS = frozenset(('beam', 'duct', 'pipe', 'opening'))
 
 
 def _object_box_mm(obj) -> dict | None:
@@ -154,7 +161,8 @@ def collect() -> dict:
         if kind is None or box is None:
             continue
         entry = {'id': obj.name, 'kind': kind, 'level': level, 'box': box,
-                 'min_z': box['min_z']}
+                 'min_z': box['min_z'],
+                 'discipline': str(obj.get('da_discipline') or DISCIPLINE_BY_KIND.get(kind, ''))}
         objects.append(entry)
         if kind == 'column':
             cx = (box['min_x'] + box['max_x']) / 2.0
@@ -195,6 +203,9 @@ def run() -> dict:
     data = collect()
     report = lint(data['objects'], data['floors'], windows=data.get('windows'),
                   meshes=data['meshes'], levels=data['levels'])
+    # 含机电/结构专业构件时附带标准化构件清单，可直接交给 clash_check.py 做跨专业复检
+    if any(obj.get('kind') in MEP_KINDS for obj in data['objects']):
+        report['components'] = data['objects']
     if OUT_JSON:
         out_dir = os.path.dirname(os.path.abspath(OUT_JSON))
         os.makedirs(out_dir, exist_ok=True)

@@ -18,13 +18,15 @@ import {
   type Selection,
   deleteSelection,
   moveWallEnd,
+  pointAtWallOffset,
   setOpeningType,
   setRoofRidge,
   wallLength,
   polygonArea
 } from './planReviewModel'
-import type { CalibrationLayerTemplate } from '@shared/ipc'
+import type { CalibrationEvidenceComponent, CalibrationLayerTemplate } from '@shared/ipc'
 import { OPENING_LABELS, type RoofDraw, type SideTab, type SiteDraw, type Tool } from './planReviewShared'
+import { FloorEvidenceList, OpeningEvidenceCard } from './OpeningEvidenceCard'
 import { PropBlock, NumRow, TextRow, mutWall, mutOpening, mutColumn, mutRoom, mutStair, mutRailing, mutRoof } from './planReviewWidgets'
 import { PlanSiteTab } from './plan/PlanSiteTab'
 import { PlanLayersTab } from './plan/PlanLayersTab'
@@ -59,6 +61,8 @@ export interface PlanSidePanelProps {
   activeHighlightLayer: string | null
   pinnedLayer: string | null
   layerTemplates?: CalibrationLayerTemplate[]
+  /** 本层构件证据：选中门窗时显示来源卡，也可从列表点选定位 */
+  evidence?: CalibrationEvidenceComponent[]
   tplNameDraft: string
   updateDoc: (mutate: (draft: PlanDoc) => void) => void
   commit: (doc: PlanDoc) => void
@@ -95,13 +99,25 @@ export const PlanSidePanel: React.FC<PlanSidePanelProps> = (props) => {
     selWall, selOpening, selColumn, selRoom, selStair, selRailing,
     selSiteStep, selSiteRamp, selSiteCanopy, selSiteTrim,
     issueOpen, issueHandled, issueMeta, markIssue, activeIssueIdx, changes, submitting,
-    roofDraw, siteDraw, layerRoles, activeHighlightLayer, pinnedLayer, layerTemplates, tplNameDraft,
+    roofDraw, siteDraw, layerRoles, activeHighlightLayer, pinnedLayer, layerTemplates, evidence, tplNameDraft,
     updateDoc, commit, removeSelected, jumpToIssue, handleReextract, focusPoint,
     handleAddRoof, useBuildingOutline, startRoofDraw,
     setSel, setTool, setToast, setRoofDraw, setSiteDraw, setWallStart,
     setActiveIssueIdx, setHoveredLayer, setPinnedLayer, setLayerRoles, setTplNameDraft,
     onSaveLayerTemplate
   } = props
+  const selEvidence = selOpening
+    ? evidence?.find((item) => item.opening_id === selOpening.id || item.component_id.endsWith(`/${selOpening.id}`))
+    : undefined
+  const jumpToOpening = (openingId: string | null): void => {
+    if (!openingId) return
+    const opening = doc.openings.find((o) => o.id === openingId)
+    if (!opening) return
+    setSel({ kind: 'opening', id: opening.id })
+    setTab('props')
+    const wall = doc.walls.find((w) => w.id === opening.wall)
+    if (wall) focusPoint(pointAtWallOffset(wall, opening.offset + opening.width / 2))
+  }
   return (
           <div className="flex-1 min-h-0 overflow-auto p-3 text-xs text-secondary-ink space-y-3">
             {tab === 'props' && (
@@ -131,6 +147,7 @@ export const PlanSidePanel: React.FC<PlanSidePanelProps> = (props) => {
                         />
                       )}
                     </div>
+                    {evidence && evidence.length > 0 && <FloorEvidenceList components={evidence} onSelect={jumpToOpening} />}
                     <div className="text-subtle-ink leading-relaxed space-y-1.5">
                       <div>点选墙、门窗、柱、房间、楼梯、栏杆或室外构件修改精细属性。</div>
                       <div>· 拖墙身平移，拖端点改长度；画墙会自动横平竖直、吸到端点和墙线</div>
@@ -222,6 +239,7 @@ export const PlanSidePanel: React.FC<PlanSidePanelProps> = (props) => {
                       </label>
                     )}
                     <div className="text-subtle-ink">在墙 {selOpening.wall} 上</div>
+                    {selEvidence && <OpeningEvidenceCard component={selEvidence} />}
                   </PropBlock>
                 )}
                 {selColumn && (

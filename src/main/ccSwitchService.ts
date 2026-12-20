@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv } from '@shared/childEnv'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -456,7 +457,7 @@ print(json.dumps(out, ensure_ascii=True))
           timeout: 6000,
           windowsHide: true,
           maxBuffer: 8 * 1024 * 1024,
-          env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
+          env: buildChildEnv(process.env, { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' })
         },
         (err, stdout, stderr) => {
           if (err) {

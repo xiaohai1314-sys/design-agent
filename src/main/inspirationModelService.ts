@@ -185,7 +185,7 @@ export async function downloadClipModel(
           masterAbort.signal.addEventListener('abort', onMasterAbort, { once: true })
           const connectTimer = setTimeout(() => connectAbort.abort(), 30000)
           try {
-            resp = await fetch(curUrl, { signal: connectAbort.signal, redirect: 'manual' })
+            resp = await mainFetch(curUrl, { signal: connectAbort.signal, redirect: 'manual' })
             fetchError = undefined
           } catch (err: unknown) {
             resp = undefined
@@ -345,6 +345,7 @@ export async function downloadClipModel(
 
 // ---------------------------------------------------------------- 索引重建
 import { scanFolder } from './inspirationScan'
+import { mainFetch } from './netFetch'
 export async function rebuildInspirationIndex(params: {
   folder: string
   clipModelDir?: string

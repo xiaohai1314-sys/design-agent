@@ -115,6 +115,7 @@ export const CalibrationStep2: React.FC<
               {selectedPlans.map((p) => (
                 <option key={p.key} value={p.key}>
                   {p.level === 'roof' ? '屋顶' : `${p.level}F`} · {p.info.label}
+                  {p.info.drawing_no ? `（${p.info.drawing_no}）` : ''}
                 </option>
               ))}
             </select>

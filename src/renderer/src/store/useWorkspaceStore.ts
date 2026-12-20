@@ -5,6 +5,7 @@ import type {
   TaskSummary
 } from '@shared/ipc'
 import { applyThemeMode } from '../lib/theme'
+import { parseTaskWindowId } from '@shared/taskWindow'
 import type {
   AgentDecision,
   ConversationRef,
@@ -175,8 +176,12 @@ function composeStore(set: (partial: Partial<WorkspaceState> | ((state: Workspac
 
       void get().refreshCcSwitchCandidates()
 
-      if (tasks.length > 0) {
-        await get().selectTask(tasks[0].id)
+      // 任务独立窗口（?taskWindow=<id>）：优先选中它指定的任务，避免先闪一下别的任务
+      const taskWindowId = typeof window !== 'undefined' ? parseTaskWindowId(window.location.search) : null
+      const initialTaskId =
+        taskWindowId && tasks.some((t) => t.id === taskWindowId) ? taskWindowId : tasks[0]?.id
+      if (initialTaskId) {
+        await get().selectTask(initialTaskId)
       }
     })().finally(() => {
       initInFlight = null

@@ -32,6 +32,7 @@ const CadViewerPanel = React.lazy(() => import('../CadViewerPanel').then((m) => 
 const ModelViewerPanel = React.lazy(() => import('../ModelViewerPanel').then((m) => ({ default: m.ModelViewerPanel })))
 const PptWorkbenchPanel = React.lazy(() => import('../PptWorkbenchPanel').then((m) => ({ default: m.PptWorkbenchPanel })))
 const PlanCheckPanel = React.lazy(() => import('../PlanCheckPanel').then((m) => ({ default: m.PlanCheckPanel })))
+const ClashCheckPanel = React.lazy(() => import('../ClashCheckPanel').then((m) => ({ default: m.ClashCheckPanel })))
 const PdfPreviewPanel = React.lazy(() => import('../OfficePreviewPanels').then((m) => ({ default: m.PdfPreviewPanel })))
 const SheetPreviewPanel = React.lazy(() => import('../OfficePreviewPanels').then((m) => ({ default: m.SheetPreviewPanel })))
 const DocxPreviewPanel = React.lazy(() => import('../OfficePreviewPanels').then((m) => ({ default: m.DocxPreviewPanel })))
@@ -72,6 +73,8 @@ interface PreviewTabProps {
   isDocxTarget: boolean
   isPptxTarget: boolean
   isCodecheckTarget: boolean
+  isClashCheckTarget: boolean
+  onSelectPreview: (path: string, title: string) => void
   isHtmlTarget: boolean
   isVideoTarget: boolean
   isUnplayableVideoTarget: boolean
@@ -121,6 +124,8 @@ export const PreviewTab: React.FC<PreviewTabProps> = ({
   isDocxTarget,
   isPptxTarget,
   isCodecheckTarget,
+  isClashCheckTarget,
+  onSelectPreview,
   isHtmlTarget,
   isVideoTarget,
   isUnplayableVideoTarget,
@@ -343,6 +348,14 @@ export const PreviewTab: React.FC<PreviewTabProps> = ({
                 ) : isCodecheckTarget ? (
                   <ErrorBoundary name="规范初查" key={previewTarget.path}>
                     <React.Suspense fallback={<SkeletonLines rows={5} />}><PlanCheckPanel filePath={previewTarget.path} title={previewTarget.title} /></React.Suspense>
+                  </ErrorBoundary>
+                ) : isClashCheckTarget ? (
+                  <ErrorBoundary name="碰撞检查" key={previewTarget.path}>
+                    <React.Suspense fallback={<SkeletonLines rows={5} />}><ClashCheckPanel
+                      filePath={previewTarget.path}
+                      title={previewTarget.title}
+                      onSelectPreview={onSelectPreview}
+                    /></React.Suspense>
                   </ErrorBoundary>
                 ) : (
                   <div className="flex-1 min-h-0 rounded-xl border border-line bg-surface-muted/50 overflow-auto p-3">

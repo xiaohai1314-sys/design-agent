@@ -9,6 +9,9 @@
  * - 斜杠菜单按英文文案断言，并用 CDP Input.insertText 真键入「/」。
  *
  * 用法：npm run test:ui
+ *   - 默认验证正常启动（Chromium 沙箱开启）；正常启动失败时即使回退跑完界面断言，整体仍判失败。
+ *   - 已知无法启用沙箱的本地环境可显式设置 UI_SMOKE_NO_SANDBOX=1 运行兼容模式。
+ *   - CI / 发布门禁设置 UI_SMOKE_REQUIRE_SANDBOX=1，禁止任何沙箱回退。
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -88,9 +91,11 @@ function seedHistoryTask(userDataDir) {
 async function waitTarget(timeoutMs, child, stderrTail) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      const reason =
+        child.exitCode !== null ? `退出码 ${child.exitCode}` : `信号 ${child.signalCode}`
       throw new Error(
-        `CDP target 未出现（应用已退出，退出码 ${child.exitCode}）${stderrTail() ? `\n--- Electron stderr ---\n${stderrTail()}` : ''}`
+        `CDP target 未出现（应用已退出，${reason}）${stderrTail() ? `\n--- Electron stderr ---\n${stderrTail()}` : ''}`
       )
     }
     try {
@@ -189,12 +194,17 @@ async function main() {
   // 那会让主进程里的 electron.protocol 等 API 全为 undefined，界面永远起不来。
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
-  // 默认保留 Chromium 沙箱；只有明确设置 UI_SMOKE_NO_SANDBOX=1 才跳过。
-  // 若部分 Windows 会话/管理员环境因已知沙箱启动失败（STATUS_BREAKPOINT / 2147483651）退出，
-  // 自动回退一次 --no-sandbox 并告警；需要严格验证沙箱时设 UI_SMOKE_REQUIRE_SANDBOX=1 禁止回退。
+  // 默认按正常方式启动（保留 Chromium 沙箱），这是 test:ui / CI / 发布门禁验证的条件。
+  // 兼容模式（跳过沙箱）必须显式设置 UI_SMOKE_NO_SANDBOX=1；若正常启动因已知沙箱崩溃退出，
+  // 仅在未设置 UI_SMOKE_REQUIRE_SANDBOX=1 时回退一次 --no-sandbox 以继续跑完界面断言，
+  // 但「正常启动失败」会单独记为失败项，不会静默判通过。
   const baseArgs = ['.', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userDataDir}`]
   const explicitNoSandbox = process.env.UI_SMOKE_NO_SANDBOX === '1'
   const requireSandbox = process.env.UI_SMOKE_REQUIRE_SANDBOX === '1'
+  // 只把 Chromium 沙箱崩溃的已知退出码（STATUS_BREAKPOINT 0x80000003 / SIGTRAP）视为沙箱问题；
+  // 0xC0000409 等通用崩溃码不能归因于沙箱，避免把真实启动崩溃误判为可回退。
+  const SANDBOX_CRASH_CODES = new Set([2147483651, -2147483645])
+  const isSandboxCrash = (code, signal) => SANDBOX_CRASH_CODES.has(code) || signal === 'SIGTRAP'
   const spawnElectron = (noSandbox) => {
     const proc = spawn(electronBin, [...baseArgs, ...(noSandbox ? ['--no-sandbox'] : [])], {
       cwd: ROOT,
@@ -208,6 +218,7 @@ async function main() {
     })
     return { proc, stderrTail: () => stderrTail }
   }
+  let launchMode = explicitNoSandbox ? 'no-sandbox' : 'sandbox'
   let currentLaunch = spawnElectron(explicitNoSandbox)
   let child = currentLaunch.proc
 
@@ -217,16 +228,38 @@ async function main() {
     try {
       page = await waitTarget(60000, child, () => currentLaunch.stderrTail())
     } catch (err) {
-      const exitCode = child.exitCode
-      const sandboxCrash = [2147483651, -2147483645, 3221226505].includes(exitCode)
-      if (explicitNoSandbox || requireSandbox || !sandboxCrash) throw err
+      const crashed = child
+      const reason =
+        crashed.exitCode !== null ? `退出码 ${crashed.exitCode}` : `信号 ${crashed.signalCode}`
+      if (explicitNoSandbox) {
+        record('启动方式', false, `显式 --no-sandbox 启动失败（${reason}）`)
+        throw err
+      }
+      if (requireSandbox || !isSandboxCrash(crashed.exitCode, crashed.signalCode)) {
+        record('启动方式', false, `正常启动失败（${reason}）`)
+        throw err
+      }
       console.warn(
-        `Chromium 沙箱在当前环境启动即退出（退出码 ${exitCode}），自动改用 --no-sandbox 重试；` +
-          '如需严格验证沙箱请设 UI_SMOKE_REQUIRE_SANDBOX=1。'
+        `Chromium 沙箱在当前环境启动即退出（${reason}），改用 --no-sandbox 重试以继续界面断言；` +
+          '本次结果仍记为失败（正常启动未通过）。本地兼容运行请显式设置 UI_SMOKE_NO_SANDBOX=1，' +
+          '严格模式设置 UI_SMOKE_REQUIRE_SANDBOX=1。'
       )
+      // 回退只用于继续收集界面断言结果；正常启动失败单独记为失败项，整体仍以非零退出。
+      record('启动方式', false, `正常启动失败（${reason}），已回退 --no-sandbox 完成后续界面断言`)
+      launchMode = 'fallback-no-sandbox'
+      await new Promise((r) => setTimeout(r, 600))
       currentLaunch = spawnElectron(true)
       child = currentLaunch.proc
       page = await waitTarget(60000, child, () => currentLaunch.stderrTail())
+    }
+    if (results.length === 0) {
+      record(
+        '启动方式',
+        true,
+        launchMode === 'no-sandbox'
+          ? '显式 --no-sandbox（兼容模式，不验证沙箱）'
+          : '正常启动（Chromium 沙箱开启）'
+      )
     }
     ws = new WebSocket(page.webSocketDebuggerUrl)
     await new Promise((r) => (ws.onopen = r))

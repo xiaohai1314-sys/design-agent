@@ -16,7 +16,8 @@ import cad_core
 from plan_column import piece_point
 from plan_geom import bbox_of, dot, point_in_polygon, polygon_area, r, rp, segments_of, text_point
 from plan_room import merge_collinear_points
-from plan_vertical import building_outline, relayout_stair, stair_cuts_for_room
+from plan_storey import apply_storey_height
+from plan_vertical import building_outline
 
 ELEV_TITLE_RE = re.compile(r"立面|剖面")
 ELEV_NUM_RE = re.compile(r"^\s*(?P<pm>%%[pP]|±)?\s*(?P<val>[+-]?\d{1,3}\.\d{2,3})\s*$")
@@ -481,55 +482,29 @@ def derive_floor_elevations(floors, views):
     return specs, parapets, ground_z, notes
 
 
-def update_plan_storey_height(plan, new_height, warnings=None):
-    """把单层 plan.json 的层高更新为 new_height：同步墙高、柱高、重排楼梯踏步与洞口。"""
-    old_height = float((plan.get("storey") or {}).get("height") or new_height)
-    plan["storey"] = dict(plan.get("storey") or {}, height=r(new_height), height_source="calibrated", height_status="confirmed")
-    if abs(new_height - old_height) < 1.0:
-        return
-    for w in plan.get("walls") or []:
-        if abs(float(w.get("height") or old_height) - old_height) <= 5.0:
-            w["height"] = r(new_height)
-    for c in plan.get("columns") or []:
-        if abs(float(c.get("height") or old_height) - old_height) <= 5.0:
-            c["height"] = r(new_height)
-    for o in plan.get("openings") or []:
-        sill = float(o.get("sill") or 0)
-        h = float(o.get("height") or 0)
-        if sill + h > new_height:
-            o["height"] = r(max(200.0, new_height - sill))
-    new_stairs = []
-    for s in plan.get("stairs") or []:
-        try:
-            st, sw = relayout_stair(s, new_height, kind=s.get("type"))
-            if warnings is not None:
-                warnings.extend(sw)
-            new_stairs.append(
-                {
-                    "id": st["id"],
-                    "type": st["type"],
-                    "run_axis": st["run_axis"],
-                    "direction": st["direction"],
-                    "risers": st["risers"],
-                    "riser_height": r(st["riser_height"], 1),
-                    "tread": r(st["tread"]),
-                    "box": [rp(p) for p in st["box"]],
-                    "hole": [rp(p) for p in st["hole"]],
-                    "flights": [{"steps": [{"polygon": [rp(p) for p in step["polygon"]], "z0": r(step["z0"], 1), "z1": r(step["z1"], 1)} for step in f["steps"]]} for f in st["flights"]],
-                    "landings": [{"polygon": [rp(p) for p in ld["polygon"]], "z0": r(ld["z0"], 1), "z1": r(ld["z1"], 1)} for ld in st["landings"]],
-                    "railings": [dict(rl, points=[[r(p[0]), r(p[1]), r(p[2])] for p in rl["points"]], height=r(rl["height"])) for rl in st["railings"]],
-                }
-            )
-        except Exception:
-            new_stairs.append(s)
-    if new_stairs:
-        plan["stairs"] = new_stairs
-        for rm in plan.get("rooms") or []:
-            cuts = stair_cuts_for_room(rm["polygon"], new_stairs)
-            if cuts:
-                rm["stair_cuts"] = [{"stair": c["stair"], "polygon": [rp(p) for p in c["polygon"]]} for c in cuts]
-            else:
-                rm.pop("stair_cuts", None)
+def update_plan_storey_height(plan, new_height, warnings=None, *, source="calibrated", status="confirmed", confirm=True):
+    """把单层 plan.json 的层高更新为 new_height：同步墙高、柱高、重排楼梯踏步与洞口。
+
+    柱高来源与冲突提示、楼梯重排与 project_change 共用 plan_storey.apply_storey_height；
+    confirm=False 时只调整几何与高度，不改已校准/已确认状态（保留默认待确认）。
+    """
+    old_height, _messages = apply_storey_height(
+        plan, new_height, source=source, status=status, confirm=confirm, warnings=warnings
+    )
+    return old_height
+
+
+def _stamp_elevation_source(opening, view):
+    """记录校准该洞口的立面/剖面来源文件、图幅与图名，供构件证据台账回查。"""
+    for key, source_key in (
+        ("elevation_source", "source_file"),
+        ("elevation_frame", "source_frame"),
+        ("elevation_frame_label", "source_frame_label"),
+        ("elevation_title", "title"),
+    ):
+        value = view.get(source_key)
+        if value:
+            opening[key] = value
 
 
 def _calibrate_facade_windows(floors, view, mapping):
@@ -583,6 +558,9 @@ def _calibrate_facade_windows(floors, view, mapping):
                             if new_h >= 250.0:
                                 o["sill"] = r(new_sill)
                                 o["height"] = r(new_h)
+                                o["sill_source"] = "elevation"
+                                o["height_source"] = "elevation"
+                                _stamp_elevation_source(o, view)
                                 if wb.get("bays") and wb["bays"] >= 2:
                                     o["mullions"] = int(wb["bays"])
                                 calibrated += 1
@@ -604,6 +582,9 @@ def _calibrate_facade_windows(floors, view, mapping):
                         sill_low = round(wz0 - fz, 1)
                         o["sill"] = r(sill_low)
                         o["height"] = r(fh - sill_low)
+                        o["sill_source"] = "elevation"
+                        o["height_source"] = "elevation"
+                        _stamp_elevation_source(o, view)
                         o["full_height"] = r(wz1 - wz0)
                         o["spanning"] = "lower"
                         if wb.get("bays") and wb["bays"] >= 2:
@@ -625,37 +606,42 @@ def _calibrate_facade_windows(floors, view, mapping):
                                         for uo in (upper_plan.get("openings") or [])
                                         if not (uo.get("wall") == uw["id"] and abs(float(uo.get("offset", 0)) - off_u) < 200)
                                     ]
-                                    upper_plan.setdefault("openings", []).append(
-                                        {
-                                            "id": "P_SPAN_%s" % o["id"],
-                                            "type": "passage",
-                                            "wall": uw["id"],
-                                            "offset": r(max(0.0, off_u)),
-                                            "width": o["width"],
-                                            "sill": 0,
-                                            "height": r(top_cut),
-                                            "spanning": "upper",
-                                        }
-                                    )
+                                    upper_opening = {
+                                        "id": "P_SPAN_%s" % o["id"],
+                                        "type": "passage",
+                                        "wall": uw["id"],
+                                        "offset": r(max(0.0, off_u)),
+                                        "width": o["width"],
+                                        "sill": 0,
+                                        "height": r(top_cut),
+                                        "spanning": "upper",
+                                    }
+                                    _stamp_elevation_source(upper_opening, view)
+                                    upper_plan.setdefault("openings", []).append(upper_opening)
                                     spanning_count += 1
                                 break
     return calibrated, spanning_count
 
 
-def apply_elevations_to_building(building, views):
-    """把解析出的一组立面/剖面视图应用到 building 字典：校准各层标高/层高、女儿墙高、外窗窗台高、腰线与立面分色。"""
+def apply_elevations_to_building(building, views, *, apply_heights=True):
+    """把解析出的一组立面/剖面视图应用到 building 字典：校准各层标高/层高、女儿墙高、外窗窗台高、腰线与立面分色。
+
+    apply_heights=False 用于用户显式指定了层高的情况：只用立面校准窗台、女儿墙、腰线与分色，
+    不改楼层标高/层高、不写入 elevation_source，也不改写整楼层高汇总。
+    """
     if not views:
         return building
     floors = building.get("floors") or []
     specs, parapets, ground_z, notes = derive_floor_elevations(floors, views)
 
-    if specs:
+    if specs and apply_heights:
         for floor in floors:
             sp = specs.get(floor["level"])
             if not sp:
                 continue
             floor["elevation"] = r(sp["elevation"])
             floor["height"] = r(sp["height"])
+            floor["elevation_source"] = "elevation"
             update_plan_storey_height(floor["plan"], sp["height"], building.setdefault("warnings", []))
         heights_map = {str(f["level"]): f["height"] for f in floors}
         unique_h = sorted(set(heights_map.values()))
@@ -698,7 +684,16 @@ def apply_elevations_to_building(building, views):
                 cal, spn = _calibrate_facade_windows(floors, v, mp)
                 total_win_cal += cal
                 total_span += spn
-                matched_views.append({"title": v.get("title") or "立面", "side": mp["side"], "axes": mp["axes_pair"], "calibrated_windows": cal, "spanning_windows": spn})
+                matched_views.append({
+                    "title": v.get("title") or "立面",
+                    "side": mp["side"],
+                    "axes": mp["axes_pair"],
+                    "calibrated_windows": cal,
+                    "spanning_windows": spn,
+                    **({"source_file": v["source_file"]} if v.get("source_file") else {}),
+                    **({"source_frame": v["source_frame"]} if v.get("source_frame") else {}),
+                    **({"source_frame_label": v["source_frame_label"]} if v.get("source_frame_label") else {}),
+                })
 
     # 去重横向腰线/挑檐线脚（按标高合并）
     dedup_cornices = []
@@ -759,6 +754,9 @@ def collect_elevation_views_from_file(source, frame_ids=None):
             lbl = frame.get("label") or frame.get("largestText") or ""
             if ELEV_TITLE_RE.search(lbl):
                 selected_frames.append(frame)
+        if not selected_frames:
+            # 无图框的立面图里窗框/轮廓可能被误认成多个顶层图框，没匹配到图名时退回整图解析
+            selected_frames = [{"id": "full", "bbox": None, "label": source.stem}]
     else:
         selected_frames = [{"id": "full", "bbox": None, "label": source.stem}]
 
@@ -786,5 +784,8 @@ def collect_elevation_views_from_file(source, frame_ids=None):
         for sub_v in split_subdrawings(txts, recs, region):
             parsed = analyze_elevation_frame(sub_v["records"], sub_v["texts"], title=sub_v["title"] or frame.get("label") or "")
             if parsed:
+                parsed["source_file"] = str(source)
+                parsed["source_frame"] = frame.get("id") or "full"
+                parsed["source_frame_label"] = frame.get("label") or ""
                 views.append(parsed)
     return views

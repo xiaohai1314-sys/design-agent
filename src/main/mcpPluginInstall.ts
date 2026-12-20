@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { buildChildEnv } from '@shared/childEnv'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { MCP_CONNECTOR_LABELS } from '@shared/mcp'
@@ -79,7 +80,7 @@ export async function installMcpPlugin(
         execFile(
           yak,
           ['install', 'Rhino-MCP-Platform'],
-          { cwd: dirname(yak), timeout: 120000, windowsHide: true },
+          { cwd: dirname(yak), timeout: 120000, windowsHide: true, env: buildChildEnv(process.env) },
           (err, _out, stderr) => {
             if (err) rej(new Error(String(stderr || err.message)))
             else res()

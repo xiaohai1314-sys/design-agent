@@ -105,7 +105,173 @@ def _boundary_spans(poly, frames):
             yield right - left, wall, lo, hi, len(matches) > 1
 
 
+def _compute_building(building, ceiling_height=None, storey_height=None, height_status=None, height_source=None):
+    """按整楼 building.json 逐层汇总工程量，避免把整楼文件当空单层算出 0。"""
+    floors = building.get("floors")
+    if not isinstance(floors, list) or not floors:
+        raise ValueError("整楼文件缺少有效楼层平面（floors 为空）")
+    float_keys = (
+        "floor_area_dry", "floor_area_wet", "floor_area_all",
+        "wall_area_dry", "wall_area_wet", "ceiling_area_dry", "ceiling_area_wet",
+        "skirting_length", "waterproof_area", "window_area", "wall_volume",
+    )
+    int_keys = ("door_swing_count", "door_sliding_count", "window_count", "room_count")
+    q = {key: 0.0 for key in float_keys}
+    for key in int_keys:
+        q[key] = 0
+    q["lump_sum"] = 1
+
+    rooms = []
+    door_schedule = {}
+    window_schedule = {}
+    assumptions = []
+    floor_summaries = []
+    per_floor_heights = {}
+    statuses = []
+    sources = []
+    first_params = None
+
+    active_floors = []
+    excluded_levels = []
+    for idx, floor in enumerate(floors):
+        if isinstance(floor, dict) and floor.get("excluded") is True:
+            excluded_levels.append(floor.get("level", idx + 1))
+            continue
+        active_floors.append((idx, floor))
+    if not active_floors:
+        raise ValueError("整楼文件没有有效未排除楼层（全部楼层均已标记 excluded）")
+    if excluded_levels:
+        assumptions.append(
+            "以下楼层已标记为排除（excluded=true），不计入本次整楼工程量："
+            + "、".join("第 %s 层" % lvl for lvl in excluded_levels)
+        )
+
+    distinct_floor_heights = set()
+    for _idx, floor in active_floors:
+        if isinstance(floor, dict) and isinstance(floor.get("plan"), dict):
+            fh = (floor["plan"].get("storey") or {}).get("height")
+            if fh is None:
+                fh = floor.get("height")
+            if fh is not None:
+                distinct_floor_heights.add(round(float(fh), 1))
+    heterogeneous_heights = len(distinct_floor_heights) > 1
+
+    height_conflicts = []
+    missing_contour_by_floor = []
+
+    for idx, floor in active_floors:
+        if not isinstance(floor, dict) or not isinstance(floor.get("plan"), dict):
+            raise ValueError("整楼文件第 %d 项缺少有效 plan 数据" % (idx + 1))
+        level = floor.get("level", idx + 1)
+        floor_name = floor.get("name") or ("第 %s 层" % level)
+        floor_plan = dict(floor["plan"])
+        embed_h = (floor_plan.get("storey") or {}).get("height")
+        outer_h = floor.get("height")
+        height_conflict = (
+            isinstance(embed_h, (int, float))
+            and isinstance(outer_h, (int, float))
+            and abs(float(embed_h) - float(outer_h)) > 0.5
+        )
+        if embed_h is None and outer_h is not None:
+            floor_plan["storey"] = dict(floor_plan.get("storey") or {}, height=outer_h)
+        fl_h, fl_src, fl_status = height_info(floor_plan)
+        if height_conflict:
+            fl_status = "pending"
+            conflict_info = {
+                "level": level,
+                "name": floor_name,
+                "outer_height": int(round(float(outer_h))),
+                "embedded_height": int(round(float(embed_h))),
+            }
+            height_conflicts.append(conflict_info)
+            assumptions.append(
+                "第 %s 层层高冲突：楼层记录为 %s mm，内嵌平面为 %s mm，待核实"
+                % (level, conflict_info["outer_height"], conflict_info["embedded_height"])
+            )
+        floor_has_confirmed_height = fl_h is not None and fl_status == "confirmed" and fl_src != "default"
+        use_override = storey_height is not None and not floor_has_confirmed_height and not (heterogeneous_heights and fl_h is not None)
+        res = compute(
+            floor_plan,
+            ceiling_height=ceiling_height,
+            storey_height=storey_height if use_override else None,
+            height_status="pending" if height_conflict else (height_status if use_override else None),
+            height_source=height_source if use_override else None,
+        )
+        params = res["parameters"]
+        if first_params is None:
+            first_params = params
+        per_floor_heights[str(level)] = params["storey_height"]
+        statuses.append(params["storey_height_status"])
+        sources.append(params["storey_height_source"])
+        fl_missing_contours = params.get("missing_contour_rooms") or []
+        if fl_missing_contours:
+            missing_contour_by_floor.append({"level": level, "name": floor_name, "rooms": fl_missing_contours})
+
+        fq = res["quantities"]
+        for key in float_keys:
+            q[key] = round(q[key] + float(fq.get(key) or 0.0), 2)
+        for key in int_keys:
+            q[key] += int(fq.get(key) or 0)
+        for room in res["rooms"]:
+            rooms.append({**room, "level": level, "floor_name": floor_name})
+        for key, count in (res.get("door_schedule") or {}).items():
+            door_schedule[key] = door_schedule.get(key, 0) + count
+        for key, count in (res.get("window_schedule") or {}).items():
+            window_schedule[key] = window_schedule.get(key, 0) + count
+        for note in res.get("assumptions") or []:
+            labeled = ("第 %s 层：%s" % (level, note)) if len(active_floors) > 1 else note
+            if labeled not in assumptions:
+                assumptions.append(labeled)
+        fl_summary = {
+            "level": level,
+            "name": floor_name,
+            "storey_height": params["storey_height"],
+            "storey_height_status": params["storey_height_status"],
+            "quantities": fq,
+        }
+        if fl_missing_contours:
+            fl_summary["missing_contour_rooms"] = fl_missing_contours
+        if height_conflict:
+            fl_summary["height_conflict"] = conflict_info
+        floor_summaries.append(fl_summary)
+
+    unique_sources = list(dict.fromkeys(sources))
+    merged_status = "pending" if any(s == "pending" for s in statuses) else "confirmed"
+    merged_source = unique_sources[0] if len(unique_sources) == 1 else "mixed"
+    out_params = {
+        "storey_height": first_params["storey_height"],
+        "storey_height_source": merged_source,
+        "storey_height_status": merged_status,
+        "plan_storey_height": first_params["plan_storey_height"],
+        "floor_count": len(active_floors),
+        "per_floor_heights": per_floor_heights,
+    }
+    if excluded_levels:
+        out_params["excluded_levels"] = excluded_levels
+    if height_conflicts:
+        out_params["height_conflicts"] = height_conflicts
+    if missing_contour_by_floor:
+        out_params["missing_contour_rooms"] = missing_contour_by_floor
+    return {
+        "assumptions": assumptions,
+        "parameters": out_params,
+        "floors": floor_summaries,
+        "rooms": rooms,
+        "quantities": q,
+        "door_schedule": door_schedule,
+        "window_schedule": window_schedule,
+    }
+
+
 def compute(plan, ceiling_height=None, storey_height=None, height_status=None, height_source=None):
+    if isinstance(plan, dict) and str(plan.get("schema") or "").startswith("design-agent/building@"):
+        return _compute_building(
+            plan,
+            ceiling_height=ceiling_height,
+            storey_height=storey_height,
+            height_status=height_status,
+            height_source=height_source,
+        )
     plan_height, plan_source, plan_status = height_info(plan)
     effective_height = storey_height if storey_height is not None else plan_height
     source = height_source or ("profile" if storey_height is not None else plan_source)
@@ -132,10 +298,13 @@ def compute(plan, ceiling_height=None, storey_height=None, height_status=None, h
     rooms = []
     low_wall_rooms = []
     uncertain_rooms = []
+    missing_contour_rooms = []
     for room in plan.get("rooms", []):
         if room.get("type") == "void":
             continue
-        poly = room["polygon"]
+        poly = room.get("polygon") or []
+        if not isinstance(poly, list) or len(poly) < 3 or pg.polygon_area(poly) <= 1.0:
+            missing_contour_rooms.append(str(room.get("name") or room.get("id") or "未命名房间"))
         cuts = room.get("column_cuts", [])
         # 扣掉柱子凸出墙面的部分：地面 / 顶棚减面积，露在房间里的柱边算进周长（墙面抹灰、踢脚线都要包柱）
         area = (pg.polygon_area(poly) - sum(pg.polygon_area(cut["polygon"]) for cut in cuts)) / 1e6
@@ -237,6 +406,11 @@ def compute(plan, ceiling_height=None, storey_height=None, height_status=None, h
             "以下房间的面积置信度低（轮廓没被墙完整围住，或与图上标注的面积差得多），这几行的工程量要人工核对："
             + "、".join(f"{r['name']} {r['floor_area']}㎡" for r in low)
         )
+    if missing_contour_rooms:
+        assumptions.append(
+            "以下房间缺少有效轮廓（polygon），地面、墙面、踢脚线与防水工程量无法按几何算全："
+            + "、".join(missing_contour_rooms)
+        )
     if status == "pending" and not ceiling_height:
         if source == "default":
             assumptions.append("墙面工程量按默认层高估算，实际层高待确认。")
@@ -244,14 +418,17 @@ def compute(plan, ceiling_height=None, storey_height=None, height_status=None, h
             assumptions.append(
                 "墙面工程量按待确认层高 %d mm 估算，请核对层高来源与平面是否一致。" % int(round(storey))
             )
+    params = {
+        "storey_height": int(round(storey)),
+        "storey_height_source": source,
+        "storey_height_status": status,
+        "plan_storey_height": plan_height,
+    }
+    if missing_contour_rooms:
+        params["missing_contour_rooms"] = missing_contour_rooms
     return {
         "assumptions": assumptions,
-        "parameters": {
-            "storey_height": int(round(storey)),
-            "storey_height_source": source,
-            "storey_height_status": status,
-            "plan_storey_height": plan_height,
-        },
+        "parameters": params,
         "rooms": rooms,
         "quantities": q,
         "door_schedule": door_sizes,
@@ -259,30 +436,103 @@ def compute(plan, ceiling_height=None, storey_height=None, height_status=None, h
     }
 
 
+ROOM_CONTOUR_BASES = frozenset({
+    "floor_area_dry", "floor_area_wet", "floor_area_all",
+    "wall_area_dry", "wall_area_wet", "ceiling_area_dry", "ceiling_area_wet",
+    "skirting_length", "waterproof_area",
+})
+
+
+def _finite_number(value):
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
 def price(result, prices):
     q = result["quantities"]
+    params = result.get("parameters") or {}
+    missing_contours = params.get("missing_contour_rooms") or []
     lines, missing = [], []
     for item in prices.get("items", []):
         basis = item.get("basis", "lump_sum")
+        item_name = str(item.get("name") or item.get("code") or "未命名项目")
         # 按项包干（设计费/垃圾清运/成品保护等）没有工程量，数量按 1 计——
         # 之前落到「未知依据」被整条丢弃，报价里会静默少项
+        manual_qty = "qty" in item and item.get("qty") is not None
+        gaps = []
         if basis == "lump_sum":
-            qty = billed_quantity(item.get("qty", 1))
+            raw_qty = item.get("qty", 1) if manual_qty else 1
+            parsed_qty = _finite_number(raw_qty)
+            if parsed_qty is None or parsed_qty < 0:
+                missing.append(f"{item_name}：工程量无效（{raw_qty}，必须为非负有限数值）")
+                gaps.append("工程量无效")
+                qty = billed_quantity(parsed_qty) if parsed_qty is not None else 0.0
+            else:
+                qty = billed_quantity(parsed_qty)
+            qty_source = "manual" if manual_qty else "lump_sum"
         elif basis not in q:
-            missing.append(f"{item.get('name')}：未知的工程量依据 {basis}")
+            missing.append(f"{item_name}：未知的工程量依据 {basis}")
             continue
         else:
-            qty = billed_quantity(item["qty"]) if "qty" in item else billed_quantity(q[basis], item.get("factor", 1))
-        waste = float(item.get("waste", 0))
-        unit_price = float(item.get("price") or 0)
-        # 缺口要说清楚：这一行到底是「没单价」「按项包干」还是「口径是猜的」
-        gaps = []
-        if unit_price <= 0:
-            gaps.append("零价待确认" if item.get("price") == 0 else "无单价")
+            if manual_qty:
+                raw_qty = item["qty"]
+                parsed_qty = _finite_number(raw_qty)
+                if parsed_qty is None or parsed_qty < 0:
+                    missing.append(f"{item_name}：手工工程量无效（{raw_qty}，必须为非负有限数值）")
+                    gaps.append("工程量无效")
+                    qty = billed_quantity(parsed_qty) if parsed_qty is not None else 0.0
+                else:
+                    qty = billed_quantity(parsed_qty)
+                qty_source = "manual"
+            else:
+                raw_factor = item.get("factor", 1)
+                parsed_factor = _finite_number(raw_factor)
+                if parsed_factor is None or parsed_factor < 0:
+                    missing.append(f"{item_name}：数量系数无效（{raw_factor}，必须为非负有限数值）")
+                    gaps.append("数量系数无效")
+                    qty = billed_quantity(q[basis], parsed_factor) if parsed_factor is not None else 0.0
+                else:
+                    qty = billed_quantity(q[basis], parsed_factor)
+                    if qty < 0:
+                        missing.append(f"{item_name}：计算工程量为负数（{qty}）")
+                        gaps.append("工程量无效")
+                qty_source = "auto"
+        raw_waste = item.get("waste", 0)
+        parsed_waste = _finite_number(raw_waste)
+        if parsed_waste is None or parsed_waste < 0:
+            missing.append(f"{item_name}：损耗率无效（{raw_waste}，必须为非负有限数值）")
+            gaps.append("损耗率无效")
+            waste = parsed_waste if parsed_waste is not None else 0.0
+        else:
+            waste = parsed_waste
+        raw_price = item.get("price")
+        parsed_price = _finite_number(raw_price) if raw_price is not None else 0.0
+        if parsed_price is None:
+            missing.append(f"{item_name}：单价无效（{raw_price}，必须为大于 0 的有限数值）")
+            gaps.append("单价无效")
+            unit_price = 0.0
+        else:
+            unit_price = parsed_price
+            if unit_price < 0:
+                missing.append(f"{item_name}：单价为负数（{unit_price}，必须大于 0）")
+                gaps.append("负单价无效")
+            elif unit_price == 0:
+                gaps.append("零价待确认" if raw_price == 0 else "无单价")
         if basis == "lump_sum":
             gaps.append("按项包干")
         elif item.get("basisSource") == "inferred":
             gaps.append("口径自动推断")
+        if qty_source == "manual" and basis != "lump_sum":
+            gaps.append("手工工程量")
+        if missing_contours and basis in ROOM_CONTOUR_BASES and qty_source != "manual":
+            gaps.append("房间缺少有效轮廓")
         lines.append(
             {
                 "category": item.get("category", ""),
@@ -292,6 +542,7 @@ def price(result, prices):
                 "unit": item.get("unit") or BASIS_LABELS.get(basis, ("", ""))[1],
                 "basis": basis,
                 "basisLabel": BASIS_LABELS.get(basis, (basis, ""))[0],
+                "qtySource": qty_source,
                 "qty": qty,
                 "waste": waste,
                 "price": unit_price,
@@ -299,6 +550,34 @@ def price(result, prices):
                 "gap": "、".join(gaps),
             }
         )
+    contour_affected = [
+        line["name"] or line["basis"]
+        for line in lines
+        if line["basis"] in ROOM_CONTOUR_BASES and "房间缺少有效轮廓" in line["gap"]
+    ]
+    if missing_contours and contour_affected:
+        affected_text = "、".join(contour_affected)
+        for entry in missing_contours:
+            if isinstance(entry, dict):
+                lvl = entry.get("level")
+                rnames = "、".join(str(x) for x in (entry.get("rooms") or []))
+                missing.append(f"第 {lvl} 层房间（{rnames}）缺少有效轮廓（polygon），无法算全：{affected_text}")
+            else:
+                missing.append(f"房间（{entry}）缺少有效轮廓（polygon），无法算全：{affected_text}")
+    subtotal = amount_sum(line["amount"] for line in lines)
+    fees = []
+    for fee in prices.get("fees", []):
+        if not isinstance(fee, dict):
+            continue
+        fee_name = str(fee.get("name") or "未命名费用")
+        raw_rate = fee.get("rate")
+        parsed_rate = _finite_number(raw_rate)
+        if parsed_rate is None or parsed_rate < 0:
+            missing.append(f"费用「{fee_name}」：费率无效（{raw_rate}，必须为非负有限数值）")
+            rate_val = parsed_rate if parsed_rate is not None else 0.0
+        else:
+            rate_val = parsed_rate
+        fees.append({"name": fee_name, "rate": rate_val, "amount": fee_amount(subtotal, rate_val)})
     priced = sum(1 for line in lines if line["price"] > 0)
     coverage = {
         "total": len(lines),
@@ -306,16 +585,16 @@ def price(result, prices):
         "unpriced": [line["name"] for line in lines if line["price"] <= 0],
         "lumpSum": sum(1 for line in lines if line["basis"] == "lump_sum"),
         "inferredBasis": sum(1 for line in lines if "口径自动推断" in line["gap"]),
+        "manualQty": sum(1 for line in lines if line.get("qtySource") == "manual"),
     }
+    if missing_contours and contour_affected:
+        coverage["missingContourRooms"] = missing_contours
+        coverage["contourAffectedItems"] = contour_affected
     complete = bool(lines) and not missing and not coverage["unpriced"]
-    subtotal = amount_sum(line["amount"] for line in lines)
-    fees = []
-    for fee in prices.get("fees", []):
-        fees.append({"name": fee["name"], "rate": float(fee["rate"]), "amount": fee_amount(subtotal, fee["rate"])})
     return {
         "complete": complete,
         "totalLabel": "合计" if complete else "已计价小计（报价不完整）",
-        "currency": prices.get("currency", "CNY"),
+        "currency": str(prices.get("currency") or "CNY").strip().upper() or "CNY",
         "note": prices.get("note", ""),
         "lines": lines,
         "subtotal": subtotal,
@@ -353,14 +632,27 @@ def write_xlsx(path, plan_path, result, quote):
 
     ws = wb.active
     ws.title = "房间明细"
+    multi_floor = bool(result.get("floors") and len(result["floors"]) > 1)
     sheet(
         ws,
         ["编号", "房间", "类型", "湿区", "地面㎡", "周长m", "墙面㎡(扣洞口)", "顶棚㎡", "踢脚线m", "防水㎡", "面积置信度"],
         [
-            [r["id"], r["name"], r["type"], "是" if r["wet"] else "", r["floor_area"], r["perimeter"], r["wall_area"], r["ceiling_area"], r["skirting_length"], r["waterproof_area"], CONFIDENCE_LABELS.get(r["confidence"], "")]
+            [
+                r["id"],
+                (f"{r['floor_name']}·{r['name']}" if multi_floor and r.get("floor_name") else r["name"]),
+                r["type"],
+                "是" if r["wet"] else "",
+                r["floor_area"],
+                r["perimeter"],
+                r["wall_area"],
+                r["ceiling_area"],
+                r["skirting_length"],
+                r["waterproof_area"],
+                CONFIDENCE_LABELS.get(r["confidence"], ""),
+            ]
             for r in result["rooms"]
         ],
-        [8, 12, 10, 6, 10, 10, 16, 10, 10, 10, 12],
+        [8, 16 if multi_floor else 12, 10, 6, 10, 10, 16, 10, 10, 10, 12],
     )
     n = len(result["rooms"]) + 1
     # 没有房间时 n=1，SUM(E2:E1) 是反向区间（Excel 会报错/给 0）；空表直接写 0
@@ -457,15 +749,52 @@ def write_xlsx(path, plan_path, result, quote):
     except OSError:
         plan_sha = None
     params = result.get("parameters") or {}
-    for key, value in (
+    meta_rows = [
         ("schema", "design-agent/quote-version@1"),
         ("plan", str(Path(plan_path).resolve())),
         ("planSha256", plan_sha),
         ("storeyHeight", params.get("storey_height")),
         ("heightStatus", params.get("storey_height_status")),
         ("heightSource", params.get("storey_height_source")),
-    ):
+    ]
+    if params.get("floor_count") is not None:
+        meta_rows.append(("floorCount", params.get("floor_count")))
+    if isinstance(params.get("per_floor_heights"), dict):
+        meta_rows.append(("perFloorHeights", json.dumps(params["per_floor_heights"], ensure_ascii=False, sort_keys=True)))
+    if isinstance(quote, dict):
+        meta_rows.append(("currency", str(quote.get("currency") or "CNY").strip().upper() or "CNY"))
+        meta_rows.append(("quoteComplete", bool(quote.get("complete"))))
+        line_meta = [
+            {
+                "code": str(line.get("code") or ""),
+                "name": str(line.get("name") or ""),
+                "basis": str(line.get("basis") or ""),
+                "qtySource": str(line.get("qtySource") or "auto"),
+                "qty": float(line.get("qty") or 0),
+            }
+            for line in (quote.get("lines") or [])
+            if isinstance(line, dict)
+        ]
+        line_meta_json = json.dumps(line_meta, ensure_ascii=False, separators=(",", ":"))
+        chunk_size = 24000  # 严格低于 Excel 单元格 32,767 字符上限，避免大报价表截断
+        if len(line_meta_json) <= chunk_size:
+            meta_rows.append(("quoteLineMeta", line_meta_json))
+        else:
+            chunks = [
+                line_meta_json[i : i + chunk_size]
+                for i in range(0, len(line_meta_json), chunk_size)
+            ]
+            meta_rows.append(("quoteLineMetaChunks", len(chunks)))
+            meta_rows.append(("quoteLineMetaCount", len(line_meta)))
+            meta_rows.append(("quoteLineMetaSha256", hashlib.sha256(line_meta_json.encode("utf-8")).hexdigest()))
+            for idx, chunk in enumerate(chunks):
+                meta_rows.append((f"quoteLineMeta_{idx}", chunk))
+    for key, value in meta_rows:
         meta.append([key, value])
+        if isinstance(value, str):
+            # 防止以 '=' 开头的字符串（例如分块恰好落在规格中 '=' 处）被 openpyxl 识别为公式，
+            # 导致 data_only=True 读取为 None。
+            meta.cell(row=meta.max_row, column=2).data_type = "s"
     meta.sheet_state = "hidden"
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     wb.save(path)
@@ -487,7 +816,11 @@ def main():
         except Exception:
             pass
     try:
-        plan = pg.load_plan(args.plan)
+        raw_doc = json.loads(Path(args.plan).read_text(encoding="utf-8-sig"))
+        schema = str(raw_doc.get("schema", "")) if isinstance(raw_doc, dict) else ""
+        if not (schema.startswith("design-agent/plan@") or schema.startswith("design-agent/building@")):
+            raise ValueError(f"{args.plan} 不是 plan.json 或 building.json（schema={raw_doc.get('schema') if isinstance(raw_doc, dict) else type(raw_doc).__name__}）")
+        plan = raw_doc
     except (OSError, ValueError) as error:
         sys.exit(f"ERROR: {error}")
     result = compute(
@@ -505,6 +838,7 @@ def main():
     stem = plan_path.name.replace(".plan.json", "").replace(".json", "")
     target = Path(args.out) if args.out else plan_path.with_name(f"{stem}.quote.xlsx")
     if target.suffix.lower() == ".json":
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(
             json.dumps(
                 {

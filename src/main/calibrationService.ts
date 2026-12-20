@@ -1,4 +1,5 @@
 import { execFile, type ChildProcess } from 'node:child_process'
+import { buildChildEnv } from '@shared/childEnv'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -147,7 +148,7 @@ export class CalibrationService {
   private killProcessTree(child: ChildProcess): void {
     if (child.killed || child.exitCode !== null) return
     if (process.platform === 'win32' && child.pid) {
-      execFile('taskkill', ['/F', '/T', '/PID', String(child.pid)], { windowsHide: true }, () => {})
+      execFile('taskkill', ['/F', '/T', '/PID', String(child.pid)], { windowsHide: true, env: buildChildEnv(process.env) }, () => {})
     } else {
       child.kill()
     }
@@ -183,7 +184,7 @@ export class CalibrationService {
             encoding: 'utf8',
             windowsHide: true,
             maxBuffer: 32 * 1024 * 1024,
-            env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+            env: buildChildEnv(process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' })
           },
           (err, out, errOut) => {
             if (timer) clearTimeout(timer)
@@ -551,27 +552,51 @@ export class CalibrationService {
 
   // ---------------- Step 4: 单层精修确认 / 重新识别并同步回 building.json ----------------
 
-  private syncFloorBackToBuilding(planPath: string, buildingPath: string | undefined, level: number | undefined): string | null {
+  private async assertFloorSyncValid(
+    planPath: string,
+    buildingPath: string | undefined,
+    level: number | undefined,
+    workRoot: string
+  ): Promise<void> {
+    if (!buildingPath || !existsSync(buildingPath) || !existsSync(planPath)) return
+    const args = ['sync-floor', '--building', buildingPath, '--plan', planPath, '--check-only']
+    if (level !== undefined) args.push('--level', String(level))
+    const res = await this.runPy('plan_calibrate.py', args, workRoot)
+    if (res.code !== 0) {
+      throw new Error(`楼层与整楼映射冲突，已取消保存：${(res.stderr || res.stdout).trim()}`)
+    }
+  }
+
+  private async syncFloorBackToBuilding(
+    planPath: string,
+    buildingPath: string | undefined,
+    level: number | undefined,
+    workRoot: string
+  ): Promise<string | null> {
     if (!buildingPath || !existsSync(buildingPath) || !existsSync(planPath)) return null
     try {
-      const bJson = JSON.parse(readFileSync(buildingPath, 'utf8')) as {
-        schema?: string
-        floors?: Array<Record<string, unknown>>
+      const args = ['sync-floor', '--building', buildingPath, '--plan', planPath]
+      if (level !== undefined) args.push('--level', String(level))
+      const res = await this.runPy('plan_calibrate.py', args, workRoot)
+      if (res.code !== 0) {
+        return `单层已保存，但 building.json 里第 ${level ?? '?'} 层没同步上：${(res.stderr || res.stdout).trim()}`
       }
-      if (!String(bJson.schema ?? '').startsWith('design-agent/building@')) return null
-      const updatedPlan = JSON.parse(readFileSync(planPath, 'utf8')) as Record<string, unknown>
-      for (const fl of bJson.floors ?? []) {
-        if ((level !== undefined && Number(fl.level) === level) || fl.plan_path === planPath) {
-          fl.plan = updatedPlan
-          const st = updatedPlan.storey as { height?: number } | undefined
-          if (st?.height) fl.height = st.height
+      const raw = res.stdout.trim()
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { synced?: boolean; reason?: string }
+          if (parsed.synced === false) {
+            const detail = parsed.reason || `未找到匹配楼层（level=${level ?? '?'}）`
+            return `单层平面已保存，但 building.json 未同步：${detail}`
+          }
+        } catch {
+          return `单层平面已保存，但 building.json 同步返回无法解析：${raw}`
         }
       }
-      writeFileSync(buildingPath, JSON.stringify(bJson, null, 1) + '\n', 'utf8')
       return null
     } catch (err) {
       // 不能静默吞掉：building.json 里这一层还是旧数据，后面建模型会用到它
-      return `building.json 里第 ${level ?? '?'} 层没同步上：${err instanceof Error ? err.message : String(err)}`
+      return `单层已保存，但 building.json 里第 ${level ?? '?'} 层没同步上：${err instanceof Error ? err.message : String(err)}`
     }
   }
 
@@ -590,6 +615,8 @@ export class CalibrationService {
     workRoot: string
   ): Promise<{ ok: boolean; prepPath: string; backdropPath: string | null; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }> {
     const epoch = this.cancelEpoch
+    await this.assertFloorSyncValid(payload.planPath, payload.buildingPath, payload.level, workRoot)
+    this.assertNotCancelled(epoch)
     const editedPath = join(dirname(payload.planPath), `${basename(payload.planPath, '.json')}.edited.json`)
     writeFileSync(editedPath, JSON.stringify(payload.editedPlan, null, 1), 'utf8')
     try {
@@ -599,7 +626,8 @@ export class CalibrationService {
       if (revRes.code !== 0) {
         throw new Error(`合入精修失败：${(revRes.stderr || revRes.stdout).trim()}`)
       }
-      const syncWarning = this.syncFloorBackToBuilding(payload.planPath, payload.buildingPath, payload.level)
+      const syncWarning = await this.syncFloorBackToBuilding(payload.planPath, payload.buildingPath, payload.level, workRoot)
+      this.assertNotCancelled(epoch)
       const reviewDir = join(dirname(payload.planPath), 'review')
       this.progress({ action: 'revise-floor', stage: 'review-prep', label: '正在刷新审核视图…' })
       const prepRes = await this.runPy('plan_review_prep.py', ['--plan', payload.planPath, '--out-dir', reviewDir], workRoot)
@@ -638,6 +666,8 @@ export class CalibrationService {
     workRoot: string
   ): Promise<{ ok: boolean; prepPath: string; backdropPath: string | null; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }> {
     const epoch = this.cancelEpoch
+    await this.assertFloorSyncValid(payload.planPath, payload.buildingPath, payload.level, workRoot)
+    this.assertNotCancelled(epoch)
     const curPlan = JSON.parse(readFileSync(payload.planPath, 'utf8')) as {
       source?: { file?: string; frame?: string }
       storey?: { height?: number; height_source?: string }
@@ -666,7 +696,8 @@ export class CalibrationService {
     if (extRes.code !== 0) {
       throw new Error(`重新识别失败：${(extRes.stderr || extRes.stdout).trim()}`)
     }
-    const syncWarning = this.syncFloorBackToBuilding(payload.planPath, payload.buildingPath, payload.level)
+    const syncWarning = await this.syncFloorBackToBuilding(payload.planPath, payload.buildingPath, payload.level, workRoot)
+    this.assertNotCancelled(epoch)
     const reviewDir = join(dirname(payload.planPath), 'review')
     this.progress({ action: 'reextract-floor', stage: 'review-prep', label: '正在刷新审核视图…' })
     const prepRes = await this.runPy('plan_review_prep.py', ['--plan', payload.planPath, '--out-dir', reviewDir], workRoot)

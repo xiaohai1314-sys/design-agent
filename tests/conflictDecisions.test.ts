@@ -80,4 +80,18 @@ describe('collectHeightDecisions（层高输入校验）', () => {
     expect(collectHeightDecisions(rep, { '1': '800' }, decisions)).toEqual(['1F（800mm）'])
     expect(decisions.floor_heights).toEqual({})
   })
+
+  test('同值确认：未改动的预填值不自动确认，明确修改后提交同值', () => {
+    const untouched = { floor_heights: {}, floor_offsets: {}, opening_overrides: [] }
+    expect(collectHeightDecisions(rep, { '1': '2800' }, untouched, {})).toEqual([])
+    expect(untouched.floor_heights).toEqual({})
+
+    const touched = { floor_heights: {}, floor_offsets: {}, opening_overrides: [] }
+    expect(collectHeightDecisions(rep, { '1': '2800' }, touched, { '1': true })).toEqual([])
+    expect(touched.floor_heights).toEqual({ '1': 2800 })
+
+    const explicit = { floor_heights: {}, floor_offsets: {}, opening_overrides: [] }
+    expect(collectHeightDecisions(rep, { '1': '2800' }, explicit)).toEqual([])
+    expect(explicit.floor_heights).toEqual({ '1': 2800 })
+  })
 })

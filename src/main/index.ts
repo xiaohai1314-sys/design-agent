@@ -40,6 +40,9 @@ import {
   createWorkspaceGuards,
   type WorkspaceGuards
 } from './security'
+import { getRuntimeProxyEnv } from './networkProxy'
+import { initStartupSecurity } from './startupSecurity'
+import { installProductionHardening } from './productionHardening'
 import {
   applyEyedropperShortcutSetting,
   registerEyedropperIpc
@@ -71,6 +74,9 @@ import {
 } from './ipc/system'
 import type { MainIpcDeps } from './ipc/types'
 import { installTextContextMenu } from './textContextMenu'
+import { broadcastAgentEvent } from './windowBroadcast'
+import { registerStorageIpc } from './ipc/storage'
+import { closeAllTaskWindows, hardenWindowNavigation, openTaskWindow } from './taskWindows'
 
 let mainWindow: BrowserWindow | null = null
 let nativeThemeListenerAttached = false
@@ -244,8 +250,9 @@ function createMainWindow(): void {
   if (!nativeThemeListenerAttached) {
     nativeThemeListenerAttached = true
     nativeTheme.on('updated', () => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#12171a' : '#F6F5F2')
+      const bg = nativeTheme.shouldUseDarkColors ? '#12171a' : '#F6F5F2'
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.setBackgroundColor(bg)
       }
     })
   }
@@ -265,7 +272,9 @@ function createMainWindow(): void {
       // S4：preload 只用到 contextBridge / ipcRenderer / webUtils，可以在沙箱中运行
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      // 打包版禁用 DevTools；开发模式保留调试能力
+      devTools: !app.isPackaged
     }
   })
 
@@ -281,20 +290,13 @@ function createMainWindow(): void {
     if (!isQuitting && store.getGeneralSettings().closeToTray) {
       e.preventDefault()
       mainWindow?.hide()
+      return
     }
+    // 非托盘模式：主窗口关闭时一并关闭任务独立窗口，避免只剩独立窗口导致应用不退出
+    if (!isQuitting) closeAllTaskWindows()
   })
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    // S3：只把 http / https / mailto 交给系统打开，file:、ms-msdt: 等协议一律拒绝
-    if (isSafeExternalUrl(details.url)) void shell.openExternal(details.url)
-    return { action: 'deny' }
-  })
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    // 主窗口不允许被导航到其他页面（例如点击了模型输出中的链接）
-    if (url === mainWindow?.webContents.getURL()) return
-    event.preventDefault()
-    if (isSafeExternalUrl(url)) void shell.openExternal(url)
-  })
+  hardenWindowNavigation(mainWindow)
 
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
     void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -329,6 +331,14 @@ const mainIpcDeps: MainIpcDeps = {
   pickedFolders,
   pickedModelFolders,
   resolveWindowBg,
+  openTaskWindow: (taskId, title) =>
+    openTaskWindow({
+      taskId,
+      title,
+      backgroundColor: resolveWindowBg(store.getGeneralSettings().themeMode),
+      icon: buildAppIcon()
+    }),
+  focusMainWindow: () => showAndFocusWindow(),
   applyEyedropperShortcutSetting: () => applyEyedropperShortcutSetting(mainIpcDeps),
   ccSwitch: { resolveKey: (uid) => resolveCcSwitchKey(pythonExe(), uid) },
   get pythonExe() { return pythonExe() },
@@ -356,19 +366,27 @@ function registerIpcHandlers(): void {
   registerBackupIpc(mainIpcDeps)
   registerFilesIpc(mainIpcDeps)
   registerEyedropperIpc(mainIpcDeps)
+  registerStorageIpc()
 }
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock()
+// 打包版调试防护：禁止调试启动参数 + 拦截 DevTools（实现见 productionHardening.ts）
+const debugBlocked = installProductionHardening()
+const gotSingleInstanceLock = !debugBlocked && app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
-  app.quit()
+  if (!debugBlocked) app.quit()
 } else {
   app.on('second-instance', () => showAndFocusWindow())
 }
 
-if (gotSingleInstanceLock) app.whenReady().then(() => {
+if (gotSingleInstanceLock) app.whenReady().then(async () => {
   const userData = app.getPath('userData')
   initAppLogger(userData)
   appLog.info('main', 'app starting', { version: app.getVersion(), electron: process.versions.electron })
+  // 系统代理 + IPC 来源校验（必须在创建 runtimeHost / 注册 IPC handler 之前完成）
+  await initStartupSecurity({
+    rendererHtmlPath: join(__dirname, '../renderer/index.html'),
+    devServerUrl: process.env.ELECTRON_RENDERER_URL
+  })
   installPreviewProtocol(assertAuthorizedReadPath) // agent-preview://：大 HTML 预览走 URL 流式加载
   const resourcesDir = resolveResourcesDir()
   // 自带资源体检 + 版本戳：缺失逐条落日志（降级去向），结果供冒烟/诊断包引用
@@ -420,7 +438,8 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
     presetsRoot,
     workspacesDir: store.getWorkspacesDir(),
     runtimeDir,
-    userDataDir: userData
+    userDataDir: userData,
+    proxyEnv: getRuntimeProxyEnv()
   })
 
   runtimeHost.on('outbound', (event: RuntimeOutbound) => {
@@ -479,9 +498,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
       maybeNotifyBackground('平面识别完成，等待人工审核', event.hint, event.threadId)
     }
 
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send(IPC_CHANNELS.AgentEvent, event)
-    }
+    broadcastAgentEvent(event)
   })
 
   runtimeHost.on('crashed', () => {
@@ -497,9 +514,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
         userMessage: '智能体进程意外退出，本轮已中断。已保存的进度不会丢失，可以直接继续对话。'
       }
       store.applyRuntimeEventToTranscript(event)
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send(IPC_CHANNELS.AgentEvent, event)
-      }
+      broadcastAgentEvent(event)
     }
     liveRuntimeThreads.clear()
     liveRequestIds.clear()
