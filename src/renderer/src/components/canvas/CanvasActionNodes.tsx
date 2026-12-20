@@ -1,7 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Box, Clapperboard, Play, Sparkles } from 'lucide-react'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
-import { CanvasGenerateControls } from './CanvasGenerateControls'
+import {
+  generateModeMeta,
+  normalizeGenerateMode,
+  stylePresetById,
+  type GenerateMode
+} from '@shared/imageTaskPresets'
 import { hasPanoramaSegment } from '../../panorama'
 import { cancelDirectImageRun, isDirectImageBusy, runDirectImageNode } from './canvasDirectImage'
 import { useCanvasJobScope } from './useCanvasJobScope'
@@ -32,6 +36,7 @@ import {
   registerRecipe
 } from '../../imageRecipeTracker'
 import { useRecipeChannelSwitch } from '../ImageRecipeHistory'
+export { CanvasActionNodeCard } from './CanvasActionNodeCard'
 /** 画布可执行节点（generate / videoGen / agent）：组装任务并走 onRunAiPrompt 落回画布。 */
 /** 画布 AI 任务的登记结构（CanvasBoard 的 ref 与收尾 hook 共用，唯一定义在此） */
 export interface CanvasPendingAiJob {
@@ -93,7 +98,7 @@ export interface CanvasNodeRunDeps {
 }
 export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
   runActionNode: (node: CanvasNode) => Promise<boolean>
-  addActionNode: (type: 'generate' | 'agent' | 'videoGen') => void
+  addActionNode: (type: 'generate' | 'agent' | 'videoGen', generateMode?: GenerateMode) => void
   updateNodeData: (id: string, patch: Partial<CanvasNode>) => void
   reuseRecipe: (recipe: ImageRecipe) => Promise<string>
   /** 从当前选中节点起，按拓扑顺序依次运行下游动作节点 */
@@ -168,11 +173,11 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     [applyGraph, nodesRef]
   )
   const addActionNode = useCallback(
-    (type: 'generate' | 'agent' | 'videoGen'): void => {
+    (type: 'generate' | 'agent' | 'videoGen', generateMode?: GenerateMode): void => {
       const center = placeCenter()
       const size = defaultNodeSize(type)
       const pos = findFreeNodePlacement(nodesRef.current, size, center)
-      const node = createActionNode(type, pos.x, pos.y, nextZ(nodesRef.current))
+      const node = createActionNode(type, pos.x, pos.y, nextZ(nodesRef.current), generateMode)
       pushHistory()
       applyGraph([...nodesRef.current, node])
       setSelection(new Set([node.id]))
@@ -196,9 +201,30 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
         .map((n) => n.id)
       let text: string
       if (node.type === 'generate') {
-        if (!(node.prompt ?? '').trim()) {
-          setNotice('先在生图节点里填写提示词')
-          return false
+        const mode = normalizeGenerateMode(node.generateMode)
+        if (mode === 'image') {
+          if (!(node.prompt ?? '').trim()) {
+            setNotice('先在生图节点里填写提示词')
+            return false
+          }
+        } else {
+          const meta = generateModeMeta(mode)
+          const imageRefs = refs.filter((a) => a.kind === 'image')
+          if (
+            (mode === 'upscale' || mode === 'layerSplit' || mode === 'styleTransfer' || mode === 'multiAngle') &&
+            imageRefs.length === 0
+          ) {
+            setNotice(`${meta.label}需要先把一张图片连入节点左侧`)
+            return false
+          }
+          if (mode === 'styleTransfer' && !(node.prompt ?? '').trim() && !stylePresetById(node.stylePreset)) {
+            setNotice('先在风格迁移节点里选择灯光/风格预设或填写提示词')
+            return false
+          }
+          if (mode === 'storyboard' && !(node.prompt ?? '').trim()) {
+            setNotice('先在分镜拼图节点里填写分镜故事或逐行分镜描述')
+            return false
+          }
         }
         text = buildGeneratePrompt(node, refs.length)
       } else if (node.type === 'videoGen') {
@@ -218,8 +244,10 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
       }
       const sourceIds = [node.id, ...refIds]
       // 直连出图：生图节点不经自然语言 Agent，直接走生图公共函数（降级链 + 落盘）；
-      // 有参考图时运行时按图生图执行，并按各渠道 maxRefImages 裁剪
+      // 有参考图时运行时按图生图执行，并按各渠道 maxRefImages 裁剪。
+      // 第二批生成模式（高清放大/图层分解/风格迁移/多角度/分镜拼图）只走直连通道，不回落 Agent。
       const directApi = window.designAgent?.agent?.directImage
+      const generateMode = node.type === 'generate' ? normalizeGenerateMode(node.generateMode) : 'image'
       if (node.type === 'generate' && typeof directApi === 'function' && activeTaskId) {
         const r = await runDirectImageNode({
           node,
@@ -239,6 +267,14 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
           onJobFinishedRef?.current?.({ ok: true, createdNodes: r.created, sourceIds })
         }
         return r.ok
+      }
+      if (node.type === 'generate' && generateMode !== 'image') {
+        setNotice(
+          !activeTaskId
+            ? '请先打开一个任务再运行该生成节点'
+            : '当前环境不支持直接运行该生成节点（需要直连出图通道）'
+        )
+        return false
       }
       const placeholderId = newNodeId()
       const placeholder: CanvasNode = {
@@ -270,7 +306,7 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
         baselinePaths: new Set(deliverablesRef.current.map((d) => d.path)),
         sawRunning: false,
         startedAt: Date.now(),
-        panorama: Boolean(node.panorama) || hasPanoramaSegment(text)
+        panorama: generateMode === 'image' && (Boolean(node.panorama) || hasPanoramaSegment(text))
       }
       applyGraph([...all, placeholder], [...edgesRef.current, ...tempEdges])
       setSelection(new Set([placeholderId]))
@@ -517,112 +553,6 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
     runSelectedWorkflow,
     stopGeneratingNode
   }
-}
-/** generate / agent 节点卡片：头部（类型+标题）+ 文本域 + 底部（参考图计数 + 运行按钮） */
-export const CanvasActionNodeCard: React.FC<{
-  node: CanvasNode
-  refCount: number
-  /** 连入本节点的参考图附件（识别参数用；用户自己连入的图片） */
-  refImages?: AgentAttachment[]
-  updateNodeData: (id: string, patch: Partial<CanvasNode>) => void
-  onRunNode: (node: CanvasNode) => void
-  pushHistory: () => void
-}> = ({ node, refCount, refImages, updateNodeData, onRunNode, pushHistory }) => {
-  const isGenerate = node.type === 'generate'
-  const isVideo = node.type === 'videoGen'
-  const [toolNotice, setToolNotice] = useState<string | null>(null)
-  return (
-    <div className="w-full h-full rounded-card border border-brand-border bg-surface flex flex-col overflow-hidden shadow-2xs">
-      <div className="h-7 shrink-0 px-2.5 flex items-center gap-1.5 text-xs font-medium border-b border-line bg-brand-soft/50 text-brand-deep">
-        {isGenerate ? (
-          <Sparkles className="w-3 h-3 shrink-0" />
-        ) : isVideo ? (
-          <Clapperboard className="w-3 h-3 shrink-0" />
-        ) : (
-          <Box className="w-3 h-3 shrink-0" />
-        )}
-        <span className="truncate">
-          {node.title || (isGenerate ? '生图节点' : isVideo ? '视频节点' : '建模节点')}
-        </span>
-      </div>
-      {isGenerate || isVideo ? (
-        <textarea
-          value={node.prompt ?? ''}
-          readOnly={Boolean(node.locked)}
-          onPointerDown={(event) => event.stopPropagation()}
-          onFocus={() => pushHistory()}
-          onChange={(event) => updateNodeData(node.id, { prompt: event.target.value })}
-          placeholder={
-            isVideo
-              ? '写清画面内容与镜头运动；把一张图连到本节点左侧作首帧（图生视频）…'
-              : '写清画面、材质、光影；把参考图连到本节点左侧即可垫图…'
-          }
-          className="flex-1 resize-none bg-transparent outline-none text-xs text-ink p-2.5 leading-relaxed"
-        />
-      ) : (
-        <>
-          <textarea
-            value={node.goal ?? ''}
-            readOnly={Boolean(node.locked)}
-            onPointerDown={(event) => event.stopPropagation()}
-            onFocus={() => pushHistory()}
-            onChange={(event) => updateNodeData(node.id, { goal: event.target.value })}
-            placeholder="建模目标：造型、尺度、宿主（SketchUp / Blender）…"
-            className="flex-1 resize-none bg-transparent outline-none text-xs text-ink p-2.5 leading-relaxed"
-          />
-          <div
-            className="shrink-0 px-2.5 pb-1 flex items-center gap-1.5 text-[11px] text-muted-ink"
-            onPointerDown={(event) => event.stopPropagation()}
-          >
-            <span>步数上限</span>
-            <input
-              type="number"
-              min={1}
-              max={200}
-              value={node.maxSteps ?? 40}
-              onFocus={() => pushHistory()}
-              onChange={(event) => {
-                const v = Math.max(1, Math.min(200, Math.floor(Number(event.target.value) || 40)))
-                updateNodeData(node.id, { maxSteps: v })
-              }}
-              className="w-14 px-1.5 py-0.5 rounded-chip border border-line bg-surface text-xs text-ink outline-none"
-            />
-          </div>
-        </>
-      )}
-      {isGenerate && (
-        <CanvasGenerateControls
-          node={node}
-          refImages={refImages}
-          updateNodeData={updateNodeData}
-          toolNotice={toolNotice}
-          setToolNotice={setToolNotice}
-        />
-      )}
-      <div
-        className="shrink-0 px-2.5 py-1.5 border-t border-line flex items-center justify-between gap-2"
-        onPointerDown={(event) => event.stopPropagation()}
-      >
-        <span className="text-[11px] text-subtle-ink">
-          {isVideo
-            ? refCount > 0
-              ? `已连入 ${refCount} 张图（首张作首帧）`
-              : '未连入首帧图（文生视频）'
-            : refCount > 0
-              ? `已连入 ${refCount} 张参考图`
-              : '未连入参考图'}
-        </span>
-        <button
-          type="button"
-          onClick={() => onRunNode(node)}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-chip bg-brand text-white text-xs font-medium hover:bg-brand-hover transition-colors cursor-pointer"
-        >
-          <Play className="w-3 h-3" />
-          运行
-        </button>
-      </div>
-    </div>
-  )
 }
 /** 画布 AI 任务收尾 effect：有新交付就落位连线，纯文字回合转便签；超时补检防任务锁残留。 */
 export function usePendingAiJob(deps: {

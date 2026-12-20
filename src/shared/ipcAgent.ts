@@ -149,6 +149,14 @@ export interface DirectImagePayload {
   imageChannelId?: string
   /** 参考图（画布上游图片节点）：有值时走图生图，按渠道 maxRefImages 裁剪 */
   refPaths?: string[]
+  /** 生成模式：image=普通生图（缺省）；upscale/layerSplit/styleTransfer/multiAngle/storyboard */
+  mode?: import('./imageTaskPresets').GenerateMode
+  upscaleFactor?: number
+  upscaleSharpen?: boolean
+  stylePreset?: string
+  angles?: string[]
+  storyboardShots?: number
+  storyboardCollage?: boolean
   /** 默认权限模式下渲染端已取得用户确认；完全访问模式下忽略 */
   approved?: boolean
 }
@@ -161,6 +169,8 @@ export interface DirectImageResult {
   /** 实际送出的参考图张数（小于 requestedRefCount 即发生能力降级） */
   usedRefCount?: number
   requestedRefCount?: number
+  /** 模式执行补充说明（高清放大尺寸、分镜拼图结果、渠道降级等） */
+  note?: string
   error?: string
   /** 默认权限模式且未确认：需渲染端先弹审批 */
   needsApproval?: boolean

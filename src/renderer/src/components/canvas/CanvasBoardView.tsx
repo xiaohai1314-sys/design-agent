@@ -2,7 +2,12 @@ import React from 'react'
 import { Minus, Plus } from 'lucide-react'
 import clsx from 'clsx'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
+import type { GenerateMode } from '@shared/imageTaskPresets'
 import {
+  createActionNode,
+  defaultNodeSize,
+  newEdgeId,
+  nextZ,
   shouldCullNode,
   type AlignMode,
   type CanvasEdge,
@@ -19,6 +24,7 @@ import { LocalEditHost } from './CanvasLocalEdit'
 import { CanvasContextMenu } from './CanvasContextMenu'
 import { CanvasToolbar } from './CanvasToolbar'
 import { CanvasDock, type CanvasDockProps } from './CanvasDock'
+import { CanvasAssetPanel } from './CanvasAssetPanel'
 import { CanvasSearchOverlay } from './CanvasSearchOverlay'
 import {
   CanvasAiBar,
@@ -238,7 +244,40 @@ export const CanvasBoardView: React.FC<CanvasBoardViewProps> = ({
   storageMode,
   zoomBy,
   resetZoom,
-}) => (
+}) => {
+  /** 右键图片快捷生成：在图片右侧新建对应模式的生成节点并自动连线 */
+  const quickGenerate = (mode: GenerateMode, sources: CanvasNode[]): void => {
+    const unique = sources.filter((s, i) => sources.findIndex((x) => x.id === s.id) === i)
+    if (unique.length === 0) return
+    const source = unique[0]
+    const size = defaultNodeSize('generate')
+    const node = createActionNode(
+      'generate',
+      source.x + source.w + 72,
+      source.y,
+      nextZ(nodesRef.current),
+      mode
+    )
+    const existing = new Set(edgesRef.current.map((e) => `${e.from}->${e.to}`))
+    const newEdges: CanvasEdge[] = unique
+      .map((s) => ({ id: newEdgeId(), from: s.id, to: node.id, kind: 'manual' as const }))
+      .filter((e) => !existing.has(`${e.from}->${e.to}`))
+    pushHistory()
+    applyGraph([...nodesRef.current, node], [...edgesRef.current, ...newEdges])
+    setSelection(new Set([node.id]))
+    setMenu(null)
+  }
+  const selectedImages = selectedNodes.filter(
+    (n) => n.type === 'image' && Boolean(n.path) && !n.compare
+  )
+  const [assetPanelOpen, setAssetPanelOpen] = React.useState(false)
+  /** 当前视口中心对应的世界坐标：素材面板新节点落点 */
+  const getCenterWorld = (): { x: number; y: number } => {
+    const cx = viewportSize.w > 0 ? viewportSize.w / 2 : 400
+    const cy = viewportSize.h > 0 ? viewportSize.h / 2 : 300
+    return { x: (cx - view.x) / view.scale, y: (cy - view.y) / view.scale }
+  }
+  return (
     <div className="flex flex-col h-full min-h-0 bg-canvas">
       {/* 顶栏（创建/视图按钮见底部 CanvasDock） */}
       <CanvasToolbar
@@ -443,6 +482,23 @@ export const CanvasBoardView: React.FC<CanvasBoardViewProps> = ({
             }}
             canCompare={canCompare}
             selection={selection}
+            onQuickGenerate={
+              menuNode ? (mode) => quickGenerate(mode, [menuNode]) : undefined
+            }
+            canStyleClone={
+              Boolean(menuNode) &&
+              selectedImages.some((n) => n.id === menuNode?.id) &&
+              selectedImages.length >= 2
+            }
+            onStyleClone={
+              menuNode
+                ? () =>
+                    quickGenerate('styleTransfer', [
+                      menuNode,
+                      ...selectedImages.filter((n) => n.id !== menuNode.id)
+                    ].slice(0, 2))
+                : undefined
+            }
           />
         )}
 
@@ -469,8 +525,25 @@ export const CanvasBoardView: React.FC<CanvasBoardViewProps> = ({
           }}
         />
 
+        {/* 素材面板（本地资料库图片 → 画布 / 对话） */}
+        {assetPanelOpen && (
+          <CanvasAssetPanel
+            onClose={() => setAssetPanelOpen(false)}
+            getCenterWorld={getCenterWorld}
+            nodesRef={nodesRef}
+            applyGraph={applyGraph}
+            pushHistory={pushHistory}
+            setSelection={setSelection}
+            onOpenPreview={onOpenPreview}
+            onSendToComposer={onSendToComposer}
+            setNotice={setNotice}
+          />
+        )}
+
         {/* 底部悬浮工具坞 + 右下角视图组（方案 B） */}
         <CanvasDock
+          assetPanelOpen={assetPanelOpen}
+          onToggleAssets={() => setAssetPanelOpen((v) => !v)}
           onAddFromTask={addFromTask}
           onAddNote={() => addNote()}
           onAddActionNode={addActionNode}
@@ -536,5 +609,6 @@ export const CanvasBoardView: React.FC<CanvasBoardViewProps> = ({
         </div>
       </footer>
     </div>
-)
+  )
+}
 

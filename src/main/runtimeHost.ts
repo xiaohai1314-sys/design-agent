@@ -212,20 +212,26 @@ export class AgentRuntimeHost extends EventEmitter {
     })
   }
 
-  /** 画布直连出图（与 mcp_check 同款请求-回执）；超时 5 分钟后发取消 */
+  /** 画布直连出图（与 mcp_check 同款请求-回执）；超时后发取消（批量生成模式放宽到 10 分钟） */
   directImage(
     payload: Omit<Extract<RuntimeInbound, { type: 'direct_image' }>, 'type' | 'requestId'>,
     threadId: string
   ): Promise<DirectImageResult> {
     const requestId = randomUUID()
     this.directImageInFlight.set(threadId, requestId)
+    const batchMode =
+      payload.mode === 'layerSplit' ||
+      payload.mode === 'multiAngle' ||
+      payload.mode === 'storyboard'
+    const timeoutMs = batchMode ? 600000 : 300000
+    const timeoutMin = Math.round(timeoutMs / 60000)
     return new Promise((resolveReply) => {
       const timer = setTimeout(() => {
         this.pendingReplies.delete(requestId)
         this.directImageInFlight.delete(threadId)
         this.send({ type: 'direct_image_cancel', requestId })
-        resolveReply({ ok: false, error: '直连出图超时（5 分钟）' })
-      }, 300000)
+        resolveReply({ ok: false, error: `直连出图超时（${timeoutMin} 分钟）` })
+      }, timeoutMs)
       this.pendingReplies.set(requestId, (msg) => {
         clearTimeout(timer)
         this.directImageInFlight.delete(threadId)
@@ -237,6 +243,7 @@ export class AgentRuntimeHost extends EventEmitter {
             model: msg.model,
             usedRefCount: msg.usedRefCount,
             requestedRefCount: msg.requestedRefCount,
+            note: msg.note,
             error: msg.error
           })
         } else {

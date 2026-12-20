@@ -22,6 +22,10 @@ export type {
   RecentFileEntry,
   SkillInfo,
   SkillSyncStateInfo,
+  StorageClearResult,
+  StorageEntryInfo,
+  StorageEntryKind,
+  StorageSummary,
   WorkspaceEntry
 } from './ipcApp'
 export type {

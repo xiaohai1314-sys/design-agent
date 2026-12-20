@@ -1,6 +1,13 @@
 import type { AgentAttachment } from '@shared/protocol'
-import { composeRenderParams, type RenderParamSelection } from '../../renderParams'
-import { PANORAMA_SEGMENT_TEXT } from '../../panorama'
+import {
+  DEFAULT_ANGLE_IDS,
+  generateModeMeta,
+  normalizeGenerateMode,
+  type GenerateMode
+} from '@shared/imageTaskPresets'
+import type { RenderParamSelection } from '../../renderParams'
+
+export type { GenerateMode } from '@shared/imageTaskPresets'
 
 export type CanvasNodeType =
   | 'image'
@@ -38,6 +45,20 @@ export interface CanvasNode {
   imageBatch?: number
   /** generate 节点的单次生图渠道（为空走全局主渠道；运行时经 pendingImageChannelId 置顶降级链） */
   imageChannelId?: string
+  /** generate 节点的生成模式（第二批：高清放大 / 图层分解 / 风格迁移 / 多角度 / 分镜拼图；缺省为普通生图） */
+  generateMode?: GenerateMode
+  /** 高清放大倍率（2 / 4）与是否锐化增强 */
+  upscaleFactor?: number
+  upscaleSharpen?: boolean
+  /** 风格迁移预设 id（灯光/风格，见 @shared/imageTaskPresets） */
+  stylePreset?: string
+  /** 多角度机位 id 列表 */
+  angles?: string[]
+  /** 分镜格数（1-6）与是否自动拼图 */
+  storyboardShots?: number
+  storyboardCollage?: boolean
+  /** videoGen 节点：把连入的多张图作为分镜首帧，逐张生成视频 */
+  videoBatch?: boolean
   /** agent 节点的建模目标描述 */
   goal?: string
   /** agent 节点的步数上限（拼进任务文本约束智能体） */
@@ -302,9 +323,9 @@ export function defaultNodeSize(type: CanvasNodeType): { w: number; h: number } 
     case 'group':
       return { w: 360, h: 280 }
     case 'generate':
-      return { w: 264, h: 212 }
+      return { w: 288, h: 240 }
     case 'videoGen':
-      return { w: 264, h: 212 }
+      return { w: 280, h: 228 }
     case 'video':
       return { w: 320, h: 200 }
     case 'agent':
@@ -419,9 +440,12 @@ export function createActionNode(
   type: 'generate' | 'agent' | 'videoGen',
   x: number,
   y: number,
-  z: number
+  z: number,
+  generateMode?: GenerateMode
 ): CanvasNode {
   const size = defaultNodeSize(type)
+  const mode = type === 'generate' ? normalizeGenerateMode(generateMode) : undefined
+  const meta = mode ? generateModeMeta(mode) : null
   return {
     id: newNodeId(),
     type,
@@ -430,36 +454,20 @@ export function createActionNode(
     w: size.w,
     h: size.h,
     z,
-    title: type === 'generate' ? '生图节点' : type === 'videoGen' ? '视频节点' : '建模节点',
+    title: meta ? meta.title : type === 'generate' ? '生图节点' : type === 'videoGen' ? '视频节点' : '建模节点',
     prompt: type === 'generate' || type === 'videoGen' ? '' : undefined,
     goal: type === 'agent' ? '' : undefined,
     maxSteps: type === 'agent' ? 40 : undefined,
+    ...(type === 'generate' && mode
+      ? {
+          generateMode: mode,
+          ...(mode === 'upscale' ? { upscaleFactor: 2, upscaleSharpen: true } : {}),
+          ...(mode === 'multiAngle' ? { angles: [...DEFAULT_ANGLE_IDS] } : {}),
+          ...(mode === 'storyboard' ? { storyboardShots: 4, storyboardCollage: true } : {})
+        }
+      : {}),
     createdAt: Date.now()
   }
-}
-
-/**
- * generate 节点的运行文本：经画布既有 onRunAiPrompt 通道发给当前会话智能体执行
- * （renderer 无直达生图 IPC；文本按「直接生图意图」措辞，runtime 会路由到生图工具/渠道，
- * 成果再由画布的交付物监听落回为 image 节点并连线）。
- */
-export function buildGeneratePrompt(node: CanvasNode, refCount: number): string {
-  const rawDesc = (node.prompt ?? '').trim()
-  const segment = node.renderSelection ? composeRenderParams(node.renderSelection) : ''
-  let desc = segment ? `${rawDesc}。渲染参数：${segment}` : rawDesc
-  // 全景模式（功能三）：约束段独立附加，与渲染参数段共存不冲突
-  if (node.panorama) desc = `${desc}。${PANORAMA_SEGMENT_TEXT}`
-  // 画幅/张数：结构化参数，明确要求传进 generate_image 的工具参数而不是只当正文
-  const sizeBatch: string[] = []
-  if (node.imageSize) sizeBatch.push(`画幅 ${node.imageSize}`)
-  if (node.imageBatch && node.imageBatch > 1) sizeBatch.push(`张数 ${node.imageBatch}`)
-  if (sizeBatch.length > 0) {
-    desc = `${desc}。出图参数：${sizeBatch.join('；')}（调用 generate_image 时把画幅传 size、张数传 batch）`
-  }
-  if (refCount > 0) {
-    return `请根据我附带的 ${refCount} 张参考图生成效果图：${desc}。保持参考图的结构与视角关系，按描述调整材质、光影与氛围，生成后把成品图交付给我。`
-  }
-  return `请生成一张效果图：${desc}。画面完整、材质光影真实，生成后把成品图交付给我。`
 }
 
 /** 拖动节点时计算与其它静态节点的对齐吸附偏移及辅助线 */
@@ -748,7 +756,7 @@ export function formatBytes(size?: number): string {
 
 /** 拖动中的操作状态（自 CanvasBoard.tsx 外移，P1-2 CanvasBoard 拆分） */
 /** 动作节点运行文本（实现外移至 canvasTaskText.ts，保持既有 import 路径可用） */
-export { buildAgentTaskText, buildVideoTaskText } from './canvasTaskText'
+export { buildAgentTaskText, buildGeneratePrompt, buildVideoTaskText } from './canvasTaskText'
 
 export type DragState =
   | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number; moved: boolean }

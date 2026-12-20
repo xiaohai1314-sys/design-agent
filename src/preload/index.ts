@@ -16,6 +16,8 @@ const api: DesignAgentBridgeApi = {
     toggleMaximize: () => ipcRenderer.send(IPC_CHANNELS.WindowMaximizeToggle),
     close: () => ipcRenderer.send(IPC_CHANNELS.WindowClose),
     isMaximized: () => ipcRenderer.invoke(IPC_CHANNELS.WindowIsMaximized),
+    openTask: (taskId, title) => ipcRenderer.invoke(IPC_CHANNELS.WindowOpenTask, { taskId, title }),
+    focusMain: () => ipcRenderer.invoke(IPC_CHANNELS.WindowFocusMain),
     onMaximizeChanged: (listener) => {
       const wrapped = (_e: Electron.IpcRendererEvent, maximized: boolean): void => listener(maximized)
       ipcRenderer.on(IPC_CHANNELS.WindowMaximizeChanged, wrapped)
@@ -142,6 +144,7 @@ const api: DesignAgentBridgeApi = {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.UpdatesGetState),
     check: () => ipcRenderer.invoke(IPC_CHANNELS.UpdatesCheck),
     download: () => ipcRenderer.invoke(IPC_CHANNELS.UpdatesDownload),
+    cancelDownload: () => ipcRenderer.invoke(IPC_CHANNELS.UpdatesCancelDownload),
     install: (options) => ipcRenderer.invoke(IPC_CHANNELS.UpdatesInstall, options),
     onChanged: (listener) => {
       const wrapped = (_e: Electron.IpcRendererEvent, state: import('@shared/protocol').UpdateState): void =>
@@ -163,6 +166,10 @@ const api: DesignAgentBridgeApi = {
   reviews: {
     submitFeedback: (payload) => ipcRenderer.invoke(IPC_CHANNELS.ReviewsSubmitFeedback, payload),
     feedbackStats: () => ipcRenderer.invoke(IPC_CHANNELS.ReviewsFeedbackStats)
+  },
+  storage: {
+    summary: () => ipcRenderer.invoke(IPC_CHANNELS.StorageSummary),
+    clear: (id) => ipcRenderer.invoke(IPC_CHANNELS.StorageClear, id)
   },
   backup: {
     exportAll: () => ipcRenderer.invoke(IPC_CHANNELS.BackupExport),

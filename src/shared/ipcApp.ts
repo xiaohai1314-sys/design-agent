@@ -169,3 +169,34 @@ export interface WorkspaceEntry {
   size: number
   updatedAt: number
 }
+
+// ---------- 存储 / 缓存管理（体验第三批） ----------
+
+export type StorageEntryKind = 'cache' | 'data' | 'logs'
+
+export interface StorageEntryInfo {
+  id: string
+  label: string
+  description: string
+  path: string
+  kind: StorageEntryKind
+  sizeBytes: number
+  fileCount: number
+  exists: boolean
+  /** 是否允许一键清理（只对可重建的缓存/日志开放） */
+  clearable: boolean
+}
+
+export interface StorageSummary {
+  userDataDir: string
+  entries: StorageEntryInfo[]
+  totalBytes: number
+  scannedAt: number
+}
+
+export interface StorageClearResult {
+  ok: boolean
+  id?: string
+  freedBytes?: number
+  error?: string
+}

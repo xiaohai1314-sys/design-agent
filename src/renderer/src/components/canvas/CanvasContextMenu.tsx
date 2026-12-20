@@ -4,16 +4,22 @@ import {
   Columns2,
   Copy,
   ExternalLink,
+  Film,
   FolderOpen,
   Group as GroupIcon,
+  Layers,
   LayoutGrid,
   Lock,
+  Maximize2,
+  Orbit,
+  Palette,
   Send,
   Trash2,
   Ungroup,
   Unlock,
   Wand2
 } from 'lucide-react'
+import type { GenerateMode } from '@shared/imageTaskPresets'
 import { baseName, type CanvasNode } from './canvasModel'
 import { openLocalEditSession } from './CanvasLocalEdit'
 
@@ -68,6 +74,11 @@ export interface CanvasContextMenuProps {
   makeCompare: () => void
   canCompare: boolean
   selection: Set<string>
+  /** 右键图片快捷生成：新建对应模式的生成节点并自动连入本图 */
+  onQuickGenerate?: (mode: GenerateMode) => void
+  /** 多选了至少两张图片时可用：风格复刻（第 1 张底图 + 第 2 张风格参考） */
+  canStyleClone?: boolean
+  onStyleClone?: () => void
 }
 
 /** 画布右键菜单（自 CanvasBoard 原样外移） */
@@ -77,7 +88,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = (props) => {
     closeMenu: setMenu,
     onOpenPreview, sendSelected, deleteSelected, duplicateSelected,
     toggleLockSelected, groupSelected, ungroupSelected, bringToFront, makeCompare,
-    canCompare, selection
+    canCompare, selection, onQuickGenerate, canStyleClone, onStyleClone
   } = props
   if (!menu) return null
   return (
@@ -105,6 +116,60 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = (props) => {
                   setMenu(null)
                 }}
               />
+            )}
+            {menuNode?.type === 'image' && menuNode.path && !menuNode.compare && onQuickGenerate && (
+              <>
+                <MenuItem
+                  icon={<Maximize2 className="w-3.5 h-3.5" />}
+                  label="高清放大（2×/4×）"
+                  onClick={() => {
+                    onQuickGenerate('upscale')
+                    setMenu(null)
+                  }}
+                />
+                <MenuItem
+                  icon={<Layers className="w-3.5 h-3.5" />}
+                  label="图层分解（主体层 + 背景层）"
+                  onClick={() => {
+                    onQuickGenerate('layerSplit')
+                    setMenu(null)
+                  }}
+                />
+                <MenuItem
+                  icon={<Palette className="w-3.5 h-3.5" />}
+                  label="灯光 / 风格迁移"
+                  onClick={() => {
+                    onQuickGenerate('styleTransfer')
+                    setMenu(null)
+                  }}
+                />
+                {canStyleClone && onStyleClone && (
+                  <MenuItem
+                    icon={<Palette className="w-3.5 h-3.5" />}
+                    label="风格复刻（底图 + 风格参考）"
+                    onClick={() => {
+                      onStyleClone()
+                      setMenu(null)
+                    }}
+                  />
+                )}
+                <MenuItem
+                  icon={<Orbit className="w-3.5 h-3.5" />}
+                  label="多角度一致性"
+                  onClick={() => {
+                    onQuickGenerate('multiAngle')
+                    setMenu(null)
+                  }}
+                />
+                <MenuItem
+                  icon={<Film className="w-3.5 h-3.5" />}
+                  label="作为分镜参考图"
+                  onClick={() => {
+                    onQuickGenerate('storyboard')
+                    setMenu(null)
+                  }}
+                />
+              </>
             )}
             {menuNode?.path && (
               <MenuItem

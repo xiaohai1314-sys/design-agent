@@ -28,6 +28,7 @@ const THEME_OPTIONS: Array<{
 export function DesktopTab({ genDraft, setGenDraft }: DesktopTabProps): React.JSX.Element {
   const [update, setUpdate] = useState<UpdateState | null>(null)
   const [checking, setChecking] = useState(false)
+  const [updateActionBusy, setUpdateActionBusy] = useState(false)
   const [shortcutState, setShortcutState] = useState<EyedropperShortcutState | null>(null)
   const [reviewStats, setReviewStats] = useState<ReviewFeedbackStats | null>(null)
   const [backupBusy, setBackupBusy] = useState<'export' | 'restore' | null>(null)
@@ -140,15 +141,39 @@ export function DesktopTab({ genDraft, setGenDraft }: DesktopTabProps): React.JS
     }
   }
 
+  const runUpdateAction = async (fn: () => Promise<UpdateState>): Promise<void> => {
+    setUpdateActionBusy(true)
+    try {
+      const s = await fn()
+      if (s) setUpdate(s)
+    } finally {
+      setUpdateActionBusy(false)
+    }
+  }
+
   const versionText = (): string => {
     if (!update) return '版本未知'
     if (update.status === 'disabled') return `v${update.currentVersion}（开发模式，不检查更新）`
     if (update.status === 'checking' || checking) return `v${update.currentVersion} · 正在检查…`
     if (update.status === 'up-to-date') return `v${update.currentVersion} · 已是最新版本`
-    if (update.status === 'available' || update.status === 'downloading' || update.status === 'downloaded') {
+    if (update.status === 'downloading') {
+      const attempt = update.retryAttempt ?? 1
+      const maxAttempts = update.maxAttempts ?? 3
+      if (update.retrying) {
+        return `v${update.currentVersion} · 下载 v${update.version} 中断，即将自动重试（第 ${attempt}/${maxAttempts} 次）`
+      }
+      return `v${update.currentVersion} · 正在下载 v${update.version} ${Math.round(update.percent ?? 0)}%${
+        attempt > 1 && maxAttempts > 1 ? `（第 ${attempt}/${maxAttempts} 次尝试）` : ''
+      }`
+    }
+    if (update.status === 'available' || update.status === 'downloaded') {
       return `v${update.currentVersion} · 有新版本 v${update.version}`
     }
-    if (update.status === 'error') return `v${update.currentVersion} · 检查失败`
+    if (update.status === 'error') {
+      return update.version
+        ? `v${update.currentVersion} · 下载 v${update.version} 失败`
+        : `v${update.currentVersion} · 检查失败`
+    }
     return `v${update.currentVersion}`
   }
 
@@ -362,22 +387,74 @@ export function DesktopTab({ genDraft, setGenDraft }: DesktopTabProps): React.JS
       </div>
 
       <div className="flex items-start gap-3 p-3.5 rounded-card border border-line">
-        <div className="flex-1">
+        <div className="flex-1 min-w-0">
           <div className="font-semibold text-ink">版本与更新</div>
           <div className="text-xs text-muted-ink mt-0.5">{versionText()}</div>
-          {update?.status === 'error' && update.error && (
-            <div className="text-xs text-rose-600 mt-1 break-all">{update.error}</div>
+          {update?.status === 'downloading' && !update.retrying && (
+            <div className="mt-1.5 h-1 w-full max-w-xs overflow-hidden rounded-full bg-surface-hover">
+              <div
+                className="h-full bg-brand transition-[width]"
+                style={{ width: `${Math.max(0, Math.min(100, update.percent ?? 0))}%` }}
+              />
+            </div>
+          )}
+          {update?.status === 'downloading' && update.retrying && (update.errorHint || update.lastError) && (
+            <div className="text-xs text-amber-700 mt-1 break-all">
+              {update.errorHint ?? update.lastError}
+            </div>
+          )}
+          {update?.status === 'error' && (
+            <div className="text-xs text-rose-600 mt-1 break-all">
+              {update.errorHint ?? update.error ?? '未知错误'}
+              {update.errorHint && update.error && (
+                <span className="block text-rose-400 text-[11px] mt-0.5">{update.error}</span>
+              )}
+            </div>
           )}
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={checking || update?.status === 'disabled' || update?.status === 'downloading'}
-          onClick={() => void checkNow()}
-          className="shrink-0"
-        >
-          检查更新
-        </Button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {update?.status === 'downloading' ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={updateActionBusy}
+              onClick={() => void runUpdateAction(() => window.designAgent.updates.cancelDownload())}
+            >
+              取消下载
+            </Button>
+          ) : update?.status === 'error' && update.version ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={updateActionBusy}
+              onClick={() => void runUpdateAction(() => window.designAgent.updates.download())}
+            >
+              重新下载
+            </Button>
+          ) : update?.status === 'available' ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={updateActionBusy}
+              onClick={() => void runUpdateAction(() => window.designAgent.updates.download())}
+            >
+              下载更新
+            </Button>
+          ) : null}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={
+              checking ||
+              updateActionBusy ||
+              update?.status === 'disabled' ||
+              update?.status === 'downloading'
+            }
+            onClick={() => void checkNow()}
+          >
+            检查更新
+          </Button>
+        </div>
       </div>
     </div>
   )

@@ -18,6 +18,14 @@ import {
 } from '../reviewFeedback'
 import { sanitizeReviewFeedbackPayload } from '@shared/reviewFeedback'
 import { clearOutboundRecords, listOutboundRecords } from '../outboundLog'
+import { broadcastAgentEvent } from '../windowBroadcast'
+import {
+  clampStoryboardShots,
+  hasStyleTransferInput,
+  normalizeAngles,
+  normalizeGenerateMode,
+  stylePresetById
+} from '@shared/imageTaskPresets'
 
 /** 智能体通信域：发送/恢复/中断 + 权限模式 + 更新服务 */
 export function registerSystemIpc(deps: MainIpcDeps): void {
@@ -38,6 +46,7 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
   ipcMain.handle(IPC_CHANNELS.UpdatesGetState, () => deps.updateService?.getState() ?? updateFallback())
   ipcMain.handle(IPC_CHANNELS.UpdatesCheck, () => deps.updateService?.check() ?? updateFallback())
   ipcMain.handle(IPC_CHANNELS.UpdatesDownload, () => deps.updateService?.download() ?? updateFallback())
+  ipcMain.handle(IPC_CHANNELS.UpdatesCancelDownload, () => deps.updateService?.cancelDownload() ?? updateFallback())
   ipcMain.handle(IPC_CHANNELS.UpdatesInstall, (_e, options?: { force?: boolean }) => {
     return deps.updateService?.install(options) ?? { ok: false, reason: 'disabled' }
   })
@@ -68,7 +77,7 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
     return saved
   })
 
-  ipcMain.handle(IPC_CHANNELS.AgentSend, async (_e, payload: SendMessagePayload) => {
+  ipcMain.handle(IPC_CHANNELS.AgentSend, async (event, payload: SendMessagePayload) => {
     const modelSettings = store.getModelSettings()
     const targetProfileId = payload.profileId || modelSettings.activeProfileId
     const resolvedProfile =
@@ -185,6 +194,22 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       mcp: selectedMcpList,
       sceneParam: payload.sceneParam
     })
+    // 多窗口同步：把本轮用户消息广播给其它窗口（发起窗口本地已乐观追加，跳过它防重复）
+    broadcastAgentEvent(
+      {
+        type: 'user_turn',
+        requestId,
+        threadId: task.id,
+        text: payload.text,
+        attachments,
+        annotations: payload.annotations,
+        conversationRefs,
+        mcp: selectedMcpList,
+        sceneParam: payload.sceneParam,
+        createdAt: Date.now()
+      },
+      event.sender.id
+    )
 
     deps.liveRuntimeThreads.add(task.id)
     deps.liveRequestIds.set(task.id, requestId)
@@ -282,13 +307,18 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
   // 与发送链的区别：不造占位助手回合、不触发队列；回合已结束时这条消息留给下一回合。
   ipcMain.handle(
     IPC_CHANNELS.AgentSteer,
-    async (_e, payload: { threadId: string; text: string; requestId: string }) => {
+    async (event, payload: { threadId: string; text: string; requestId: string }) => {
       const threadId = (payload?.threadId ?? '').trim()
       const text = (payload?.text ?? '').trim()
       if (!threadId || !store.getTask(threadId)) return { ok: false, error: 'Task not found' }
       if (!text) return { ok: false, error: 'Nothing to add' }
       const requestId = payload.requestId || randomUUID()
       store.appendSteerUserTurn({ threadId, requestId, text })
+      // 多窗口同步：其它窗口（含任务独立窗口）补上这条用户消息（发起窗口已本地追加，跳过它）
+      broadcastAgentEvent(
+        { type: 'steer_turn', requestId, threadId, text, createdAt: Date.now() },
+        event.sender.id
+      )
       runtimeHost.send({ type: 'steer', requestId, threadId, text })
       return { ok: true }
     }
@@ -296,8 +326,15 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
 
   // 画布 AI 节点直连出图：不经自然语言 Agent。默认权限模式下需渲染端先取得用户确认。
   ipcMain.handle(IPC_CHANNELS.AgentDirectImage, async (_e, payload: DirectImagePayload) => {
+    const mode = normalizeGenerateMode(payload?.mode)
     const prompt = (payload?.prompt ?? '').trim()
-    if (!prompt) return { ok: false, error: '提示词为空' }
+    if (mode === 'image' && !prompt) return { ok: false, error: '提示词为空' }
+    if (mode === 'storyboard' && !prompt) return { ok: false, error: '请填写分镜故事或分镜描述' }
+    const needsBaseImage =
+      mode === 'upscale' || mode === 'layerSplit' || mode === 'styleTransfer' || mode === 'multiAngle'
+    if (needsBaseImage && (payload?.refPaths?.length ?? 0) === 0) {
+      return { ok: false, error: '该生成类型需要先连入一张参考图（底图）' }
+    }
     const task = payload.threadId ? store.getTask(payload.threadId) : undefined
     if (!task?.rootDir) return { ok: false, error: '未找到任务工作区' }
     if (store.getPermissionMode() !== 'auto' && !payload.approved) {
@@ -320,6 +357,20 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
     if ((payload.refPaths?.length ?? 0) > 0 && refPaths.length === 0) {
       return { ok: false, error: '参考图不可读或不在授权范围内，已取消本次出图' }
     }
+    // 风格迁移：单图需预设或提示词；连入两张已授权参考图（底图 + 风格参考图）时可直接做风格复刻
+    if (
+      mode === 'styleTransfer' &&
+      !hasStyleTransferInput({
+        prompt,
+        stylePreset: payload?.stylePreset,
+        refCount: refPaths.length
+      })
+    ) {
+      return {
+        ok: false,
+        error: '请选择灯光/风格预设或填写提示词；也可连入两张图（底图 + 风格参考图）做风格复刻'
+      }
+    }
     const modelSettings = store.getModelSettings()
     const modelProfile =
       modelSettings.profiles.find((p) => p.id === modelSettings.activeProfileId) ??
@@ -335,7 +386,17 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       negativePrompt: payload.negativePrompt,
       preferredImageChannelId: payload.imageChannelId,
       imageGenConfig: modelSettings.imageGen,
-      modelProfile
+      modelProfile,
+      mode,
+      upscaleFactor: mode === 'upscale' ? (payload.upscaleFactor === 4 ? 4 : 2) : undefined,
+      upscaleSharpen: mode === 'upscale' ? payload.upscaleSharpen !== false : undefined,
+      stylePreset:
+        mode === 'styleTransfer' && stylePresetById(payload.stylePreset)
+          ? payload.stylePreset
+          : undefined,
+      angles: mode === 'multiAngle' ? normalizeAngles(payload.angles) : undefined,
+      storyboardShots: mode === 'storyboard' ? clampStoryboardShots(payload.storyboardShots) : undefined,
+      storyboardCollage: mode === 'storyboard' ? payload.storyboardCollage !== false : undefined
     }, payload.threadId)
   })
 
@@ -371,7 +432,7 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
         userMessage: '尚未配置大模型 API Key，请先点击左下角「设置」填入 Key 后重试。'
       }
       store.applyRuntimeEventToTranscript(errEvent)
-      deps.getMainWindow()?.webContents.send(IPC_CHANNELS.AgentEvent, errEvent)
+      broadcastAgentEvent(errEvent)
       return
     }
 
@@ -539,7 +600,7 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       const transcript = store.readTranscript(threadId)
       const lastAssistant = [...transcript].reverse().find((t) => t.role === 'assistant')
       if (lastAssistant) {
-        deps.getMainWindow()?.webContents.send(IPC_CHANNELS.AgentEvent, {
+        broadcastAgentEvent({
           type: 'aborted',
           requestId: lastAssistant.requestId,
           threadId,

@@ -131,19 +131,44 @@ export function UpdateBanner(): React.JSX.Element | null {
 
   if (status === 'downloading') {
     const percent = Math.max(0, Math.min(100, state.percent ?? 0))
+    const attempt = state.retryAttempt ?? 1
+    const maxAttempts = state.maxAttempts ?? 3
     return (
       <div className="flex items-center gap-3 border-b border-brand-border bg-brand-soft px-4 py-2 text-xs text-brand-deep">
         <Download className="w-3.5 h-3.5 shrink-0" />
-        <span className="shrink-0">
-          正在下载 v{version} {percent.toFixed(0)}%
-        </span>
-        <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-brand-soft-hover">
-          <div className="h-full bg-brand transition-[width]" style={{ width: `${percent}%` }} />
-        </div>
-        <span className="shrink-0 tabular-nums text-brand">
-          {mb(state.transferred)}
-          {state.total ? ` / ${mb(state.total)}` : ''} {speed(state.bytesPerSecond)}
-        </span>
+        {state.retrying ? (
+          <>
+            <span className="shrink-0">
+              下载 v{version} 中断，{Math.round(percent)}% 处将在稍后自动重试
+              {maxAttempts > 1 ? `（第 ${attempt}/${maxAttempts} 次）` : ''}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-brand" title={state.errorHint ?? state.lastError}>
+              {state.errorHint ?? state.lastError ?? '网络波动，正在等待重试…'}
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="shrink-0">
+              正在下载 v{version} {percent.toFixed(0)}%
+              {attempt > 1 && maxAttempts > 1 ? `（第 ${attempt}/${maxAttempts} 次尝试）` : ''}
+            </span>
+            <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-brand-soft-hover">
+              <div className="h-full bg-brand transition-[width]" style={{ width: `${percent}%` }} />
+            </div>
+            <span className="shrink-0 tabular-nums text-brand">
+              {mb(state.transferred)}
+              {state.total ? ` / ${mb(state.total)}` : ''} {speed(state.bytesPerSecond)}
+            </span>
+          </>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void run(() => window.designAgent.updates.cancelDownload())}
+          className="shrink-0 cursor-pointer rounded-lg border border-brand-border px-2.5 py-1 text-brand-deep hover:bg-brand-soft-hover disabled:opacity-50"
+        >
+          取消下载
+        </button>
       </div>
     )
   }
@@ -206,21 +231,34 @@ export function UpdateBanner(): React.JSX.Element | null {
     )
   }
 
+  const downloadFailed = Boolean(version)
   return (
     <div className="flex items-center gap-3 border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
-      <span className="flex-1">检查更新失败：{state.error ?? '未知错误'}</span>
+      <span className="flex-1 min-w-0">
+        {downloadFailed ? `下载 v${version} 失败` : '检查更新失败'}
+        ：{state.errorHint ?? state.error ?? '未知错误'}
+        {state.errorHint && state.error && (
+          <span className="ml-1 text-rose-500" title={state.error}>
+            （{state.error.length > 80 ? `${state.error.slice(0, 80)}…` : state.error}）
+          </span>
+        )}
+      </span>
       <button
         type="button"
         disabled={busy}
-        onClick={() => void run(() => window.designAgent.updates.check())}
-        className="cursor-pointer rounded-lg border border-rose-300 px-3 py-1 hover:bg-rose-100 disabled:opacity-50"
+        onClick={() =>
+          void run(() =>
+            downloadFailed ? window.designAgent.updates.download() : window.designAgent.updates.check()
+          )
+        }
+        className="shrink-0 cursor-pointer rounded-lg border border-rose-300 px-3 py-1 hover:bg-rose-100 disabled:opacity-50"
       >
-        重试
+        {downloadFailed ? '重新下载' : '重试'}
       </button>
       <button
         type="button"
         onClick={close}
-        className="cursor-pointer text-rose-500 hover:text-rose-800"
+        className="shrink-0 cursor-pointer text-rose-500 hover:text-rose-800"
       >
         <X className="w-3.5 h-3.5" />
       </button>

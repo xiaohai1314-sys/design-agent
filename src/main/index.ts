@@ -71,6 +71,9 @@ import {
 } from './ipc/system'
 import type { MainIpcDeps } from './ipc/types'
 import { installTextContextMenu } from './textContextMenu'
+import { broadcastAgentEvent } from './windowBroadcast'
+import { registerStorageIpc } from './ipc/storage'
+import { closeAllTaskWindows, hardenWindowNavigation, openTaskWindow } from './taskWindows'
 
 let mainWindow: BrowserWindow | null = null
 let nativeThemeListenerAttached = false
@@ -244,8 +247,9 @@ function createMainWindow(): void {
   if (!nativeThemeListenerAttached) {
     nativeThemeListenerAttached = true
     nativeTheme.on('updated', () => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#12171a' : '#F6F5F2')
+      const bg = nativeTheme.shouldUseDarkColors ? '#12171a' : '#F6F5F2'
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.setBackgroundColor(bg)
       }
     })
   }
@@ -281,20 +285,13 @@ function createMainWindow(): void {
     if (!isQuitting && store.getGeneralSettings().closeToTray) {
       e.preventDefault()
       mainWindow?.hide()
+      return
     }
+    // 非托盘模式：主窗口关闭时一并关闭任务独立窗口，避免只剩独立窗口导致应用不退出
+    if (!isQuitting) closeAllTaskWindows()
   })
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    // S3：只把 http / https / mailto 交给系统打开，file:、ms-msdt: 等协议一律拒绝
-    if (isSafeExternalUrl(details.url)) void shell.openExternal(details.url)
-    return { action: 'deny' }
-  })
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    // 主窗口不允许被导航到其他页面（例如点击了模型输出中的链接）
-    if (url === mainWindow?.webContents.getURL()) return
-    event.preventDefault()
-    if (isSafeExternalUrl(url)) void shell.openExternal(url)
-  })
+  hardenWindowNavigation(mainWindow)
 
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
     void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -329,6 +326,14 @@ const mainIpcDeps: MainIpcDeps = {
   pickedFolders,
   pickedModelFolders,
   resolveWindowBg,
+  openTaskWindow: (taskId, title) =>
+    openTaskWindow({
+      taskId,
+      title,
+      backgroundColor: resolveWindowBg(store.getGeneralSettings().themeMode),
+      icon: buildAppIcon()
+    }),
+  focusMainWindow: () => showAndFocusWindow(),
   applyEyedropperShortcutSetting: () => applyEyedropperShortcutSetting(mainIpcDeps),
   ccSwitch: { resolveKey: (uid) => resolveCcSwitchKey(pythonExe(), uid) },
   get pythonExe() { return pythonExe() },
@@ -356,6 +361,7 @@ function registerIpcHandlers(): void {
   registerBackupIpc(mainIpcDeps)
   registerFilesIpc(mainIpcDeps)
   registerEyedropperIpc(mainIpcDeps)
+  registerStorageIpc()
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
@@ -479,9 +485,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
       maybeNotifyBackground('平面识别完成，等待人工审核', event.hint, event.threadId)
     }
 
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send(IPC_CHANNELS.AgentEvent, event)
-    }
+    broadcastAgentEvent(event)
   })
 
   runtimeHost.on('crashed', () => {
@@ -497,9 +501,7 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
         userMessage: '智能体进程意外退出，本轮已中断。已保存的进度不会丢失，可以直接继续对话。'
       }
       store.applyRuntimeEventToTranscript(event)
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send(IPC_CHANNELS.AgentEvent, event)
-      }
+      broadcastAgentEvent(event)
     }
     liveRuntimeThreads.clear()
     liveRequestIds.clear()

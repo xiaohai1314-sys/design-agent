@@ -212,6 +212,80 @@ export const createAgentSlice: StateSliceCreator = (set, get) => ({
       return
     }
 
+    // 其它窗口把 btw 侧问加入主对话：只补一条用户消息，不新起助手占位（回合仍在进行中）
+    if (event.type === 'steer_turn') {
+      set((state) => {
+        const slice = state.slices[threadId] ?? emptySlice()
+        const id = `user_${event.requestId}`
+        if (slice.turns.some((t) => t.id === id)) return state
+        return {
+          slices: {
+            ...state.slices,
+            [threadId]: {
+              ...slice,
+              turns: [
+                ...slice.turns,
+                { id, role: 'user', text: event.text, createdAt: event.createdAt }
+              ]
+            }
+          }
+        }
+      })
+      return
+    }
+
+    // 其它窗口发起的新一轮用户消息：本地补上用户轮与空的助手占位，后续 token/tool/done 事件照常落位
+    if (event.type === 'user_turn') {
+      set((state) => {
+        const slice = state.slices[threadId] ?? emptySlice()
+        if (slice.turns.some((t) => t.id === `user_${event.requestId}`)) return state
+        const inheritedTodos = inheritInterruptedTodos(slice.turns)
+        const turns: PersistedTurnItem[] = [
+          ...slice.turns,
+          {
+            id: `user_${event.requestId}`,
+            role: 'user',
+            text: event.text,
+            attachments: event.attachments,
+            annotations: event.annotations,
+            conversationRefs: event.conversationRefs,
+            mcp: event.mcp,
+            sceneParam: event.sceneParam,
+            createdAt: event.createdAt
+          },
+          {
+            id: `asst_${event.requestId}`,
+            role: 'assistant',
+            requestId: event.requestId,
+            reasoning: '',
+            content: '',
+            toolCalls: [],
+            todos: inheritedTodos,
+            deliverables: [],
+            status: 'streaming',
+            createdAt: event.createdAt + 1
+          }
+        ]
+        return {
+          slices: {
+            ...state.slices,
+            [threadId]: {
+              ...slice,
+              turns,
+              running: true,
+              pendingInterrupt: null,
+              pendingAskUser: null,
+              pendingImageEdit: null,
+              pendingPerspectiveCalibration: null,
+              pendingPlanReview: null,
+              latestTodos: inheritedTodos
+            }
+          }
+        }
+      })
+      return
+    }
+
     if (event.type === 'ppt_proposal') {
       const key = event.proposal.pptPath.replace(/\\/g, '/').toLowerCase()
       const name = event.proposal.pptPath.split(/[\\/]/).pop() || '演示文稿.pptx'

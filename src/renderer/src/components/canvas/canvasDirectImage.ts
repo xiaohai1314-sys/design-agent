@@ -5,6 +5,14 @@ import { PANORAMA_SEGMENT_TEXT } from '../../panorama'
 import { composeRenderParams } from '../../renderParams'
 import { confirmInApp } from './canvasConfirm'
 import { markRecipeDone, registerRecipe } from '../../imageRecipeTracker'
+import {
+  clampStoryboardShots,
+  generateModeMeta,
+  hasStyleTransferInput,
+  normalizeAngles,
+  normalizeGenerateMode,
+  stylePresetById
+} from '@shared/imageTaskPresets'
 
 /**
  * 画布生图节点「直连出图」：无参考图的 generate 节点不经自然语言 Agent，
@@ -73,6 +81,30 @@ export async function runDirectImageNode(
     setNotice('已有直连出图在执行，等它完成后再运行节点')
     return { ok: false, created: [] }
   }
+  const mode = normalizeGenerateMode(node.generateMode)
+  const modeMeta = generateModeMeta(mode)
+  if (mode !== 'image') {
+    const needsBase = mode === 'upscale' || mode === 'layerSplit' || mode === 'styleTransfer' || mode === 'multiAngle'
+    if (needsBase && refPaths.length === 0) {
+      setNotice(`${modeMeta.label}需要先把一张图片连入节点左侧`)
+      return { ok: false, created: [] }
+    }
+    if (
+      mode === 'styleTransfer' &&
+      !hasStyleTransferInput({
+        prompt: node.prompt,
+        stylePreset: node.stylePreset,
+        refCount: refPaths.length
+      })
+    ) {
+      setNotice('选择灯光/风格预设、填写提示词，或连入两张图（底图 + 风格参考图）做风格复刻')
+      return { ok: false, created: [] }
+    }
+    if (mode === 'storyboard' && !(node.prompt ?? '').trim()) {
+      setNotice('先在分镜拼图节点里填写分镜故事或逐行分镜描述')
+      return { ok: false, created: [] }
+    }
+  }
   directImageBusy = true
   const phId = newNodeId()
   activeRun = { placeholderId: phId, taskId: activeTaskId }
@@ -104,28 +136,48 @@ export async function runDirectImageNode(
       nodesRef.current.filter((n) => n.id !== phId),
       edgesRef.current.filter((e) => e.to !== phId)
     )
-  const basePrompt = [
-    (node.prompt ?? '').trim(),
-    node.renderSelection ? composeRenderParams(node.renderSelection) : '',
-    node.panorama ? PANORAMA_SEGMENT_TEXT : ''
-  ]
-    .filter(Boolean)
-    .join('。')
+  const basePrompt =
+    mode === 'image'
+      ? [
+          (node.prompt ?? '').trim(),
+          node.renderSelection ? composeRenderParams(node.renderSelection) : '',
+          node.panorama ? PANORAMA_SEGMENT_TEXT : ''
+        ]
+          .filter(Boolean)
+          .join('。')
+      : (node.prompt ?? '').trim()
   const payload = {
     threadId: activeTaskId,
+    mode,
     prompt: basePrompt,
     size: node.imageSize,
-    batch: node.imageBatch && node.imageBatch > 1 ? node.imageBatch : undefined,
+    batch: mode === 'image' && node.imageBatch && node.imageBatch > 1 ? node.imageBatch : undefined,
     imageChannelId: node.imageChannelId,
-    refPaths: refPaths.length > 0 ? refPaths : undefined
+    refPaths: refPaths.length > 0 ? refPaths : undefined,
+    ...(mode === 'upscale'
+      ? {
+          upscaleFactor: node.upscaleFactor === 4 ? 4 : 2,
+          upscaleSharpen: node.upscaleSharpen !== false
+        }
+      : {}),
+    ...(mode === 'styleTransfer'
+      ? { stylePreset: stylePresetById(node.stylePreset)?.id }
+      : {}),
+    ...(mode === 'multiAngle' ? { angles: normalizeAngles(node.angles) } : {}),
+    ...(mode === 'storyboard'
+      ? {
+          storyboardShots: clampStoryboardShots(node.storyboardShots),
+          storyboardCollage: node.storyboardCollage !== false
+        }
+      : {})
   }
   try {
     let r = await directApi(payload)
     if (!r.ok && r.needsApproval) {
       const ok = await confirmInApp({
-        title: '确认直接出图？',
-        message: basePrompt.slice(0, 300),
-        confirmText: '出图'
+        title: mode === 'image' ? '确认直接出图？' : `确认${modeMeta.label}？`,
+        message: (basePrompt || text).slice(0, 300),
+        confirmText: mode === 'image' ? '出图' : '运行'
       })
       if (!ok) {
         removePh()
@@ -153,26 +205,28 @@ export async function runDirectImageNode(
         aiPrompt: basePrompt,
         sourceNodeIds: sourceIds
       })
-      if (node.panorama) n.panorama = true
+      if (node.panorama && mode === 'image') n.panorama = true
       return n
     })
-    // 配方：直连不经回合对账，登记后立即回填结果并标成功
-    const recipe = registerRecipe({
-      createdAt: Date.now(),
-      source: 'canvas',
-      taskId: activeTaskId,
-      nodeId: node.id,
-      prompt: basePrompt,
-      templateName: node.templateName,
-      size: node.imageSize,
-      refPaths
-    })
-    markRecipeDone(recipe.id, {
-      resultPaths: r.paths,
-      channelName: r.channelName,
-      model: r.model,
-      finalPrompt: basePrompt
-    })
+    // 配方：直连不经回合对账，登记后立即回填结果并标成功（非普通生图模式不写入配方历史）
+    if (mode === 'image') {
+      const recipe = registerRecipe({
+        createdAt: Date.now(),
+        source: 'canvas',
+        taskId: activeTaskId,
+        nodeId: node.id,
+        prompt: basePrompt,
+        templateName: node.templateName,
+        size: node.imageSize,
+        refPaths
+      })
+      markRecipeDone(recipe.id, {
+        resultPaths: r.paths,
+        channelName: r.channelName,
+        model: r.model,
+        finalPrompt: basePrompt
+      })
+    }
     const newEdges: CanvasEdge[] = created.flatMap((c) =>
       sourceIds.map((src) => ({ id: newEdgeId(), from: src, to: c.id, kind: 'ai' as const }))
     )
@@ -189,7 +243,9 @@ export async function runDirectImageNode(
         ? `，参考图仅用 ${r.usedRefCount}/${r.requestedRefCount} 张`
         : ''
     setNotice(
-      `已出图 ${created.length} 张（${r.channelName ?? ''}${r.model ? ' · ' + r.model : ''}${refNote}）`
+      mode === 'image'
+        ? `已出图 ${created.length} 张（${r.channelName ?? ''}${r.model ? ' · ' + r.model : ''}${refNote}）`
+        : `已完成${modeMeta.label}：生成 ${created.length} 项（${r.channelName ?? ''}${r.model ? ' · ' + r.model : ''}${refNote}${r.note ? '；' + r.note : ''}）`
     )
     return { ok: true, created }
   } catch (err) {

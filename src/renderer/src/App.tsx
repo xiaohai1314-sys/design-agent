@@ -15,6 +15,8 @@ import { SIDEBAR_EXPAND_EVENT } from './hooks/useSidebarCollapsed'
 import { useDirectImageEditPath } from './hooks/useDirectImageEditPath'
 import { useQuickChip } from './hooks/useQuickChip'
 import { WindowTitleBar } from './components/layout/WindowTitleBar'
+import { TaskWindowTitleBar } from './components/layout/TaskWindowTitleBar'
+import { useTaskWindowId } from './hooks/useTaskWindowId'
 import { nextThemeMode } from './lib/theme'
 import { UpdateBanner } from './components/UpdateBanner'
 import { JobDock } from './components/JobDock'
@@ -170,6 +172,8 @@ export const App: React.FC = () => {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [layerTemplates, setLayerTemplates] = useState<CalibrationLayerTemplate[]>([])
   const taskSearchInputRef = useRef<HTMLInputElement | null>(null)
+  // 任务二级窗口（双屏）：URL 带 ?taskWindow=<taskId>，只展示该任务，不渲染侧栏与页面标签
+  const taskWindowId = useTaskWindowId(initialized)
 
   useEffect(() => {
     void init()
@@ -356,38 +360,52 @@ export const App: React.FC = () => {
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-canvas text-ink">
-      <WindowTitleBar
-        calibrationActive={activeView === 'calibration'}
-        onToggleCalibration={() => setActiveView(activeView === 'calibration' ? 'chat' : 'calibration')}
-        tabs={openTabIds.flatMap((tid) => {
-          const t = tasks.find((x) => x.id === tid)
-          return t
-            ? [
-                {
-                  id: tid,
-                  title: t.title,
-                  running: runningTaskIds.includes(tid),
-                  active: activeView === 'chat' && activeTaskId === tid
-                }
-              ]
-            : []
-        })}
-        onSelectTask={(tid) => void selectTask(tid)}
-        onCloseTab={closeTab}
-        onCreateTask={() => {
-          if (composerMode !== 'general') setComposerMode('general')
-          void createNewTask()
-        }}
-        onFocusSearch={() => {
-          if (activeView === 'calibration') setActiveView('chat')
-          window.dispatchEvent(new Event(SIDEBAR_EXPAND_EVENT))
-          requestAnimationFrame(() => taskSearchInputRef.current?.focus())
-        }}
-        themeMode={generalSettings?.themeMode ?? 'light'}
-        onCycleTheme={() => void setThemeMode(nextThemeMode(generalSettings?.themeMode ?? 'light'))}
-        onOpenSettings={() => openSettingsAt('llm')}
-        isMaximized={isMaximized}
-      />
+      {taskWindowId ? (
+        <TaskWindowTitleBar
+          taskTitle={activeTask?.title ?? ''}
+          running={running}
+          isMaximized={isMaximized}
+          onFocusMain={() => void window.designAgent.window.focusMain()}
+        />
+      ) : (
+        <WindowTitleBar
+          calibrationActive={activeView === 'calibration'}
+          onToggleCalibration={() => setActiveView(activeView === 'calibration' ? 'chat' : 'calibration')}
+          tabs={openTabIds.flatMap((tid) => {
+            const t = tasks.find((x) => x.id === tid)
+            return t
+              ? [
+                  {
+                    id: tid,
+                    title: t.title,
+                    running: runningTaskIds.includes(tid),
+                    active: activeView === 'chat' && activeTaskId === tid
+                  }
+                ]
+              : []
+          })}
+          onSelectTask={(tid) => void selectTask(tid)}
+          onCloseTab={closeTab}
+          onCreateTask={() => {
+            if (composerMode !== 'general') setComposerMode('general')
+            void createNewTask()
+          }}
+          onFocusSearch={() => {
+            if (activeView === 'calibration') setActiveView('chat')
+            window.dispatchEvent(new Event(SIDEBAR_EXPAND_EVENT))
+            requestAnimationFrame(() => taskSearchInputRef.current?.focus())
+          }}
+          themeMode={generalSettings?.themeMode ?? 'light'}
+          onCycleTheme={() => void setThemeMode(nextThemeMode(generalSettings?.themeMode ?? 'light'))}
+          onOpenSettings={() => openSettingsAt('llm')}
+          isMaximized={isMaximized}
+          onPopOutTask={
+            activeTaskId
+              ? () => void window.designAgent.window.openTask(activeTaskId, activeTask?.title)
+              : undefined
+          }
+        />
+      )}
       <UpdateBanner />
       <JobDock />
       <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -416,6 +434,7 @@ export const App: React.FC = () => {
       </div>
       <div style={{ display: activeView === 'calibration' ? 'none' : 'contents' }}>
       <>
+      {!taskWindowId && (
       <WorkspaceSidebar
         activeView={activeView}
         composerMode={composerMode}
@@ -455,14 +474,17 @@ export const App: React.FC = () => {
         activeProfileLabel={activeProfile?.label}
         onOpenSettings={() => openSettingsAt('llm')}
       />
+      )}
       {/* 中间对话主面板：轻页面 Tab 化（并存挂载，切换不卸载） */}
       <main className="flex-1 min-w-0 flex flex-col h-full bg-canvas relative">
-        <PageTabs
-          openPages={openPages}
-          activeView={activeView}
-          onSelect={(view) => setActiveView(view)}
-          onClose={closePage}
-        />
+        {!taskWindowId && (
+          <PageTabs
+            openPages={openPages}
+            activeView={activeView}
+            onSelect={(view) => setActiveView(view)}
+            onClose={closePage}
+          />
+        )}
         {/* 工具箱 */}
         <div hidden={activeView !== 'toolbox'} className="flex-1 min-h-0 flex flex-col">
           <ToolboxPanel
@@ -546,7 +568,7 @@ export const App: React.FC = () => {
             onStopAiPrompt={() => activeTaskId && void stopTask(activeTaskId)}            onSelectTask={(id) => void selectTask(id)}
           /></React.Suspense></ErrorBoundary>
         </div>
-        {activeView !== 'toolbox' && activeView !== 'library' && activeView !== 'regulation-library' && activeView !== 'projects' && activeView !== 'canvas' && (isHomeEmpty ? (
+        {activeView !== 'toolbox' && activeView !== 'library' && activeView !== 'regulation-library' && activeView !== 'projects' && activeView !== 'canvas' && (isHomeEmpty && !taskWindowId ? (
           <HomeView
             headline={headline}
             composerMode={composerMode}

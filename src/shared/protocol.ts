@@ -1,6 +1,7 @@
 import type { SelectedMcpConnector } from './mcp'
 import type { TurnUsageStats } from './protocolUsage'
 import type {
+  AgentAttachment,
   AgentToolAction,
   AskQuestion,
   AuthorizationRequestContext,
@@ -327,6 +328,18 @@ export type RuntimeInbound =
       negativePrompt?: string
       /** 参考图绝对路径（主进程已按读路径授权校验）；非空时按图生图执行 */
       refPaths?: string[]
+      /** 生成模式：image=普通生图（缺省）；其余为第二批画布生成节点 */
+      mode?: import('./imageTaskPresets').GenerateMode
+      /** 高清放大倍率（2 / 4）与是否锐化增强 */
+      upscaleFactor?: number
+      upscaleSharpen?: boolean
+      /** 风格迁移预设 id（灯光/风格） */
+      stylePreset?: string
+      /** 多角度机位 id 列表（见 @shared/imageTaskPresets ANGLE_PRESETS） */
+      angles?: string[]
+      /** 分镜格数（1-6）与是否自动拼图 */
+      storyboardShots?: number
+      storyboardCollage?: boolean
       preferredImageChannelId?: string
       imageGenConfig?: ImageGenConfig
       modelProfile?: ModelProviderProfile
@@ -356,10 +369,27 @@ export type RuntimeOutbound =
       /** 实际送出的参考图张数（小于 requestedRefCount 即发生能力降级） */
       usedRefCount?: number
       requestedRefCount?: number
+      /** 模式执行补充说明（高清放大尺寸、分镜拼图结果、渠道降级等） */
+      note?: string
       error?: string
     }
   | { type: 'distill_done'; requestId: string; projectId: string; ok: boolean; updated: boolean } | { type: 'force_compact_done'; requestId: string; threadId: string; ok: boolean; compacted: boolean; archivePath?: string; reason?: string } | { type: 'side_answer'; requestId: string; threadId: string; ok: boolean; text?: string; error?: string } | { type: 'outbound_request'; url: string; method: string }
   | { type: 'newchat'; requestId: string; threadId: string; title: string }
+  /** 某窗口发起的新一轮用户消息：广播给其它窗口，让多窗口（含任务独立窗口）保持同一会话视图 */
+  | {
+      type: 'user_turn'
+      requestId: string
+      threadId: string
+      text: string
+      attachments?: AgentAttachment[]
+      annotations?: ModelAnnotationRef[]
+      conversationRefs?: ConversationRef[]
+      mcp?: SelectedMcpConnector[]
+      sceneParam?: SceneParam
+      createdAt: number
+    }
+  /** btw 侧问加入主对话（其它窗口发起）：只追加一条用户消息，不新起助手回合 */
+  | { type: 'steer_turn'; requestId: string; threadId: string; text: string; createdAt: number }
   | { type: 'token'; requestId: string; threadId: string; delta: string }
   | { type: 'reasoning'; requestId: string; threadId: string; delta: string }
   | {
