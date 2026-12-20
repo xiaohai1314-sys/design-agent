@@ -499,6 +499,33 @@ export const CanvasBoardView: React.FC<CanvasBoardViewProps> = ({
                     ].slice(0, 2))
                 : undefined
             }
+            onFusion={
+              menuNode
+                ? () =>
+                    quickGenerate('fusion', [
+                      menuNode,
+                      ...selectedImages.filter((n) => n.id !== menuNode.id)
+                    ].slice(0, 4))
+                : undefined
+            }
+            onBlend={
+              menuNode
+                ? () =>
+                    quickGenerate('blend', [
+                      menuNode,
+                      ...selectedImages.filter((n) => n.id !== menuNode.id)
+                    ].slice(0, 4))
+                : undefined
+            }
+            onChannelTransfer={
+              menuNode
+                ? () =>
+                    quickGenerate('channelTransfer', [
+                      menuNode,
+                      ...selectedImages.filter((n) => n.id !== menuNode.id)
+                    ].slice(0, 2))
+                : undefined
+            }
           />
         )}
 

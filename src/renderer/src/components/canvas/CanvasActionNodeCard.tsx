@@ -1,5 +1,22 @@
 import React, { useState } from 'react'
-import { Box, Clapperboard, Film, Layers, Maximize2, Orbit, Palette, Play, Sparkles } from 'lucide-react'
+import {
+  ArrowLeftRight,
+  Blend,
+  Box,
+  Boxes,
+  Clapperboard,
+  Combine,
+  Eraser,
+  Film,
+  Layers,
+  Maximize2,
+  Orbit,
+  PaintBucket,
+  Palette,
+  Play,
+  Sparkles,
+  Zap
+} from 'lucide-react'
 import type { AgentAttachment } from '@shared/protocol'
 import { generateModeMeta, normalizeGenerateMode } from '@shared/imageTaskPresets'
 import { CanvasGenerateControls } from './CanvasGenerateControls'
@@ -19,7 +36,8 @@ export const CanvasActionNodeCard: React.FC<{
   const isVideo = node.type === 'videoGen'
   const mode = isGenerate ? normalizeGenerateMode(node.generateMode) : 'image'
   const modeMeta = generateModeMeta(mode)
-  const isUpscale = isGenerate && mode === 'upscale'
+  const isPromptless =
+    isGenerate && (mode === 'upscale' || mode === 'blend' || mode === 'channelTransfer')
   const [toolNotice, setToolNotice] = useState<string | null>(null)
   const ModeIcon =
     mode === 'upscale'
@@ -32,7 +50,21 @@ export const CanvasActionNodeCard: React.FC<{
             ? Orbit
             : mode === 'storyboard'
               ? Film
-              : Sparkles
+              : mode === 'fusion'
+                ? Combine
+                : mode === 'blend'
+                  ? Blend
+                  : mode === 'channelTransfer'
+                    ? ArrowLeftRight
+                    : mode === 'modelPurify'
+                      ? Eraser
+                      : mode === 'quickRender'
+                        ? Zap
+                        : mode === 'planColorize'
+                          ? PaintBucket
+                          : mode === 'furnitureThreeView'
+                            ? Boxes
+                            : Sparkles
   const refText = isVideo
     ? refCount > 0
       ? node.videoBatch && refCount > 1
@@ -66,7 +98,7 @@ export const CanvasActionNodeCard: React.FC<{
           {node.title || (isGenerate ? modeMeta.title : isVideo ? '视频节点' : '建模节点')}
         </span>
       </div>
-      {isUpscale ? (
+      {isPromptless ? (
         <div className="flex-1 px-2.5 py-2 text-[11px] text-muted-ink leading-relaxed">
           {modeMeta.hint}
         </div>

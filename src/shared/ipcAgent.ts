@@ -149,7 +149,7 @@ export interface DirectImagePayload {
   imageChannelId?: string
   /** 参考图（画布上游图片节点）：有值时走图生图，按渠道 maxRefImages 裁剪 */
   refPaths?: string[]
-  /** 生成模式：image=普通生图（缺省）；upscale/layerSplit/styleTransfer/multiAngle/storyboard */
+  /** 生成模式：image=普通生图（缺省）；其余为画布生成节点模式（第二批 + 可选项 6） */
   mode?: import('./imageTaskPresets').GenerateMode
   upscaleFactor?: number
   upscaleSharpen?: boolean
@@ -157,6 +157,14 @@ export interface DirectImagePayload {
   angles?: string[]
   storyboardShots?: number
   storyboardCollage?: boolean
+  /** 叠加混合：混合模式与不透明度（0-100） */
+  blendMode?: string
+  blendOpacity?: number
+  /** 通道迁移：迁移模式与强度（0-100） */
+  channelMode?: string
+  channelStrength?: number
+  /** 平面填色配色预设 id */
+  planPalette?: string
   /** 默认权限模式下渲染端已取得用户确认；完全访问模式下忽略 */
   approved?: boolean
 }

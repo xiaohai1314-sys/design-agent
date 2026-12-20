@@ -6,11 +6,17 @@ import { composeRenderParams } from '../../renderParams'
 import { confirmInApp } from './canvasConfirm'
 import { markRecipeDone, registerRecipe } from '../../imageRecipeTracker'
 import {
+  clampBlendOpacity,
+  clampChannelStrength,
   clampStoryboardShots,
   generateModeMeta,
   hasStyleTransferInput,
+  modeMinRefs,
   normalizeAngles,
+  normalizeBlendMode,
+  normalizeChannelMode,
   normalizeGenerateMode,
+  normalizePlanPalette,
   stylePresetById
 } from '@shared/imageTaskPresets'
 
@@ -84,9 +90,13 @@ export async function runDirectImageNode(
   const mode = normalizeGenerateMode(node.generateMode)
   const modeMeta = generateModeMeta(mode)
   if (mode !== 'image') {
-    const needsBase = mode === 'upscale' || mode === 'layerSplit' || mode === 'styleTransfer' || mode === 'multiAngle'
-    if (needsBase && refPaths.length === 0) {
-      setNotice(`${modeMeta.label}需要先把一张图片连入节点左侧`)
+    const minRefs = modeMinRefs(mode)
+    if (minRefs > 0 && refPaths.length < minRefs) {
+      setNotice(
+        minRefs >= 2
+          ? `${modeMeta.label}需要先连入至少 ${minRefs} 张图片`
+          : `${modeMeta.label}需要先把一张图片连入节点左侧`
+      )
       return { ok: false, created: [] }
     }
     if (
@@ -160,7 +170,7 @@ export async function runDirectImageNode(
           upscaleSharpen: node.upscaleSharpen !== false
         }
       : {}),
-    ...(mode === 'styleTransfer'
+    ...(mode === 'styleTransfer' || mode === 'quickRender'
       ? { stylePreset: stylePresetById(node.stylePreset)?.id }
       : {}),
     ...(mode === 'multiAngle' ? { angles: normalizeAngles(node.angles) } : {}),
@@ -169,7 +179,20 @@ export async function runDirectImageNode(
           storyboardShots: clampStoryboardShots(node.storyboardShots),
           storyboardCollage: node.storyboardCollage !== false
         }
-      : {})
+      : {}),
+    ...(mode === 'blend'
+      ? {
+          blendMode: normalizeBlendMode(node.blendMode),
+          blendOpacity: clampBlendOpacity(node.blendOpacity)
+        }
+      : {}),
+    ...(mode === 'channelTransfer'
+      ? {
+          channelMode: normalizeChannelMode(node.channelMode),
+          channelStrength: clampChannelStrength(node.channelStrength)
+        }
+      : {}),
+    ...(mode === 'planColorize' ? { planPalette: normalizePlanPalette(node.planPalette) } : {})
   }
   try {
     let r = await directApi(payload)

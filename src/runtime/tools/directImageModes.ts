@@ -2,24 +2,39 @@ import { existsSync, readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { ImageGenChannel, RuntimeInbound } from '@shared/protocol'
 import {
+  FURNITURE_VIEWS,
   anglePresetById,
+  blendModeLabel,
+  buildFusionPrompt,
+  buildFurnitureViewPrompt,
   buildLayerSplitPrompts,
+  buildModelPurifyPrompt,
   buildMultiAnglePrompt,
+  buildPlanColorizePrompt,
+  buildQuickRenderPrompt,
   buildStoryboardShotPrompt,
   buildStyleTransferPrompt,
+  channelModeLabel,
+  clampBlendOpacity,
+  clampChannelStrength,
   clampStoryboardShots,
   normalizeAngles,
+  normalizeBlendMode,
+  normalizeChannelMode,
+  planPaletteById,
   stylePresetById
 } from '@shared/imageTaskPresets'
 import { runImageWithChannelChain, sanitizeImageName } from './imageGenerateCore'
 import type { ImageRunRequest } from './imageChannelExec'
 import { upscaleImageBuffer } from './imageUpscale'
 import { composeGridBuffers } from './imageCollage'
+import { composeBlendBuffers, composeChannelTransferBuffers } from './imageBlend'
 
 /**
- * 画布生成节点（第二批）的运行时执行：
- * 高清放大（本地 Lanczos）、图层分解、灯光/风格迁移与风格复刻、多角度一致性、分镜拼图。
- * 除高清放大外均走既有生图渠道降级链（runImageWithChannelChain），与直连出图共用一套渠道能力处理。
+ * 画布生成节点的运行时执行：
+ * 第二批：高清放大（本地 Lanczos）、图层分解、灯光/风格迁移与风格复刻、多角度一致性、分镜拼图；
+ * 可选项 6：多图融合、叠加混合（本地像素）、通道迁移（本地像素）、模型净化、一键渲染、平面填色、家具三视图。
+ * 除本地模式（高清放大 / 叠加混合 / 通道迁移）外均走既有生图渠道降级链（runImageWithChannelChain）。
  */
 
 export type DirectImageMsg = Extract<RuntimeInbound, { type: 'direct_image' }>
@@ -70,6 +85,23 @@ function requireBaseImage(ctx: DirectImageModeContext, label: string): string {
   const base = refs[0]
   if (!existsSync(base)) throw new Error(`底图不存在：${base}`)
   return base
+}
+
+function requireRefImages(ctx: DirectImageModeContext, label: string, min = 2): string[] {
+  const refs = refPathsOf(ctx)
+  if (refs.length < min) throw new Error(`${label}需要先连入至少 ${min} 张图片`)
+  for (const p of refs) {
+    if (!existsSync(p)) throw new Error(`参考图不存在：${p}`)
+  }
+  return refs
+}
+
+function readImageFile(path: string, label: string): Buffer {
+  try {
+    return readFileSync(path)
+  } catch (err) {
+    throw new Error(`无法读取${label}：${err instanceof Error ? err.message : String(err)}`)
+  }
 }
 
 function stampSuffix(): string {
@@ -277,6 +309,222 @@ export async function runStoryboardMode(ctx: DirectImageModeContext): Promise<Di
     model: last.model,
     usedRefCount: last.usedRefCount,
     requestedRefCount: refs.length,
+    note: notes.join('；')
+  }
+}
+
+/** 多图融合：把 2 张及以上参考图的元素自然融合成一张新图 */
+export async function runFusionMode(ctx: DirectImageModeContext): Promise<DirectImageModeResult> {
+  const refs = requireRefImages(ctx, '多图融合', 2)
+  const prompt = buildFusionPrompt({ refCount: refs.length, userPrompt: ctx.msg.prompt })
+  const hit = await runChain(ctx, {
+    kind: 'edit',
+    prompt,
+    refPaths: refs,
+    size: ctx.msg.size
+  })
+  ctx.signal.throwIfAborted()
+  const path = ctx.save(
+    hit.buf,
+    `多图融合_${refs.length}图_${stampSuffix()}`,
+    'direct_image_fusion',
+    prompt
+  )
+  const notes = [`已融合 ${refs.length} 张参考图`]
+  if (hit.usedRefCount < refs.length) {
+    notes.push(`当前渠道只接收 ${hit.usedRefCount} 张参考图，其余参考图未生效`)
+  }
+  return {
+    paths: [path],
+    channelName: hit.channel.name,
+    model: hit.model,
+    usedRefCount: hit.usedRefCount,
+    requestedRefCount: refs.length,
+    note: notes.join('；')
+  }
+}
+
+/** 叠加混合：本地像素混合，第 1 张为底图，后续图片按混合模式与不透明度依次叠加 */
+export async function runBlendMode(ctx: DirectImageModeContext): Promise<DirectImageModeResult> {
+  const refs = requireRefImages(ctx, '叠加混合', 2)
+  const mode = normalizeBlendMode(ctx.msg.blendMode)
+  const opacityPct = clampBlendOpacity(ctx.msg.blendOpacity)
+  const bufs = refs.map((p) => readImageFile(p, '图片'))
+  const res = composeBlendBuffers(bufs, { mode, opacity: opacityPct / 100 })
+  const label = blendModeLabel(mode)
+  const path = ctx.save(
+    res.buf,
+    `叠加混合_${label}_${opacityPct}%_${stampSuffix()}`,
+    'direct_image_blend',
+    `叠加混合 ${label} ${opacityPct}%`
+  )
+  return {
+    paths: [path],
+    channelName: '本地像素混合',
+    model: `${label} ${opacityPct}%`,
+    usedRefCount: refs.length,
+    requestedRefCount: refs.length,
+    note: `已把 ${refs.length} 张图叠加为 ${res.width}×${res.height}（${label}，不透明度 ${opacityPct}%）`
+  }
+}
+
+/** 通道迁移：本地像素处理，把第 2 张图的色彩 / 明暗 / RGB 通道迁移到底图 */
+export async function runChannelTransferMode(
+  ctx: DirectImageModeContext
+): Promise<DirectImageModeResult> {
+  const refs = requireRefImages(ctx, '通道迁移', 2)
+  const mode = normalizeChannelMode(ctx.msg.channelMode)
+  const strengthPct = clampChannelStrength(ctx.msg.channelStrength)
+  const res = composeChannelTransferBuffers(
+    readImageFile(refs[0], '底图'),
+    readImageFile(refs[1], '通道源图'),
+    { mode, strength: strengthPct / 100 }
+  )
+  const label = channelModeLabel(mode)
+  const path = ctx.save(
+    res.buf,
+    `通道迁移_${label}_${strengthPct}%_${stampSuffix()}`,
+    'direct_image_channel_transfer',
+    `通道迁移 ${label} ${strengthPct}%`
+  )
+  const notes = [`已把第 2 张图的${label}迁移到底图，输出 ${res.width}×${res.height}（强度 ${strengthPct}%）`]
+  if (refs.length > 2) notes.push('仅使用前 2 张图（底图 + 通道源）')
+  return {
+    paths: [path],
+    channelName: '本地通道迁移',
+    model: `${label} ${strengthPct}%`,
+    usedRefCount: 2,
+    requestedRefCount: 2,
+    note: notes.join('；')
+  }
+}
+
+/** 模型净化：清理模型 / 白模截图中的标注、文字、水印与杂物，保留几何与视角 */
+export async function runModelPurifyMode(
+  ctx: DirectImageModeContext
+): Promise<DirectImageModeResult> {
+  const base = requireBaseImage(ctx, '模型净化')
+  const prompt = buildModelPurifyPrompt(ctx.msg.prompt)
+  const hit = await runChain(ctx, {
+    kind: 'edit',
+    prompt,
+    refPaths: [base],
+    size: ctx.msg.size
+  })
+  ctx.signal.throwIfAborted()
+  const path = ctx.save(hit.buf, `模型净化_${stampSuffix()}`, 'direct_image_model_purify', prompt)
+  return {
+    paths: [path],
+    channelName: hit.channel.name,
+    model: hit.model,
+    usedRefCount: hit.usedRefCount,
+    requestedRefCount: 1,
+    note: '已清理标注 / 杂物并保留模型几何与视角'
+  }
+}
+
+/** 一键渲染：把白模 / 线稿 / 草图渲染为写实效果图，可选灯光 / 风格预设 */
+export async function runQuickRenderMode(
+  ctx: DirectImageModeContext
+): Promise<DirectImageModeResult> {
+  const base = requireBaseImage(ctx, '一键渲染')
+  const preset = stylePresetById(ctx.msg.stylePreset)
+  const prompt = buildQuickRenderPrompt({ presetId: ctx.msg.stylePreset, userPrompt: ctx.msg.prompt })
+  const hit = await runChain(ctx, {
+    kind: 'edit',
+    prompt,
+    refPaths: [base],
+    size: ctx.msg.size
+  })
+  ctx.signal.throwIfAborted()
+  const label = preset?.label ?? '自定义'
+  const path = ctx.save(hit.buf, `一键渲染_${label}_${stampSuffix()}`, 'direct_image_quick_render', prompt)
+  return {
+    paths: [path],
+    channelName: hit.channel.name,
+    model: hit.model,
+    usedRefCount: hit.usedRefCount,
+    requestedRefCount: 1,
+    note: preset ? `已按「${preset.label}」渲染为写实效果图` : '已渲染为写实效果图'
+  }
+}
+
+/** 平面填色：保持线稿、墙线与标注不变，为房间与家具填充配色 */
+export async function runPlanColorizeMode(
+  ctx: DirectImageModeContext
+): Promise<DirectImageModeResult> {
+  const base = requireBaseImage(ctx, '平面填色')
+  const palette = planPaletteById(ctx.msg.planPalette)
+  const prompt = buildPlanColorizePrompt({
+    paletteId: ctx.msg.planPalette,
+    userPrompt: ctx.msg.prompt
+  })
+  const hit = await runChain(ctx, {
+    kind: 'edit',
+    prompt,
+    refPaths: [base],
+    size: ctx.msg.size
+  })
+  ctx.signal.throwIfAborted()
+  const label = palette?.label ?? '自动配色'
+  const path = ctx.save(hit.buf, `平面填色_${label}_${stampSuffix()}`, 'direct_image_plan_colorize', prompt)
+  return {
+    paths: [path],
+    channelName: hit.channel.name,
+    model: hit.model,
+    usedRefCount: hit.usedRefCount,
+    requestedRefCount: 1,
+    note: `已按「${label}」完成平面填色，保留原有线稿与标注`
+  }
+}
+
+/** 家具三视图：依次生成正视 / 侧视 / 俯视三视图，并自动拼成三视图版面 */
+export async function runFurnitureThreeViewMode(
+  ctx: DirectImageModeContext
+): Promise<DirectImageModeResult> {
+  const base = requireBaseImage(ctx, '家具三视图')
+  const stamp = stampSuffix()
+  const bufs: Buffer[] = []
+  const paths: string[] = []
+  const labels: string[] = []
+  let last: ChainHit | null = null
+  for (const view of FURNITURE_VIEWS) {
+    ctx.signal.throwIfAborted()
+    const prompt = buildFurnitureViewPrompt(view.id, ctx.msg.prompt)
+    const hit = await runChain(ctx, {
+      kind: 'edit',
+      prompt,
+      refPaths: [base],
+      size: ctx.msg.size
+    })
+    last = hit
+    bufs.push(hit.buf)
+    labels.push(view.label)
+    paths.push(
+      ctx.save(hit.buf, `三视图_${view.label}_${stamp}`, 'direct_image_furniture_three_view', prompt)
+    )
+  }
+  if (!last) throw new Error('家具三视图未返回结果')
+  const notes = [`已生成 ${labels.join('、')}`]
+  try {
+    const sheet = composeGridBuffers(bufs, { cols: 3, label: '家具三视图' })
+    const sheetPath = ctx.save(
+      sheet.buf,
+      `家具三视图_${stamp}`,
+      'direct_image_furniture_three_view_sheet',
+      ctx.msg.prompt ?? '家具三视图'
+    )
+    paths.push(sheetPath)
+    notes.push(`已拼成 ${sheet.width}×${sheet.height} 三视图版面`)
+  } catch (err) {
+    notes.push(`拼版跳过：${err instanceof Error ? err.message : String(err)}`)
+  }
+  return {
+    paths,
+    channelName: last.channel.name,
+    model: last.model,
+    usedRefCount: last.usedRefCount,
+    requestedRefCount: 1,
     note: notes.join('；')
   }
 }

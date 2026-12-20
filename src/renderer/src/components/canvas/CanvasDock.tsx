@@ -1,8 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
+  ArrowLeftRight,
+  Blend,
   Box,
+  Boxes,
   ChevronDown,
   Clapperboard,
+  Combine,
+  Eraser,
   Film,
   Images,
   Layers,
@@ -11,12 +16,14 @@ import {
   Maximize2,
   MoreHorizontal,
   Orbit,
+  PaintBucket,
   Palette,
   Play,
   Plus,
   Search,
   Sparkles,
-  StickyNote
+  StickyNote,
+  Zap
 } from 'lucide-react'
 import clsx from 'clsx'
 import { GENERATE_MODE_LIST, type GenerateMode } from '@shared/imageTaskPresets'
@@ -143,7 +150,14 @@ export const CanvasDock: React.FC<CanvasDockProps> = ({
     layerSplit: <Layers className="w-3.5 h-3.5" />,
     styleTransfer: <Palette className="w-3.5 h-3.5" />,
     multiAngle: <Orbit className="w-3.5 h-3.5" />,
-    storyboard: <Film className="w-3.5 h-3.5" />
+    storyboard: <Film className="w-3.5 h-3.5" />,
+    fusion: <Combine className="w-3.5 h-3.5" />,
+    blend: <Blend className="w-3.5 h-3.5" />,
+    channelTransfer: <ArrowLeftRight className="w-3.5 h-3.5" />,
+    modelPurify: <Eraser className="w-3.5 h-3.5" />,
+    quickRender: <Zap className="w-3.5 h-3.5" />,
+    planColorize: <PaintBucket className="w-3.5 h-3.5" />,
+    furnitureThreeView: <Boxes className="w-3.5 h-3.5" />
   }
 
   // 实测定位宿主（视口）宽度驱动收纳；坞自身宽度不影响视口，无反馈环
@@ -295,7 +309,7 @@ export const CanvasDock: React.FC<CanvasDockProps> = ({
             <button
               type="button"
               onClick={() => setGenMenuOpen((v) => !v)}
-              title="更多生成节点（高清放大 / 图层分解 / 风格迁移 / 多角度 / 分镜拼图）"
+              title="更多生成节点（高清放大 / 图层分解 / 风格迁移 / 多角度 / 分镜拼图 / 多图融合 / 叠加混合 / 通道迁移 / 模型净化 / 一键渲染 / 平面填色 / 家具三视图）"
               className="inline-flex items-center p-1 -ml-1 rounded-full text-white/85 hover:text-white hover:bg-brand-hover cursor-pointer transition-colors"
             >
               <ChevronDown className="w-3.5 h-3.5" />
@@ -308,7 +322,7 @@ export const CanvasDock: React.FC<CanvasDockProps> = ({
                   className="fixed inset-0 z-30 cursor-default"
                   onClick={() => setGenMenuOpen(false)}
                 />
-                <div className="absolute left-0 bottom-full z-40 mb-2 w-64 rounded-card border border-line bg-elevated py-1 shadow-xl">
+                <div className="absolute left-0 bottom-full z-40 mb-2 w-64 max-h-[60vh] overflow-y-auto rounded-card border border-line bg-elevated py-1 shadow-xl">
                   {GENERATE_MODE_LIST.map((m) => (
                     <button
                       key={m.id}

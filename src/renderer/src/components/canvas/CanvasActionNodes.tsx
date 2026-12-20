@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentAttachment, Deliverable } from '@shared/protocol'
 import {
   generateModeMeta,
+  hasStyleTransferInput,
+  modeMinRefs,
   normalizeGenerateMode,
-  stylePresetById,
   type GenerateMode
 } from '@shared/imageTaskPresets'
 import { hasPanoramaSegment } from '../../panorama'
@@ -210,15 +211,24 @@ export function useCanvasNodeRun(deps: CanvasNodeRunDeps): {
         } else {
           const meta = generateModeMeta(mode)
           const imageRefs = refs.filter((a) => a.kind === 'image')
-          if (
-            (mode === 'upscale' || mode === 'layerSplit' || mode === 'styleTransfer' || mode === 'multiAngle') &&
-            imageRefs.length === 0
-          ) {
-            setNotice(`${meta.label}需要先把一张图片连入节点左侧`)
+          const minRefs = modeMinRefs(mode)
+          if (minRefs > 0 && imageRefs.length < minRefs) {
+            setNotice(
+              minRefs >= 2
+                ? `${meta.label}需要先连入至少 ${minRefs} 张图片`
+                : `${meta.label}需要先把一张图片连入节点左侧`
+            )
             return false
           }
-          if (mode === 'styleTransfer' && !(node.prompt ?? '').trim() && !stylePresetById(node.stylePreset)) {
-            setNotice('先在风格迁移节点里选择灯光/风格预设或填写提示词')
+          if (
+            mode === 'styleTransfer' &&
+            !hasStyleTransferInput({
+              prompt: node.prompt,
+              stylePreset: node.stylePreset,
+              refCount: imageRefs.length
+            })
+          ) {
+            setNotice('选择灯光/风格预设、填写提示词，或连入两张图（底图 + 风格参考图）做风格复刻')
             return false
           }
           if (mode === 'storyboard' && !(node.prompt ?? '').trim()) {

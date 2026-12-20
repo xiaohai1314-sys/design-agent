@@ -1,5 +1,6 @@
 /**
- * 画布生成节点（第二批：高清放大 / 图层分解 / 灯光与风格迁移 / 多角度 / 分镜拼图）
+ * 画布生成节点（第二批：高清放大 / 图层分解 / 灯光与风格迁移 / 多角度 / 分镜拼图；
+ * 可选项 6：多图融合 / 叠加混合 / 通道迁移 / 模型净化 / 一键渲染 / 平面填色 / 家具三视图）
  * 的模式与预设定义：渲染层（节点表单、运行文本）与运行时（direct_image 执行）共用，
  * 避免两边各写一套标签与提示词导致口径漂移。
  */
@@ -11,6 +12,13 @@ export type GenerateMode =
   | 'styleTransfer'
   | 'multiAngle'
   | 'storyboard'
+  | 'fusion'
+  | 'blend'
+  | 'channelTransfer'
+  | 'modelPurify'
+  | 'quickRender'
+  | 'planColorize'
+  | 'furnitureThreeView'
 
 export interface GenerateModeMeta {
   id: GenerateMode
@@ -90,6 +98,76 @@ export const GENERATE_MODE_LIST: GenerateModeMeta[] = [
     requiresRef: false,
     allowsRef: true,
     refHint: '参考图'
+  },
+  {
+    id: 'fusion',
+    label: '多图融合',
+    title: '多图融合',
+    hint: '连入 2 张及以上参考图，按提示词把各图元素融合成一张新图',
+    placeholder: '可选：说明各参考图要保留 / 融合的内容（如：图1的空间 + 图2的家具 + 图3的配色）…',
+    requiresRef: true,
+    allowsRef: true,
+    refHint: '参考图（至少 2 张）'
+  },
+  {
+    id: 'blend',
+    label: '叠加混合',
+    title: '叠加混合',
+    hint: '以第 1 张为底图，把后续图片按混合模式与不透明度叠加（本地像素混合，不调用生图渠道）',
+    placeholder: '',
+    requiresRef: true,
+    allowsRef: true,
+    refHint: '图片（第 1 张为底图）'
+  },
+  {
+    id: 'channelTransfer',
+    label: '通道迁移',
+    title: '通道迁移',
+    hint: '以第 1 张为底图，把第 2 张图的色彩 / 明暗通道迁移到底图（本地像素处理）',
+    placeholder: '',
+    requiresRef: true,
+    allowsRef: true,
+    refHint: '图片（第 1 张底图 + 第 2 张通道源）'
+  },
+  {
+    id: 'modelPurify',
+    label: '模型净化',
+    title: '模型净化',
+    hint: '清理模型 / 白模截图中的标注、尺寸线、文字、水印与杂物，保留几何与视角',
+    placeholder: '可选：补充要清理的内容（如：去掉尺寸标注和右侧工具栏）…',
+    requiresRef: true,
+    allowsRef: true,
+    refHint: '底图'
+  },
+  {
+    id: 'quickRender',
+    label: '一键渲染',
+    title: '一键渲染',
+    hint: '把白模 / 线稿 / 草图一键渲染为写实效果图，可选灯光 / 风格预设',
+    placeholder: '可选：补充材质、灯光与氛围要求…',
+    requiresRef: true,
+    allowsRef: true,
+    refHint: '底图'
+  },
+  {
+    id: 'planColorize',
+    label: '平面填色',
+    title: '平面填色',
+    hint: '保持平面图线稿、墙线与标注不变，为房间、地面与家具填充配色',
+    placeholder: '可选：补充配色或各房间功能色要求…',
+    requiresRef: true,
+    allowsRef: true,
+    refHint: '底图'
+  },
+  {
+    id: 'furnitureThreeView',
+    label: '家具三视图',
+    title: '家具三视图',
+    hint: '基于家具参考图生成正视 / 侧视 / 俯视三视图，并自动拼成三视图版面',
+    placeholder: '可选：补充家具材质、比例或细节要求…',
+    requiresRef: true,
+    allowsRef: true,
+    refHint: '底图'
   }
 ]
 
@@ -105,6 +183,24 @@ export function normalizeGenerateMode(raw: unknown): GenerateMode {
 
 export function generateModeMeta(mode: unknown): GenerateModeMeta {
   return GENERATE_MODE_MAP[normalizeGenerateMode(mode)]
+}
+
+const TWO_REF_MODES = new Set<GenerateMode>(['fusion', 'blend', 'channelTransfer'])
+const ONE_REF_MODES = new Set<GenerateMode>([
+  'upscale',
+  'layerSplit',
+  'styleTransfer',
+  'multiAngle',
+  'modelPurify',
+  'quickRender',
+  'planColorize',
+  'furnitureThreeView'
+])
+
+/** 各生成模式最少需要的参考图张数（渲染层前置校验与主进程校验共用同一口径） */
+export function modeMinRefs(mode: unknown): number {
+  const m = normalizeGenerateMode(mode)
+  return TWO_REF_MODES.has(m) ? 2 : ONE_REF_MODES.has(m) ? 1 : 0
 }
 
 // ---------- 灯光 / 风格预设 ----------
@@ -325,5 +421,180 @@ export function buildStoryboardShotPrompt(params: {
   return (
     `分镜脚本第 ${params.shotIndex + 1}/${params.shots} 格，镜头：${camera}。画面内容：${desc}。` +
     `${consistency}电影感横幅构图，单幅完整画面，不要出现文字、水印或分格边框。`
+  )
+}
+
+// ---------- 可选项 6：叠加混合 / 通道迁移参数 ----------
+
+export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay'
+
+export const BLEND_MODES: { id: BlendMode; label: string }[] = [
+  { id: 'normal', label: '正常' },
+  { id: 'multiply', label: '正片叠底' },
+  { id: 'screen', label: '滤色' },
+  { id: 'overlay', label: '叠加' }
+]
+
+export function normalizeBlendMode(raw: unknown): BlendMode {
+  return BLEND_MODES.some((m) => m.id === raw) ? (raw as BlendMode) : 'normal'
+}
+
+export function blendModeLabel(id: unknown): string {
+  const mode = normalizeBlendMode(id)
+  return BLEND_MODES.find((m) => m.id === mode)?.label ?? '正常'
+}
+
+/** 不透明度百分比：缺省 50，限制在 0-100 的整数 */
+export function clampBlendOpacity(raw: unknown): number {
+  const n = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 50
+  return Math.max(0, Math.min(100, n))
+}
+
+export type ChannelTransferMode = 'color' | 'luma' | 'rgb'
+
+export const CHANNEL_TRANSFER_MODES: { id: ChannelTransferMode; label: string; hint: string }[] = [
+  { id: 'color', label: '色彩通道', hint: '保留底图明暗，迁移通道源图的色相与饱和度' },
+  { id: 'luma', label: '明度通道', hint: '保留底图颜色，迁移通道源图的明暗与光影分布' },
+  { id: 'rgb', label: 'RGB 通道', hint: '按强度直接混合通道源图的 RGB 三通道' }
+]
+
+export function normalizeChannelMode(raw: unknown): ChannelTransferMode {
+  return CHANNEL_TRANSFER_MODES.some((m) => m.id === raw)
+    ? (raw as ChannelTransferMode)
+    : 'color'
+}
+
+export function channelModeLabel(id: unknown): string {
+  const mode = normalizeChannelMode(id)
+  return CHANNEL_TRANSFER_MODES.find((m) => m.id === mode)?.label ?? '色彩通道'
+}
+
+/** 通道迁移强度百分比：缺省 100，限制在 0-100 的整数 */
+export function clampChannelStrength(raw: unknown): number {
+  const n = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 100
+  return Math.max(0, Math.min(100, n))
+}
+
+// ---------- 可选项 6：平面填色配色 / 家具三视图 ----------
+
+export interface PlanPalette {
+  id: string
+  label: string
+  prompt: string
+}
+
+export const PLAN_PALETTES: PlanPalette[] = [
+  {
+    id: 'warm',
+    label: '暖色系',
+    prompt: '以米白、浅木色、暖灰与低饱和橙棕为主，营造温暖舒适的居住氛围'
+  },
+  {
+    id: 'cool',
+    label: '冷色系',
+    prompt: '以浅灰、雾蓝、青绿与冷白为主，清爽克制、层次分明'
+  },
+  {
+    id: 'morandi',
+    label: '莫兰迪',
+    prompt: '以低饱和莫兰迪色系（灰粉、豆绿、雾蓝、燕麦色）为主，柔和统一'
+  },
+  {
+    id: 'mono',
+    label: '黑白灰',
+    prompt: '仅使用黑、白与不同深浅的灰色，用浅灰与深灰区分功能分区'
+  }
+]
+
+export function planPaletteById(id: string | undefined): PlanPalette | undefined {
+  if (!id) return undefined
+  return PLAN_PALETTES.find((p) => p.id === id)
+}
+
+/** 规范化配色 id：只保留已知预设，否则返回 undefined（自动配色） */
+export function normalizePlanPalette(raw: unknown): string | undefined {
+  return typeof raw === 'string' && planPaletteById(raw) ? raw : undefined
+}
+
+export interface FurnitureView {
+  id: 'front' | 'side' | 'top'
+  label: string
+  prompt: string
+}
+
+export const FURNITURE_VIEWS: FurnitureView[] = [
+  {
+    id: 'front',
+    label: '正视图',
+    prompt: '从正前方平视家具，展示家具的宽度与高度方向轮廓'
+  },
+  {
+    id: 'side',
+    label: '侧视图',
+    prompt: '从正侧方平视家具，展示家具的深度与高度方向轮廓，与正视图等高对齐'
+  },
+  {
+    id: 'top',
+    label: '俯视图',
+    prompt: '从正上方俯视家具，展示家具的宽度与深度方向平面轮廓，与正视图等宽对齐'
+  }
+]
+
+// ---------- 可选项 6：运行时提示词组装 ----------
+
+export function buildFusionPrompt(params: { refCount: number; userPrompt?: string }): string {
+  const user = (params.userPrompt ?? '').trim()
+  const refs = Math.max(2, params.refCount)
+  return (
+    `多图融合：以图1为主体与构图基础，综合图1至图${refs}的画面内容，把各参考图的元素、材质、配色与氛围自然融合成一张完整的新图。` +
+    '保持主体结构、比例与透视合理，统一光影与色调，不要简单并排或拼贴，不要出现明显拼接痕迹、文字或水印。' +
+    (user ? `融合要求：${user}。` : '')
+  )
+}
+
+export function buildModelPurifyPrompt(userPrompt?: string): string {
+  const user = (userPrompt ?? '').trim()
+  return (
+    '模型净化：清理参考图中的一切非模型元素，包括尺寸标注、引线、文字、水印、网格线、坐标轴、软件界面、选中框、辅助线与背景杂物；' +
+    '完整保留模型的几何造型、比例、视角、透视与材质结构，补全被标注遮挡的表面，输出干净、光照均匀的模型展示图，不要改变模型造型。' +
+    (user ? `补充清理要求：${user}。` : '')
+  )
+}
+
+export function buildQuickRenderPrompt(params: { presetId?: string; userPrompt?: string }): string {
+  const preset = stylePresetById(params.presetId)
+  const user = (params.userPrompt ?? '').trim()
+  const extra = [preset ? `灯光与风格：${preset.prompt}` : '', user ? `补充要求：${user}` : '']
+    .filter(Boolean)
+    .join('；')
+  const base =
+    '一键渲染：把参考图（白模 / 线稿 / 草图）渲染为照片级写实效果图。严格保持参考图的体块、轮廓、相机视角、构图与空间关系不变，' +
+    '赋予真实可信的材质（木、石材、金属、玻璃、织物等）、自然的光照与阴影、细腻的环境光遮蔽与反射，画面干净、层次丰富，不要新增或删减主要构件'
+  return extra ? `${base}。${extra}。` : `${base}。`
+}
+
+export function buildPlanColorizePrompt(params: { paletteId?: string; userPrompt?: string }): string {
+  const palette = planPaletteById(params.paletteId)
+  const user = (params.userPrompt ?? '').trim()
+  const extra = [
+    palette ? `配色方案（${palette.label}）：${palette.prompt}` : '',
+    user ? `补充要求：${user}` : ''
+  ]
+    .filter(Boolean)
+    .join('；')
+  const base =
+    '平面填色：把参考平面线稿进行彩色填色。严格保持原有墙体、门窗、家具轮廓、尺寸标注、文字与轴线等线条的位置、粗细与清晰度完全不变，' +
+    '不要移动、增删或重绘任何平面构件；只在房间地面、墙体、家具与功能分区内填充协调、低饱和、易于区分的颜色，色块边界干净并贴合原有线条，' +
+    '可叠加轻柔的材质纹理与阴影，整体保持平面图可读性'
+  return extra ? `${base}。${extra}。` : `${base}。`
+}
+
+export function buildFurnitureViewPrompt(viewId: string, userPrompt?: string): string {
+  const view = FURNITURE_VIEWS.find((v) => v.id === viewId) ?? FURNITURE_VIEWS[0]
+  const user = (userPrompt ?? '').trim()
+  return (
+    `家具三视图之${view.label}：以参考图中的家具为唯一对象，保持同一造型、尺寸比例、材质与颜色完全一致，${view.prompt}。` +
+    '正交投影、无透视变形，纯白色背景，居中完整展示整件家具，轮廓清晰、细节准确，不要出现文字、标注、尺寸线、阴影道具或其它物品。' +
+    (user ? `补充要求：${user}。` : '')
   )
 }

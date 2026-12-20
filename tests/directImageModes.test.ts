@@ -20,7 +20,19 @@ function pngBuf(w: number, h: number, v = 128): Buffer {
   return PNG.sync.write(png)
 }
 
+function solidPng(w: number, h: number, r: number, g: number, b: number, a = 255): Buffer {
+  const png = new PNG({ width: w, height: h })
+  for (let i = 0; i < png.data.length; i += 4) {
+    png.data[i] = r
+    png.data[i + 1] = g
+    png.data[i + 2] = b
+    png.data[i + 3] = a
+  }
+  return PNG.sync.write(png)
+}
+
 const OUT_PNG = pngBuf(4, 4, 200)
+let chainBuf: Buffer = OUT_PNG
 
 vi.mock('../src/runtime/tools/imageGenerateCore', () => ({
   resolveCandidateImageChannels: vi.fn(() => candidateChannels),
@@ -28,8 +40,8 @@ vi.mock('../src/runtime/tools/imageGenerateCore', () => ({
     chainCalls.push(params)
     const req = params.req as { refPaths?: string[]; prompt?: string; kind?: string }
     return {
-      buf: OUT_PNG,
-      bufs: [OUT_PNG],
+      buf: chainBuf,
+      bufs: [chainBuf],
       channel: { id: 'c1', name: '渠道' },
       model: 'm1',
       usedRefCount: req.refPaths?.length ?? 0
@@ -48,8 +60,14 @@ const { runDirectImage } = await import('../src/runtime/directImage')
 const dir = mkdtempSync(join(tmpdir(), 'da-direct-modes-'))
 const refA = join(dir, 'base.png')
 const refB = join(dir, 'style.png')
+const refC = join(dir, 'gray100.png')
+const refD = join(dir, 'gray200.png')
+const refRed = join(dir, 'red.png')
 writeFileSync(refA, pngBuf(4, 4, 100))
 writeFileSync(refB, pngBuf(4, 4, 150))
+writeFileSync(refC, solidPng(4, 4, 100, 100, 100))
+writeFileSync(refD, solidPng(4, 4, 200, 200, 200))
+writeFileSync(refRed, solidPng(4, 4, 255, 0, 0))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 const signal = new AbortController().signal
@@ -66,6 +84,7 @@ describe('runDirectImage 生成模式', () => {
   beforeEach(() => {
     chainCalls.length = 0
     saveCalls.length = 0
+    chainBuf = OUT_PNG
     candidateChannels = [{ id: 'c1', name: '渠道' } as ImageGenChannel]
   })
 
@@ -210,5 +229,201 @@ describe('runDirectImage 生成模式', () => {
     await expect(runDirectImage(msg({ mode: 'storyboard' }), signal)).rejects.toThrow(
       '请填写分镜故事'
     )
+  })
+})
+
+describe('runDirectImage 可选项 6 生成模式', () => {
+  beforeEach(() => {
+    chainCalls.length = 0
+    saveCalls.length = 0
+    chainBuf = OUT_PNG
+    candidateChannels = [{ id: 'c1', name: '渠道' } as ImageGenChannel]
+  })
+
+  it('多图融合：把 2 张以上参考图送入 edit 并带融合提示词', async () => {
+    const res = await runDirectImage(
+      msg({ mode: 'fusion', refPaths: [refA, refB], prompt: '客厅 + 卧室' }),
+      signal
+    )
+    expect(chainCalls).toHaveLength(1)
+    const req = chainCalls[0].req as { kind: string; refPaths: string[]; prompt: string }
+    expect(req.kind).toBe('edit')
+    expect(req.refPaths).toEqual([refA, refB])
+    expect(req.prompt).toContain('多图融合')
+    expect(req.prompt).toContain('图2')
+    expect(req.prompt).toContain('客厅 + 卧室')
+    expect(res.paths).toHaveLength(1)
+    expect(res.requestedRefCount).toBe(2)
+    expect(String(saveCalls[0].safeName)).toMatch(/^多图融合_2图_/)
+    expect(String(saveCalls[0].sourceTool)).toBe('direct_image_fusion')
+  })
+
+  it('多图融合：不足 2 张参考图时报错', async () => {
+    await expect(
+      runDirectImage(msg({ mode: 'fusion', refPaths: [refA] }), signal)
+    ).rejects.toThrow('至少 2 张')
+  })
+
+  it('叠加混合：本地像素混合，不调用渠道且无渠道配置也可用', async () => {
+    candidateChannels = []
+    const res = await runDirectImage(
+      msg({ mode: 'blend', refPaths: [refC, refD], blendMode: 'normal', blendOpacity: 50 }),
+      signal
+    )
+    expect(chainCalls).toHaveLength(0)
+    expect(res.channelName).toBe('本地像素混合')
+    expect(res.paths).toHaveLength(1)
+    expect(String(saveCalls[0].safeName)).toMatch(/^叠加混合_正常_50%_/)
+    expect(String(saveCalls[0].sourceTool)).toBe('direct_image_blend')
+    const out = PNG.sync.read((saveCalls[0].bufs as Buffer[])[0])
+    expect(out.width).toBe(4)
+    expect([out.data[0], out.data[1], out.data[2], out.data[3]]).toEqual([150, 150, 150, 255])
+    expect(res.note).toContain('不透明度 50%')
+  })
+
+  it('叠加混合：正片叠底 100% 输出相乘结果', async () => {
+    const res = await runDirectImage(
+      msg({ mode: 'blend', refPaths: [refC, refD], blendMode: 'multiply', blendOpacity: 100 }),
+      signal
+    )
+    expect(chainCalls).toHaveLength(0)
+    expect(String(saveCalls[0].safeName)).toMatch(/^叠加混合_正片叠底_100%_/)
+    const out = PNG.sync.read((saveCalls[0].bufs as Buffer[])[0])
+    // 100 * 200 / 255 = 78.43 -> 78
+    expect([out.data[0], out.data[1], out.data[2]]).toEqual([78, 78, 78])
+    expect(res.note).toContain('正片叠底')
+  })
+
+  it('叠加混合：不足 2 张参考图时报错', async () => {
+    await expect(
+      runDirectImage(msg({ mode: 'blend', refPaths: [refC] }), signal)
+    ).rejects.toThrow('至少 2 张')
+  })
+
+  it('通道迁移：色彩通道本地迁移，保留底图明暗', async () => {
+    candidateChannels = []
+    const res = await runDirectImage(
+      msg({ mode: 'channelTransfer', refPaths: [refC, refRed], channelMode: 'color', channelStrength: 100 }),
+      signal
+    )
+    expect(chainCalls).toHaveLength(0)
+    expect(res.channelName).toBe('本地通道迁移')
+    expect(String(saveCalls[0].safeName)).toMatch(/^通道迁移_色彩通道_100%_/)
+    expect(String(saveCalls[0].sourceTool)).toBe('direct_image_channel_transfer')
+    const out = PNG.sync.read((saveCalls[0].bufs as Buffer[])[0])
+    // 底图灰度 100 明度 + 源图纯红 (明度 76.245) 色差：r 饱和到 255，g/b 100-76.245=23.755 -> 24
+    expect([out.data[0], out.data[1], out.data[2]]).toEqual([255, 24, 24])
+    expect(res.note).toContain('色彩通道')
+    expect(res.note).toContain('强度 100%')
+  })
+
+  it('通道迁移：RGB 通道按强度混合', async () => {
+    const res = await runDirectImage(
+      msg({ mode: 'channelTransfer', refPaths: [refC, refRed], channelMode: 'rgb', channelStrength: 50 }),
+      signal
+    )
+    expect(chainCalls).toHaveLength(0)
+    expect(String(saveCalls[0].safeName)).toMatch(/^通道迁移_RGB 通道_50%_/)
+    const out = PNG.sync.read((saveCalls[0].bufs as Buffer[])[0])
+    // r: 100 + (255-100)*0.5 = 177.5 -> 178；g/b: 100 + (0-100)*0.5 = 50
+    expect([out.data[0], out.data[1], out.data[2]]).toEqual([178, 50, 50])
+  })
+
+  it('通道迁移：不足 2 张参考图时报错', async () => {
+    await expect(
+      runDirectImage(msg({ mode: 'channelTransfer', refPaths: [refC] }), signal)
+    ).rejects.toThrow('至少 2 张')
+  })
+
+  it('模型净化：清理提示词与底图送入 edit', async () => {
+    const res = await runDirectImage(
+      msg({ mode: 'modelPurify', refPaths: [refA], prompt: '去掉尺寸标注' }),
+      signal
+    )
+    expect(chainCalls).toHaveLength(1)
+    const req = chainCalls[0].req as { kind: string; refPaths: string[]; prompt: string }
+    expect(req.kind).toBe('edit')
+    expect(req.refPaths).toEqual([refA])
+    expect(req.prompt).toContain('模型净化')
+    expect(req.prompt).toContain('去掉尺寸标注')
+    expect(String(saveCalls[0].safeName)).toMatch(/^模型净化_/)
+    expect(res.paths).toHaveLength(1)
+  })
+
+  it('一键渲染：灯光/风格预设与提示词进入渲染提示词', async () => {
+    const res = await runDirectImage(
+      msg({ mode: 'quickRender', refPaths: [refA], stylePreset: 'dusk', prompt: '木地板' }),
+      signal
+    )
+    expect(chainCalls).toHaveLength(1)
+    const req = chainCalls[0].req as { kind: string; refPaths: string[]; prompt: string }
+    expect(req.kind).toBe('edit')
+    expect(req.refPaths).toEqual([refA])
+    expect(req.prompt).toContain('一键渲染')
+    expect(req.prompt).toContain('黄昏')
+    expect(req.prompt).toContain('木地板')
+    expect(String(saveCalls[0].safeName)).toMatch(/^一键渲染_黄昏暖光_/)
+    expect(res.note).toContain('黄昏暖光')
+  })
+
+  it('平面填色：配色预设与保持线稿约束', async () => {
+    const res = await runDirectImage(
+      msg({ mode: 'planColorize', refPaths: [refA], planPalette: 'morandi' }),
+      signal
+    )
+    expect(chainCalls).toHaveLength(1)
+    const req = chainCalls[0].req as { kind: string; refPaths: string[]; prompt: string }
+    expect(req.kind).toBe('edit')
+    expect(req.refPaths).toEqual([refA])
+    expect(req.prompt).toContain('平面填色')
+    expect(req.prompt).toContain('莫兰迪')
+    expect(String(saveCalls[0].safeName)).toMatch(/^平面填色_莫兰迪_/)
+    expect(res.note).toContain('莫兰迪')
+  })
+
+  it('家具三视图：依次生成正/侧/俯三视图并自动拼成版面', async () => {
+    const res = await runDirectImage(
+      msg({ mode: 'furnitureThreeView', refPaths: [refA], prompt: '胡桃木' }),
+      signal
+    )
+    expect(chainCalls).toHaveLength(3)
+    const prompts = chainCalls.map((c) => (c.req as { prompt: string }).prompt)
+    expect(prompts[0]).toContain('正视图')
+    expect(prompts[0]).toContain('胡桃木')
+    expect(prompts[1]).toContain('侧视图')
+    expect(prompts[2]).toContain('俯视图')
+    expect(res.paths).toHaveLength(4)
+    expect(saveCalls).toHaveLength(4)
+    expect(String(saveCalls[0].safeName)).toMatch(/^三视图_正视图_/)
+    expect(String(saveCalls[1].safeName)).toMatch(/^三视图_侧视图_/)
+    expect(String(saveCalls[2].safeName)).toMatch(/^三视图_俯视图_/)
+    expect(String(saveCalls[3].safeName)).toMatch(/^家具三视图_/)
+    const sheet = PNG.sync.read((saveCalls[3].bufs as Buffer[])[0])
+    expect(sheet.width).toBe(3 * 4 + 2 * 12)
+    expect(sheet.height).toBe(4)
+    expect(res.note).toContain('已拼成')
+    expect(res.note).toContain('正视图、侧视图、俯视图')
+  })
+
+  it('家具三视图缺少底图时报错', async () => {
+    await expect(runDirectImage(msg({ mode: 'furnitureThreeView' }), signal)).rejects.toThrow(
+      '需要先连入一张底图'
+    )
+  })
+
+  it('家具三视图：拼版失败时提示文案指向家具三视图而非分镜拼图', async () => {
+    chainBuf = Buffer.from('RIFFxxxxWEBP')
+    try {
+      const res = await runDirectImage(
+        msg({ mode: 'furnitureThreeView', refPaths: [refA] }),
+        signal
+      )
+      expect(res.paths).toHaveLength(3)
+      expect(res.note).toContain('拼版跳过')
+      expect(res.note).toContain('家具三视图仅支持 PNG / JPG / JPEG')
+      expect(res.note).not.toContain('分镜拼图')
+    } finally {
+      chainBuf = OUT_PNG
+    }
   })
 })

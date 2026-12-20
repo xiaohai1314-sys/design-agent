@@ -96,6 +96,12 @@ describe('imageCollage 分镜拼图', () => {
     )
   })
 
+  it('composeGridBuffers 支持自定义报错文案 label（家具三视图）', () => {
+    expect(() =>
+      composeGridBuffers([Buffer.from('RIFFxxxxWEBP')], { cols: 3, label: '家具三视图' })
+    ).toThrow('家具三视图仅支持 PNG / JPG / JPEG')
+  })
+
   it('composeGridBuffers 输出可解码 PNG，空输入报错', () => {
     const png = (w: number, h: number, v: number): Buffer => {
       const p = new PNG({ width: w, height: h })

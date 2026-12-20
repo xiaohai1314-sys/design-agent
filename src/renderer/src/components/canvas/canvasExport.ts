@@ -345,7 +345,7 @@ export async function renderCanvasToHiResPng(params: {
       // 动作/视频节点没有可预览的位图，按节点类型给出中文标识，而不是一律显示 FILE
       const kindLabel =
         node.type === 'generate'
-          ? ({ image: '生图', upscale: '放大', layerSplit: '拆层', styleTransfer: '风格', multiAngle: '多角', storyboard: '分镜' } as Record<GenerateMode, string>)[normalizeGenerateMode(node.generateMode)]
+          ? ({ image: '生图', upscale: '放大', layerSplit: '拆层', styleTransfer: '风格', multiAngle: '多角', storyboard: '分镜', fusion: '融合', blend: '叠加', channelTransfer: '通道', modelPurify: '净化', quickRender: '渲染', planColorize: '填色', furnitureThreeView: '三视' } as Record<GenerateMode, string>)[normalizeGenerateMode(node.generateMode)]
           : node.type === 'agent'
             ? '智能体'
             : node.type === 'videoGen' || node.type === 'video'

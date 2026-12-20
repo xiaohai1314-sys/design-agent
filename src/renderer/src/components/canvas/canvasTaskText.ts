@@ -1,9 +1,16 @@
 import type { AgentAttachment } from '@shared/protocol'
 import {
   anglePresetById,
+  blendModeLabel,
+  channelModeLabel,
+  clampBlendOpacity,
+  clampChannelStrength,
   clampStoryboardShots,
   normalizeAngles,
+  normalizeBlendMode,
+  normalizeChannelMode,
   normalizeGenerateMode,
+  planPaletteById,
   stylePresetById
 } from '@shared/imageTaskPresets'
 import { composeRenderParams } from '../../renderParams'
@@ -49,6 +56,33 @@ export function buildGeneratePrompt(node: CanvasNode, refCount: number): string 
   if (mode === 'storyboard') {
     const shots = clampStoryboardShots(node.storyboardShots)
     return `分镜拼图：生成 ${shots} 格分镜${node.storyboardCollage !== false ? '并自动拼图' : ''}${rawDesc ? `：${rawDesc}` : ''}`
+  }
+  if (mode === 'fusion') {
+    return `多图融合：把连入的 ${Math.max(2, refCount)} 张参考图融合成一张新图${rawDesc ? `（${rawDesc}）` : ''}，保持主体结构与透视合理。`
+  }
+  if (mode === 'blend') {
+    const label = blendModeLabel(normalizeBlendMode(node.blendMode))
+    const opacity = clampBlendOpacity(node.blendOpacity)
+    return `叠加混合：以第 1 张为底图，按「${label}」模式以 ${opacity}% 不透明度依次叠加其余图片（本地像素混合，不调用生图渠道）。`
+  }
+  if (mode === 'channelTransfer') {
+    const label = channelModeLabel(normalizeChannelMode(node.channelMode))
+    const strength = clampChannelStrength(node.channelStrength)
+    return `通道迁移：以第 1 张为底图，把第 2 张图的${label}迁移到底图（强度 ${strength}%，本地像素处理，不调用生图渠道）。`
+  }
+  if (mode === 'modelPurify') {
+    return `模型净化：清理底图中的标注、尺寸线、文字、水印与杂物${rawDesc ? `（${rawDesc}）` : ''}，保留模型几何造型与视角。`
+  }
+  if (mode === 'quickRender') {
+    const preset = stylePresetById(node.stylePreset)
+    return `一键渲染：把底图（白模 / 线稿 / 草图）渲染为写实效果图${preset ? `，灯光与风格：${preset.label}` : ''}${rawDesc ? `：${rawDesc}` : ''}。保持体块、视角与构图不变。`
+  }
+  if (mode === 'planColorize') {
+    const palette = planPaletteById(node.planPalette)
+    return `平面填色：保持平面图线稿、墙线与标注不变，按「${palette?.label ?? '自动配色'}」为房间、地面与家具填色${rawDesc ? `：${rawDesc}` : ''}。`
+  }
+  if (mode === 'furnitureThreeView') {
+    return `家具三视图：基于参考图生成正视图、侧视图、俯视图并自动拼成三视图版面${rawDesc ? `（${rawDesc}）` : ''}，保持同一家具造型、比例与材质一致。`
   }
   const segment = node.renderSelection ? composeRenderParams(node.renderSelection) : ''
   let desc = segment ? `${rawDesc}。渲染参数：${segment}` : rawDesc

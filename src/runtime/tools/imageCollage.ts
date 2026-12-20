@@ -82,9 +82,9 @@ export function composeGridRgba(
 
 export function composeGridBuffers(
   bufs: Buffer[],
-  opts: { cols?: number; gap?: number; maxDim?: number } = {}
+  opts: { cols?: number; gap?: number; maxDim?: number; label?: string } = {}
 ): { buf: Buffer; width: number; height: number } {
-  const images = bufs.map((b) => decodeRgbaBuffer(b, '分镜拼图'))
+  const images = bufs.map((b) => decodeRgbaBuffer(b, opts.label ?? '分镜拼图'))
   const out = composeGridRgba(images, opts)
   return { buf: encodePngBuffer(out), width: out.width, height: out.height }
 }

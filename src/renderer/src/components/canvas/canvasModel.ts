@@ -3,6 +3,8 @@ import {
   DEFAULT_ANGLE_IDS,
   generateModeMeta,
   normalizeGenerateMode,
+  type BlendMode,
+  type ChannelTransferMode,
   type GenerateMode
 } from '@shared/imageTaskPresets'
 import type { RenderParamSelection } from '../../renderParams'
@@ -57,6 +59,12 @@ export interface CanvasNode {
   /** 分镜格数（1-6）与是否自动拼图 */
   storyboardShots?: number
   storyboardCollage?: boolean
+  /** 叠加混合 / 通道迁移 / 平面填色参数（可选项 6） */
+  blendMode?: BlendMode
+  blendOpacity?: number
+  channelMode?: ChannelTransferMode
+  channelStrength?: number
+  planPalette?: string
   /** videoGen 节点：把连入的多张图作为分镜首帧，逐张生成视频 */
   videoBatch?: boolean
   /** agent 节点的建模目标描述 */
@@ -463,7 +471,9 @@ export function createActionNode(
           generateMode: mode,
           ...(mode === 'upscale' ? { upscaleFactor: 2, upscaleSharpen: true } : {}),
           ...(mode === 'multiAngle' ? { angles: [...DEFAULT_ANGLE_IDS] } : {}),
-          ...(mode === 'storyboard' ? { storyboardShots: 4, storyboardCollage: true } : {})
+          ...(mode === 'storyboard' ? { storyboardShots: 4, storyboardCollage: true } : {}),
+          ...(mode === 'blend' ? { blendMode: 'normal' as const, blendOpacity: 50 } : {}),
+          ...(mode === 'channelTransfer' ? { channelMode: 'color' as const, channelStrength: 100 } : {})
         }
       : {}),
     createdAt: Date.now()

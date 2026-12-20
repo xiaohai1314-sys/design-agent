@@ -340,6 +340,14 @@ export type RuntimeInbound =
       /** 分镜格数（1-6）与是否自动拼图 */
       storyboardShots?: number
       storyboardCollage?: boolean
+      /** 叠加混合：混合模式与不透明度（0-100） */
+      blendMode?: string
+      blendOpacity?: number
+      /** 通道迁移：迁移模式与强度（0-100） */
+      channelMode?: string
+      channelStrength?: number
+      /** 平面填色配色预设 id（见 @shared/imageTaskPresets PLAN_PALETTES） */
+      planPalette?: string
       preferredImageChannelId?: string
       imageGenConfig?: ImageGenConfig
       modelProfile?: ModelProviderProfile

@@ -226,7 +226,8 @@ export class AgentRuntimeHost extends EventEmitter {
     const batchMode =
       payload.mode === 'layerSplit' ||
       payload.mode === 'multiAngle' ||
-      payload.mode === 'storyboard'
+      payload.mode === 'storyboard' ||
+      payload.mode === 'furnitureThreeView'
     const timeoutMs = batchMode ? 600000 : 300000
     const timeoutMin = Math.round(timeoutMs / 60000)
     return new Promise((resolveReply) => {

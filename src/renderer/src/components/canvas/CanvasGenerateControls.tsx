@@ -2,11 +2,18 @@ import React from 'react'
 import type { AgentAttachment } from '@shared/protocol'
 import {
   ANGLE_PRESETS,
+  BLEND_MODES,
+  CHANNEL_TRANSFER_MODES,
   GENERATE_MODE_LIST,
+  PLAN_PALETTES,
   STYLE_PRESETS,
+  clampBlendOpacity,
+  clampChannelStrength,
   clampStoryboardShots,
   generateModeMeta,
   normalizeAngles,
+  normalizeBlendMode,
+  normalizeChannelMode,
   normalizeGenerateMode,
   type GenerateMode
 } from '@shared/imageTaskPresets'
@@ -56,6 +63,12 @@ export const CanvasGenerateControls: React.FC<{
           ...(next === 'multiAngle' ? { angles: normalizeAngles(node.angles) } : {}),
           ...(next === 'storyboard'
             ? { storyboardShots: clampStoryboardShots(node.storyboardShots), storyboardCollage: node.storyboardCollage ?? true }
+            : {}),
+          ...(next === 'blend'
+            ? { blendMode: normalizeBlendMode(node.blendMode), blendOpacity: clampBlendOpacity(node.blendOpacity) }
+            : {}),
+          ...(next === 'channelTransfer'
+            ? { channelMode: normalizeChannelMode(node.channelMode), channelStrength: clampChannelStrength(node.channelStrength) }
             : {})
         })
       }}
@@ -71,7 +84,7 @@ export const CanvasGenerateControls: React.FC<{
   )
 
   const channelSelect =
-    mode !== 'upscale' && channels.length > 1 ? (
+    mode !== 'upscale' && mode !== 'blend' && mode !== 'channelTransfer' && channels.length > 1 ? (
       <select
         value={node.imageChannelId ?? ''}
         onChange={(e) => updateNodeData(node.id, { imageChannelId: e.target.value || undefined })}
@@ -279,6 +292,134 @@ export const CanvasGenerateControls: React.FC<{
           >
             自动拼图{node.storyboardCollage !== false ? ' · 开' : ''}
           </button>
+          {sizeSelect}
+          {channelSelect}
+        </>
+      )}
+      {mode === 'blend' && (
+        <>
+          <select
+            value={normalizeBlendMode(node.blendMode)}
+            onChange={(e) => updateNodeData(node.id, { blendMode: normalizeBlendMode(e.target.value) })}
+            className={selectCls}
+            title="叠加混合模式：第 1 张为底图，后续图片按该模式叠加"
+          >
+            {BLEND_MODES.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <label
+            className="inline-flex items-center gap-1.5 text-[11px] text-secondary-ink"
+            title="上层图片的不透明度（0-100%）"
+          >
+            不透明度
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={clampBlendOpacity(node.blendOpacity)}
+              onChange={(e) => updateNodeData(node.id, { blendOpacity: Number(e.target.value) })}
+              className="w-20 accent-brand"
+            />
+            <span className="w-8 tabular-nums">{clampBlendOpacity(node.blendOpacity)}%</span>
+          </label>
+          <span className="text-[11px] text-muted-ink">本地像素混合，不调用生图渠道</span>
+        </>
+      )}
+      {mode === 'channelTransfer' && (
+        <>
+          <select
+            value={normalizeChannelMode(node.channelMode)}
+            onChange={(e) =>
+              updateNodeData(node.id, { channelMode: normalizeChannelMode(e.target.value) })
+            }
+            className={selectCls}
+            title="通道迁移模式"
+          >
+            {CHANNEL_TRANSFER_MODES.map((m) => (
+              <option key={m.id} value={m.id} title={m.hint}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <label
+            className="inline-flex items-center gap-1.5 text-[11px] text-secondary-ink"
+            title="通道迁移强度（0-100%）"
+          >
+            强度
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={clampChannelStrength(node.channelStrength)}
+              onChange={(e) => updateNodeData(node.id, { channelStrength: Number(e.target.value) })}
+              className="w-20 accent-brand"
+            />
+            <span className="w-8 tabular-nums">{clampChannelStrength(node.channelStrength)}%</span>
+          </label>
+          <span className="text-[11px] text-muted-ink">第 1 张底图 + 第 2 张通道源，本地像素处理</span>
+        </>
+      )}
+      {mode === 'planColorize' && (
+        <>
+          <select
+            value={node.planPalette ?? ''}
+            onChange={(e) => updateNodeData(node.id, { planPalette: e.target.value || undefined })}
+            className={selectCls}
+            title="平面填色配色方案"
+          >
+            <option value="">自动配色</option>
+            {PLAN_PALETTES.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+          {sizeSelect}
+          {channelSelect}
+        </>
+      )}
+      {mode === 'quickRender' && (
+        <>
+          <select
+            value={node.stylePreset ?? ''}
+            onChange={(e) => updateNodeData(node.id, { stylePreset: e.target.value || undefined })}
+            className={selectCls}
+            title="灯光 / 风格预设（可选，默认写实风格）"
+          >
+            <option value="">默认写实风格</option>
+            <optgroup label="灯光时段">
+              {STYLE_PRESETS.filter((p) => p.group === 'lighting').map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="设计风格">
+              {STYLE_PRESETS.filter((p) => p.group === 'style').map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+          {sizeSelect}
+          {channelSelect}
+        </>
+      )}
+      {(mode === 'fusion' || mode === 'modelPurify' || mode === 'furnitureThreeView') && (
+        <>
+          <span className="text-[11px] text-muted-ink">
+            {mode === 'fusion'
+              ? '连入 2 张及以上参考图，融合为一张新图'
+              : mode === 'modelPurify'
+                ? '清理标注 / 文字 / 杂物，保留模型几何与视角'
+                : '生成正视 / 侧视 / 俯视三视图并自动拼版'}
+          </span>
           {sizeSelect}
           {channelSelect}
         </>

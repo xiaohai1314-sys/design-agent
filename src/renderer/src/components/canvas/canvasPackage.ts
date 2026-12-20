@@ -39,6 +39,12 @@ export interface PackageRecipe {
   angles?: string[]
   storyboardShots?: number
   storyboardCollage?: boolean
+  /** 可选项 6：叠加混合 / 通道迁移 / 平面填色参数 */
+  blendMode?: CanvasNode['blendMode']
+  blendOpacity?: number
+  channelMode?: CanvasNode['channelMode']
+  channelStrength?: number
+  planPalette?: string
 }
 
 export interface PackagePlan {
@@ -117,7 +123,12 @@ export function buildPackagePlan(state: CanvasState): PackagePlan {
       ...(n.stylePreset ? { stylePreset: n.stylePreset } : {}),
       ...(n.angles ? { angles: [...n.angles] } : {}),
       ...(n.storyboardShots !== undefined ? { storyboardShots: n.storyboardShots } : {}),
-      ...(n.storyboardCollage !== undefined ? { storyboardCollage: n.storyboardCollage } : {})
+      ...(n.storyboardCollage !== undefined ? { storyboardCollage: n.storyboardCollage } : {}),
+      ...(n.blendMode !== undefined ? { blendMode: n.blendMode } : {}),
+      ...(n.blendOpacity !== undefined ? { blendOpacity: n.blendOpacity } : {}),
+      ...(n.channelMode !== undefined ? { channelMode: n.channelMode } : {}),
+      ...(n.channelStrength !== undefined ? { channelStrength: n.channelStrength } : {}),
+      ...(n.planPalette ? { planPalette: n.planPalette } : {})
     }))
 
   return {

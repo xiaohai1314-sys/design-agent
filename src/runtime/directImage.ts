@@ -6,8 +6,15 @@ import {
   saveRenderedImages
 } from './tools/imageGenerateCore'
 import {
+  runBlendMode,
+  runChannelTransferMode,
+  runFurnitureThreeViewMode,
+  runFusionMode,
   runLayerSplitMode,
+  runModelPurifyMode,
   runMultiAngleMode,
+  runPlanColorizeMode,
+  runQuickRenderMode,
   runStoryboardMode,
   runStyleTransferMode,
   runUpscaleMode,
@@ -21,8 +28,8 @@ export const directImageJobs = new Map<string, AbortController>()
 /**
  * 画布 AI 节点直连出图：不经自然语言 Agent，直接走生图公共函数。
  * 审批由主进程按当前权限模式在发起前完成，这里只负责出图与落盘。
- * 第二批生成节点（高清放大 / 图层分解 / 风格迁移 / 多角度 / 分镜拼图）按 mode 分派，
- * 除高清放大（本地 Lanczos）外共用同一套渠道降级链与落盘口径。
+ * 生成节点按 mode 分派：本地模式（高清放大 / 叠加混合 / 通道迁移）不调用生图渠道；
+ * 其余模式（第二批 + 可选项 6）共用同一套渠道降级链与落盘口径。
  */
 export async function runDirectImage(
   msg: DirectImageMsg,
@@ -38,8 +45,15 @@ export async function runDirectImage(
     })[0]
 
   const mode = normalizeGenerateMode(msg.mode)
+  // 本地像素模式：不依赖生图渠道，无渠道配置也可用
   if (mode === 'upscale') {
     return runUpscaleMode({ msg, channels: [], signal, save })
+  }
+  if (mode === 'blend') {
+    return runBlendMode({ msg, channels: [], signal, save })
+  }
+  if (mode === 'channelTransfer') {
+    return runChannelTransferMode({ msg, channels: [], signal, save })
   }
 
   const channels = resolveCandidateImageChannels({
@@ -53,6 +67,11 @@ export async function runDirectImage(
   if (mode === 'styleTransfer') return runStyleTransferMode(ctx)
   if (mode === 'multiAngle') return runMultiAngleMode(ctx)
   if (mode === 'storyboard') return runStoryboardMode(ctx)
+  if (mode === 'fusion') return runFusionMode(ctx)
+  if (mode === 'modelPurify') return runModelPurifyMode(ctx)
+  if (mode === 'quickRender') return runQuickRenderMode(ctx)
+  if (mode === 'planColorize') return runPlanColorizeMode(ctx)
+  if (mode === 'furnitureThreeView') return runFurnitureThreeViewMode(ctx)
 
   // 有参考图即走图生图（与 edit_image_with_ref 同口径：kind=edit，走各渠道的改图端点/模型）
   const refPaths = (msg.refPaths ?? []).filter(Boolean)

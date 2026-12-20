@@ -20,10 +20,16 @@ import { sanitizeReviewFeedbackPayload } from '@shared/reviewFeedback'
 import { clearOutboundRecords, listOutboundRecords } from '../outboundLog'
 import { broadcastAgentEvent } from '../windowBroadcast'
 import {
+  clampBlendOpacity,
+  clampChannelStrength,
   clampStoryboardShots,
   hasStyleTransferInput,
+  modeMinRefs,
   normalizeAngles,
+  normalizeBlendMode,
+  normalizeChannelMode,
   normalizeGenerateMode,
+  normalizePlanPalette,
   stylePresetById
 } from '@shared/imageTaskPresets'
 
@@ -330,10 +336,15 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
     const prompt = (payload?.prompt ?? '').trim()
     if (mode === 'image' && !prompt) return { ok: false, error: '提示词为空' }
     if (mode === 'storyboard' && !prompt) return { ok: false, error: '请填写分镜故事或分镜描述' }
-    const needsBaseImage =
-      mode === 'upscale' || mode === 'layerSplit' || mode === 'styleTransfer' || mode === 'multiAngle'
-    if (needsBaseImage && (payload?.refPaths?.length ?? 0) === 0) {
-      return { ok: false, error: '该生成类型需要先连入一张参考图（底图）' }
+    const minRefs = modeMinRefs(mode)
+    if (minRefs > 0 && (payload?.refPaths?.length ?? 0) < minRefs) {
+      return {
+        ok: false,
+        error:
+          minRefs >= 2
+            ? `该生成类型需要至少连入 ${minRefs} 张参考图`
+            : '该生成类型需要先连入一张参考图（底图）'
+      }
     }
     const task = payload.threadId ? store.getTask(payload.threadId) : undefined
     if (!task?.rootDir) return { ok: false, error: '未找到任务工作区' }
@@ -353,9 +364,16 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
         // 未授权路径直接跳过，避免把任意本地文件读进生图请求
       }
     }
-    // 节点带参考图但全部不可读：明确报错，避免静默退化成文生图（用户预期是图生图）
-    if ((payload.refPaths?.length ?? 0) > 0 && refPaths.length === 0) {
-      return { ok: false, error: '参考图不可读或不在授权范围内，已取消本次出图' }
+    // 节点带参考图但全部不可读（或不足最少张数）：明确报错，避免静默退化成文生图（用户预期是图生图）
+    const rawRefCount = payload.refPaths?.length ?? 0
+    if ((rawRefCount > 0 && refPaths.length === 0) || (minRefs > 0 && refPaths.length < minRefs)) {
+      return {
+        ok: false,
+        error:
+          refPaths.length === 0
+            ? '参考图不可读或不在授权范围内，已取消本次出图'
+            : `参考图不可读或不在授权范围内（需要 ${minRefs} 张，可用 ${refPaths.length} 张），已取消本次出图`
+      }
     }
     // 风格迁移：单图需预设或提示词；连入两张已授权参考图（底图 + 风格参考图）时可直接做风格复刻
     if (
@@ -391,12 +409,18 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       upscaleFactor: mode === 'upscale' ? (payload.upscaleFactor === 4 ? 4 : 2) : undefined,
       upscaleSharpen: mode === 'upscale' ? payload.upscaleSharpen !== false : undefined,
       stylePreset:
-        mode === 'styleTransfer' && stylePresetById(payload.stylePreset)
+        (mode === 'styleTransfer' || mode === 'quickRender') && stylePresetById(payload.stylePreset)
           ? payload.stylePreset
           : undefined,
       angles: mode === 'multiAngle' ? normalizeAngles(payload.angles) : undefined,
       storyboardShots: mode === 'storyboard' ? clampStoryboardShots(payload.storyboardShots) : undefined,
-      storyboardCollage: mode === 'storyboard' ? payload.storyboardCollage !== false : undefined
+      storyboardCollage: mode === 'storyboard' ? payload.storyboardCollage !== false : undefined,
+      blendMode: mode === 'blend' ? normalizeBlendMode(payload.blendMode) : undefined,
+      blendOpacity: mode === 'blend' ? clampBlendOpacity(payload.blendOpacity) : undefined,
+      channelMode: mode === 'channelTransfer' ? normalizeChannelMode(payload.channelMode) : undefined,
+      channelStrength:
+        mode === 'channelTransfer' ? clampChannelStrength(payload.channelStrength) : undefined,
+      planPalette: mode === 'planColorize' ? normalizePlanPalette(payload.planPalette) : undefined
     }, payload.threadId)
   })
 
