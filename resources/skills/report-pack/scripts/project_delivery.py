@@ -125,16 +125,46 @@ def _quantity_rebuild(plan_path, target_path):
     ]
 
 
-def _scan_mismatches(root, report_dir, plan_path, plan_hash, profile_data, expected_height, expected_status):
-    """检查报价单、工程量 JSON、汇报引用与当前平面/层高/工程量是否一致。"""
+def _scan_mismatches(root, report_dir, plan_path, plan_hash, profile_data, expected_height, expected_status, targets=None, profile_path=None):
+    """检查报价单、工程量 JSON、汇报引用与当前平面/整楼/层高/工程量是否一致。"""
     mismatched = []
     plan_resolved = Path(plan_path).resolve() if plan_path else None
     active_quote = None
+    active_quote_by_target = {}
     bound_quantity = None
     quantity_candidates = []
     deck_data = _load_json(report_dir / "deck.json")
     deck_quantity_ref = deck_data.get("quantity_json") if isinstance(deck_data, dict) else None
     bound_path = ps._resolve_ref(deck_quantity_ref, report_dir) if deck_quantity_ref else None
+    verified_targets = targets if isinstance(targets, dict) else {}
+
+    def _resolve_target(source_plan_path):
+        if source_plan_path is not None and verified_targets:
+            hit = verified_targets.get(ps._norm_path_key(source_plan_path))
+            if hit is not None:
+                return hit, ps._norm_path_key(source_plan_path)
+            return None, None
+        if plan_resolved and source_plan_path and not ps._same_path(source_plan_path, plan_resolved):
+            return None, None
+        fallback_key = ps._norm_path_key(plan_resolved) if plan_resolved else ""
+        return {
+            "path": plan_resolved,
+            "kind": "plan",
+            "sha256": plan_hash,
+            "height": expected_height,
+            "status": expected_status,
+            "per_floor_heights": None,
+        }, fallback_key
+
+    def _building_error_detail(ref_path):
+        if not ref_path or not Path(ref_path).is_file():
+            return None
+        bdoc = _load_json(ref_path)
+        if isinstance(bdoc, dict) and str(bdoc.get("schema", "")).startswith("design-agent/building@"):
+            errs = ps._validate_building(Path(ref_path), bdoc)
+            if errs:
+                return "整楼数据校验未通过：" + "；".join(errs)
+        return None
 
     for pattern in QUANTITY_PATTERNS:
         for path in sorted(report_dir.glob(pattern)):
@@ -147,26 +177,48 @@ def _scan_mismatches(root, report_dir, plan_path, plan_hash, profile_data, expec
             quantity_candidates.append((path, doc))
             source = doc.get("source") if isinstance(doc.get("source"), dict) else {}
             source_plan = ps._resolve_ref(source.get("plan"), path.parent)
-            if plan_resolved and source_plan and not ps._same_path(source_plan, plan_resolved):
-                mismatched.append(_mismatch(path, "引用的平面文件不是当前平面", _quantity_rebuild(plan_path, path)))
-            elif plan_hash and source.get("planSha256") and source.get("planSha256") != plan_hash:
-                mismatched.append(_mismatch(path, "引用的平面版本已过期（planSha256 与当前平面不一致）", _quantity_rebuild(plan_path, path)))
+            target, tkey = _resolve_target(source_plan)
+            if source_plan and target is None:
+                b_detail = _building_error_detail(source_plan)
+                mismatched.append(_mismatch(path, b_detail or "引用的平面文件不是当前平面或当前整楼", _quantity_rebuild(source_plan if b_detail else plan_path, path)))
+            elif target and target.get("sha256") and source.get("planSha256") and source.get("planSha256") != target["sha256"]:
+                mismatched.append(_mismatch(path, "引用的平面版本已过期（planSha256 与当前平面不一致）", _quantity_rebuild(target.get("path") or plan_path, path)))
             else:
+                t_height = target["height"] if target else expected_height
+                t_status = target["status"] if target else expected_status
+                t_per_floor = target.get("per_floor_heights") if target else None
                 outer = doc.get("parameters")
                 inner = (doc.get("quantities") or {}).get("parameters") if isinstance(doc.get("quantities"), dict) else None
                 layers = [layer for layer in (outer, inner) if isinstance(layer, dict)]
-                if layers and not all(
-                    ps._height_matches(layer.get("storey_height"), layer.get("storey_height_status"), expected_height, expected_status)
-                    for layer in layers
-                ):
-                    mismatched.append(_mismatch(path, "工程量/报价 JSON 的层高或确认状态与当前项目不一致", _quantity_rebuild(plan_path, path)))
-                if isinstance(doc.get("quote"), dict):
-                    quote = doc["quote"]
-                    if not quote.get("complete"):
-                        mismatched.append(_mismatch(path, "工程量 JSON 内报价不完整（缺项/待补单价），不能按当前版交付", _quantity_rebuild(plan_path, path)))
-                    elif active_quote is None or (bound_path and ps._same_path(path, bound_path)):
-                        active_quote = quote
-                        bound_quantity = path
+                height_ok = True
+                for layer in layers:
+                    if not ps._height_matches(layer.get("storey_height"), layer.get("storey_height_status"), t_height, t_status):
+                        height_ok = False
+                        break
+                    if t_per_floor and not ps._per_floor_heights_match(layer.get("per_floor_heights"), t_per_floor):
+                        height_ok = False
+                        break
+                if layers and t_status != "confirmed":
+                    mismatched.append(_mismatch(path, "工程量/报价 JSON 对应楼层或整楼的层高尚未确认（pending），不能按正式版交付", _quantity_rebuild((target.get("path") if target else None) or plan_path, path)))
+                elif layers and not height_ok:
+                    mismatched.append(_mismatch(path, "工程量/报价 JSON 的层高或确认状态与当前项目不一致", _quantity_rebuild((target.get("path") if target else None) or plan_path, path)))
+                if "quote" in doc and doc.get("quote") is not None:
+                    if not isinstance(doc.get("quote"), dict):
+                        mismatched.append(_mismatch(path, "工程量 JSON 内 quote 字段格式无效，不能按当前版交付", _quantity_rebuild((target.get("path") if target else None) or plan_path, path)))
+                    else:
+                        quote = doc["quote"]
+                        json_err = ps._quote_json_error(quote)
+                        contour_err = ps._quote_missing_contour_error(target, quote)
+                        if json_err:
+                            mismatched.append(_mismatch(path, json_err, _quantity_rebuild((target.get("path") if target else None) or plan_path, path)))
+                        elif contour_err:
+                            mismatched.append(_mismatch(path, contour_err, _quantity_rebuild((target.get("path") if target else None) or plan_path, path)))
+                        else:
+                            if tkey is not None and (tkey not in active_quote_by_target or (bound_path and ps._same_path(path, bound_path))):
+                                active_quote_by_target[tkey] = quote
+                            if active_quote is None or (bound_path and ps._same_path(path, bound_path)):
+                                active_quote = quote
+                                bound_quantity = path
     if bound_path and not any(ps._same_path(bound_path, path) for path, _ in quantity_candidates):
         mismatched.append(_mismatch(
             report_dir / "deck.json",
@@ -184,46 +236,115 @@ def _scan_mismatches(root, report_dir, plan_path, plan_hash, profile_data, expec
                 mismatched.append(_mismatch(path, "报价单版本信息格式不正确", _quote_rebuild(plan_path, path)))
                 continue
             meta_plan = ps._resolve_ref(meta.get("plan"), path.parent)
-            if plan_resolved and meta_plan and not ps._same_path(meta_plan, plan_resolved):
-                mismatched.append(_mismatch(path, "报价单绑定的平面文件不是当前平面（疑似旧版报价替换了当前文件）", _quote_rebuild(plan_path, path)))
+            target, tkey = _resolve_target(meta_plan)
+            if meta_plan and target is None:
+                b_detail = _building_error_detail(meta_plan)
+                mismatched.append(_mismatch(path, b_detail or "报价单绑定的平面文件不是当前平面或当前整楼（疑似旧版报价替换了当前文件）", _quote_rebuild(meta_plan if b_detail else plan_path, path)))
                 continue
-            if plan_hash and meta.get("planSha256") != plan_hash:
-                mismatched.append(_mismatch(path, "报价单引用的平面版本已过期（旧版报价替换了当前文件）", _quote_rebuild(plan_path, path)))
+            rebuild_src = (target.get("path") if target else None) or plan_path
+            t_sha = target.get("sha256") if target else plan_hash
+            if t_sha and meta.get("planSha256") != t_sha:
+                mismatched.append(_mismatch(path, "报价单引用的平面版本已过期（旧版报价替换了当前文件）", _quote_rebuild(rebuild_src, path)))
                 continue
-            if not ps._height_matches(meta.get("storeyHeight"), meta.get("heightStatus"), expected_height, expected_status):
-                mismatched.append(_mismatch(path, "报价单的层高或确认状态与当前项目不一致", _quote_rebuild(plan_path, path)))
+            t_height = target["height"] if target else expected_height
+            t_status = target["status"] if target else expected_status
+            t_per_floor = target.get("per_floor_heights") if target else None
+            if t_status != "confirmed":
+                mismatched.append(_mismatch(path, "报价单对应楼层或整楼的层高尚未确认（pending），不能按正式版交付", _quote_rebuild(rebuild_src, path)))
                 continue
+            if not ps._height_matches(meta.get("storeyHeight"), meta.get("heightStatus"), t_height, t_status):
+                mismatched.append(_mismatch(path, "报价单的层高或确认状态与当前项目不一致", _quote_rebuild(rebuild_src, path)))
+                continue
+            if t_per_floor and meta.get("perFloorHeights") is not None:
+                if not ps._per_floor_heights_match(meta.get("perFloorHeights"), t_per_floor):
+                    mismatched.append(_mismatch(path, "整楼报价单的分楼层层高与当前建筑不一致", _quote_rebuild(rebuild_src, path)))
+                    continue
             content = ps._quote_content(path)
             if content is None:
-                mismatched.append(_mismatch(path, "报价单缺少报价明细或文件损坏", _quote_rebuild(plan_path, path)))
+                mismatched.append(_mismatch(path, "报价单缺少报价明细或文件损坏", _quote_rebuild(rebuild_src, path)))
+                continue
+            if content.get("total_label") and "不完整" in str(content["total_label"]):
+                mismatched.append(_mismatch(path, "报价单标记为报价不完整（存在缺轮廓/缺项/待补单价），不能按正式版交付", _quote_rebuild(rebuild_src, path)))
+                continue
+            if "quoteComplete" in meta and meta.get("quoteComplete") is not True:
+                mismatched.append(_mismatch(path, f"报价单版本元数据标记为报价不完整（quoteComplete={meta.get('quoteComplete')!r}），不能按正式版交付", _quote_rebuild(rebuild_src, path)))
+                continue
+            content_err = ps._quote_content_error(content)
+            if content_err:
+                mismatched.append(_mismatch(path, content_err, _quote_rebuild(rebuild_src, path)))
+                continue
+            expected_quote = active_quote_by_target.get(tkey) if tkey is not None else active_quote
+            xlsx_contour_err = ps._xlsx_missing_contour_error(target, meta, content)
+            if xlsx_contour_err:
+                mismatched.append(_mismatch(path, xlsx_contour_err, _quote_rebuild(rebuild_src, path)))
+                continue
+            auto_qty_err = ps._xlsx_auto_qty_error(meta, content, has_expected_quote=(expected_quote is not None))
+            if auto_qty_err:
+                mismatched.append(_mismatch(path, auto_qty_err, _quote_rebuild(rebuild_src, path)))
+                continue
+            curr_err = ps._xlsx_currency_error(meta, content, expected_quote)
+            if curr_err:
+                mismatched.append(_mismatch(path, curr_err, _quote_rebuild(rebuild_src, path)))
                 continue
             try:
                 valid = ps._quote_content_valid(content)
             except Exception:
                 valid = False
             if not valid:
-                mismatched.append(_mismatch(path, "报价单公式链不完整（明细/小计/费用/合计未联动）", _quote_rebuild(plan_path, path)))
+                mismatched.append(_mismatch(path, "报价单公式链不完整（明细/小计/费用/合计未联动）", _quote_rebuild(rebuild_src, path)))
                 continue
-            if active_quote is not None and not ps._quote_content_matches(content, active_quote):
-                mismatched.append(_mismatch(path, "报价单明细与当前工程量 JSON 的报价不一致（疑似旧版报价替换了当前文件）", _quote_rebuild(plan_path, path)))
+            if expected_quote is not None and not ps._quote_content_matches(content, expected_quote):
+                mismatched.append(_mismatch(path, "报价单明细与当前工程量 JSON 的报价不一致（疑似旧版报价替换了当前文件）", _quote_rebuild(rebuild_src, path)))
                 continue
 
     if isinstance(deck_data, dict):
         if deck_data.get("project_profile"):
             profile_ref = ps._resolve_ref(deck_data.get("project_profile"), report_dir)
-            profile_path = report_dir / "project.json"
-            if profile_ref and profile_path.exists() and not ps._same_path(profile_ref, profile_path):
+            expected_profile_path = Path(profile_path) if profile_path else (report_dir / "project.json")
+            if profile_ref and expected_profile_path.exists() and not ps._same_path(profile_ref, expected_profile_path):
                 mismatched.append(_mismatch(
                     report_dir / "deck.json",
                     "deck.json 的 project_profile 未绑定当前项目档案",
                     ["修正 deck.json 的 project_profile 后重新生成汇报", "再次执行 project_delivery 归档"],
                 ))
         if deck_data.get("plan_json") and plan_resolved:
-            if not ps._same_path(ps._resolve_ref(deck_data.get("plan_json"), report_dir), plan_resolved):
+            deck_plan_ref = ps._resolve_ref(deck_data.get("plan_json"), report_dir)
+            deck_target, _ = _resolve_target(deck_plan_ref)
+            if deck_plan_ref and deck_target is None:
                 mismatched.append(_mismatch(
                     report_dir / "deck.json",
-                    "deck.json 的 plan_json 不是当前平面数据",
+                    "deck.json 的 plan_json 不是当前平面或当前整楼数据",
                     ["修正 deck.json 的 plan_json 后重新生成汇报", "再次执行 project_delivery 归档"],
+                ))
+        if deck_data.get("building_json"):
+            deck_b_ref = ps._resolve_ref(deck_data.get("building_json"), report_dir)
+            b_detail = _building_error_detail(deck_b_ref)
+            if b_detail:
+                mismatched.append(_mismatch(
+                    report_dir / "deck.json",
+                    f"deck.json 的 building_json 无效：{b_detail}",
+                    ["补齐或同步整楼 building.json 各楼层数据与层高后重新生成工程量与汇报", "再次执行 project_delivery 归档"],
+                ))
+        deck_file = report_dir / "deck.json"
+        html_files = sorted(report_dir.glob("*.html"))
+        valid_htmls = []
+        invalid_htmls = []
+        for html_path in html_files:
+            html_err = ps._html_provenance_error(html_path, deck_file, deck_data)
+            if html_err:
+                invalid_htmls.append((html_path, html_err))
+            else:
+                valid_htmls.append(html_path)
+        # 若目录内已存在与当前 deck.json / 图片 / 报价一致的正式网页，则历史备份网页不阻断归档（且不会被第 7 阶段收入交付清单）
+        if invalid_htmls and not valid_htmls:
+            for html_path, html_err in invalid_htmls:
+                mismatched.append(_mismatch(
+                    html_path,
+                    html_err,
+                    [
+                        f"python build_web_report.py --manifest {deck_file} --out {html_path}",
+                        "重新生成方案汇报网页后再次执行 project_delivery 归档",
+                    ],
                 ))
     return mismatched, active_quote, bound_quantity
 
@@ -269,16 +390,21 @@ def _artifact_plan_hash(path):
     return sha
 
 
-def _stale_binding_ok(path, plan_hash):
-    if not plan_hash:
-        return True
-    embedded = _artifact_plan_hash(path)
+def _stale_binding_ok(path, plan_hash, targets=None):
+    bound_plan, embedded, _ = _artifact_binding(path)
     if embedded is None:
+        return True
+    if isinstance(targets, dict) and targets and bound_plan is not None:
+        target = targets.get(ps._norm_path_key(bound_plan))
+        if target is not None and target.get("sha256"):
+            return embedded == target["sha256"]
+        return False
+    if not plan_hash:
         return True
     return embedded == plan_hash
 
 
-def _bound_plan_unaffected_by_manifest(path, manifest, root, plan_hash):
+def _bound_plan_unaffected_by_manifest(path, manifest, root, plan_hash, targets=None):
     """判断被标记过期的成果是否仅绑定了未被该版本修改的单层平面且内容哈希仍然有效。
 
     例如仅修改二层层高时，绑定到一层 plan.json 的工程量/报价即使重算，输出字节也与变更前一致；
@@ -318,10 +444,52 @@ def _bound_plan_unaffected_by_manifest(path, manifest, root, plan_hash):
         return False
     if embedded_hash != current_bound_hash:
         return False
-    return _stale_binding_ok(path, plan_hash)
+    return _stale_binding_ok(path, plan_hash, targets=targets)
 
 
-def _stale_from_versions(root, plan_path=None, plan_hash=None):
+def _deck_rebuilt_from_fresh_inputs(path, detail_by_key, plan_hash, targets=None):
+    """deck.json 仅保存产物路径时，若所引用的工程量已绑定新平面且同目录汇报文件已实际重建，不误判过期。"""
+    path = Path(path)
+    if path.name.lower() != "deck.json":
+        return False
+    doc = _load_json(path)
+    if not isinstance(doc, dict):
+        return False
+    q_ref = doc.get("quantity_json")
+    if not q_ref:
+        return False
+    q_path = ps._resolve_ref(q_ref, path.parent)
+    if not q_path or not Path(q_path).is_file():
+        return False
+    if not _stale_binding_ok(q_path, plan_hash, targets=targets):
+        return False
+    q_detail = detail_by_key.get(str(Path(q_path).resolve()))
+    if q_detail and q_detail.get("sha256"):
+        try:
+            if _sha256(q_path) == q_detail["sha256"]:
+                return False
+        except OSError:
+            return False
+    # 至少有一份 .html / .pptx 汇报已真正重新生成（字节不同于变更前记录），且未遗留未重建的旧汇报
+    report_outputs = [p for p in sorted(path.parent.iterdir()) if p.is_file() and p.suffix.lower() in (".html", ".pptx")]
+    if not report_outputs:
+        return False
+    any_fresh = False
+    for out_p in report_outputs:
+        out_detail = detail_by_key.get(str(out_p.resolve()))
+        if out_detail and out_detail.get("sha256"):
+            try:
+                if _sha256(out_p) == out_detail["sha256"]:
+                    return False
+                any_fresh = True
+            except OSError:
+                return False
+        else:
+            any_fresh = True
+    return any_fresh
+
+
+def _stale_from_versions(root, plan_path=None, plan_hash=None, targets=None):
     """按仍未撤销的活动版本与内容哈希计算过期成果；已回滚版本不再阻断。"""
     root = Path(root)
     versions_dir = root / ".design-agent" / "versions"
@@ -389,7 +557,9 @@ def _stale_from_versions(root, plan_path=None, plan_hash=None):
                 except OSError:
                     current_hash = None
                 if expected_hash and current_hash == expected_hash:
-                    if _bound_plan_unaffected_by_manifest(path, manifest, root, plan_hash):
+                    if _bound_plan_unaffected_by_manifest(path, manifest, root, plan_hash, targets=targets):
+                        continue
+                    if _deck_rebuilt_from_fresh_inputs(path, detail_by_key, plan_hash, targets=targets):
                         continue
                     stale_by_path[key] = {
                         "path": str(raw),
@@ -398,7 +568,7 @@ def _stale_from_versions(root, plan_path=None, plan_hash=None):
                         "rebuild": "按最新平面与层高重新生成该成果后再次执行 project_delivery 归档",
                     }
                     continue
-                if not _stale_binding_ok(path, plan_hash):
+                if not _stale_binding_ok(path, plan_hash, targets=targets):
                     stale_by_path[key] = {
                         "path": str(raw),
                         "version_id": manifest.get("version_id"),
@@ -547,11 +717,28 @@ def build_delivery(
 
     plan_hash = ps._sha256(plan_path) if plan_path.is_file() else None
     expected_height, expected_status = ps._effective_height(plan_data or {}, profile_data or {})
+    deck_data = _load_json(report_dir / "deck.json")
+    verified_targets = ps._collect_verified_targets(
+        report_dir,
+        plan_path if plan_path.is_file() else None,
+        plan_data,
+        plan_hash,
+        expected_height,
+        expected_status,
+        deck_data,
+    )
     mismatched, active_quote, bound_quantity = _scan_mismatches(
         root, report_dir, plan_path if plan_path.is_file() else None,
         plan_hash, profile_data or {}, expected_height, expected_status,
+        targets=verified_targets,
+        profile_path=profile_path if profile_path.is_file() else None,
     )
-    stale = _stale_from_versions(root, plan_path if plan_path.is_file() else None, plan_hash)
+    stale = _stale_from_versions(
+        root,
+        plan_path if plan_path.is_file() else None,
+        plan_hash,
+        targets=verified_targets,
+    )
 
     project_name = _safe_name(
         name or (profile_data or {}).get("name") or (profile_data or {}).get("title") or root.name,

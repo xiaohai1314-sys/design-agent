@@ -131,5 +131,30 @@ describe('校准版本与任务隔离', () => {
       [3000, 6300]
     ])
     expect(res.report?.conflicts.some((c) => c.title.includes('不连续'))).toBe(false)
+
+    // 路径与楼层号冲突时，在修改单层前即拒绝，单层与整楼文件均不被改写
+    const beforeF2 = readFileSync(f2Path, 'utf8')
+    const beforeB = readFileSync(bPath, 'utf8')
+    await expect(
+      service.reviseFloor(
+        { planPath: f2Path, buildingPath: bPath, level: 3, editedPlan: { ...f2, storey: { ...f2.storey, height: 3500 } } },
+        root
+      )
+    ).rejects.toThrow('冲突')
+    expect(readFileSync(f2Path, 'utf8')).toBe(beforeF2)
+    expect(readFileSync(bPath, 'utf8')).toBe(beforeB)
+
+    // 未绑定路径且传入不存在的楼层号 9：单层保存但必须显式返回未同步告警
+    const extraPath = join(root, 'floor9.plan.json')
+    const f9 = makeFloor(9, 3000)
+    writeFileSync(extraPath, JSON.stringify(f9, null, 1), 'utf8')
+    const res9 = await service.reviseFloor(
+      { planPath: extraPath, buildingPath: bPath, level: 9, editedPlan: { ...f9, storey: { ...f9.storey, height: 3400 } } },
+      root
+    )
+    expect(res9.ok).toBe(true)
+    expect(res9.warnings && res9.warnings.length > 0).toBe(true)
+    expect(res9.warnings?.[0]).toContain('未同步')
+    expect(readFileSync(bPath, 'utf8')).toBe(beforeB)
   }, 60000)
 })

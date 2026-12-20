@@ -99,7 +99,7 @@ export function createP1PlanTools(params: P1PlanToolParams): DynamicStructuredTo
       '超预算时给出材料/工艺替代项、节省金额与影响；报价缺项、无单价或零价时状态为 incomplete，' +
       '不得宣称满足预算。替代项可来自单价表的 alternatives 字段或 alternatives 文件。',
     schema: z.object({
-      plan: z.string().describe('plan.json 路径（工作区内）'),
+      plan: z.string().describe('plan.json 或 building.json 路径（工作区内）'),
       prices: z.string().optional().describe('单价表 JSON 路径；不传时使用项目档案同目录单价库或仅提示缺单价'),
       budget: z.number().positive().optional().describe('预算限额（元）；不传时读取 profile 的 budget.total'),
       profile: z.string().optional().describe('项目档案 project.json 路径；不传时使用当前项目档案'),

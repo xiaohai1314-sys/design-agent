@@ -995,17 +995,23 @@ def _emit_floor(msp, doc, tag, plan, counts):
             poly_layer("site", item.get("polygon"))
 
 
-def sync_floor_into_building(building_path, plan_path, level=None):
+def sync_floor_into_building(building_path, plan_path, level=None, check_only=False):
     """把单层精修/重提后的 plan.json 写回 building.json，层高变化时按 plan_storey 共用规则重算相邻楼层标高。
 
     楼层号与 plan_path 指向不同楼层、目标楼层的 plan_path 指向其他文件或匹配不唯一时拒绝写回，
-    绝不同时改写两层。
+    绝不同时改写两层；check_only=True 时仅执行冲突前置校验，不写盘。
     """
     b_path = Path(building_path).resolve()
     p_path = Path(plan_path).resolve()
     data = json.loads(b_path.read_text(encoding="utf-8-sig"))
     if not isinstance(data, dict) or not str(data.get("schema", "")).startswith("design-agent/building@"):
-        return {"synced": False, "heights_changed": False, "conflicts": []}
+        return {
+            "synced": False,
+            "matched": False,
+            "reason": "目标文件不是有效的 building@1 整楼数据",
+            "heights_changed": False,
+            "conflicts": [],
+        }
     updated_plan = json.loads(p_path.read_text(encoding="utf-8-sig"))
     floors = [fl for fl in (data.get("floors") or []) if isinstance(fl, dict)]
 
@@ -1029,7 +1035,13 @@ def sync_floor_into_building(building_path, plan_path, level=None):
         )
     target = by_level[0] if by_level else (by_plan[0] if by_plan else None)
     if target is None:
-        return {"synced": False, "heights_changed": False, "conflicts": []}
+        return {
+            "synced": False,
+            "matched": False,
+            "reason": "building.json 中未找到匹配的楼层（level=%s, plan=%s）" % (level, p_path.name),
+            "heights_changed": False,
+            "conflicts": [],
+        }
     # 目标层已绑定其他平面路径时，传入另一个文件也不允许静默覆盖
     if by_level and target.get("plan_path") and not _same_plan_path(target):
         raise ValueError(
@@ -1042,6 +1054,8 @@ def sync_floor_into_building(building_path, plan_path, level=None):
             "传入楼层号 %s 与平面文件内标注的楼层 %s 冲突，拒绝覆盖"
             % (level, plan_level)
         )
+    if check_only:
+        return {"synced": False, "matched": True, "check_only": True, "heights_changed": False, "conflicts": []}
 
     heights_changed = False
     old_h = target.get("height")
@@ -1084,7 +1098,12 @@ def sync_floor_into_building(building_path, plan_path, level=None):
 
 def cmd_sync_floor(args):
     try:
-        result = sync_floor_into_building(args.building, args.plan, level=args.level)
+        result = sync_floor_into_building(
+            args.building,
+            args.plan,
+            level=args.level,
+            check_only=bool(getattr(args, "check_only", False)),
+        )
     except (OSError, ValueError) as error:
         raise SystemExit(f"ERROR: {error}")
     print(json.dumps(result, ensure_ascii=False))
@@ -1171,6 +1190,7 @@ def main():
     p_sync.add_argument("--building", required=True)
     p_sync.add_argument("--plan", required=True)
     p_sync.add_argument("--level")
+    p_sync.add_argument("--check-only", action="store_true")
     p_sync.set_defaults(func=cmd_sync_floor)
 
     p_dxf = sub.add_parser("export-dxf")

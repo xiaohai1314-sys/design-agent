@@ -73,13 +73,19 @@ def _clash_entries(report):
 
 def export_clash_model_to_glb(model, report=None, out_path=None, source_path=None):
     """把 design-agent/clash-model@1 模型与碰撞报告导出为标准 GLB，返回导出统计。"""
-    from clash_check import check_model, normalize_component
+    from clash_check import _model_deleted_ids, check_model, normalize_component
 
     if not isinstance(model, dict):
         raise ValueError("碰撞模型不是有效 JSON 对象")
     if report is None:
         report = check_model(model)
-    components = [normalize_component(item, index) for index, item in enumerate(model.get("components") or model.get("objects") or [])]
+    deleted_ids = _model_deleted_ids(model)
+    components = []
+    for index, item in enumerate(model.get("components") or model.get("objects") or []):
+        comp = normalize_component(item, index)
+        if comp.get("deleted") or comp["id"] in deleted_ids:
+            continue
+        components.append(comp)
     clashes_by_component = _clash_entries(report)
 
     mb = GlbMeshBuilder()

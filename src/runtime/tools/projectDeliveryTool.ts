@@ -30,7 +30,7 @@ export function createProjectDeliveryTool(params: ProjectDeliveryToolParams): Dy
       '归档后的正式文件仍用 deliver 交付给用户。',
     schema: z.object({
       report_dir: z.string().optional().describe('汇报工作目录，默认 .design-agent/report'),
-      plan: z.string().optional().describe('plan.json 路径，默认 <report_dir>/plan.json'),
+      plan: z.string().optional().describe('plan.json 或 building.json 路径，默认 <report_dir>/plan.json'),
       profile: z.string().optional().describe('项目档案路径，默认 <report_dir>/project.json'),
       with_quote: z.boolean().optional().describe('是否要求报价单（quote*.xlsx）'),
       skip: z.array(z.number().int().min(1).max(7)).optional().describe('按用户要求跳过的阶段号'),

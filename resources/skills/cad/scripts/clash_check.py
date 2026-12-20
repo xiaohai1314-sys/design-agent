@@ -175,9 +175,19 @@ def parse_rules(text):
     return rules or list(DEFAULT_PAIRS)
 
 
+def _canonical_level(level):
+    text = str(level or "").strip()
+    if "/" not in text:
+        return text
+    parts = [part.strip() for part in text.split("/") if part.strip()]
+    if len(parts) <= 1:
+        return parts[0] if parts else ""
+    return "/".join(sorted(parts))
+
+
 def _issue_key(pair, a_id, b_id, level):
     left, right = sorted((a_id, b_id))
-    return f"{pair}|{level}|{left}|{right}"
+    return f"{pair}|{_canonical_level(level)}|{left}|{right}"
 
 
 def _issue_view(level, a, b, overlap_box, center):
@@ -200,7 +210,7 @@ def check_model(model, rules=None, min_volume_mm3=1.0):
     components = []
     for index, item in enumerate(raw_components):
         normalized = normalize_component(item, index)
-        if normalized.get("deleted"):
+        if normalized.get("deleted") or normalized["id"] in deleted_ids:
             deleted_ids.add(normalized["id"])
             continue
         components.append(normalized)
@@ -247,7 +257,7 @@ def check_model(model, rules=None, min_volume_mm3=1.0):
             (overlap_box["min_y"] + overlap_box["max_y"]) / 2.0,
             (overlap_box["min_z"] + overlap_box["max_z"]) / 2.0,
         )
-        level = a["level"] if a["level"] == b["level"] else f"{a['level']}/{b['level']}"
+        level = a["level"] if a["level"] == b["level"] else _canonical_level(f"{a['level']}/{b['level']}")
         pair = "/".join(sorted((a["kind"], b["kind"])))
         key = _issue_key(pair, a["id"], b["id"], level)
         if key in seen_keys:
@@ -329,14 +339,22 @@ def recheck(current, previous):
     for issue in prev_issues:
         if not isinstance(issue, dict):
             continue
-        key = issue.get("id") or _issue_key(
-            issue.get("pair", ""),
-            (issue.get("components") or ["", ""])[0],
-            (issue.get("components") or ["", ""])[-1],
-            issue.get("level", ""),
-        )
+        comps = issue.get("components") or []
+        if len(comps) >= 2 and issue.get("pair"):
+            key = _issue_key(issue.get("pair", ""), comps[0], comps[-1], issue.get("level", ""))
+        else:
+            key = issue.get("id") or _issue_key(
+                issue.get("pair", ""),
+                (comps or ["", ""])[0],
+                (comps or ["", ""])[-1],
+                issue.get("level", ""),
+            )
         prev_by_key[key] = issue
-    current_by_key = {issue["id"]: issue for issue in current.get("issues") or []}
+    current_by_key = {}
+    for issue in current.get("issues") or []:
+        comps = issue.get("components") or []
+        key = _issue_key(issue.get("pair", ""), comps[0], comps[-1], issue.get("level", "")) if len(comps) >= 2 and issue.get("pair") else issue["id"]
+        current_by_key[key] = issue
     new_issues = [current_by_key[key] for key in sorted(current_by_key) if key not in prev_by_key]
     existing = [current_by_key[key] for key in sorted(current_by_key) if key in prev_by_key]
 

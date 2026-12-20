@@ -610,11 +610,15 @@ def _emit_floor(mb, plan, z_base, storey_h, is_bottom, is_top):
     if roofs:
         for rf in roofs:
             for face in rf.get("faces") or []:
-                pts3 = [(p[0], p[1], z_base + storey_h + float(p[2])) for p in face.get("polygon") or []]
-                mb.add_sloped_panel("DA_Roof", pts3, 120.0)
+                raw_poly = face.get("polygon") if isinstance(face, dict) else face
+                pts3 = [(p[0], p[1], z_base + storey_h + float(p[2])) for p in (raw_poly or [])]
+                if len(pts3) >= 3:
+                    mb.add_sloped_panel("DA_Roof", pts3, 120.0)
             for gb in rf.get("gables") or []:
-                pts3 = [(p[0], p[1], z_base + storey_h + float(p[2])) for p in gb or []]
-                mb.add_sloped_panel("DA_Wall", pts3, 200.0)
+                raw_poly = gb.get("polygon") if isinstance(gb, dict) else gb
+                pts3 = [(p[0], p[1], z_base + storey_h + float(p[2])) for p in (raw_poly or [])]
+                if len(pts3) >= 3:
+                    mb.add_sloped_panel("DA_Wall", pts3, 200.0)
     elif is_top and roof and len(outline) >= 3:
         rthick = float(roof.get("thickness") or 120.0)
         mb.add_prism("DA_Slab", outline, z_base + storey_h, z_base + storey_h + rthick)

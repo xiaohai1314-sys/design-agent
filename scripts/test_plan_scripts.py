@@ -6732,11 +6732,12 @@ def test_project_delivery():
         Image.new("RGB", (5, 5)).save(report_dir / "moodboard.png")
         (report_dir / "renders").mkdir()
         Image.new("RGB", (5, 5)).save(report_dir / "renders" / "客厅.png")
+        import build_web_report
         (report_dir / "deck.json").write_text(json.dumps({
             "title": "测试", "project_profile": str((report_dir / "project.json").resolve()),
             "quantity_json": str((report_dir / "quantity.json").resolve()),
         }, ensure_ascii=False), encoding="utf-8")
-        (report_dir / "方案汇报.html").write_text("<html><body><h1>方案汇报</h1></body></html>", encoding="utf-8")
+        build_web_report.build_html(report_dir / "deck.json", out_override=str(report_dir / "方案汇报.html"))
 
         result = pdel.build_delivery(root, report_dir, with_quote=True, out_dir=root / "交付归档", name="测试项目")
         check("完整交付包可归档", result["ready"], True)
@@ -7610,6 +7611,17 @@ def main():
     test_round19_opening_one_to_one_matching()
     test_round21_multifloor_budget_sync_and_delivery()
     test_round22_partial_empty_budget_sync_conflict_and_xlsx_meta()
+    test_round23_multifloor_report_and_delivery_unification()
+    test_round24_delivery_quote_pairing_building_validity_and_clash_sync()
+    test_round25_opening_sync_missing_contour_height_conflict_and_excluded_floor()
+    test_round26_single_floor_contour_pricing_and_column_sync()
+    test_round27_legacy_xlsx_pure_qty_and_manual_qty_consistency()
+    test_round28_large_quote_meta_chunking_and_whitespace()
+    test_round29_excel_waste_formula_and_invalid_price_guard()
+    test_round30_json_numeric_validation_alt_waste_and_auto_qty()
+    test_round31_unified_quote_completeness_total_and_legacy_auto_qty()
+    test_round32_html_provenance_currency_and_premeta_legacy()
+    test_round33_html_media_provenance_history_and_no_abs_paths()
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")
     if FAIL:
@@ -8999,6 +9011,2062 @@ def test_round22_partial_empty_budget_sync_conflict_and_xlsx_meta():
                ".design-agent/report/quote_building.xlsx" in stale_set,
                ".design-agent/report/quote.xlsx" not in delivery_stale),
               (True, True, True, True, True))
+
+
+def test_round23_multifloor_report_and_delivery_unification():
+    section("第二十三轮：多楼层跨入口口径统一（整楼/分楼层工程量、报价、网页汇报与交付验收协同）")
+    import hashlib
+    import json
+    import shutil
+    import tempfile
+    import time
+    import build_web_report
+    import pipeline_status as ps
+    import plan_quantity as pq
+    import project_change
+    import project_delivery
+
+    def make_floor(level, h=3000):
+        corners = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": level,
+            "storey": {"height": h, "height_source": "user", "height_status": "confirmed"},
+            "walls": [{"id": "W%d" % (i + 1), "start": pt, "end": corners[(i + 1) % 4],
+                       "thickness": 200, "height": h, "height_source": "storey"} for i, pt in enumerate(corners)],
+            "openings": [], "columns": [],
+            "rooms": [{"id": "R1", "name": "卧室" if level == 1 else "书房", "polygon": corners, "area_m2": 12.0}],
+        }
+
+    prices = {
+        "currency": "CNY",
+        "items": [
+            {"category": "墙面", "code": "W01", "name": "乳胶漆", "basis": "wall_area_dry", "waste": 0, "price": 100},
+        ],
+        "fees": [],
+    }
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        plans_dir = root / ".design-agent" / "plans" / "build-1"
+        plans_dir.mkdir(parents=True)
+        rep_dir = root / ".design-agent" / "report"
+        rep_dir.mkdir(parents=True)
+        f1_path = plans_dir / "floor1.plan.json"
+        f2_path = plans_dir / "floor2.plan.json"
+        b_path = plans_dir / "demo.building.json"
+        prof_path = rep_dir / "project.json"
+
+        f1_doc, f2_doc = make_floor(1, 3000), make_floor(2, 3300)
+        f1_path.write_text(json.dumps(f1_doc, ensure_ascii=False), encoding="utf-8")
+        f2_path.write_text(json.dumps(f2_doc, ensure_ascii=False), encoding="utf-8")
+        b_doc = {
+            "schema": "design-agent/building@1", "units": "mm", "storey": {"height": 3000, "per_floor": {"1": 3000, "2": 3300}},
+            "floors": [
+                {"level": 1, "name": "首层", "elevation": 0.0, "height": 3000, "plan_path": str(f1_path), "plan": f1_doc},
+                {"level": 2, "name": "二层", "elevation": 3000.0, "height": 3300, "plan_path": str(f2_path), "plan": f2_doc},
+            ],
+        }
+        b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+        prof_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "name": "多层住宅",
+            "plan_file": str(f1_path),
+            "plan_sha256": hashlib.sha256(f1_path.read_bytes()).hexdigest(),
+            "storey_height_mm": 3000,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+
+        def emit_qty_and_xlsx(src_path, json_out, xlsx_out):
+            doc = json.loads(src_path.read_text(encoding="utf-8"))
+            res = pq.compute(doc)
+            quote = pq.price(res, prices)
+            json_out.write_text(json.dumps({
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(src_path.resolve()), "planSha256": hashlib.sha256(src_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+                "quote": quote,
+            }, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(xlsx_out, src_path, res, quote)
+            return res, quote
+
+        q1_json, q1_xlsx = rep_dir / "quantity.json", rep_dir / "quote.xlsx"
+        q2_json, q2_xlsx = rep_dir / "quantity_f2.json", rep_dir / "quote_f2.xlsx"
+        qb_json, qb_xlsx = rep_dir / "quantity_building.json", rep_dir / "quote_building.xlsx"
+        emit_qty_and_xlsx(f1_path, q1_json, q1_xlsx)
+        emit_qty_and_xlsx(f2_path, q2_json, q2_xlsx)
+        _res_b, quote_b = emit_qty_and_xlsx(b_path, qb_json, qb_xlsx)
+
+        # 校验整楼 xlsx 隐藏表记录 perFloorHeights 与 floorCount
+        b_meta = ps._quote_version(qb_xlsx)
+        check("整楼报价单 _version 写入逐层层高与楼层数",
+              (b_meta.get("floorCount"), ps._per_floor_heights_match(b_meta.get("perFloorHeights"), {"1": 3000, "2": 3300})),
+              (2, True))
+
+        deck_path = rep_dir / "deck.json"
+        html_path = rep_dir / "report.html"
+        deck_path.write_text(json.dumps({
+            "title": "多层住宅方案汇报",
+            "project_profile": str(prof_path),
+            "plan_json": str(f1_path),
+            "building_json": str(b_path),
+            "quantity_json": str(qb_json),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        html_text = html_path.read_text(encoding="utf-8")
+        check("离线网页汇报展示 plan_quantity 整楼面积与分楼层明细",
+              ("24.0 ㎡" in html_text, "首层" in html_text, "二层" in html_text, "3300 mm" in html_text),
+              (True, True, True, True))
+
+        # 1. 整楼 + 一层 + 二层工程量与报价共存时，阶段检查与交付中心全部通过
+        status = ps.inspect(rep_dir, f1_path, prof_path, skip={3, 5, 6}, with_quote=True)
+        delivery_ok = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=f1_path, profile=prof_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        check("多层项目整楼与分楼层工程量/报价共存通过阶段检查与交付中心",
+              (status["nextStage"], delivery_ok["ready"], delivery_ok["mismatched"], delivery_ok["stale"]),
+              (None, True, [], []))
+
+        # 2. 仅修改二层层高 3300→3600：重算前阻断二层与整楼，重算二层+整楼+汇报后全部通过（不误判需绑定一层哈希）
+        old_qb_xlsx = root / "old_quote_building.xlsx"
+        shutil.copy2(qb_xlsx, old_qb_xlsx)
+        applied = project_change.apply_change(root, prof_path, {"storey_height_mm": 3600, "level": 2}, version_id="v-r23")
+        delivery_before = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=f1_path, profile=prof_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        before_stale = {item["path"] for item in delivery_before["stale"]}
+        check("改二层后重算前阻断二层与整楼成果，一层成果不误报过期",
+              (applied["ok"], delivery_before["ready"],
+               ".design-agent/report/quantity.json" not in before_stale,
+               ".design-agent/report/quantity_f2.json" in before_stale,
+               ".design-agent/report/quantity_building.json" in before_stale),
+              (True, False, True, True, True))
+
+        # 重算二层与整楼工程量/报价 + 重建网页汇报
+        time.sleep(0.02)
+        emit_qty_and_xlsx(f2_path, q2_json, q2_xlsx)
+        emit_qty_and_xlsx(b_path, qb_json, qb_xlsx)
+        deck_path.write_text(json.dumps({
+            "title": "多层住宅方案汇报（二层 3600）",
+            "project_profile": str(prof_path),
+            "plan_json": str(f1_path),
+            "building_json": str(b_path),
+            "quantity_json": str(qb_json),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        delivery_after = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=f1_path, profile=prof_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        check("重算二层与整楼工程量/报价并重建汇报后交付通过",
+              (delivery_after["ready"], delivery_after["mismatched"], delivery_after["stale"]),
+              (True, [], []))
+
+        # 3. 用旧版整楼报价单替换当前文件：必须被错配检查拦截
+        shutil.copy2(old_qb_xlsx, qb_xlsx)
+        delivery_tampered = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=f1_path, profile=prof_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        check("旧版整楼报价单替换当前文件时仍被交付中心拦截",
+              (delivery_tampered["ready"], any("quote_building.xlsx" in item["path"] for item in delivery_tampered["mismatched"])),
+              (False, True))
+
+        # 4. 混入无关外部平面的工程量 JSON：必须被错配检查拦截
+        emit_qty_and_xlsx(b_path, qb_json, qb_xlsx)
+        foreign_plan = root / "other.plan.json"
+        foreign_doc = make_floor(1, 2900)
+        foreign_plan.write_text(json.dumps(foreign_doc, ensure_ascii=False), encoding="utf-8")
+        foreign_qty = rep_dir / "quantity_foreign.json"
+        emit_qty_and_xlsx(foreign_plan, foreign_qty, root / "unused.xlsx")
+        delivery_foreign = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=f1_path, profile=prof_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        check("混入无关外部平面工程量时仍被拦截",
+              (delivery_foreign["ready"], any("quantity_foreign.json" in item["path"] for item in delivery_foreign["mismatched"])),
+              (False, True))
+        foreign_qty.unlink()
+
+        # 5. 直接以 building.json 作为 --plan 入口验收与交付（档案绑定 building.json）
+        prof_b_path = rep_dir / "project.json"
+        prof_b_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "name": "多层住宅",
+            "plan_file": str(b_path),
+            "plan_sha256": hashlib.sha256(b_path.read_bytes()).hexdigest(),
+            "storey_height_mm": 3000,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        status_b = ps.inspect(rep_dir, b_path, prof_b_path, skip={3, 5, 6}, with_quote=True)
+        delivery_b = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=b_path, profile=prof_b_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        check("直接传入 building.json 作为 --plan 入口时阶段检查与交付中心通过",
+              (status_b["nextStage"], delivery_b["ready"], delivery_b["mismatched"], delivery_b["stale"]),
+              (None, True, [], []))
+
+        # 6. 二层层高未确认（pending）时，即使一层已确认，整楼与二层工程量/报价也不得按正式版放行
+        f2_pending = json.loads(f2_path.read_text(encoding="utf-8"))
+        f2_pending["storey"]["height_source"] = "default"
+        f2_pending["storey"]["height_status"] = "pending"
+        f2_path.write_text(json.dumps(f2_pending, ensure_ascii=False), encoding="utf-8")
+        b_pending = json.loads(b_path.read_text(encoding="utf-8"))
+        b_pending["floors"][1]["plan"] = f2_pending
+        b_path.write_text(json.dumps(b_pending, ensure_ascii=False), encoding="utf-8")
+        prof_path.write_text(json.dumps({
+            "schema": "design-agent/project@1",
+            "name": "多层住宅",
+            "plan_file": str(f1_path),
+            "plan_sha256": hashlib.sha256(f1_path.read_bytes()).hexdigest(),
+            "storey_height_mm": 3000,
+            "storey_height_source": "user",
+            "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        emit_qty_and_xlsx(f2_path, q2_json, q2_xlsx)
+        emit_qty_and_xlsx(b_path, qb_json, qb_xlsx)
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        delivery_pending = project_delivery.build_delivery(
+            root, report_dir=rep_dir, plan=f1_path, profile=prof_path, skip=[3, 5, 6], with_quote=True, dry_run=True
+        )
+        check("任一楼层层高未确认时整楼与该层成果被交付中心拦截",
+              (delivery_pending["ready"],
+               any("quantity_building.json" in item["path"] for item in delivery_pending["mismatched"]),
+               any("quote_building.xlsx" in item["path"] for item in delivery_pending["mismatched"])),
+              (False, True, True))
+
+
+def test_round24_delivery_quote_pairing_building_validity_and_clash_sync():
+    section("第二十四轮：整楼报价防顶替、双入口整楼有效性统一、精修同步告警与碰撞删除口径统一")
+    import hashlib
+    import json
+    import shutil
+    import struct
+    import time
+    import build_web_report
+    import clash_check
+    import clash_export_glb
+    import pipeline_status as ps
+    import plan_calibrate
+    import project_delivery
+
+    def make_floor(level, height, width=4000, depth=3000, status="confirmed"):
+        return {
+            "schema": "design-agent/plan@1",
+            "units": "mm",
+            "level": level,
+            "storey": {
+                "level": level,
+                "height": height,
+                "height_source": "user" if status == "confirmed" else "default",
+                "height_status": status,
+            },
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [width, 0], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W2", "start": [width, 0], "end": [width, depth], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W3", "start": [width, depth], "end": [0, depth], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W4", "start": [0, depth], "end": [0, 0], "thickness": 200, "height": height, "height_source": "storey"},
+            ],
+            "openings": [],
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[0, 0], [width, 0], [width, depth], [0, depth]], "area_m2": round(width * depth / 1e6, 2), "confidence": "high"}],
+        }
+
+    prices = {
+        "currency": "CNY",
+        "items": [{"code": "W1", "name": "墙面乳胶漆", "basis": "wall_area_dry", "price": 100, "waste": 0.0}],
+        "fees": [],
+    }
+
+    def emit_q(src_path, json_out, xlsx_out):
+        doc = json.loads(src_path.read_text(encoding="utf-8"))
+        res = pq.compute(doc)
+        quote = pq.price(res, prices)
+        if json_out is not None:
+            json_out.write_text(json.dumps({
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(src_path.resolve()), "planSha256": hashlib.sha256(src_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+                "quote": quote,
+            }, ensure_ascii=False), encoding="utf-8")
+        if xlsx_out is not None:
+            pq.write_xlsx(xlsx_out, src_path, res, quote)
+        return res, quote
+
+    def setup_project(root, b_doc=None, f1_doc=None, f2_doc=None):
+        plans_dir = root / ".design-agent" / "plans"
+        rep_dir = root / ".design-agent" / "report"
+        plans_dir.mkdir(parents=True, exist_ok=True)
+        rep_dir.mkdir(parents=True, exist_ok=True)
+        f1 = f1_doc if f1_doc is not None else make_floor(1, 3000)
+        f2 = f2_doc if f2_doc is not None else make_floor(2, 3300)
+        f1_path = plans_dir / "floor1.plan.json"
+        f2_path = plans_dir / "floor2.plan.json"
+        b_path = plans_dir / "demo.building.json"
+        f1_path.write_text(json.dumps(f1, ensure_ascii=False), encoding="utf-8")
+        f2_path.write_text(json.dumps(f2, ensure_ascii=False), encoding="utf-8")
+        if b_doc is None:
+            b_doc = {
+                "schema": "design-agent/building@1",
+                "units": "mm",
+                "floors": [
+                    {"level": 1, "name": "首层", "elevation": 0, "height": 3000, "plan_path": str(f1_path.resolve()), "plan": f1},
+                    {"level": 2, "name": "二层", "elevation": 3000, "height": 3300, "plan_path": str(f2_path.resolve()), "plan": f2},
+                ],
+            }
+        b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+        prof_f1 = rep_dir / "project.json"
+        prof_b = rep_dir / "project_building.json"
+        prof_f1.write_text(json.dumps({
+            "schema": "design-agent/project@1", "name": "两层住宅",
+            "plan_file": str(f1_path), "plan_sha256": hashlib.sha256(f1_path.read_bytes()).hexdigest(),
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+        prof_b.write_text(json.dumps({
+            "schema": "design-agent/project@1", "name": "两层住宅",
+            "plan_file": str(b_path), "plan_sha256": hashlib.sha256(b_path.read_bytes()).hexdigest(),
+            "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+        }, ensure_ascii=False), encoding="utf-8")
+        return plans_dir, rep_dir, f1_path, f2_path, b_path, prof_f1, prof_b
+
+    # 1. P1：整楼报价不能被一层报价顶替（仅一层 Excel / 改名顶替 -> 拦截；同名冲突但正确整楼表存在 -> 选入整楼表）
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _, rep_dir, f1_path, _f2_path, b_path, prof_f1, prof_b = setup_project(root)
+        qb_json = rep_dir / "quantity_building.json"
+        q1_xlsx = rep_dir / "quote.xlsx"
+        emit_q(b_path, qb_json, None)
+        emit_q(f1_path, None, q1_xlsx)
+        deck_path = rep_dir / "deck.json"
+        html_path = rep_dir / "report.html"
+        deck_path.write_text(json.dumps({
+            "title": "两层住宅汇报", "project_profile": str(prof_f1),
+            "plan_json": str(f1_path), "building_json": str(b_path), "quantity_json": str(qb_json),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        d_only_f1_from_f1 = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+        deck_path.write_text(json.dumps({
+            "title": "两层住宅汇报", "project_profile": str(prof_b),
+            "plan_json": str(b_path), "building_json": str(b_path), "quantity_json": str(qb_json),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        d_only_f1_from_b = project_delivery.build_delivery(root, report_dir=rep_dir, plan=b_path, profile=prof_b, skip=[3, 5, 6], with_quote=True, dry_run=True)
+        check("仅保留一层 quote.xlsx 时，整楼汇报从单层与整楼双入口均被拦截",
+              (d_only_f1_from_f1["ready"], d_only_f1_from_b["ready"]),
+              (False, False))
+
+        # 把一层工作簿改名为 quote_building.xlsx：双入口同样必须拦截
+        fake_qb_xlsx = rep_dir / "quote_building.xlsx"
+        shutil.move(str(q1_xlsx), str(fake_qb_xlsx))
+        d_renamed_b = project_delivery.build_delivery(root, report_dir=rep_dir, plan=b_path, profile=prof_b, skip=[3, 5, 6], with_quote=True, dry_run=True)
+        deck_path.write_text(json.dumps({
+            "title": "两层住宅汇报", "project_profile": str(prof_f1),
+            "plan_json": str(f1_path), "building_json": str(b_path), "quantity_json": str(qb_json),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        d_renamed_f1 = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+        check("一层工作簿改名为 quote_building.xlsx 时双入口均拦截",
+              (d_renamed_f1["ready"], d_renamed_b["ready"]),
+              (False, False))
+
+        # 整楼 JSON 命名为 quantity.json、一层表为 quote.xlsx、正确整楼表 quote_building.xlsx 同在目录 -> 通过且归档含整楼表
+        qb_json.unlink()
+        fake_qb_xlsx.unlink()
+        q_main_json = rep_dir / "quantity.json"
+        emit_q(b_path, q_main_json, rep_dir / "quote_building.xlsx")
+        emit_q(f1_path, rep_dir / "quantity_f1.json", rep_dir / "quote.xlsx")
+        deck_path.write_text(json.dumps({
+            "title": "两层住宅汇报", "project_profile": str(prof_f1),
+            "plan_json": str(f1_path), "building_json": str(b_path), "quantity_json": str(q_main_json),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        d_coexist = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+        archived_sources = [Path(item["source"]).name for item in d_coexist["files"]]
+        check("整楼 JSON 名为 quantity.json 且正确整楼表在目录中时通过并纳入 quote_building.xlsx",
+              (d_coexist["ready"], "quote_building.xlsx" in archived_sources),
+              (True, True))
+
+    # 2. P1：整楼有效性双入口统一（空二层 / 外层与内嵌层高冲突 / 盘上二层平面改层高、改轮廓、变 pending）
+    def check_invalid_building_both_entries(label, mutate_fn):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, rep_dir, f1_path, f2_path, b_path, prof_f1, prof_b = setup_project(root)
+            qb_json = rep_dir / "quantity_building.json"
+            qb_xlsx = rep_dir / "quote_building.xlsx"
+            mutate_fn(f1_path, f2_path, b_path)
+            # 刷新档案哈希以排除过期干扰，专注验证有效性
+            prof_b.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "两层住宅",
+                "plan_file": str(b_path), "plan_sha256": hashlib.sha256(b_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            emit_q(b_path, qb_json, qb_xlsx)
+            deck_path = rep_dir / "deck.json"
+            html_path = rep_dir / "report.html"
+            deck_path.write_text(json.dumps({
+                "title": "两层住宅汇报", "project_profile": str(prof_f1),
+                "plan_json": str(f1_path), "building_json": str(b_path), "quantity_json": str(qb_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck_path, out_override=str(html_path))
+            res_f1 = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            deck_path.write_text(json.dumps({
+                "title": "两层住宅汇报", "project_profile": str(prof_b),
+                "plan_json": str(b_path), "building_json": str(b_path), "quantity_json": str(qb_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck_path, out_override=str(html_path))
+            res_b = project_delivery.build_delivery(root, report_dir=rep_dir, plan=b_path, profile=prof_b, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            check(label, (res_f1["ready"], res_b["ready"]), (False, False))
+
+    def _empty_f2(_f1, _f2, b_path):
+        b = json.loads(b_path.read_text(encoding="utf-8"))
+        b["floors"][1].pop("plan_path", None)
+        b["floors"][1]["plan"]["rooms"] = []
+        b["floors"][1]["plan"]["walls"] = []
+        b_path.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    def _outer_embed_conflict(_f1, _f2, b_path):
+        b = json.loads(b_path.read_text(encoding="utf-8"))
+        b["floors"][1]["height"] = 3800
+        b_path.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    def _disk_height_drift(_f1, f2_path, _b):
+        f2 = json.loads(f2_path.read_text(encoding="utf-8"))
+        f2["storey"]["height"] = 3600
+        for w in f2["walls"]:
+            w["height"] = 3600
+        f2_path.write_text(json.dumps(f2, ensure_ascii=False), encoding="utf-8")
+
+    def _disk_geom_drift(_f1, f2_path, _b):
+        f2 = make_floor(2, 3300, width=5000, depth=3000)
+        f2_path.write_text(json.dumps(f2, ensure_ascii=False), encoding="utf-8")
+
+    def _disk_pending_drift(_f1, f2_path, _b):
+        f2 = make_floor(2, 3300, status="pending")
+        f2_path.write_text(json.dumps(f2, ensure_ascii=False), encoding="utf-8")
+
+    check_invalid_building_both_entries("二层为空且无外部引用时双入口均拦截", _empty_f2)
+    check_invalid_building_both_entries("二层外层 height=3800 与内嵌 3300 冲突时双入口均拦截", _outer_embed_conflict)
+    check_invalid_building_both_entries("二层盘上 plan_path 层高改为 3600 与整楼内嵌不同步时双入口均拦截", _disk_height_drift)
+    check_invalid_building_both_entries("二层盘上 plan_path 轮廓改动与整楼内嵌不同步时双入口均拦截", _disk_geom_drift)
+    check_invalid_building_both_entries("二层盘上 plan_path 状态变为 pending 与整楼内嵌不同步时双入口均拦截", _disk_pending_drift)
+
+    # 独立一层交付不受目录中损坏的整楼文件影响
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _, rep_dir, f1_path, _f2_path, b_path, prof_f1, _prof_b = setup_project(root)
+        _empty_f2(f1_path, _f2_path, b_path)
+        emit_q(f1_path, rep_dir / "quantity.json", rep_dir / "quote.xlsx")
+        deck_path = rep_dir / "deck.json"
+        html_path = rep_dir / "report.html"
+        deck_path.write_text(json.dumps({
+            "title": "首层独立汇报", "project_profile": str(prof_f1),
+            "plan_json": str(f1_path), "quantity_json": str(rep_dir / "quantity.json"),
+        }, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.02)
+        build_web_report.build_html(deck_path, out_override=str(html_path))
+        d_f1_solo = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+        check("独立一层交付不受无关损坏整楼文件影响",
+              (d_f1_solo["ready"], d_f1_solo["mismatched"]),
+              (True, []))
+
+    # 3. P2：plan_calibrate sync_floor_into_building 前置冲突校验与未匹配明确原因
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _, _, _f1_path, f2_path, b_path, _, _ = setup_project(root)
+        conflict_raised = False
+        try:
+            plan_calibrate.sync_floor_into_building(b_path, f2_path, level=3, check_only=True)
+        except ValueError:
+            conflict_raised = True
+        extra_path = root / "floor9.plan.json"
+        extra_path.write_text(json.dumps(make_floor(9, 3400), ensure_ascii=False), encoding="utf-8")
+        unmatched = plan_calibrate.sync_floor_into_building(b_path, extra_path, level=9)
+        check("sync-floor 前置校验拦截路径与楼层冲突，未匹配时返回明确原因",
+              (conflict_raised, unmatched["synced"], bool(unmatched.get("reason"))),
+              (True, False, True))
+
+    # 4. P2：deleted_components / deletions 与原构件同在数组时，碰撞检查与 GLB 导出一致剔除
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        base_model = {
+            "schema": "design-agent/clash-model@1",
+            "components": [
+                {"id": "B1", "kind": "beam", "level": "1F", "box": {"min_x": 0, "min_y": 0, "min_z": 2500, "max_x": 4000, "max_y": 300, "max_z": 3000}},
+                {"id": "D1", "kind": "duct", "level": "1F", "box": {"min_x": 1500, "min_y": -500, "min_z": 2600, "max_x": 2000, "max_y": 800, "max_z": 2900}},
+            ],
+        }
+        prev_rep = clash_check.check_model(base_model)
+        for field_name, payload in (("deleted_components", ["D1"]), ("deletions", [{"component_id": "D1"}])):
+            del_model = {**base_model, field_name: payload}
+            cur_rep = clash_check.recheck(clash_check.check_model(del_model), prev_rep)
+            glb_path = root / f"{field_name}.glb"
+            clash_export_glb.export_clash_model_to_glb(del_model, report=cur_rep, out_path=glb_path)
+            raw = glb_path.read_bytes()
+            clen, _ = struct.unpack_from("<II", raw, 12)
+            glb_json = json.loads(raw[20 : 20 + clen].decode("utf-8"))
+            obj_ids = {o.get("component_id") or o.get("id") for o in ((glb_json.get("extras") or {}).get("designAgent") or {}).get("objects") or []}
+            check(f"{field_name} 与原构件同在数组时碰撞检查与 GLB 均剔除 D1 并关闭旧碰撞",
+                  (cur_rep["ok"], len(cur_rep["issues"]), len(cur_rep["diff"]["resolved"]), "D1" not in obj_ids, "B1" in obj_ids),
+                  (True, 0, 1, True, True))
+
+
+def test_round25_opening_sync_missing_contour_height_conflict_and_excluded_floor():
+    section("第二十五轮：门窗同步校验、缺失房间轮廓拦截、层高冲突预算不误判、外部损坏文件与排除楼层统一")
+    import hashlib
+    import json
+    import time
+    import build_web_report
+    import plan_budget
+    import project_delivery
+
+    def make_floor(level, height, openings=None, polygon=None):
+        poly = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]] if polygon is None else polygon
+        return {
+            "schema": "design-agent/plan@1",
+            "units": "mm",
+            "level": level,
+            "storey": {"level": level, "height": height, "height_source": "user", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": height, "height_source": "storey"},
+                {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": height, "height_source": "storey"},
+            ],
+            "openings": list(openings or []),
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": poly, "area_m2": 12.0, "confidence": "high"}],
+        }
+
+    prices = {
+        "currency": "CNY",
+        "items": [{"code": "W1", "name": "墙面乳胶漆", "basis": "wall_area_dry", "price": 100, "waste": 0.0}],
+        "fees": [],
+    }
+
+    def run_case(mutate_fn, emit_f2=True):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            f1 = make_floor(1, 3000)
+            f2 = make_floor(2, 3300)
+            f1_path = plans_dir / "floor1.plan.json"
+            f2_path = plans_dir / "floor2.plan.json"
+            b_path = plans_dir / "demo.building.json"
+            f1_path.write_text(json.dumps(f1, ensure_ascii=False), encoding="utf-8")
+            f2_path.write_text(json.dumps(f2, ensure_ascii=False), encoding="utf-8")
+            b_doc = {
+                "schema": "design-agent/building@1",
+                "units": "mm",
+                "floors": [
+                    {"level": 1, "name": "首层", "elevation": 0, "height": 3000, "plan_path": str(f1_path.resolve()), "plan": f1},
+                    {"level": 2, "name": "二层", "elevation": 3000, "height": 3300, "plan_path": str(f2_path.resolve()), "plan": f2},
+                ],
+            }
+            b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+            mutate_fn(f1_path, f2_path, b_path)
+
+            prof_f1 = rep_dir / "project.json"
+            prof_b = rep_dir / "project_building.json"
+            prof_f1.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "两层住宅",
+                "plan_file": str(f1_path), "plan_sha256": hashlib.sha256(f1_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            prof_b.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "两层住宅",
+                "plan_file": str(b_path), "plan_sha256": hashlib.sha256(b_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+
+            def emit(src_path, j_out, x_out):
+                doc = json.loads(src_path.read_text(encoding="utf-8"))
+                res = pq.compute(doc)
+                qt = pq.price(res, prices)
+                j_out.write_text(json.dumps({
+                    "schema": "design-agent/quantity@1",
+                    "source": {"plan": str(src_path.resolve()), "planSha256": hashlib.sha256(src_path.read_bytes()).hexdigest()},
+                    "parameters": res["parameters"], "quantities": res, "quote": qt,
+                }, ensure_ascii=False), encoding="utf-8")
+                pq.write_xlsx(x_out, src_path, res, qt)
+                return res, qt
+
+            emit(f1_path, rep_dir / "quantity_f1.json", rep_dir / "quote.xlsx")
+            if emit_f2:
+                emit(f2_path, rep_dir / "quantity_f2.json", rep_dir / "quote_f2.xlsx")
+            b_res, b_qt = emit(b_path, rep_dir / "quantity_building.json", rep_dir / "quote_building.xlsx")
+            bud = plan_budget.check_budget(json.loads(b_path.read_text(encoding="utf-8")), prices=prices, budget=9000)
+
+            deck = rep_dir / "deck.json"
+            html = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "两层住宅", "project_profile": str(prof_f1),
+                "plan_json": str(f1_path), "building_json": str(b_path), "quantity_json": str(rep_dir / "quantity_building.json"),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            d_f1 = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+
+            deck.write_text(json.dumps({
+                "title": "两层住宅", "project_profile": str(prof_b),
+                "plan_json": str(b_path), "building_json": str(b_path), "quantity_json": str(rep_dir / "quantity_building.json"),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            d_b = project_delivery.build_delivery(root, report_dir=rep_dir, plan=b_path, profile=prof_b, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            return d_f1["ready"], d_b["ready"], b_qt["total"], bud
+
+    # 1. P1：仅在二层盘上文件加门/加窗未同步到 building.json -> 双入口拦截；同步后 -> 通过且金额准确
+    door_op = {"id": "D1", "type": "door", "style": "swing", "wall": "W1", "offset": 1000, "width": 1000, "height": 2100, "sill": 0}
+    win_op = {"id": "C1", "type": "window", "wall": "W1", "offset": 1000, "width": 1000, "height": 1300, "sill": 900}
+
+    def _add_door_disk(_f1, f2p, _bp):
+        d = json.loads(f2p.read_text(encoding="utf-8"))
+        d["openings"].append(door_op)
+        f2p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+
+    def _add_door_sync(_f1, f2p, bp):
+        _add_door_disk(_f1, f2p, bp)
+        b = json.loads(bp.read_text(encoding="utf-8"))
+        b["floors"][1]["plan"]["openings"].append(door_op)
+        bp.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    def _add_win_disk(_f1, f2p, _bp):
+        d = json.loads(f2p.read_text(encoding="utf-8"))
+        d["openings"].append(win_op)
+        f2p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+
+    def _add_win_sync(_f1, f2p, bp):
+        _add_win_disk(_f1, f2p, bp)
+        b = json.loads(bp.read_text(encoding="utf-8"))
+        b["floors"][1]["plan"]["openings"].append(win_op)
+        bp.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    r_dd = run_case(_add_door_disk)
+    r_ds = run_case(_add_door_sync)
+    r_wd = run_case(_add_win_disk)
+    r_ws = run_case(_add_win_sync)
+    check("二层盘上新增门未同步到整楼时双入口拦截，同步后通过且整楼 8610 元",
+          (r_dd[0], r_dd[1], r_ds[0], r_ds[1], r_ds[2]),
+          (False, False, True, True, 8610.0))
+    check("二层盘上新增窗未同步到整楼时双入口拦截，同步后通过且整楼 8690 元",
+          (r_wd[0], r_wd[1], r_ws[0], r_ws[1], r_ws[2]),
+          (False, False, True, True, 8690.0))
+
+    # 2. P1：二层房间 polygon 清空但保留 area_m2=12 -> 预算 incomplete 且双入口拦截归档
+    def _no_contour(_f1, f2p, bp):
+        f2 = make_floor(2, 3300, polygon=[])
+        f2p.write_text(json.dumps(f2, ensure_ascii=False), encoding="utf-8")
+        b = json.loads(bp.read_text(encoding="utf-8"))
+        b["floors"][1]["plan"] = f2
+        bp.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    r_nc = run_case(_no_contour)
+    check("二层房间缺有效轮廓仅留 area_m2 时预算判 incomplete 且双入口拦截",
+          (r_nc[0], r_nc[1], r_nc[3]["status"], r_nc[3]["satisfied"]),
+          (False, False, "incomplete", False))
+
+    # 3. P1：二层外层 height=3800 与内嵌 3300 冲突 -> 预算保留试算值 8820 但判 incomplete 且列出两处高度
+    def _height_conflict(_f1, _f2p, bp):
+        b = json.loads(bp.read_text(encoding="utf-8"))
+        b["floors"][1]["height"] = 3800
+        bp.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    r_hc = run_case(_height_conflict)
+    check("层高冲突时预算保留试算值 8820 且判 incomplete 并列出 3800/3300 两处高度",
+          (r_hc[0], r_hc[1], r_hc[3]["status"], r_hc[3]["satisfied"], r_hc[3]["total"],
+           "3800" in r_hc[3]["message"] and "3300" in r_hc[3]["message"]),
+          (False, False, "incomplete", False, 8820.0, True))
+
+    # 4. P2：显式绑定的外部 plan_path 不存在 / JSON 截断 / 零字节 / 空对象 -> 双入口拦截；显式移除引用 -> 通过
+    r_miss = run_case(lambda _f1, f2p, _bp: f2p.unlink(), emit_f2=False)
+    r_bad = run_case(lambda _f1, f2p, _bp: f2p.write_text("{broken", encoding="utf-8"), emit_f2=False)
+    r_zero = run_case(lambda _f1, f2p, _bp: f2p.write_bytes(b""), emit_f2=False)
+    r_empty = run_case(lambda _f1, f2p, _bp: f2p.write_text("{}", encoding="utf-8"), emit_f2=False)
+
+    def _detach(_f1, _f2p, bp):
+        b = json.loads(bp.read_text(encoding="utf-8"))
+        b["floors"][1].pop("plan_path", None)
+        bp.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    r_det = run_case(_detach, emit_f2=False)
+    check("显式外部 plan_path 缺失/截断/零字节/空对象均拦截，移除引用后自包含整楼通过",
+          (r_miss[0], r_miss[1], r_bad[0], r_bad[1], r_zero[0], r_zero[1], r_empty[0], r_empty[1], r_det[0], r_det[1]),
+          (False, False, False, False, False, False, False, False, True, True))
+
+    # 5. P2：二层标记 excluded=true -> 工程量、预算与双入口交付口径完全统一（仅计首层 4200 元并通过）
+    def _exclude_f2(_f1, _f2p, bp):
+        b = json.loads(bp.read_text(encoding="utf-8"))
+        b["floors"][1]["excluded"] = True
+        bp.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+
+    r_exc = run_case(_exclude_f2, emit_f2=False)
+    check("二层 excluded=true 时工程量、预算与双入口交付口径统一（仅计首层 4200 元并通过）",
+          (r_exc[0], r_exc[1], r_exc[2], r_exc[3]["satisfied"]),
+          (True, True, 4200.0, True))
+
+
+def test_round26_single_floor_contour_pricing_and_column_sync():
+    section("第二十六轮：独立单层缺轮廓计价/交付拦截与柱子扣量同步校验")
+    import copy
+    import hashlib
+    import json
+    import time
+    import build_web_report
+    import plan_budget
+    import project_delivery
+
+    wall_prices = {
+        "currency": "CNY",
+        "items": [{"code": "W1", "name": "墙面乳胶漆", "basis": "wall_area_dry", "price": 100, "waste": 0.0}],
+        "fees": [],
+    }
+    door_only_prices = {
+        "currency": "CNY",
+        "items": [{"code": "D1", "name": "平开门", "basis": "door_swing_count", "price": 1200, "waste": 0.0}],
+        "fees": [],
+    }
+
+    def run_single(rooms, prices_cfg, openings=None, forge_complete=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = {
+                "schema": "design-agent/plan@1",
+                "units": "mm",
+                "level": 1,
+                "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+                "walls": [
+                    {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                ],
+                "openings": list(openings or []),
+                "columns": [],
+                "rooms": rooms,
+            }
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "单层住宅",
+                "plan_file": str(p_path), "plan_sha256": hashlib.sha256(p_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices_cfg)
+            bud = plan_budget.check_budget(plan, prices=prices_cfg, budget=10000)
+            qt_out = copy.deepcopy(qt)
+            if forge_complete:
+                qt_out["complete"] = True
+                qt_out["totalLabel"] = "合计"
+                qt_out["missing"] = []
+            q_json = rep_dir / "quantity.json"
+            q_xlsx = rep_dir / "quote.xlsx"
+            q_json.write_text(json.dumps({
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": hashlib.sha256(p_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"], "quantities": res, "quote": qt_out,
+            }, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(q_xlsx, p_path, res, qt_out)
+            deck = rep_dir / "deck.json"
+            html = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "单层住宅", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            return qt["complete"], bud["status"], deliv["ready"], qt["total"]
+
+    ok_room = {"id": "R1", "name": "卧室", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}
+    empty_poly = {"id": "R1", "name": "卧室", "polygon": [], "area_m2": 12.0, "confidence": "high"}
+    no_poly = {"id": "R1", "name": "卧室", "area_m2": 12.0, "confidence": "high"}
+    collinear_poly = {"id": "R1", "name": "卧室", "polygon": [[0, 0], [2000, 0], [4000, 0]], "area_m2": 12.0, "confidence": "high"}
+    void_room = {"id": "R2", "name": "挑空区", "type": "void", "polygon": [], "area_m2": 0.0}
+    partial_missing = {"id": "R2", "name": "书房", "polygon": [], "area_m2": 8.0, "confidence": "high"}
+
+    check("独立单层正常卧室报价完整且交付通过（4200 元）",
+          run_single([ok_room], wall_prices),
+          (True, "satisfied", True, 4200.0))
+    check("独立单层空 polygon 报价不完整且交付拦截",
+          run_single([empty_poly], wall_prices)[:3],
+          (False, "incomplete", False))
+    check("独立单层删 polygon 字段报价不完整且交付拦截",
+          run_single([no_poly], wall_prices)[:3],
+          (False, "incomplete", False))
+    check("独立单层正常卧室+缺轮廓书房报价不完整且交付拦截",
+          run_single([ok_room, partial_missing], wall_prices)[:3],
+          (False, "incomplete", False))
+    check("独立单层三点共线退化轮廓报价不完整且交付拦截",
+          run_single([collinear_poly], wall_prices)[:3],
+          (False, "incomplete", False))
+    check("独立单层正常卧室+挑空区 void 报价完整且交付通过（4200 元）",
+          run_single([ok_room, void_room], wall_prices),
+          (True, "satisfied", True, 4200.0))
+    check("独立单层缺轮廓房间但仅按门数计价（不依赖轮廓）时报价完整且交付通过",
+          run_single([empty_poly], door_only_prices, openings=[
+              {"id": "D1", "type": "door", "style": "swing", "wall": "W1", "offset": 1000, "width": 900, "height": 2100, "sill": 0}
+          ]),
+          (True, "satisfied", True, 1200.0))
+    check("旧/伪造 JSON 强行写 complete=True 时按当前盘上平面复核仍拦截",
+          run_single([empty_poly], wall_prices, forge_complete=True)[2],
+          False)
+
+    # 2. P1：二层柱子及 column_cuts/exposed_mm 变更未同步 -> 双入口拦截；同步与纯平移 -> 双入口通过
+    def make_col_floor(level, height, with_col=False, shift=(0.0, 0.0)):
+        dx, dy = shift
+        walls = [
+            {"id": "W1", "start": [0 + dx, 0 + dy], "end": [4000 + dx, 0 + dy], "thickness": 200, "height": height, "height_source": "storey"},
+            {"id": "W2", "start": [4000 + dx, 0 + dy], "end": [4000 + dx, 3000 + dy], "thickness": 200, "height": height, "height_source": "storey"},
+            {"id": "W3", "start": [4000 + dx, 3000 + dy], "end": [0 + dx, 3000 + dy], "thickness": 200, "height": height, "height_source": "storey"},
+            {"id": "W4", "start": [0 + dx, 3000 + dy], "end": [0 + dx, 0 + dy], "thickness": 200, "height": height, "height_source": "storey"},
+        ]
+        room = {
+            "id": "R1", "name": "办公室",
+            "polygon": [[0 + dx, 0 + dy], [4000 + dx, 0 + dy], [4000 + dx, 3000 + dy], [0 + dx, 3000 + dy]],
+            "area_m2": 12.0, "confidence": "high",
+        }
+        cols = []
+        if with_col:
+            cols.append({"id": "K1", "center": [250 + dx, 250 + dy], "width": 500, "depth": 500, "height": height, "height_source": "storey"})
+            room["column_cuts"] = [{"polygon": [[0 + dx, 0 + dy], [500 + dx, 0 + dy], [500 + dx, 500 + dy], [0 + dx, 500 + dy]], "exposed_mm": 1000.0}]
+            room["area_m2"] = 11.75
+            walls[0]["column_spans"] = [[0.0, 500.0]]
+        return {
+            "schema": "design-agent/plan@1", "units": "mm", "level": level,
+            "storey": {"level": level, "height": height, "height_source": "user", "height_status": "confirmed"},
+            "walls": walls, "openings": [], "columns": cols, "rooms": [room],
+        }
+
+    def run_col_case(disk_with_col, embed_with_col, embed_shift=(0.0, 0.0)):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            f1 = make_col_floor(1, 3000, with_col=False)
+            f2_disk = make_col_floor(2, 3300, with_col=disk_with_col)
+            f2_embed = make_col_floor(2, 3300, with_col=embed_with_col, shift=embed_shift)
+            f1_path = plans_dir / "floor1.plan.json"
+            f2_path = plans_dir / "floor2.plan.json"
+            b_path = plans_dir / "demo.building.json"
+            f1_path.write_text(json.dumps(f1, ensure_ascii=False), encoding="utf-8")
+            f2_path.write_text(json.dumps(f2_disk, ensure_ascii=False), encoding="utf-8")
+            b_doc = {
+                "schema": "design-agent/building@1", "units": "mm",
+                "floors": [
+                    {"level": 1, "name": "首层", "elevation": 0, "height": 3000, "plan_path": str(f1_path.resolve()), "plan": f1},
+                    {"level": 2, "name": "二层", "elevation": 3000, "height": 3300, "plan_path": str(f2_path.resolve()), "plan": f2_embed},
+                ],
+            }
+            b_path.write_text(json.dumps(b_doc, ensure_ascii=False), encoding="utf-8")
+            prof_f1 = rep_dir / "project.json"
+            prof_b = rep_dir / "project_building.json"
+            prof_f1.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "柱子测试",
+                "plan_file": str(f1_path), "plan_sha256": hashlib.sha256(f1_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            prof_b.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "柱子测试",
+                "plan_file": str(b_path), "plan_sha256": hashlib.sha256(b_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+
+            def emit(src_path, j_out, x_out):
+                doc = json.loads(src_path.read_text(encoding="utf-8"))
+                r = pq.compute(doc)
+                q = pq.price(r, wall_prices)
+                j_out.write_text(json.dumps({
+                    "schema": "design-agent/quantity@1",
+                    "source": {"plan": str(src_path.resolve()), "planSha256": hashlib.sha256(src_path.read_bytes()).hexdigest()},
+                    "parameters": r["parameters"], "quantities": r, "quote": q,
+                }, ensure_ascii=False), encoding="utf-8")
+                pq.write_xlsx(x_out, src_path, r, q)
+
+            emit(f1_path, rep_dir / "quantity_f1.json", rep_dir / "quote.xlsx")
+            emit(f2_path, rep_dir / "quantity_f2.json", rep_dir / "quote_f2.xlsx")
+            emit(b_path, rep_dir / "quantity_building.json", rep_dir / "quote_building.xlsx")
+            deck = rep_dir / "deck.json"
+            html = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "柱子测试", "project_profile": str(prof_f1),
+                "plan_json": str(f1_path), "building_json": str(b_path), "quantity_json": str(rep_dir / "quantity_building.json"),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            d_f1 = project_delivery.build_delivery(root, report_dir=rep_dir, plan=f1_path, profile=prof_f1, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            deck.write_text(json.dumps({
+                "title": "柱子测试", "project_profile": str(prof_b),
+                "plan_json": str(b_path), "building_json": str(b_path), "quantity_json": str(rep_dir / "quantity_building.json"),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            d_b = project_delivery.build_delivery(root, report_dir=rep_dir, plan=b_path, profile=prof_b, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            return d_f1["ready"], d_b["ready"]
+
+    check("仅二层盘上新增柱子未同步到整楼时双入口均拦截", run_col_case(True, False), (False, False))
+    check("仅二层盘上撤除柱子未同步到整楼时双入口均拦截", run_col_case(False, True), (False, False))
+    check("二层与整楼同步为有柱时双入口均通过", run_col_case(True, True), (True, True))
+    check("同步有柱后整层纯平移（+5000,+3000）仍通过双入口校验", run_col_case(True, True, embed_shift=(5000.0, 3000.0)), (True, True))
+
+
+def test_round27_legacy_xlsx_pure_qty_and_manual_qty_consistency():
+    section("第二十七轮：旧版 Excel 配纯工程量 JSON 缺轮廓拦截与手工数量口径统一")
+    import copy
+    import hashlib
+    import json
+    import time
+    from openpyxl import load_workbook
+    import build_web_report
+    import plan_budget
+    import project_delivery
+
+    wall_prices = {
+        "currency": "CNY",
+        "items": [{"code": "W1", "name": "墙面乳胶漆", "basis": "wall_area_dry", "price": 100, "waste": 0.0}],
+        "fees": [],
+    }
+    door_prices = {
+        "currency": "CNY",
+        "items": [{"code": "D1", "name": "平开门", "basis": "door_swing_count", "price": 500, "waste": 0.0}],
+        "fees": [],
+    }
+    manual_prices = {
+        "currency": "CNY",
+        "items": [{"code": "W1", "name": "墙面乳胶漆", "basis": "wall_area_dry", "qty": 42, "price": 100, "waste": 0.0}],
+        "fees": [],
+    }
+
+    def strip_new_meta(xlsx_path: Path, force_complete_label: bool = False):
+        """模拟 0c80ddc 旧版工作簿：移除 _version 中的 quoteComplete/quoteLineMeta。"""
+        wb = load_workbook(xlsx_path)
+        ws = wb["_version"]
+        keep = [
+            (r[0], r[1])
+            for r in ws.iter_rows(values_only=True)
+            if r and r[0] not in ("quoteComplete", "quoteLineMeta")
+        ]
+        ws.delete_rows(1, ws.max_row)
+        for row in keep:
+            ws.append(list(row))
+        ws.sheet_state = "hidden"
+        if force_complete_label and "报价单" in wb.sheetnames:
+            qws = wb["报价单"]
+            for row in qws.iter_rows():
+                for cell in row:
+                    if isinstance(cell.value, str) and "报价不完整" in cell.value:
+                        cell.value = "合计"
+        wb.save(xlsx_path)
+
+    def run_compat(rooms, prices_cfg, *, priced_json: bool, legacy_xlsx: bool = False, openings=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = {
+                "schema": "design-agent/plan@1",
+                "units": "mm",
+                "level": 1,
+                "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+                "walls": [
+                    {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                ],
+                "openings": list(openings or []),
+                "columns": [],
+                "rooms": rooms,
+            }
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "兼容测试",
+                "plan_file": str(p_path), "plan_sha256": hashlib.sha256(p_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices_cfg)
+            bud = plan_budget.check_budget(plan, prices=prices_cfg, budget=10000)
+            q_json = rep_dir / "quantity.json"
+            q_xlsx = rep_dir / "quote.xlsx"
+            payload = {
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": hashlib.sha256(p_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+            }
+            if priced_json:
+                qt_copy = copy.deepcopy(qt)
+                if legacy_xlsx:
+                    for ln in qt_copy["lines"]:
+                        ln.pop("qtySource", None)
+                payload["quote"] = qt_copy
+            q_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(q_xlsx, p_path, res, qt)
+            if legacy_xlsx:
+                strip_new_meta(q_xlsx, force_complete_label=True)
+            deck = rep_dir / "deck.json"
+            html = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "兼容测试", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            return qt["complete"], bud["status"], deliv["ready"], qt["total"]
+
+    ok_room = {"id": "R1", "name": "卧室", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}
+    empty_room = {"id": "R1", "name": "卧室", "polygon": [], "area_m2": 12.0, "confidence": "high"}
+    missing_study = {"id": "R2", "name": "书房", "polygon": [], "area_m2": 8.0, "confidence": "high"}
+    door_op = [{"id": "D1", "type": "door", "style": "swing", "wall": "W1", "offset": 1000, "width": 900, "height": 2100, "sill": 0}]
+
+    # 1. P1：旧版无 quoteLineMeta Excel：纯工程量路径因缺少行级来源与导出数量统一拦截，带价 JSON 路径按轮廓与明细核对放行合法项
+    check("旧版 Excel 配纯工程量 JSON（唯一卧室缺轮廓）被拦截",
+          run_compat([empty_room], wall_prices, priced_json=False, legacy_xlsx=True)[2],
+          False)
+    check("旧版 Excel 配纯工程量 JSON（正常卧室+缺轮廓书房）被拦截",
+          run_compat([ok_room, missing_study], wall_prices, priced_json=False, legacy_xlsx=True)[2],
+          False)
+    check("旧版无 quoteLineMeta Excel 配纯工程量 JSON（缺轮廓平开门与正常卧室）均要求新版重建或带价 JSON",
+          (run_compat([empty_room], door_prices, priced_json=False, legacy_xlsx=True, openings=door_op)[2],
+           run_compat([ok_room], wall_prices, priced_json=False, legacy_xlsx=True)[2]),
+          (False, False))
+    check("旧版 Excel 配带价 JSON（缺轮廓仅按平开门计价与正常卧室）均正常通过",
+          (run_compat([empty_room], door_prices, priced_json=True, legacy_xlsx=True, openings=door_op),
+           run_compat([ok_room], wall_prices, priced_json=True, legacy_xlsx=True)),
+          ((True, "satisfied", True, 500.0), (True, "satisfied", True, 4200.0)))
+
+    # 2. P2：当前版本手工指定 qty=42 时，计价/预算/带报价 JSON/纯工程量 JSON 四端口径完全一致（均通过 4200 元）
+    new_priced_manual = run_compat([empty_room], manual_prices, priced_json=True, legacy_xlsx=False)
+    new_pure_manual = run_compat([empty_room], manual_prices, priced_json=False, legacy_xlsx=False)
+    check("手工指定 qty=42 时计价/预算/带价与纯量双入口口径一致（均通过 4200 元）",
+          (new_priced_manual, new_pure_manual),
+          ((True, "satisfied", True, 4200.0), (True, "satisfied", True, 4200.0)))
+
+    # 旧版缺少 qtySource 与 quoteLineMeta 的手工表：带价与纯量双入口均一致拦截要求按新版重建
+    old_priced_manual = run_compat([empty_room], manual_prices, priced_json=True, legacy_xlsx=True)
+    old_pure_manual = run_compat([empty_room], manual_prices, priced_json=False, legacy_xlsx=True)
+    check("旧版无来源标记的手工数量在带价与纯量双入口一致拦截",
+          (old_priced_manual[2], old_pure_manual[2]),
+          (False, False))
+
+
+def test_round28_large_quote_meta_chunking_and_whitespace():
+    section("第二十八轮：大报价表数量来源分块防截断与项目名称首尾空白兼容")
+    import hashlib
+    import json
+    import time
+    from openpyxl import load_workbook
+    import build_web_report
+    import pipeline_status as ps
+    import project_delivery
+
+    def build_and_deliver(prices_cfg, *, priced_json: bool, mutate_xlsx=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = {
+                "schema": "design-agent/plan@1",
+                "units": "mm",
+                "level": 1,
+                "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+                "walls": [
+                    {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                ],
+                "openings": [],
+                "columns": [],
+                "rooms": [{"id": "R1", "name": "卧室", "polygon": [], "area_m2": 12.0, "confidence": "high"}],
+            }
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "大报价表测试",
+                "plan_file": str(p_path), "plan_sha256": hashlib.sha256(p_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices_cfg)
+            q_json = rep_dir / "quantity.json"
+            q_xlsx = rep_dir / "quote.xlsx"
+            payload = {
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": hashlib.sha256(p_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+            }
+            if priced_json:
+                payload["quote"] = qt
+            q_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(q_xlsx, p_path, res, qt)
+            if mutate_xlsx:
+                mutate_xlsx(q_xlsx)
+            meta = ps._quote_version(q_xlsx) or {}
+            wb = load_workbook(q_xlsx, read_only=True, data_only=True)
+            max_cell_len = max(
+                (len(v) for row in wb["_version"].iter_rows(values_only=True) for v in row if isinstance(v, str)),
+                default=0,
+            )
+            wb.close()
+            parsed_meta = json.loads(meta["quoteLineMeta"]) if isinstance(meta.get("quoteLineMeta"), str) else None
+            deck = rep_dir / "deck.json"
+            html = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "大报价表测试", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            return deliv["ready"], qt["total"], max_cell_len, len(parsed_meta) if isinstance(parsed_meta, list) else -1, meta.get("quoteLineMetaChunks")
+
+    # 1. P2：420 项大报价表（远超 32,767 字符上限）分块写入、完整读回且双交付路径均通过
+    large_items = [{"code": "W01", "name": "干区墙面乳胶漆", "basis": "wall_area_dry", "qty": 42, "price": 100, "waste": 0.0}]
+    for i in range(1, 420):
+        large_items.append({"code": f"AUX-{i:04d}", "name": f"定制辅材包干项目编号{i:04d}", "basis": "lump_sum", "price": 1, "waste": 0.0})
+    large_prices = {"currency": "CNY", "items": large_items, "fees": []}
+
+    r_large_pure = build_and_deliver(large_prices, priced_json=False)
+    r_large_priced = build_and_deliver(large_prices, priced_json=True)
+    check("420 项大报价表分块写入（单格 <= 24000 字符）、完整读回 420 项且纯量/带价双路径通过",
+          (r_large_pure[0], r_large_priced[0], r_large_pure[1], r_large_pure[2] <= 24000,
+           r_large_pure[3], (r_large_pure[4] or 0) >= 2),
+          (True, True, 4619.0, True, 420, True))
+
+    # 篡改某个分块内容破坏 SHA-256 完整性 -> 缺轮廓平面必须拦截
+    def _corrupt_chunk(xlsx_path: Path):
+        wb = load_workbook(xlsx_path)
+        ws = wb["_version"]
+        for row in ws.iter_rows():
+            if row[0].value == "quoteLineMeta_0" and isinstance(row[1].value, str):
+                row[1].value = row[1].value + " "
+        wb.save(xlsx_path)
+
+    r_corrupt = build_and_deliver(large_prices, priced_json=False, mutate_xlsx=_corrupt_chunk)
+    check("大报价表分块元数据被篡改导致校验失败时拦截交付",
+          (r_corrupt[0], r_corrupt[3]),
+          (False, -1))
+
+    # 2. P2：项目名带尾部/首部空格时，纯量与带价双路径均正常通过（4200 元）
+    space_prices = {
+        "currency": "CNY",
+        "items": [{"code": " W01 ", "name": " 乳胶漆 ", "basis": "wall_area_dry", "qty": 42, "price": 100, "waste": 0.0}],
+        "fees": [],
+    }
+    r_sp_pure = build_and_deliver(space_prices, priced_json=False)
+    r_sp_priced = build_and_deliver(space_prices, priced_json=True)
+    check("项目名称与编号带首尾空格时纯量与带价双路径均正常通过（4200 元）",
+          (r_sp_pure[0], r_sp_priced[0], r_sp_pure[1], r_sp_priced[1]),
+          (True, True, 4200.0, 4200.0))
+
+    # 真实项目名称差异仍严格拦截（不能因去空格而放宽名称校验）
+    def _rename_item(xlsx_path: Path):
+        wb = load_workbook(xlsx_path)
+        ws = wb["报价单"]
+        for row in ws.iter_rows():
+            for cell in row:
+                if isinstance(cell.value, str) and cell.value.strip() == "乳胶漆":
+                    cell.value = "腻子"
+        wb.save(xlsx_path)
+
+    r_renamed = build_and_deliver(space_prices, priced_json=True, mutate_xlsx=_rename_item)
+    check("工作簿中真实项目名称被改动（乳胶漆→腻子）时仍严格拦截",
+          r_renamed[0],
+          False)
+
+    # 3. P2：规格含 '吊杆长度L=1200mm' 且 '=' 恰好落在第 24,001 字符（quoteLineMeta_1 开头）时不得误判为公式
+    eq_items = [{"code": "W01", "name": "干区墙面乳胶漆", "basis": "wall_area_dry", "qty": 42, "price": 100, "waste": 0.0}]
+    for i in range(1, 312):
+        eq_items.append({"code": f"A{i:03d}", "name": f"吊顶包干辅材项目{i:03d}", "basis": "lump_sum", "price": 1, "waste": 0.0})
+    # 计算前置长度，精确把 '=' 对齐到索引 24000（第 24,001 个字符，即第 2 个分块的第一个字符）
+    probe_meta = [
+        {
+            "code": it["code"],
+            "name": it["name"],
+            "basis": it["basis"],
+            "qtySource": "manual" if "qty" in it else "lump_sum",
+            "qty": float(it.get("qty", 1)),
+        }
+        for it in eq_items
+    ]
+    prefix_len = len(json.dumps(probe_meta, ensure_ascii=False, separators=(",", ":"))) - 1  # 去掉末尾 ']'
+    # 下一项序列化形态：,{"code":"E312","name":"<pad>吊杆长度L=1200mm","basis":"lump_sum","qtySource":"lump_sum"}
+    entry_prefix = ',{"code":"E312","name":"'
+    target_before_eq = "吊杆长度L"
+    pad_len = 24000 - (prefix_len + len(entry_prefix) + len(target_before_eq))
+    while pad_len < 0:
+        eq_items.pop()
+        probe_meta.pop()
+        prefix_len = len(json.dumps(probe_meta, ensure_ascii=False, separators=(",", ":"))) - 1
+        pad_len = 24000 - (prefix_len + len(entry_prefix) + len(target_before_eq))
+    eq_items.append({"code": "E312", "name": ("甲" * pad_len) + "吊杆长度L=1200mm", "basis": "lump_sum", "price": 1, "waste": 0.0})
+    while len(eq_items) < 400:
+        idx = len(eq_items)
+        eq_items.append({"code": f"B{idx:03d}", "name": f"常规辅材包干{idx:03d}", "basis": "lump_sum", "price": 1, "waste": 0.0})
+    eq_prices = {"currency": "CNY", "items": eq_items, "fees": []}
+
+    eq_cell_check = {}
+    def _inspect_eq_chunk(xlsx_path: Path):
+        wb_f = load_workbook(xlsx_path, read_only=False, data_only=False)
+        ws_f = wb_f["_version"]
+        for row in ws_f.iter_rows():
+            if row[0].value == "quoteLineMeta_1":
+                eq_cell_check["data_type"] = row[1].data_type
+                eq_cell_check["raw_prefix"] = str(row[1].value or "")[:7]
+        wb_f.close()
+        wb_d = load_workbook(xlsx_path, read_only=True, data_only=True)
+        for row in wb_d["_version"].iter_rows(values_only=True):
+            if row and row[0] == "quoteLineMeta_1":
+                eq_cell_check["data_only_prefix"] = str(row[1] or "")[:7] if isinstance(row[1], str) else None
+        wb_d.close()
+
+    r_eq_pure = build_and_deliver(eq_prices, priced_json=False, mutate_xlsx=_inspect_eq_chunk)
+    r_eq_priced = build_and_deliver(eq_prices, priced_json=True)
+    check("规格中 '=' 恰好位于 quoteLineMeta_1 开头时以纯文本写入、data_only 可读回且纯量/带价双路径通过",
+          (eq_cell_check.get("data_type"), eq_cell_check.get("raw_prefix"), eq_cell_check.get("data_only_prefix"),
+           r_eq_pure[0], r_eq_priced[0], r_eq_pure[3], r_eq_pure[1]),
+          ("s", "=1200mm", "=1200mm", True, True, 400, 4599.0))
+
+
+def test_round29_excel_waste_formula_and_invalid_price_guard():
+    section("第二十九轮：Excel 损耗率公式/文本拦截与纯量路径零价/负单价逐行拦截")
+    import hashlib
+    import json
+    import time
+    from openpyxl import load_workbook
+    import build_web_report
+    import project_delivery
+
+    base_prices = {
+        "currency": "CNY",
+        "items": [
+            {"code": "W01", "name": "乳胶漆", "basis": "wall_area_dry", "price": 100, "waste": 0.0},
+            {"code": "A01", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0},
+        ],
+        "fees": [{"name": "管理费", "rate": 0.05}],
+    }
+
+    def run_cell_edit(cell_addr, new_val, *, priced_json: bool, prices_cfg=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = {
+                "schema": "design-agent/plan@1",
+                "units": "mm",
+                "level": 1,
+                "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+                "walls": [
+                    {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                    {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                ],
+                "openings": [],
+                "columns": [],
+                "rooms": [{"id": "R1", "name": "卧室", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}],
+            }
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "报价核验",
+                "plan_file": str(p_path), "plan_sha256": hashlib.sha256(p_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices_cfg or base_prices)
+            q_json = rep_dir / "quantity.json"
+            q_xlsx = rep_dir / "quote.xlsx"
+            payload = {
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": hashlib.sha256(p_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+            }
+            if priced_json:
+                payload["quote"] = qt
+            q_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(q_xlsx, p_path, res, qt)
+            if cell_addr is not None:
+                wb = load_workbook(q_xlsx)
+                wb["报价单"][cell_addr] = new_val
+                wb.save(q_xlsx)
+            deck = rep_dir / "deck.json"
+            html = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "报价核验", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html))
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            reasons = "；".join(m.get("reason", "") for m in deliv.get("mismatched") or [])
+            return deliv["ready"], reasons
+
+    # 1. P1：损耗率单元格 G4 为公式 '=0.05' / 文本 '待核' / 负数 -0.05 -> 带价与纯量双路径均拦截并指明行号与列
+    r_wf_pr = run_cell_edit("G4", "=0.05", priced_json=True)
+    r_wf_pu = run_cell_edit("G4", "=0.05", priced_json=False)
+    r_wt_pr = run_cell_edit("G4", "待核", priced_json=True)
+    r_wt_pu = run_cell_edit("G4", "待核", priced_json=False)
+    r_wn_pu = run_cell_edit("G4", -0.05, priced_json=False)
+    r_wblank_pu = run_cell_edit("G4", None, priced_json=False)
+    r_wnum_pu = run_cell_edit("G4", 0.05, priced_json=False)
+    r_wnum_pr = run_cell_edit("G4", 0.05, priced_json=True)
+    check("损耗率为公式 '=0.05' 或文本 '待核' 或负数时双路径均拦截并指出报价单行号与损耗率列",
+          (r_wf_pr[0], r_wf_pu[0], r_wt_pr[0], r_wt_pu[0], r_wn_pu[0],
+           "第 4 行" in r_wf_pr[1] and "损耗率" in r_wf_pr[1],
+           "第 4 行" in r_wt_pu[1] and "损耗率" in r_wt_pu[1]),
+          (False, False, False, False, False, True, True))
+    check("损耗率真正空白沿用 0 放行；纯量路径合法改数值 0.05 放行，带价路径不一致拦截",
+          (r_wblank_pu[0], r_wnum_pu[0], r_wnum_pr[0]),
+          (True, True, False))
+
+    # 2. P1：纯量路径下部分单价为 0 / 负单价 -10 / 清空均拦截并指明异常行；合法改大正单价放行
+    r_p0_pu = run_cell_edit("H4", 0, priced_json=False)
+    r_pneg_pu = run_cell_edit("H4", -10, priced_json=False)
+    r_pblank_pu = run_cell_edit("H4", None, priced_json=False)
+    r_ppos_pu = run_cell_edit("H4", 120, priced_json=False)
+    check("纯量路径单价为 0 / -10 / 空白时均拦截并指出行号与项目，合法正单价 120 放行",
+          (r_p0_pu[0], r_pneg_pu[0], r_pblank_pu[0], r_ppos_pu[0],
+           "第 4 行" in r_pneg_pu[1] and "乳胶漆" in r_pneg_pu[1],
+           "第 4 行" in r_p0_pu[1] and "乳胶漆" in r_p0_pu[1]),
+          (False, False, False, True, True, True))
+
+    # 3. 费用行费率为未求值公式或负数时同样拦截（G7 为管理费行）
+    r_fee_formula = run_cell_edit("G7", "=0.08", priced_json=False)
+    r_fee_neg = run_cell_edit("G7", -0.05, priced_json=False)
+    check("费用行费率为公式或负数时同样拦截",
+          (r_fee_formula[0], r_fee_neg[0]),
+          (False, False))
+
+
+def test_round30_json_numeric_validation_alt_waste_and_auto_qty():
+    section("第三十轮：JSON 报价统一数值校验、替代项负损耗拦截与纯量手改 auto 数量检测")
+    import hashlib
+    import json
+    import time
+    from openpyxl import load_workbook
+    import build_web_report
+    import plan_budget
+    import project_delivery
+
+    def make_plan():
+        return {
+            "schema": "design-agent/plan@1",
+            "units": "mm",
+            "level": 1,
+            "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+            ],
+            "openings": [],
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}],
+        }
+
+    def run_case(prices_cfg, *, with_quote: bool, priced_json: bool = True, cell_edit=None, forge_quote=None, alternatives=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = make_plan()
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "数值一致性核验",
+                "plan_file": str(p_path), "plan_sha256": hashlib.sha256(p_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices_cfg)
+            if forge_quote is not None:
+                forge_quote(qt)
+            budget_res = plan_budget.check_budget(plan, prices_cfg, budget=1500, alternatives=alternatives)
+            q_json = rep_dir / "quantity.json"
+            payload = {
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": hashlib.sha256(p_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+            }
+            if priced_json:
+                payload["quote"] = qt
+            q_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            if with_quote:
+                q_xlsx = rep_dir / "quote.xlsx"
+                pq.write_xlsx(q_xlsx, p_path, res, qt)
+                if cell_edit is not None:
+                    wb = load_workbook(q_xlsx)
+                    sheet_name, addr, val = cell_edit
+                    if sheet_name == "_version" and addr == "quoteLineMeta":
+                        ws_v = wb["_version"]
+                        for r_idx in range(1, ws_v.max_row + 1):
+                            if ws_v.cell(r_idx, 1).value == "quoteLineMeta":
+                                ws_v.cell(r_idx, 2).value = val
+                                break
+                    else:
+                        wb[sheet_name][addr] = val
+                    wb.save(q_xlsx)
+            deck = rep_dir / "deck.json"
+            html_path = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "数值一致性核验", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html_path))
+            html_text = html_path.read_text(encoding="utf-8")
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=with_quote, dry_run=True)
+            reasons = "；".join(m.get("reason", "") for m in deliv.get("mismatched") or [])
+            return qt, budget_res, html_text, deliv["ready"], reasons
+
+    base_prices = {
+        "currency": "CNY",
+        "items": [
+            {"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0},
+            {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0},
+        ],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+
+    # 1. P1：源价表负手工量 / 负系数 / 负损耗 / 负费率在生成、预算、网页、JSON-only 交付和 XLSX 交付全面拦截
+    bad_variants = [
+        ("neg_qty", {"currency": "CNY", "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "qty": -12, "price": 100, "waste": 0.0}, {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0}], "fees": [{"name": "管理费", "rate": 0.08}]}),
+        ("neg_factor", {"currency": "CNY", "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "factor": -1, "price": 100, "waste": 0.0}, {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0}], "fees": [{"name": "管理费", "rate": 0.08}]}),
+        ("neg_waste", {"currency": "CNY", "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": -0.2}, {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0}], "fees": [{"name": "管理费", "rate": 0.08}]}),
+        ("neg_fee", {"currency": "CNY", "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0}, {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0}], "fees": [{"name": "管理费", "rate": -0.08}]}),
+    ]
+    for label, cfg in bad_variants:
+        qt, b_res, html_txt, ready_json, reasons_json = run_case(cfg, with_quote=False)
+        _qt2, _b2, _h2, ready_xlsx, _rx = run_case(cfg, with_quote=True)
+        check(f"异常源输入 {label}：报价不完整、预算不判满足、网页不标估算总造价且双交付路径均拦截",
+              (qt["complete"], b_res["status"], b_res["satisfied"],
+               "估算总造价" in html_txt, "¥ -972" in html_txt,
+               ready_json, ready_xlsx, bool(reasons_json)),
+              (False, "incomplete", False, False, False, False, False, True))
+
+    # 2. 伪造旧版 JSON（强行置 complete=True 但存在负数量/负合计或篡改合计）仍被 JSON-only 交付和网页拦截
+    def forge_neg(q):
+        q["complete"] = True
+        q["missing"] = []
+        q["lines"][0]["qty"] = -12
+        q["lines"][0]["amount"] = -1200.0
+        q["subtotal"] = -900.0
+        q["total"] = -972.0
+
+    def forge_total(q):
+        q["total"] = 100.0
+
+    _fq1, _fb1, html_forged, ready_forged_neg, reasons_forged_neg = run_case(base_prices, with_quote=False, forge_quote=forge_neg)
+    _fq2, _fb2, _h_ft, ready_forged_tot, reasons_forged_tot = run_case(base_prices, with_quote=False, forge_quote=forge_total)
+    check("伪造 complete=True 负值或篡改合计的旧 JSON 仍被 JSON-only 交付拦截且网页不显示负造价",
+          (ready_forged_neg, ready_forged_tot, "估算总造价" in html_forged, "¥ -972" in html_forged,
+           "异常数值" in reasons_forged_neg, "不一致" in reasons_forged_tot),
+          (False, False, False, False, True, True))
+
+    # 3. P2：替代方案负损耗率被标记不可用且不推荐；合法降价替代项正常推荐
+    alt_neg = [{"id": "A_NEG", "name": "负损耗伪替代", "code": "F01", "price": 100, "waste": -0.2, "impact": "测试"}]
+    alt_ok = [{"id": "A_OK", "name": "降价合规替代", "code": "F01", "price": 90, "waste": 0.0, "impact": "达标"}]
+    _q_an, b_neg, _h_an, ready_an, _r_an = run_case(base_prices, with_quote=False, alternatives=alt_neg)
+    _q_ao, b_ok, _h_ao, ready_ao, _r_ao = run_case(base_prices, with_quote=False, alternatives=alt_ok)
+    check("替代方案负损耗率不可用且不压减预算缺口，合法降价替代项正常推荐",
+          (b_neg["alternatives"][0]["applicable"], b_neg["alternatives"][0].get("requires_confirmation"),
+           len(b_neg["recommended"]), b_neg["remaining_gap"], ready_an,
+           b_ok["recommended"][0]["price"], b_ok["projected_total"], b_ok["remaining_gap"], ready_ao),
+          (False, True, 0, 120.0, True, 90, 1490.4, 0.0, True))
+
+    # 4. P2：纯工程量 + 工作簿交付时手改 auto 工程量被拦截；合法 factor=2 和 manual qty=5 均放行
+    _q5, _b5, _h5, ready_edit5, reason_edit5 = run_case(base_prices, with_quote=True, priced_json=False, cell_edit=("报价单", "F4", 5))
+    _q0, _b0, _h0, ready_edit0, reason_edit0 = run_case(base_prices, with_quote=True, priced_json=False, cell_edit=("报价单", "F4", 0))
+    _qm, _bm, _hm, ready_bad_meta, reason_bad_meta = run_case(base_prices, with_quote=True, priced_json=False, cell_edit=("_version", "quoteLineMeta", "broken-json"))
+    factor_prices = {"currency": "CNY", "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "factor": 2, "price": 100, "waste": 0.0}, {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0}], "fees": [{"name": "管理费", "rate": 0.08}]}
+    manual_prices = {"currency": "CNY", "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "qty": 5, "price": 100, "waste": 0.0}, {"code": "A01", "name": "辅材包干", "basis": "lump_sum", "price": 300, "waste": 0.0}], "fees": [{"name": "管理费", "rate": 0.08}]}
+    _qf, _bf, _hf, ready_factor, _rf = run_case(factor_prices, with_quote=True, priced_json=False)
+    _qu, _bu, _hu, ready_manual, _ru = run_case(manual_prices, with_quote=True, priced_json=False)
+    check("纯量工作簿手改 auto 工程量（5/0）或损坏 quoteLineMeta 均拦截，合法 factor=2 与 manual=5 均放行",
+          (ready_edit5, ready_edit0, "auto" in reason_edit5, "auto" in reason_edit0,
+           ready_bad_meta, "quoteLineMeta" in reason_bad_meta, ready_factor, ready_manual),
+          (False, False, True, True, False, True, True, True))
+
+
+def test_round31_unified_quote_completeness_total_and_legacy_auto_qty():
+    section("第三十一轮：报价完整性跨模块统一、缺合计拦截与旧版无导出数量工作簿防绕过")
+    import hashlib
+    import json
+    import time
+    from openpyxl import load_workbook
+    import build_web_report
+    import pipeline_status as ps
+    import project_delivery
+
+    def make_plan():
+        return {
+            "schema": "design-agent/plan@1",
+            "units": "mm",
+            "level": 1,
+            "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+            ],
+            "openings": [],
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}],
+        }
+
+    def run_doc_case(prices_cfg, mutate_quote=None, *, with_quote=False, priced_json=True, mutate_xlsx=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = make_plan()
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "一致性核验",
+                "plan_file": str(p_path), "plan_sha256": hashlib.sha256(p_path.read_bytes()).hexdigest(),
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices_cfg)
+            if mutate_quote is not None:
+                mutate_quote(qt)
+            q_json = rep_dir / "quantity.json"
+            payload = {
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": hashlib.sha256(p_path.read_bytes()).hexdigest()},
+                "parameters": res["parameters"],
+                "quantities": res,
+            }
+            if priced_json:
+                payload["quote"] = qt
+            q_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            if with_quote:
+                q_xlsx = rep_dir / "quote.xlsx"
+                pq.write_xlsx(q_xlsx, p_path, res, qt)
+                if mutate_xlsx is not None:
+                    mutate_xlsx(q_xlsx)
+            deck = rep_dir / "deck.json"
+            html_path = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "一致性核验", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+            time.sleep(0.02)
+            build_web_report.build_html(deck, out_override=str(html_path))
+            html_txt = html_path.read_text(encoding="utf-8")
+            insp = ps.inspect(rep_dir, p_path, prof, skip={3, 5, 6}, with_quote=with_quote)
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=with_quote, dry_run=True)
+            reasons = "；".join(m.get("reason", "") for m in deliv.get("mismatched") or [])
+            return {
+                "stage4": insp["stages"][3]["done"],
+                "ready": deliv["ready"],
+                "has_est": "估算总造价" in html_txt,
+                "has_partial": "已计价小计（报价不完整）" in html_txt,
+                "reasons": reasons,
+            }
+
+    clean_prices = {
+        "currency": "CNY",
+        "items": [
+            {"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0},
+            {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0},
+        ],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+    unknown_basis_prices = {
+        "currency": "CNY",
+        "items": [
+            {"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0},
+            {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0},
+            {"code": "F02", "name": "地面找平", "basis": "floor_areas_all", "price": 50, "waste": 0.0},
+        ],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+
+    # 1. P1：缺项报价改 complete 为 True / "false" / 删除标记，阶段 4、网页与最终交付全部一致拦截
+    def set_true(q): q["complete"] = True
+    def set_str_false(q): q["complete"] = "false"
+    def del_complete(q): q.pop("complete", None)
+
+    for label, mut in [("orig_false", None), ("flag_true", set_true), ("flag_str_false", set_str_false), ("no_flag", del_complete)]:
+        r = run_doc_case(unknown_basis_prices, mut)
+        check(f"缺项报价 {label}：阶段 4、网页标题与最终归档统一判定不完整并拦截",
+              (r["stage4"], r["ready"], r["has_est"], r["has_partial"]),
+              (False, False, False, True))
+
+    # 2. P2：带价 JSON 删除 total / total=None / 删除全部金额字段均拦截且网页标示不完整；合法字符串数字 total='1620' 正常放行
+    def del_total(q): q.pop("total", None)
+    def null_total(q): q["total"] = None
+    def del_all_amounts(q):
+        for ln in q["lines"] + q["fees"]:
+            ln.pop("amount", None)
+        q.pop("subtotal", None)
+        q.pop("total", None)
+    def str_total(q): q["total"] = "1620"
+
+    r_no_tot = run_doc_case(clean_prices, del_total)
+    r_null_tot = run_doc_case(clean_prices, null_total)
+    r_no_amts = run_doc_case(clean_prices, del_all_amounts)
+    r_str_tot = run_doc_case(clean_prices, str_total)
+    check("缺失/空值合计 JSON 在阶段 4、网页与归档均拦截，合法字符串数值 '1620' 正常放行",
+          (r_no_tot["stage4"], r_no_tot["ready"], r_no_tot["has_partial"],
+           r_null_tot["stage4"], r_null_tot["ready"], r_null_tot["has_partial"],
+           r_no_amts["stage4"], r_no_amts["ready"], r_no_amts["has_partial"],
+           r_str_tot["stage4"], r_str_tot["ready"], r_str_tot["has_est"]),
+          (False, False, True, False, False, True, False, False, True, True, True, True))
+
+    # 3. P2：旧版工作簿（quoteLineMeta 缺少 qty）配纯工程量 JSON 时拦截 auto 行，配带价 JSON 或纯手工行正常校验放行
+    def make_legacy_xlsx(edit_f4=None):
+        def _mut(xlsx_path: Path):
+            wb = load_workbook(xlsx_path)
+            ws_v = wb["_version"]
+            for r_idx in range(1, ws_v.max_row + 1):
+                if ws_v.cell(r_idx, 1).value == "quoteLineMeta":
+                    meta_list = json.loads(ws_v.cell(r_idx, 2).value)
+                    for item in meta_list:
+                        item.pop("qty", None)
+                    c = ws_v.cell(r_idx, 2)
+                    c.value = json.dumps(meta_list, ensure_ascii=False, separators=(",", ":"))
+                    c.data_type = "s"
+                    break
+            if edit_f4 is not None:
+                wb["报价单"]["F4"] = edit_f4
+            wb.save(xlsx_path)
+        return _mut
+
+    manual_prices = {
+        "currency": "CNY",
+        "items": [
+            {"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "qty": 5, "price": 100, "waste": 0.0},
+            {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0},
+        ],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+    r_leg_pure_qty = run_doc_case(clean_prices, with_quote=True, priced_json=False, mutate_xlsx=make_legacy_xlsx(edit_f4=0))
+    r_leg_pure_clean = run_doc_case(clean_prices, with_quote=True, priced_json=False, mutate_xlsx=make_legacy_xlsx())
+    r_leg_pure_manual = run_doc_case(manual_prices, with_quote=True, priced_json=False, mutate_xlsx=make_legacy_xlsx())
+    r_leg_priced_clean = run_doc_case(clean_prices, with_quote=True, priced_json=True, mutate_xlsx=make_legacy_xlsx())
+    r_leg_priced_qty = run_doc_case(clean_prices, with_quote=True, priced_json=True, mutate_xlsx=make_legacy_xlsx(edit_f4=5))
+    check("旧版缺 qty 工作簿在纯量路径拦截 auto 行、放行 manual 行，在带价路径精确放行一致表并拦截手改表",
+          (r_leg_pure_qty["ready"], r_leg_pure_qty["stage4"],
+           r_leg_pure_clean["ready"], "quoteLineMeta.qty" in r_leg_pure_clean["reasons"],
+           r_leg_pure_manual["ready"], r_leg_priced_clean["ready"], r_leg_priced_qty["ready"]),
+          (False, False, False, True, True, True, False))
+
+
+def test_round32_html_provenance_currency_and_premeta_legacy():
+    section("第三十二轮：网页来源摘要防重存绕过、多币种显示与跨文件币种核验及无元数据旧表拦截")
+    import hashlib
+    import json
+    import re
+    import time
+    from openpyxl import load_workbook
+    import build_web_report
+    import pipeline_status as ps
+    import project_delivery
+
+    def make_plan():
+        return {
+            "schema": "design-agent/plan@1",
+            "units": "mm",
+            "level": 1,
+            "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+            ],
+            "openings": [],
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}],
+        }
+
+    def run_flow(prices_json_cfg, prices_xlsx_cfg=None, *, html_mode="rebuild", priced_json=True, strip_line_meta=False, edit_f4=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            plans_dir.mkdir(parents=True)
+            rep_dir.mkdir(parents=True)
+            plan = make_plan()
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            p_sha = hashlib.sha256(p_path.read_bytes()).hexdigest()
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "跨文件一致性",
+                "plan_file": str(p_path), "plan_sha256": p_sha,
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            q_json = rep_dir / "quantity.json"
+            q_xlsx = rep_dir / "quote.xlsx"
+            deck = rep_dir / "deck.json"
+            html_path = rep_dir / "report.html"
+            deck.write_text(json.dumps({
+                "title": "跨文件一致性", "project_profile": str(prof),
+                "plan_json": str(p_path), "quantity_json": str(q_json),
+            }, ensure_ascii=False), encoding="utf-8")
+
+            res = pq.compute(plan)
+            if html_mode in ("earlier", "resaved", "rebuilt_after_change"):
+                old_prices = {
+                    "currency": "CNY",
+                    "items": [
+                        {"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0},
+                        {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0},
+                    ],
+                    "fees": [{"name": "管理费", "rate": 0.08}],
+                }
+                old_qt = pq.price(res, old_prices)
+                q_json.write_text(json.dumps({
+                    "schema": "design-agent/quantity@1",
+                    "source": {"plan": str(p_path.resolve()), "planSha256": p_sha},
+                    "parameters": res["parameters"], "quantities": res, "quote": old_qt,
+                }, ensure_ascii=False), encoding="utf-8")
+                build_web_report.build_html(deck, out_override=str(html_path))
+                old_html_bytes = html_path.read_bytes()
+                time.sleep(0.03)
+
+            qt_json = pq.price(res, prices_json_cfg)
+            qt_xlsx = pq.price(res, prices_xlsx_cfg or prices_json_cfg)
+            payload = {
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": p_sha},
+                "parameters": res["parameters"], "quantities": res,
+            }
+            if priced_json:
+                payload["quote"] = qt_json
+            q_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(q_xlsx, p_path, res, qt_xlsx)
+            if strip_line_meta or edit_f4 is not None:
+                wb = load_workbook(q_xlsx)
+                if strip_line_meta:
+                    ws_v = wb["_version"]
+                    keep = [
+                        (r[0], r[1])
+                        for r in ws_v.iter_rows(values_only=True)
+                        if r and r[0] not in ("quoteLineMeta", "quoteLineMetaChunks", "quoteLineMetaCount", "quoteLineMetaSha256")
+                    ]
+                    ws_v.delete_rows(1, ws_v.max_row)
+                    for row in keep:
+                        ws_v.append(list(row))
+                    ws_v.sheet_state = "hidden"
+                if edit_f4 is not None:
+                    wb["报价单"]["F4"] = edit_f4
+                wb.save(q_xlsx)
+                wb.close()
+
+            if html_mode == "resaved":
+                time.sleep(0.02)
+                html_path.write_bytes(old_html_bytes)
+            elif html_mode != "earlier":
+                time.sleep(0.02)
+                build_web_report.build_html(deck, out_override=str(html_path))
+
+            html_txt = html_path.read_text(encoding="utf-8")
+            m = re.search(r'估算总造价</div><div class="kpi-val">([^<]+)', html_txt)
+            label = m.group(1) if m else None
+            insp = ps.inspect(rep_dir, p_path, prof, skip={3, 5, 6}, with_quote=True)
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3, 5, 6], with_quote=True, dry_run=True)
+            reasons = "；".join(item.get("reason", "") for item in deliv.get("mismatched") or [])
+            return {
+                "ready": deliv["ready"],
+                "stage4": insp["stages"][3]["done"],
+                "stage7": insp["stages"][6]["done"],
+                "label": label,
+                "reasons": reasons,
+            }
+
+    p_cny_100 = {
+        "currency": "CNY",
+        "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0},
+                  {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0}],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+    p_cny_200 = {
+        "currency": "CNY",
+        "items": [{"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 200, "waste": 0.0},
+                  {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0}],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+    p_usd = {**p_cny_100, "currency": "USD"}
+    p_eur = {**p_cny_100, "currency": "EUR"}
+
+    # 1. P1：旧网页重存（mtime 更新但内容摘要仍是旧报价 1620）在阶段 7 与交付均拦截；重建网页放行
+    r_earlier = run_flow(p_cny_200, html_mode="earlier")
+    r_resaved = run_flow(p_cny_200, html_mode="resaved")
+    r_rebuilt = run_flow(p_cny_200, html_mode="rebuilt_after_change")
+    check("旧网页不重存与原样重存均被内容摘要拦截，按新报价重建网页后正常放行",
+          (r_earlier["ready"], r_earlier["stage7"],
+           r_resaved["ready"], r_resaved["stage7"], "工程量/报价 JSON 已变更" in r_resaved["reasons"],
+           r_rebuilt["ready"], r_rebuilt["stage7"], r_rebuilt["label"]),
+          (False, False, False, False, True, True, True, "¥ 2,916"))
+
+    # 2. P1：多币种网页显示正确符号且跨文件混币种（USD vs CNY）拦截
+    r_cny = run_flow(p_cny_100)
+    r_usd = run_flow(p_usd)
+    r_eur = run_flow(p_eur)
+    r_usd_cny = run_flow(p_usd, p_cny_100)
+    r_cny_usd = run_flow(p_cny_100, p_usd)
+    check("CNY/USD/EUR 网页分别显示 ¥/$ /€ 并正常归档，JSON 与 XLSX 混币种时均拦截",
+          (r_cny["ready"], r_cny["label"], r_usd["ready"], r_usd["label"], r_eur["ready"], r_eur["label"],
+           r_usd_cny["ready"], "币种" in r_usd_cny["reasons"],
+           r_cny_usd["ready"], "币种" in r_cny_usd["reasons"]),
+          (True, "¥ 1,620", True, "$ 1,620", True, "€ 1,620", False, True, False, True))
+
+    # 3. P2：完全缺少 quoteLineMeta 的早期工作簿在纯量路径拦截（含手改 0㎡），带价路径放行一致表并拦截手改表
+    r_old_pure_zero = run_flow(p_cny_100, priced_json=False, strip_line_meta=True, edit_f4=0)
+    r_old_pure_clean = run_flow(p_cny_100, priced_json=False, strip_line_meta=True)
+    r_old_priced_clean = run_flow(p_cny_100, priced_json=True, strip_line_meta=True)
+    r_old_priced_zero = run_flow(p_cny_100, priced_json=True, strip_line_meta=True, edit_f4=0)
+    check("无 quoteLineMeta 的早期工作簿在纯量路径要求重建或带价 JSON，带价路径精确放行一致表并拦截手改表",
+          (r_old_pure_zero["ready"], r_old_pure_clean["ready"], "quoteLineMeta" in r_old_pure_clean["reasons"],
+           r_old_priced_clean["ready"], r_old_priced_zero["ready"]),
+          (False, False, True, True, False))
+
+
+def test_round33_html_media_provenance_history_and_no_abs_paths():
+    section("第三十三轮：网页内嵌图片摘要一致、历史备份网页不阻断与对外网页零本机绝对路径")
+    import hashlib
+    import json
+    import os
+    import re
+    import shutil
+    import time
+    from PIL import Image
+    import build_web_report
+    import pipeline_status as ps
+    import project_delivery
+    import validate_web_report
+
+    def make_png_bytes(color):
+        import io
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), color).save(buf, format="PNG")
+        return buf.getvalue()
+
+    img_a = make_png_bytes((220, 180, 120))
+    img_b = make_png_bytes((90, 140, 200))
+
+    def make_plan():
+        return {
+            "schema": "design-agent/plan@1",
+            "units": "mm",
+            "level": 1,
+            "storey": {"level": 1, "height": 3000, "height_source": "user", "height_status": "confirmed"},
+            "walls": [
+                {"id": "W1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W2", "start": [4000, 0], "end": [4000, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W3", "start": [4000, 3000], "end": [0, 3000], "thickness": 200, "height": 3000, "height_source": "storey"},
+                {"id": "W4", "start": [0, 3000], "end": [0, 0], "thickness": 200, "height": 3000, "height_source": "storey"},
+            ],
+            "openings": [],
+            "columns": [],
+            "rooms": [{"id": "R1", "name": "客厅", "polygon": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], "area_m2": 12.0, "confidence": "high"}],
+        }
+
+    prices = {
+        "currency": "CNY",
+        "items": [
+            {"code": "F01", "name": "地面铺装", "basis": "floor_area_all", "price": 100, "waste": 0.0},
+            {"code": "M001", "name": "安装辅材", "basis": "lump_sum", "price": 300, "waste": 0.0},
+        ],
+        "fees": [{"name": "管理费", "rate": 0.08}],
+    }
+
+    def run_media_case(mode):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plans_dir = root / ".design-agent" / "plans"
+            rep_dir = root / ".design-agent" / "report"
+            renders_dir = rep_dir / "renders"
+            plans_dir.mkdir(parents=True)
+            renders_dir.mkdir(parents=True)
+            plan = make_plan()
+            p_path = plans_dir / "solo.plan.json"
+            p_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            p_sha = hashlib.sha256(p_path.read_bytes()).hexdigest()
+            prof = rep_dir / "project.json"
+            prof.write_text(json.dumps({
+                "schema": "design-agent/project@1", "name": "图片摘要核验",
+                "plan_file": str(p_path), "plan_sha256": p_sha,
+                "storey_height_mm": 3000, "storey_height_source": "user", "storey_height_status": "confirmed",
+            }, ensure_ascii=False), encoding="utf-8")
+            res = pq.compute(plan)
+            qt = pq.price(res, prices)
+            q_json = rep_dir / "quantity.json"
+            q_xlsx = rep_dir / "quote.xlsx"
+            q_json.write_text(json.dumps({
+                "schema": "design-agent/quantity@1",
+                "source": {"plan": str(p_path.resolve()), "planSha256": p_sha},
+                "parameters": res["parameters"], "quantities": res, "quote": qt,
+            }, ensure_ascii=False), encoding="utf-8")
+            pq.write_xlsx(q_xlsx, p_path, res, qt)
+
+            mood = rep_dir / "moodboard.png"
+            render = renders_dir / "view.png"
+            analysis_img = rep_dir / "analysis.png"
+            mood.write_bytes(img_a)
+            render.write_bytes(img_a)
+            analysis_img.write_bytes(img_a)
+
+            deck = rep_dir / "deck.json"
+            html_path = rep_dir / "report.html"
+            deck_doc = {
+                "title": "图片摘要核验",
+                "project_profile": os.path.relpath(prof, rep_dir),
+                "plan_json": os.path.relpath(p_path, rep_dir),
+                "quantity_json": os.path.relpath(q_json, rep_dir),
+                "moodboard": "moodboard.png",
+                "renders": [{"path": "renders/view.png", "caption": "客厅"}],
+                "analysis": [{"title": "动线分析", "bullets": ["动线清晰"], "image": "analysis.png"}],
+            }
+            deck.write_text(json.dumps(deck_doc, ensure_ascii=False), encoding="utf-8")
+            build_web_report.build_html(deck, out_override=str(html_path))
+            initial_html = html_path.read_bytes()
+
+            older_src = root / "older_new_img.png"
+            older_src.write_bytes(img_b)
+            old_ts = html_path.stat().st_mtime - 60
+            os.utime(older_src, (old_ts, old_ts))
+
+            time.sleep(0.03)
+            if mode == "render_resave":
+                render.write_bytes(img_b)
+                time.sleep(0.02)
+                html_path.write_bytes(initial_html)
+            elif mode == "render_copy2":
+                shutil.copy2(older_src, render)
+            elif mode == "mood_resave":
+                mood.write_bytes(img_b)
+                time.sleep(0.02)
+                html_path.write_bytes(initial_html)
+            elif mode == "mood_copy2":
+                shutil.copy2(older_src, mood)
+            elif mode == "analysis_copy2":
+                shutil.copy2(older_src, analysis_img)
+            elif mode == "render_rebuild":
+                render.write_bytes(img_b)
+                time.sleep(0.02)
+                build_web_report.build_html(deck, out_override=str(html_path))
+            elif mode in ("history_old", "history_latest"):
+                backup = rep_dir / "report_previous.html"
+                backup.write_bytes(initial_html)
+                time.sleep(0.03)
+                deck_doc["subtitle"] = "新版汇报"
+                deck.write_text(json.dumps(deck_doc, ensure_ascii=False), encoding="utf-8")
+                build_web_report.build_html(deck, out_override=str(html_path))
+                if mode == "history_latest":
+                    time.sleep(0.02)
+                    backup.write_bytes(initial_html)
+
+            val_errs = validate_web_report.validate(deck, html_path)
+            insp = ps.inspect(rep_dir, p_path, prof, skip={3}, with_quote=True)
+            deliv = project_delivery.build_delivery(root, report_dir=rep_dir, plan=p_path, profile=prof, skip=[3], with_quote=True, dry_run=True)
+            html_txt = html_path.read_text(encoding="utf-8")
+            prov = ps._html_provenance(html_path) or {}
+            archived_sources = [f["source"] for f in deliv.get("files") or []]
+            reasons = "；".join(item.get("reason", "") for item in deliv.get("mismatched") or [])
+            return {
+                "ready": deliv["ready"],
+                "stage7": insp["stages"][6]["done"],
+                "val_ok": not val_errs,
+                "val_errs": "；".join(val_errs),
+                "reasons": reasons,
+                "html_txt": html_txt,
+                "prov": prov,
+                "archived_sources": archived_sources,
+                "tmp_root": str(root.resolve()),
+            }
+
+    # 1. P1：替换效果图/意向图/分析图后重存旧网页或保留旧时间戳复制，网页校验、阶段 7 与归档三端统一拦截
+    r_rr = run_media_case("render_resave")
+    r_rc = run_media_case("render_copy2")
+    r_mr = run_media_case("mood_resave")
+    r_mc = run_media_case("mood_copy2")
+    r_ac = run_media_case("analysis_copy2")
+    r_ok = run_media_case("render_rebuild")
+    check("替换效果图/意向图/分析图后重存旧网页或保留旧时间复制，校验/阶段7/交付全部拦截，重建后放行",
+          (r_rr["ready"], r_rr["stage7"], r_rr["val_ok"], "效果图" in r_rr["reasons"],
+           r_rc["ready"], r_rc["stage7"], r_rc["val_ok"], "效果图" in r_rc["reasons"],
+           r_mr["ready"], r_mr["stage7"], r_mr["val_ok"], "风格意向图" in r_mr["reasons"],
+           r_mc["ready"], r_mc["stage7"], r_mc["val_ok"], "风格意向图" in r_mc["reasons"],
+           r_ac["ready"], r_ac["stage7"], r_ac["val_ok"], "分析图" in r_ac["reasons"],
+           r_ok["ready"], r_ok["stage7"], r_ok["val_ok"]),
+          (False, False, False, True,
+           False, False, False, True,
+           False, False, False, True,
+           False, False, False, True,
+           False, False, False, True,
+           True, True, True))
+
+    # 2. P2：目录内存在旧备份网页（早于新清单或晚于新网页重存）时，阶段 7 与归档统一放行正式网页且不归档备份
+    r_ho = run_media_case("history_old")
+    r_hl = run_media_case("history_latest")
+    check("存在历史备份网页时阶段 7 与归档统一放行当前网页且不收入备份文件",
+          (r_ho["ready"], r_ho["stage7"], any("report_previous.html" in s for s in r_ho["archived_sources"]),
+           r_hl["ready"], r_hl["stage7"], any("report_previous.html" in s for s in r_hl["archived_sources"])),
+          (True, True, False, True, True, False))
+
+    # 3. P2：对外交付 HTML 的 daReportProvenance 不包含任何本机绝对路径
+    prov_json = json.dumps(r_ok["prov"], ensure_ascii=False)
+    has_abs_in_prov = bool(re.search(r'[A-Za-z]:[/\\]', prov_json)) or any(
+        k in r_ok["prov"] for k in ("deck", "projectProfile", "plan", "codecheck", "quantity")
+    )
+    has_tmp_in_html = r_ok["tmp_root"] in r_ok["html_txt"] or r_ok["tmp_root"].replace("\\", "/") in r_ok["html_txt"]
+    check("相对路径生成网页的来源摘要与源码均不暴露本机绝对路径",
+          (has_abs_in_prov, has_tmp_in_html, len(r_ok["prov"].get("images") or [])),
+          (False, False, 3))
 
 
 if __name__ == "__main__":

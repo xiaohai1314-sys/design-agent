@@ -551,6 +551,21 @@ export class CalibrationService {
 
   // ---------------- Step 4: 单层精修确认 / 重新识别并同步回 building.json ----------------
 
+  private async assertFloorSyncValid(
+    planPath: string,
+    buildingPath: string | undefined,
+    level: number | undefined,
+    workRoot: string
+  ): Promise<void> {
+    if (!buildingPath || !existsSync(buildingPath) || !existsSync(planPath)) return
+    const args = ['sync-floor', '--building', buildingPath, '--plan', planPath, '--check-only']
+    if (level !== undefined) args.push('--level', String(level))
+    const res = await this.runPy('plan_calibrate.py', args, workRoot)
+    if (res.code !== 0) {
+      throw new Error(`楼层与整楼映射冲突，已取消保存：${(res.stderr || res.stdout).trim()}`)
+    }
+  }
+
   private async syncFloorBackToBuilding(
     planPath: string,
     buildingPath: string | undefined,
@@ -563,12 +578,24 @@ export class CalibrationService {
       if (level !== undefined) args.push('--level', String(level))
       const res = await this.runPy('plan_calibrate.py', args, workRoot)
       if (res.code !== 0) {
-        return `building.json 里第 ${level ?? '?'} 层没同步上：${(res.stderr || res.stdout).trim()}`
+        return `单层已保存，但 building.json 里第 ${level ?? '?'} 层没同步上：${(res.stderr || res.stdout).trim()}`
+      }
+      const raw = res.stdout.trim()
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { synced?: boolean; reason?: string }
+          if (parsed.synced === false) {
+            const detail = parsed.reason || `未找到匹配楼层（level=${level ?? '?'}）`
+            return `单层平面已保存，但 building.json 未同步：${detail}`
+          }
+        } catch {
+          return `单层平面已保存，但 building.json 同步返回无法解析：${raw}`
+        }
       }
       return null
     } catch (err) {
       // 不能静默吞掉：building.json 里这一层还是旧数据，后面建模型会用到它
-      return `building.json 里第 ${level ?? '?'} 层没同步上：${err instanceof Error ? err.message : String(err)}`
+      return `单层已保存，但 building.json 里第 ${level ?? '?'} 层没同步上：${err instanceof Error ? err.message : String(err)}`
     }
   }
 
@@ -587,6 +614,8 @@ export class CalibrationService {
     workRoot: string
   ): Promise<{ ok: boolean; prepPath: string; backdropPath: string | null; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }> {
     const epoch = this.cancelEpoch
+    await this.assertFloorSyncValid(payload.planPath, payload.buildingPath, payload.level, workRoot)
+    this.assertNotCancelled(epoch)
     const editedPath = join(dirname(payload.planPath), `${basename(payload.planPath, '.json')}.edited.json`)
     writeFileSync(editedPath, JSON.stringify(payload.editedPlan, null, 1), 'utf8')
     try {
@@ -636,6 +665,8 @@ export class CalibrationService {
     workRoot: string
   ): Promise<{ ok: boolean; prepPath: string; backdropPath: string | null; summary: string; report?: CalibrationBuildingReport; warnings?: string[] }> {
     const epoch = this.cancelEpoch
+    await this.assertFloorSyncValid(payload.planPath, payload.buildingPath, payload.level, workRoot)
+    this.assertNotCancelled(epoch)
     const curPlan = JSON.parse(readFileSync(payload.planPath, 'utf8')) as {
       source?: { file?: string; frame?: string }
       storey?: { height?: number; height_source?: string }

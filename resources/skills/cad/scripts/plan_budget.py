@@ -14,6 +14,7 @@
 """
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -81,15 +82,26 @@ def evaluate_alternatives(quote, alternatives):
         if not isinstance(alt, dict):
             continue
         price = alt.get("price")
-        if not isinstance(price, (int, float)) or price <= 0:
+        if isinstance(price, bool) or not isinstance(price, (int, float)) or not math.isfinite(float(price)) or price <= 0:
             evaluated.append({
                 "id": alt.get("id"),
                 "name": alt.get("name") or "未命名替代项",
                 "applicable": False,
                 "requires_confirmation": True,
-                "reason": "零价替代需确认有效单价" if price == 0 else "缺少有效单价",
+                "reason": "零价替代需确认有效单价" if (not isinstance(price, bool) and price == 0) else "缺少有效单价",
             })
             continue
+        if "waste" in alt and alt.get("waste") is not None:
+            alt_waste = alt.get("waste")
+            if isinstance(alt_waste, bool) or not isinstance(alt_waste, (int, float)) or not math.isfinite(float(alt_waste)) or float(alt_waste) < 0:
+                evaluated.append({
+                    "id": alt.get("id"),
+                    "name": alt.get("name") or "未命名替代项",
+                    "applicable": False,
+                    "requires_confirmation": True,
+                    "reason": f"替代项损耗率无效（{alt_waste}，不能为负数或非数值）",
+                })
+                continue
         matched = []
         for index, line in enumerate(lines):
             score = _match_line_score(line, alt)
@@ -119,7 +131,16 @@ def evaluate_alternatives(quote, alternatives):
             continue
         # 每个替代项只替换一个唯一匹配的清单项
         _score, line_index, line = best[0]
-        waste = alt.get("waste", line.get("waste", 0))
+        waste = line.get("waste", 0) if alt.get("waste") is None else alt.get("waste")
+        if isinstance(waste, bool) or not isinstance(waste, (int, float)) or not math.isfinite(float(waste)) or float(waste) < 0:
+            evaluated.append({
+                "id": alt.get("id"),
+                "name": alt.get("name") or "未命名替代项",
+                "applicable": False,
+                "requires_confirmation": True,
+                "reason": f"替代项损耗率无效（{waste}，不能为负数或非数值）",
+            })
+            continue
         new_amount = pricing.line_amount(line.get("qty", 0), waste, price)
         old_amount = float(line.get("amount") or 0)
         saving = pricing.amount_sum([old_amount, -new_amount])
@@ -198,10 +219,29 @@ _GEOMETRY_QTY_KEYS = (
 )
 
 
+_ROOM_CONTOUR_BASES = getattr(pq, "ROOM_CONTOUR_BASES", frozenset({
+    "floor_area_dry", "floor_area_wet", "floor_area_all",
+    "wall_area_dry", "wall_area_wet", "ceiling_area_dry", "ceiling_area_wet",
+    "skirting_length", "waterproof_area",
+}))
+
+
 def _has_geometry_quantities(quantities):
     if not isinstance(quantities, dict):
         return False
     return any(float(quantities.get(key) or 0) > 0 for key in _GEOMETRY_QTY_KEYS)
+
+
+def _affected_contour_items(quote):
+    if not isinstance(quote, dict):
+        return []
+    return [
+        str(line.get("name") or line.get("basis") or "")
+        for line in (quote.get("lines") or [])
+        if isinstance(line, dict)
+        and line.get("basis") in _ROOM_CONTOUR_BASES
+        and line.get("qtySource") != "manual"
+    ]
 
 
 def check_budget(plan, prices=None, budget=None, alternatives=None, currency=None):
@@ -221,6 +261,7 @@ def check_budget(plan, prices=None, budget=None, alternatives=None, currency=Non
         return _incomplete_budget_report(budget, curr, f"工程量计算失败（{error}），无法核对预算。", [str(error)])
     floors = result.get("floors")
     q = result.get("quantities") or {}
+    params = result.get("parameters") or {}
     if isinstance(floors, list):
         empty_floors = [fl for fl in floors if not _has_geometry_quantities(fl.get("quantities"))]
         if empty_floors:
@@ -252,6 +293,46 @@ def check_budget(plan, prices=None, budget=None, alternatives=None, currency=Non
             "缺少单价表，无法判断是否满足预算；请先提供单价表。",
             ["未提供单价表"],
             quantities=q,
+            floors=floors,
+        )
+
+    # 房间缺少有效轮廓且报价包含依赖房间轮廓的计价项时，不能把 0 面积/0 墙面当完整报价判满足预算
+    missing_contours = params.get("missing_contour_rooms") or []
+    affected_items = _affected_contour_items(quote)
+    if missing_contours and affected_items:
+        contour_reasons = []
+        for entry in missing_contours:
+            if isinstance(entry, dict):
+                lvl = entry.get("level")
+                rnames = "、".join(str(x) for x in (entry.get("rooms") or []))
+                contour_reasons.append(f"第 {lvl} 层房间（{rnames}）缺少有效轮廓（polygon），无法计算{'、'.join(affected_items)}")
+            else:
+                contour_reasons.append(f"房间（{entry}）缺少有效轮廓（polygon），无法计算{'、'.join(affected_items)}")
+        return _incomplete_budget_report(
+            budget, curr,
+            f"存在缺少有效轮廓的房间，导致{'、'.join(affected_items)}无法按几何算全（当前试算 {quote.get('total', 0):,.2f} {curr}），不能判定满足预算；请补齐房间轮廓后重新核对。",
+            contour_reasons,
+            total=quote.get("total"),
+            quantities=q,
+            quote=quote,
+            floors=floors,
+        )
+
+    # 整楼存在楼层外层与内嵌层高冲突时，保留试算值并列出两处高度，冲突解决前不给出满足预算结论
+    height_conflicts = params.get("height_conflicts") or []
+    if height_conflicts:
+        conflict_reasons = [
+            f"第 {c['level']} 层层高冲突：楼层外层记录 {c['outer_height']} mm，内嵌平面 {c['embedded_height']} mm"
+            for c in height_conflicts
+            if isinstance(c, dict)
+        ]
+        return _incomplete_budget_report(
+            budget, curr,
+            f"整楼存在层高冲突（{'；'.join(conflict_reasons)}），当前按内嵌层高试算 {quote.get('total', 0):,.2f} {curr}，确认统一层高前不能判定满足预算。",
+            conflict_reasons,
+            total=quote.get("total"),
+            quantities=q,
+            quote=quote,
             floors=floors,
         )
 
