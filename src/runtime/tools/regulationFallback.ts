@@ -3,6 +3,12 @@ import { dirname, extname, join } from 'node:path'
 import type { RegulationChunk } from '@shared/protocol'
 import { extractHtmlCorpusData, markdownCorpusMeta, parseMarkdownCorpus } from '@shared/markdownCorpus'
 import { resolveCorpusRelative, resolveTableImages } from '@shared/regulationTableImages'
+import {
+  companionJsonBaseKeys,
+  displayCorpusPath,
+  hasCompanionJson,
+  type RegulationLoadWarning
+} from '@shared/regulationLoadDiagnostics'
 
 /**
  * 运行时侧的整理语料加载（与主进程 regulationClauseService 同口径）：
@@ -30,19 +36,45 @@ export function collectRegulationFiles(root: string, acc: string[] = []): string
   return acc
 }
 
+export interface LoadChunksResult {
+  chunks: RegulationChunk[]
+  /** 文件被跳过（0 条）时的可见诊断；正常加载或 HTML 人读陪衬时省略 */
+  diagnostic?: RegulationLoadWarning
+}
+
 /** 读单个语料包文件并返回条文记录；不是语料包（HTML 无数据块 / MD 无条文结构）返回空 */
 export async function loadChunksFromFile(
   filePath: string,
   folder: string
 ): Promise<RegulationChunk[]> {
+  return (await loadChunksFromFileWithDiagnostic(filePath, folder)).chunks
+}
+
+/**
+ * 带诊断的单文件加载：跳过不再静默。
+ * opts.hasCompanionJson 表示同目录有同名 JSON——此时无数据块 HTML 是人读底本陪衬，不报警。
+ */
+export async function loadChunksFromFileWithDiagnostic(
+  filePath: string,
+  folder: string,
+  opts?: { hasCompanionJson?: boolean }
+): Promise<LoadChunksResult> {
   const ext = extname(filePath).toLowerCase()
   const baseName = filePath.split(/[\\/]/).pop() ?? '规范文档'
+  const warn = (reason: RegulationLoadWarning['reason'], detail?: string): LoadChunksResult => ({
+    chunks: [],
+    diagnostic: {
+      file: displayCorpusPath(folder, filePath),
+      reason,
+      ...(detail ? { detail } : {})
+    }
+  })
 
   let raw: string
   try {
     raw = readFileSync(filePath, 'utf8')
-  } catch {
-    return []
+  } catch (err) {
+    return warn('parse-failed', err instanceof Error ? err.message : String(err))
   }
 
   if (ext === '.md') {
@@ -50,9 +82,9 @@ export async function loadChunksFromFile(
     const parsed = parseMarkdownCorpus(raw, markdownCorpusMeta(raw, baseName))
     if (!parsed) {
       console.warn(`[regulation] 跳过无条文结构的 Markdown 语料：${filePath}`)
-      return []
+      return warn('md-no-structure')
     }
-    return parsed.map((chunk) => {
+    const chunks = parsed.map((chunk) => {
       const tableImages = resolveTableImages(chunk.tableImages, folder, dirname(filePath))
       return {
         ...chunk,
@@ -60,16 +92,20 @@ export async function loadChunksFromFile(
         sourceFile: filePath
       }
     })
+    return chunks.length > 0 ? { chunks } : warn('empty')
   }
 
   const jsonText = ext === '.json' ? raw : extractHtmlCorpusData(raw)
-  if (jsonText === null) return []
+  if (jsonText === null) {
+    // HTML 人读底本（无数据块）：同目录有同名 JSON 时是正常陪衬，不报警
+    return opts?.hasCompanionJson ? { chunks: [] } : warn('html-no-corpus-data')
+  }
   try {
     const parsed = JSON.parse(jsonText) as
       | Array<Record<string, unknown>>
       | { citations?: Array<Record<string, unknown>>; chunks?: Array<Record<string, unknown>> }
     const list = Array.isArray(parsed) ? parsed : (parsed.citations ?? parsed.chunks ?? [])
-    return list
+    const chunks = list
       .filter((item) => item && typeof item.text === 'string' && item.text.trim())
       .map((item) => ({
         cite: String(item.cite ?? `${String(item.standardNo ?? '')}-${String(item.clauseId ?? '')}`),
@@ -104,7 +140,24 @@ export async function loadChunksFromFile(
         isMandatory: Boolean(item.isMandatory),
         sourceFile: filePath
       }))
-  } catch {
-    return []
+    return chunks.length > 0 ? { chunks } : warn('empty')
+  } catch (err) {
+    return warn('parse-failed', err instanceof Error ? err.message : String(err))
   }
+}
+
+/** 汇总一个规范库目录的加载诊断（跳过文件清单），口径与 loadChunksFromFileWithDiagnostic 一致 */
+export async function collectRegulationLoadWarnings(
+  folder: string
+): Promise<RegulationLoadWarning[]> {
+  const files = collectRegulationFiles(folder)
+  const jsonKeys = companionJsonBaseKeys(files)
+  const warnings: RegulationLoadWarning[] = []
+  for (const file of files) {
+    const { diagnostic } = await loadChunksFromFileWithDiagnostic(file, folder, {
+      hasCompanionJson: hasCompanionJson(file, jsonKeys)
+    })
+    if (diagnostic) warnings.push(diagnostic)
+  }
+  return warnings
 }

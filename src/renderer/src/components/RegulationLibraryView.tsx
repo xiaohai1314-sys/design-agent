@@ -12,7 +12,8 @@ import {
   Search
 } from 'lucide-react'
 import clsx from 'clsx'
-import type { RegulationDocumentRow } from '@shared/ipc'
+import type { RegulationDocumentRow, RegulationLoadWarning } from '@shared/ipc'
+import { REGULATION_LOAD_WARNING_LABEL } from '@shared/regulationLoadDiagnostics'
 import { RegulationBookView } from './RegulationBookView'
 
 type Kind = 'all' | 'gb' | 'industry' | 'local' | 'other'
@@ -195,6 +196,8 @@ export function RegulationLibraryView({
 }): React.JSX.Element {
   const [bookStandardNo, setBookStandardNo] = useState<string | null>(null)
   const [rows, setRows] = useState<RegulationDocumentRow[]>([])
+  const [warnings, setWarnings] = useState<RegulationLoadWarning[]>([])
+  const [warningsOpen, setWarningsOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [keyword, setKeyword] = useState('')
@@ -209,6 +212,7 @@ export function RegulationLibraryView({
     try {
       const res = await window.designAgent.regulations.listDocs()
       setRows(res.documents)
+      setWarnings(res.warnings ?? [])
       setError(res.error ?? null)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -289,6 +293,32 @@ export function RegulationLibraryView({
           </button>
         </div>
       </div>
+
+      {warnings.length > 0 && (
+        <div className="shrink-0 border-b border-amber-200 bg-amber-50 px-5 py-2.5">
+          <button
+            type="button"
+            onClick={() => setWarningsOpen((open) => !open)}
+            className="flex items-center gap-1.5 text-xs font-medium text-amber-800 cursor-pointer"
+            title={warningsOpen ? '收起未加载文件清单' : '展开未加载文件清单'}
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>有 {warnings.length} 个文件未加载（已跳过，不计入规范库）</span>
+            <span className="text-amber-700">{warningsOpen ? '收起' : '展开查看'}</span>
+          </button>
+          {warningsOpen && (
+            <ul className="mt-1.5 space-y-1 text-xs text-amber-800">
+              {warnings.map((warning) => (
+                <li key={`${warning.file}-${warning.reason}`} className="flex flex-wrap gap-x-2">
+                  <span className="font-mono break-all">{warning.file}</span>
+                  <span>{REGULATION_LOAD_WARNING_LABEL[warning.reason]}</span>
+                  {warning.detail && <span className="text-amber-700 break-all">{warning.detail}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       <div className="shrink-0 border-b border-line px-5 py-2.5 flex flex-wrap items-center gap-2">
         <div className="relative">

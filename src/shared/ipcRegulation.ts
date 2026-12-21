@@ -1,4 +1,6 @@
 /** 规范库 / 文档知识库的共享类型。由 ipc.ts 统一转出。 */
+import type { RegulationLoadWarning } from './regulationLoadDiagnostics'
+
 export interface RegulationStatsResult {
   folderPath: string
   fileCount: number
@@ -33,6 +35,8 @@ export interface RegulationDocumentRow {
 
 export interface RegulationDocumentListResult {
   documents: RegulationDocumentRow[]
+  /** 未加载文件的可见诊断（无数据块 HTML / 无结构 MD / 解析失败 / 0 条），无则省略 */
+  warnings?: RegulationLoadWarning[]
   error?: string
 }
 

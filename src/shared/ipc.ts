@@ -87,4 +87,8 @@ export type {
   ModelPreviewResult
 } from './ipcCad'
 export type { McpConnectorInfo, McpUpdateEntry, McpUpdateCheckResult } from './ipcMcp'
+export type {
+  RegulationLoadWarning,
+  RegulationLoadWarningReason
+} from './regulationLoadDiagnostics'
 export type { DesignAgentBridgeApi } from './ipcBridge'
