@@ -210,6 +210,11 @@ export interface ImageRunRequest {
   negativePrompt?: string
   /** 重绘强度（图生图/局部重绘，0–1；仅 /images/edits 路径透传，400 未知参数时自动去掉重试） */
   strength?: number
+  /**
+   * 按渠道实际送出的参考图张数改写提示词（降级链按 maxRefImages 裁剪后调用）：
+   * 例如两步三视图在只吃 1 张参考图的渠道回落时，提示词需去掉「对照图2」的措辞。
+   */
+  promptByRefCount?: (refCount: number) => string
 }
 
 /** 生图/改图参考图的单张上限：超过即等比压缩，避免大图 base64 触发 413 */

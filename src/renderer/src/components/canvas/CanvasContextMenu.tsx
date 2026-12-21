@@ -3,6 +3,7 @@ import clsx from 'clsx'
 import {
   ArrowLeftRight,
   Blend,
+  Box,
   Boxes,
   Columns2,
   Combine,
@@ -99,6 +100,10 @@ export interface CanvasContextMenuProps {
   onBlend?: () => void
   /** 多选图片：通道迁移（第 1 张底图 + 第 2 张通道源） */
   onChannelTransfer?: () => void
+  /** 图片/三视图右键：创建「家具 3D 建模」节点并自动连入参考图 */
+  onGenerateFurniture3D?: () => void
+  /** 右键目标是否为「家具三视图」产物（菜单文案提示自动带入全套三视图） */
+  isThreeViewMenuTarget?: boolean
 }
 
 /** 画布右键菜单（自 CanvasBoard 原样外移） */
@@ -109,7 +114,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = (props) => {
     onOpenPreview, sendSelected, deleteSelected, duplicateSelected,
     toggleLockSelected, groupSelected, ungroupSelected, bringToFront, makeCompare,
     canCompare, selection, onQuickGenerate, canStyleClone, onStyleClone,
-    onFusion, onBlend, onChannelTransfer
+    onFusion, onBlend, onChannelTransfer, onGenerateFurniture3D, isThreeViewMenuTarget
   } = props
   if (!menu) return null
   return (
@@ -235,6 +240,20 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = (props) => {
                     setMenu(null)
                   }}
                 />
+                {onGenerateFurniture3D && (
+                  <MenuItem
+                    icon={<Box className="w-3.5 h-3.5" />}
+                    label={
+                      isThreeViewMenuTarget
+                        ? '生成 3D 家具模型（自动带入三视图）'
+                        : '生成 3D 家具模型 (GLB)'
+                    }
+                    onClick={() => {
+                      onGenerateFurniture3D()
+                      setMenu(null)
+                    }}
+                  />
+                )}
 
                 {canStyleClone && (onStyleClone || onFusion) && (
                   <>

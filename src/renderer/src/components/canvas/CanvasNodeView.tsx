@@ -71,6 +71,8 @@ export interface CanvasNodeViewProps {
   allEdges: CanvasEdge[]
   updateNodeData: (id: string, patch: Partial<CanvasNode>) => void
   onRunNode: (node: CanvasNode) => void
+  /** 互换节点前两张连入参考图的顺序（多参考图模式卡片底部「互换」按钮） */
+  onSwapIncomingRefs?: (nodeId: string) => void
   pushHistory: () => void
   handleImageDimensions: (nodeId: string, natW: number, natH: number) => void
   onOpenPreview: (path: string, title: string) => void
@@ -184,6 +186,9 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                         </div>
                         <div className="text-[11px] text-subtle-ink">
                           已完成 {node.progress.completed}/{node.progress.total}
+                          {node.progress.failed?.length
+                            ? `（${node.progress.failed.length} 项失败）`
+                            : ''}
                         </div>
                       </div>
                     ) : (
@@ -293,6 +298,7 @@ export const CanvasNodeView: React.FC<CanvasNodeViewProps> = (props) => {
                     updateNodeData={updateNodeData}
                     onRunNode={onRunNode}
                     pushHistory={pushHistory}
+                    onSwapIncomingRefs={props.onSwapIncomingRefs}
                   />
                 ) : node.type === 'image' ? (
                   <div className="w-full h-full rounded-card border border-line bg-surface overflow-hidden relative shadow-2xs">

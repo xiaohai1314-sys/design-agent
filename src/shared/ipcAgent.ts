@@ -165,6 +165,8 @@ export interface DirectImagePayload {
   channelStrength?: number
   /** 平面填色配色预设 id */
   planPalette?: string
+  /** 家具三视图：两步高一致模式（先出正视图，再把 [原图, 正视图] 并行送给侧视与俯视） */
+  threeViewConsistent?: boolean
   /** 默认权限模式下渲染端已取得用户确认；完全访问模式下忽略 */
   approved?: boolean
 }

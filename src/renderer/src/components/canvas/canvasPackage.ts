@@ -45,6 +45,7 @@ export interface PackageRecipe {
   channelMode?: CanvasNode['channelMode']
   channelStrength?: number
   planPalette?: string
+  threeViewConsistent?: boolean
 }
 
 export interface PackagePlan {
@@ -128,7 +129,8 @@ export function buildPackagePlan(state: CanvasState): PackagePlan {
       ...(n.blendOpacity !== undefined ? { blendOpacity: n.blendOpacity } : {}),
       ...(n.channelMode !== undefined ? { channelMode: n.channelMode } : {}),
       ...(n.channelStrength !== undefined ? { channelStrength: n.channelStrength } : {}),
-      ...(n.planPalette ? { planPalette: n.planPalette } : {})
+      ...(n.planPalette ? { planPalette: n.planPalette } : {}),
+      ...(n.threeViewConsistent !== undefined ? { threeViewConsistent: n.threeViewConsistent } : {})
     }))
 
   return {

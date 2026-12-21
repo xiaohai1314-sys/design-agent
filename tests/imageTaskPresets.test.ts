@@ -139,6 +139,9 @@ describe('imageTaskPresets 生成模式与预设', () => {
   it('叠加混合 / 通道迁移参数规范化与边界', () => {
     expect(new Set(BLEND_MODES.map((m) => m.id)).size).toBe(BLEND_MODES.length)
     expect(normalizeBlendMode('multiply')).toBe('multiply')
+    expect(normalizeBlendMode('softLight')).toBe('softLight')
+    expect(normalizeBlendMode('darken')).toBe('darken')
+    expect(normalizeBlendMode('lighten')).toBe('lighten')
     expect(normalizeBlendMode('bogus')).toBe('normal')
     expect(clampBlendOpacity(undefined)).toBe(50)
     expect(clampBlendOpacity(-10)).toBe(0)
@@ -147,6 +150,7 @@ describe('imageTaskPresets 生成模式与预设', () => {
 
     expect(new Set(CHANNEL_TRANSFER_MODES.map((m) => m.id)).size).toBe(CHANNEL_TRANSFER_MODES.length)
     expect(normalizeChannelMode('luma')).toBe('luma')
+    expect(normalizeChannelMode('reinhard')).toBe('reinhard')
     expect(normalizeChannelMode('bogus')).toBe('color')
     expect(clampChannelStrength(undefined)).toBe(100)
     expect(clampChannelStrength(-5)).toBe(0)
@@ -168,6 +172,10 @@ describe('imageTaskPresets 生成模式与预设', () => {
     expect(fusion).toContain('图1至图3')
     expect(fusion).toContain('图1空间 + 图2家具')
     expect(fusion).toContain('不要简单并排')
+    const fusionSingle = buildFusionPrompt({ refCount: 1, userPrompt: '保留木色' })
+    expect(fusionSingle).not.toContain('图2')
+    expect(fusionSingle).toContain('仅能送入图1')
+    expect(fusionSingle).toContain('保留木色')
 
     const purify = buildModelPurifyPrompt('去掉尺寸标注')
     expect(purify).toContain('模型净化')
@@ -191,5 +199,12 @@ describe('imageTaskPresets 生成模式与预设', () => {
     expect(front).toContain('正交投影')
     expect(front).toContain('胡桃木')
     expect(buildFurnitureViewPrompt('bogus')).toContain('正视图')
+
+    const sideAligned = buildFurnitureViewPrompt('side', '胡桃木', true)
+    expect(sideAligned).toContain('图2（已生成的正视图）')
+    expect(sideAligned).toContain('总高')
+    const topAligned = buildFurnitureViewPrompt('top', '胡桃木', true)
+    expect(topAligned).toContain('图2（已生成的正视图）')
+    expect(topAligned).toContain('总宽')
   })
 })

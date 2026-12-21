@@ -420,7 +420,9 @@ export function registerSystemIpc(deps: MainIpcDeps): void {
       channelMode: mode === 'channelTransfer' ? normalizeChannelMode(payload.channelMode) : undefined,
       channelStrength:
         mode === 'channelTransfer' ? clampChannelStrength(payload.channelStrength) : undefined,
-      planPalette: mode === 'planColorize' ? normalizePlanPalette(payload.planPalette) : undefined
+      planPalette: mode === 'planColorize' ? normalizePlanPalette(payload.planPalette) : undefined,
+      threeViewConsistent:
+        mode === 'furnitureThreeView' ? payload.threeViewConsistent === true : undefined
     }, payload.threadId, (progress) => {
       broadcastDirectImageProgress({ threadId: payload.threadId, progress })
     })

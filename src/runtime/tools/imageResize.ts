@@ -1,15 +1,11 @@
-import { PNG } from 'pngjs'
 import jpeg from 'jpeg-js'
+import { decodeRgbaBuffer, type RgbaImage } from './imageUpscale'
 
-type Rgba = { width: number; height: number; data: Uint8Array }
+type Rgba = RgbaImage
 
-function decodeRgba(buf: Buffer, mime: string): Rgba {
-  if (mime === 'image/png') {
-    const png = PNG.sync.read(buf)
-    return { width: png.width, height: png.height, data: png.data }
-  }
-  const img = jpeg.decode(buf, { useTArray: true })
-  return { width: img.width, height: img.height, data: img.data }
+/** 解码 PNG / JPEG / WebP / GIF / BMP（与高清放大、拼图共用同一解码口径） */
+function decodeRgba(buf: Buffer, _mime: string): Rgba {
+  return decodeRgbaBuffer(buf, '图片压缩')
 }
 
 function resizeNearest(src: Rgba, dstW: number, dstH: number): Rgba {
@@ -62,7 +58,7 @@ export function compressImageUnderLimit(
   try {
     return encodeJpegUnderLimit(decodeRgba(buf, mime), maxBytes, maxDim)
   } catch {
-    // 非 pngjs/jpeg-js 支持格式（如 WebP）返回 null，由调用方决定是否透传或跳过
+    // 无法解码的字节流返回 null，由调用方决定是否透传或跳过
   }
   return null
 }

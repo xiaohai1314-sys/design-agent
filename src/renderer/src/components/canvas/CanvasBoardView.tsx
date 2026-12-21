@@ -17,7 +17,13 @@ import {
   type SnapGuide,
   type WorldRect,
 } from './canvasModel'
+import {
+  buildFurniture3DGoal,
+  collectFurniture3DSources,
+  isFurnitureThreeViewOutput
+} from './canvasTaskText'
 import type { CanvasPendingAiJob } from './CanvasActionNodes'
+import { swapFirstIncomingSources } from './canvasRefOrder'
 import { CanvasNodeView } from './CanvasNodeView'
 import type { ConnectingState } from './useCanvasDrag'
 import { LocalEditHost } from './CanvasLocalEdit'
@@ -267,6 +273,43 @@ export const CanvasBoardView: React.FC<CanvasBoardViewProps> = ({
     setSelection(new Set([node.id]))
     setMenu(null)
   }
+  /** 右键图片/三视图一键发起家具 3D 建模：自动带入同批三视图并预填建模目标 */
+  const quickFurniture3D = (target: CanvasNode): void => {
+    const { sources, isThreeView } = collectFurniture3DSources(
+      target,
+      selectedImages,
+      nodesRef.current,
+      edgesRef.current
+    )
+    if (sources.length === 0) return
+    const rightX = Math.max(...sources.map((s) => s.x + s.w)) + 72
+    const topY = Math.min(...sources.map((s) => s.y))
+    const node: CanvasNode = {
+      ...createActionNode('agent', rightX, topY, nextZ(nodesRef.current)),
+      title: '家具 3D 建模',
+      goal: buildFurniture3DGoal({ sourceCount: sources.length, isThreeView })
+    }
+    const existing = new Set(edgesRef.current.map((e) => `${e.from}->${e.to}`))
+    const newEdges: CanvasEdge[] = sources
+      .map((s) => ({ id: newEdgeId(), from: s.id, to: node.id, kind: 'manual' as const }))
+      .filter((e) => !existing.has(`${e.from}->${e.to}`))
+    pushHistory()
+    applyGraph([...nodesRef.current, node], [...edgesRef.current, ...newEdges])
+    setSelection(new Set([node.id]))
+    setNotice(
+      isThreeView
+        ? `已创建「家具 3D 建模」节点并自动连入 ${sources.length} 张三视图，点击「运行」开始建模`
+        : `已创建「家具 3D 建模」节点并连入 ${sources.length} 张参考图，点击「运行」开始建模`
+    )
+    setMenu(null)
+  }
+  /** 互换多参考图节点前两张连入图的顺序（底图 ↔ 参考 / 通道源） */
+  const swapIncomingRefs = (nodeId: string): void => {
+    const nextEdges = swapFirstIncomingSources(nodesRef.current, edgesRef.current, nodeId)
+    if (nextEdges === edgesRef.current) return
+    pushHistory()
+    applyGraph(nodesRef.current, nextEdges)
+  }
   const selectedImages = selectedNodes.filter(
     (n) => n.type === 'image' && Boolean(n.path) && !n.compare
   )
@@ -396,6 +439,7 @@ export const CanvasBoardView: React.FC<CanvasBoardViewProps> = ({
               allNodes={nodes}
               allEdges={edges}
               updateNodeData={updateNodeData}
+              onSwapIncomingRefs={swapIncomingRefs}
               onSendToComposer={onSendToComposer}
               onStopGeneratingNode={stopGeneratingNode}
               onRunNode={(node) => void runActionNode(node)}
@@ -525,6 +569,12 @@ export const CanvasBoardView: React.FC<CanvasBoardViewProps> = ({
                       ...selectedImages.filter((n) => n.id !== menuNode.id)
                     ].slice(0, 2))
                 : undefined
+            }
+            onGenerateFurniture3D={
+              menuNode ? () => quickFurniture3D(menuNode) : undefined
+            }
+            isThreeViewMenuTarget={
+              Boolean(menuNode && isFurnitureThreeViewOutput(menuNode, nodes, edges))
             }
           />
         )}

@@ -27,6 +27,30 @@ import {
  * 从 CanvasActionNodes 抽出，避免该文件越过 800 行结构预算（ADR #13）。
  */
 
+/**
+ * 直连出图多张结果落位的网格步长：按图片节点加载后自动缩放的最大尺寸
+ * （fitImageDimensions：宽 ≤ 360、高 ≤ 380）+ 间距（32 / 44）取值，避免 autoSized 撑大后重叠
+ */
+export const DIRECT_IMAGE_GRID_COL_STEP = 392
+export const DIRECT_IMAGE_GRID_ROW_STEP = 424
+
+/**
+ * 计算直连出图多张结果的画布落位坐标：
+ * - 1–3 张保持单列竖排；
+ * - 4 张及以上（如家具三视图 1 拼版 + 3 视图、多角度 4 视角、分镜 1 总览 + 多格）自动排成 2 列网格，
+ *   总览拼版占据左上首格，避免长单列垂直拉太长。
+ */
+export function layoutDirectImageNodes(
+  anchor: { x: number; y: number },
+  count: number
+): Array<{ x: number; y: number }> {
+  const cols = count >= 4 ? 2 : 1
+  return Array.from({ length: count }, (_, i) => ({
+    x: anchor.x + (i % cols) * DIRECT_IMAGE_GRID_COL_STEP,
+    y: anchor.y + Math.floor(i / cols) * DIRECT_IMAGE_GRID_ROW_STEP
+  }))
+}
+
 /** 直连出图进行中（不占 pendingAiJobRef，避免交付物监听误认领；单独防并发） */
 let directImageBusy = false
 /** 在飞请求的占位卡与任务 id，供占位卡「停止」按钮定位取消 */
@@ -206,7 +230,10 @@ export async function runDirectImageNode(
           channelStrength: clampChannelStrength(node.channelStrength)
         }
       : {}),
-    ...(mode === 'planColorize' ? { planPalette: normalizePlanPalette(node.planPalette) } : {})
+    ...(mode === 'planColorize' ? { planPalette: normalizePlanPalette(node.planPalette) } : {}),
+    ...(mode === 'furnitureThreeView'
+      ? { threeViewConsistent: node.threeViewConsistent !== false }
+      : {})
   }
   try {
     let r = await directApi(payload)
@@ -234,10 +261,12 @@ export async function runDirectImageNode(
       setNotice('任务已切换，本次出图结果保留在原任务目录，未写入当前画布')
       return { ok: false, created: [] }
     }
-    // 与交付物落位同一工厂：尺寸/类型/autoSized 口径一致
+    // 与交付物落位同一工厂：尺寸/类型/autoSized 口径一致；4 张及以上按 2 列网格排布
     const startZ = nextZ(nodesRef.current)
+    const positions = layoutDirectImageNodes({ x: ph.x, y: ph.y }, r.paths.length)
     const created: CanvasNode[] = r.paths.map((p, i) => {
-      const n = createNodeFromPath(p, p.split(/[\\/]/).pop() || p, ph.x, ph.y + i * 244, startZ + i, {
+      const pos = positions[i] ?? { x: ph.x, y: ph.y + i * DIRECT_IMAGE_GRID_ROW_STEP }
+      const n = createNodeFromPath(p, p.split(/[\\/]/).pop() || p, pos.x, pos.y, startZ + i, {
         taskId: activeTaskId,
         aiPrompt: basePrompt,
         sourceNodeIds: sourceIds

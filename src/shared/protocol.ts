@@ -348,6 +348,8 @@ export type RuntimeInbound =
       channelStrength?: number
       /** 平面填色配色预设 id（见 @shared/imageTaskPresets PLAN_PALETTES） */
       planPalette?: string
+      /** 家具三视图：两步高一致模式（先出正视图，再把 [原图, 正视图] 并行送给侧视与俯视） */
+      threeViewConsistent?: boolean
       preferredImageChannelId?: string
       imageGenConfig?: ImageGenConfig
       modelProfile?: ModelProviderProfile
@@ -375,8 +377,8 @@ export interface DirectImageProgress {
   completed: number
   /** 步骤名称（如 正视图 / 侧视图 / 俯视图 / 拼版） */
   label: string
-  /** start = 开始生成该步骤；done = 该步骤已完成 */
-  state: 'start' | 'done'
+  /** start = 开始生成该步骤；done = 该步骤已完成；error = 该步骤失败（其余步骤继续） */
+  state: 'start' | 'done' | 'error'
 }
 
 export type RuntimeOutbound =

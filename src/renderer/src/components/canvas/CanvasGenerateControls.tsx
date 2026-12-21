@@ -47,6 +47,15 @@ export const CanvasGenerateControls: React.FC<{
   const mode = normalizeGenerateMode(node.generateMode)
   const meta = generateModeMeta(mode)
   const isImage = mode === 'image'
+  // 多参考图模式的事前能力预警：生效渠道吃不下 2 张时（即使只配了 1 个渠道、下拉被隐藏）也直接提示
+  const effectiveChannel = channels.find((c) => c.id === node.imageChannelId) ?? channels[0]
+  const needsTwoRefs =
+    ((mode === 'fusion' || mode === 'styleTransfer') && (refImages?.length ?? 0) >= 2) ||
+    (mode === 'furnitureThreeView' &&
+      (refImages?.length ?? 0) >= 1 &&
+      node.threeViewConsistent !== false)
+  const refCapacityWarn =
+    needsTwoRefs && effectiveChannel !== undefined && channelRefCapacity(effectiveChannel) < 2
 
   const modeSelect = (
     <select
@@ -69,6 +78,9 @@ export const CanvasGenerateControls: React.FC<{
             : {}),
           ...(next === 'channelTransfer'
             ? { channelMode: normalizeChannelMode(node.channelMode), channelStrength: clampChannelStrength(node.channelStrength) }
+            : {}),
+          ...(next === 'furnitureThreeView'
+            ? { threeViewConsistent: node.threeViewConsistent ?? true }
             : {})
         })
       }}
@@ -126,7 +138,7 @@ export const CanvasGenerateControls: React.FC<{
       onPointerDown={(event) => event.stopPropagation()}
     >
       {modeSelect}
-      {(isImage || mode === 'styleTransfer' || mode === 'storyboard') && (
+      {(isImage || mode === 'styleTransfer' || mode === 'storyboard' || mode === 'quickRender') && (
         <TemplatePickerButton
           label="模版"
           onPick={(t) => {
@@ -202,6 +214,7 @@ export const CanvasGenerateControls: React.FC<{
       {mode === 'layerSplit' && (
         <>
           <span className="text-[11px] text-muted-ink">拆分为「主体层 + 背景层」两张图</span>
+          {sizeSelect}
           {channelSelect}
         </>
       )}
@@ -361,7 +374,12 @@ export const CanvasGenerateControls: React.FC<{
             />
             <span className="w-8 tabular-nums">{clampChannelStrength(node.channelStrength)}%</span>
           </label>
-          <span className="text-[11px] text-muted-ink">第 1 张底图 + 第 2 张通道源，本地像素处理</span>
+          <span
+            className="text-[11px] text-muted-ink"
+            title="适用同机位对齐图（如白模+效果图 / 日景+夜景）；跨构图请选「全局色调匹配」"
+          >
+            第 1 张底图 + 第 2 张通道源，本地像素处理（同机位对齐图最佳）
+          </span>
         </>
       )}
       {mode === 'planColorize' && (
@@ -411,14 +429,32 @@ export const CanvasGenerateControls: React.FC<{
           {channelSelect}
         </>
       )}
-      {(mode === 'fusion' || mode === 'modelPurify' || mode === 'furnitureThreeView') && (
+      {mode === 'furnitureThreeView' && (
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              updateNodeData(node.id, { threeViewConsistent: node.threeViewConsistent === false })
+            }
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-chip border text-xs cursor-pointer ${
+              node.threeViewConsistent !== false
+                ? 'border-brand bg-brand-soft text-brand-deep'
+                : 'border-line bg-surface text-secondary-ink hover:bg-surface-hover'
+            }`}
+            title="先生成正视图，再把原图与正视图一起传入侧视与俯视，提升三视图比例与材质一致性（单参考图渠道自动回落单图）"
+          >
+            高一致两步{node.threeViewConsistent !== false ? ' · 开' : ''}
+          </button>
+          {sizeSelect}
+          {channelSelect}
+        </>
+      )}
+      {(mode === 'fusion' || mode === 'modelPurify') && (
         <>
           <span className="text-[11px] text-muted-ink">
             {mode === 'fusion'
               ? '连入 2 张及以上参考图，融合为一张新图'
-              : mode === 'modelPurify'
-                ? '清理标注 / 文字 / 杂物，保留模型几何与视角'
-                : '生成正视 / 侧视 / 俯视三视图并自动拼版'}
+              : '清理标注 / 文字 / 杂物，保留模型几何与视角'}
           </span>
           {sizeSelect}
           {channelSelect}
@@ -437,6 +473,18 @@ export const CanvasGenerateControls: React.FC<{
           >
             ×
           </button>
+        </span>
+      )}
+      {refCapacityWarn && (
+        <span
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-chip border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/40 text-[11px] text-amber-800 dark:text-amber-200"
+          title={
+            mode === 'furnitureThreeView'
+              ? '两步高一致会把原图与正视图一起送入侧/俯视；当前渠道仅支持 1 张参考图，侧/俯视将自动回落单图参考'
+              : '当前渠道仅支持 1 张参考图，多图参考会被裁成 1 张（将自动回落单图）'
+          }
+        >
+          当前渠道仅支持 1 张参考图，将自动回落单图
         </span>
       )}
       {toolNotice && <span className="text-[11px] text-brand-deep truncate">{toolNotice}</span>}

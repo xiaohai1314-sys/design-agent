@@ -1,5 +1,11 @@
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PNG } from 'pngjs'
 import jpeg from 'jpeg-js'
+import { buildChildEnv } from '@shared/childEnv'
+import { detectExtraRuntimePaths, findPythonExe } from '../runtimePaths'
 import type { RgbaImage } from './modelingAcceptance'
 
 export type { RgbaImage } from './modelingAcceptance'
@@ -14,18 +20,82 @@ export type { RgbaImage } from './modelingAcceptance'
 export const MAX_UPSCALE_DIM = 4096
 export const MAX_UPSCALE_FACTOR = 4
 
-/** 解码 PNG / JPEG（与 imageOverlay 口径一致；WebP/GIF 不支持时给出明确提示）
+function decodePngBytes(pngBuf: Buffer): RgbaImage {
+  const png = PNG.sync.read(pngBuf)
+  return { data: new Uint8Array(png.data), width: png.width, height: png.height }
+}
+
+/** 定位随包 Python（优先 DESIGN_AGENT_RT_DIR，开发/单测环境回退到仓库 resources/runtime） */
+function resolvePillowPython(): string {
+  const exe = findPythonExe(detectExtraRuntimePaths())
+  if (exe !== 'python') return exe
+  const bundled = join(process.cwd(), 'resources', 'runtime', 'python', 'python.exe')
+  return existsSync(bundled) ? bundled : exe
+}
+
+/** WebP / GIF / BMP 没有内置解码器：用随包 Python 的 Pillow 转成 PNG 再走统一解码 */
+function transcodeWithPillow(buf: Buffer, ext: 'webp' | 'gif' | 'bmp', label: string): Buffer {
+  const dir = mkdtempSync(join(tmpdir(), 'img-decode-'))
+  const src = join(dir, `input.${ext}`)
+  const dst = join(dir, 'output.png')
+  try {
+    writeFileSync(src, buf)
+    const pyCode = [
+      'import sys',
+      'from PIL import Image',
+      'im = Image.open(sys.argv[1])',
+      'if im.mode not in ("RGB", "RGBA"):',
+      '    im = im.convert("RGBA")',
+      'im.save(sys.argv[2], "PNG")'
+    ].join('\n')
+    const res = spawnSync(resolvePillowPython(), ['-c', pyCode, src, dst], {
+      timeout: 30000,
+      windowsHide: true,
+      maxBuffer: 8 * 1024 * 1024,
+      env: buildChildEnv(process.env, { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' })
+    })
+    if (res.error || res.status !== 0 || !existsSync(dst)) {
+      const detail =
+        res.error?.message || res.stderr?.toString('utf8').trim().slice(0, 200) || '未知错误'
+      const extLabel = ext === 'webp' ? 'WebP' : ext.toUpperCase()
+      throw new Error(
+        `${label}：${extLabel} 图片解码失败（需要随包 Python / Pillow）：${detail}`
+      )
+    }
+    return readFileSync(dst)
+  } finally {
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // 临时目录清理失败不影响结果
+    }
+  }
+}
+
+/** 解码 PNG / JPEG（内置解码）与 WebP / GIF / BMP（随包 Python Pillow 转 PNG）
  *  label 为调用方功能名（默认「高清放大」），用于拼出对应场景的报错文案。 */
 export function decodeRgbaBuffer(buf: Buffer, label = '高清放大'): RgbaImage {
   if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
-    const png = PNG.sync.read(buf)
-    return { data: new Uint8Array(png.data), width: png.width, height: png.height }
+    return decodePngBytes(buf)
   }
   if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xd8) {
     const raw = jpeg.decode(buf, { useTArray: true, formatAsRGBA: true })
     return { data: new Uint8Array(raw.data), width: raw.width, height: raw.height }
   }
-  throw new Error(`${label}仅支持 PNG / JPG / JPEG 图片（WebP / GIF 请先转为 PNG）`)
+  if (
+    buf.length >= 12 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return decodePngBytes(transcodeWithPillow(buf, 'webp', label))
+  }
+  if (buf.length >= 6 && buf.toString('ascii', 0, 3) === 'GIF') {
+    return decodePngBytes(transcodeWithPillow(buf, 'gif', label))
+  }
+  if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
+    return decodePngBytes(transcodeWithPillow(buf, 'bmp', label))
+  }
+  throw new Error(`${label}仅支持 PNG / JPG / JPEG / WebP / GIF / BMP 图片`)
 }
 
 export function encodePngBuffer(img: RgbaImage): Buffer {

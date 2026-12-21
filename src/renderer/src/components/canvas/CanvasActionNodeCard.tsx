@@ -20,6 +20,7 @@ import {
 import type { AgentAttachment } from '@shared/protocol'
 import { generateModeMeta, normalizeGenerateMode } from '@shared/imageTaskPresets'
 import { CanvasGenerateControls } from './CanvasGenerateControls'
+import { refRoleLabels } from './canvasRefOrder'
 import type { CanvasNode } from './canvasModel'
 
 /** generate / agent 节点卡片：头部（类型+标题）+ 文本域 + 底部（参考图计数 + 运行按钮） */
@@ -31,7 +32,9 @@ export const CanvasActionNodeCard: React.FC<{
   updateNodeData: (id: string, patch: Partial<CanvasNode>) => void
   onRunNode: (node: CanvasNode) => void
   pushHistory: () => void
-}> = ({ node, refCount, refImages, updateNodeData, onRunNode, pushHistory }) => {
+  /** 互换前两张连入参考图的顺序（底图 ↔ 参考 / 通道源） */
+  onSwapIncomingRefs?: (nodeId: string) => void
+}> = ({ node, refCount, refImages, updateNodeData, onRunNode, pushHistory, onSwapIncomingRefs }) => {
   const isGenerate = node.type === 'generate'
   const isVideo = node.type === 'videoGen'
   const mode = isGenerate ? normalizeGenerateMode(node.generateMode) : 'image'
@@ -84,6 +87,7 @@ export const CanvasActionNodeCard: React.FC<{
       : refCount > 0
         ? `已连入 ${refCount} 张参考图`
         : '未连入参考图'
+  const refRoles = isGenerate ? refRoleLabels(mode, refImages?.length ?? 0) : []
   return (
     <div className="w-full h-full rounded-card border border-brand-border bg-surface flex flex-col overflow-hidden shadow-2xs">
       <div className="h-7 shrink-0 px-2.5 flex items-center gap-1.5 text-xs font-medium border-b border-line bg-brand-soft/50 text-brand-deep">
@@ -181,11 +185,36 @@ export const CanvasActionNodeCard: React.FC<{
         className="shrink-0 px-2.5 py-1.5 border-t border-line flex items-center justify-between gap-2"
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <span className="text-[11px] text-subtle-ink">{refText}</span>
+        {refRoles.length >= 2 ? (
+          <div className="min-w-0 flex items-center gap-1 flex-wrap" title={refText}>
+            {refRoles.map((role, i) => (
+              <span
+                key={i}
+                className="inline-flex items-center px-1 py-0.5 rounded-chip border border-line bg-surface text-[10px] text-secondary-ink whitespace-nowrap"
+                title={refImages?.[i]?.name ?? refText}
+              >
+                图{i + 1}·{role}
+              </span>
+            ))}
+            {onSwapIncomingRefs && (
+              <button
+                type="button"
+                onClick={() => onSwapIncomingRefs(node.id)}
+                className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-chip border border-line bg-surface text-[10px] text-secondary-ink hover:bg-surface-hover cursor-pointer"
+                title="互换图1 与图2 的顺序（底图 ↔ 参考 / 通道源）"
+              >
+                <ArrowLeftRight className="w-3 h-3" />
+                互换
+              </button>
+            )}
+          </div>
+        ) : (
+          <span className="text-[11px] text-subtle-ink">{refText}</span>
+        )}
         <button
           type="button"
           onClick={() => onRunNode(node)}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-chip bg-brand text-white text-xs font-medium hover:bg-brand-hover transition-colors cursor-pointer"
+          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-chip bg-brand text-white text-xs font-medium hover:bg-brand-hover transition-colors cursor-pointer"
         >
           <Play className="w-3 h-3" />
           运行

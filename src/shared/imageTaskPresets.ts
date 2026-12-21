@@ -113,7 +113,7 @@ export const GENERATE_MODE_LIST: GenerateModeMeta[] = [
     id: 'blend',
     label: '叠加混合',
     title: '叠加混合',
-    hint: '以第 1 张为底图，把后续图片按混合模式与不透明度叠加（本地像素混合，不调用生图渠道）',
+    hint: '以第 1 张为底图，把后续图片按混合模式与不透明度叠加（本地像素混合，不调用生图渠道；异比例图自动等比居中裁切）',
     placeholder: '',
     requiresRef: true,
     allowsRef: true,
@@ -123,7 +123,7 @@ export const GENERATE_MODE_LIST: GenerateModeMeta[] = [
     id: 'channelTransfer',
     label: '通道迁移',
     title: '通道迁移',
-    hint: '以第 1 张为底图，把第 2 张图的色彩 / 明暗通道迁移到底图（本地像素处理）',
+    hint: '以第 1 张为底图，把第 2 张图的色彩 / 明暗通道迁移到底图（本地像素处理；同机位对齐图效果最佳，如白模+效果图 / 日景+夜景；跨构图可选全局色调匹配）',
     placeholder: '',
     requiresRef: true,
     allowsRef: true,
@@ -426,13 +426,23 @@ export function buildStoryboardShotPrompt(params: {
 
 // ---------- 可选项 6：叠加混合 / 通道迁移参数 ----------
 
-export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay'
+export type BlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'softLight'
+  | 'darken'
+  | 'lighten'
 
 export const BLEND_MODES: { id: BlendMode; label: string }[] = [
   { id: 'normal', label: '正常' },
   { id: 'multiply', label: '正片叠底' },
   { id: 'screen', label: '滤色' },
-  { id: 'overlay', label: '叠加' }
+  { id: 'overlay', label: '叠加' },
+  { id: 'softLight', label: '柔光' },
+  { id: 'darken', label: '变暗' },
+  { id: 'lighten', label: '变亮' }
 ]
 
 export function normalizeBlendMode(raw: unknown): BlendMode {
@@ -450,12 +460,17 @@ export function clampBlendOpacity(raw: unknown): number {
   return Math.max(0, Math.min(100, n))
 }
 
-export type ChannelTransferMode = 'color' | 'luma' | 'rgb'
+export type ChannelTransferMode = 'color' | 'luma' | 'rgb' | 'reinhard'
 
 export const CHANNEL_TRANSFER_MODES: { id: ChannelTransferMode; label: string; hint: string }[] = [
-  { id: 'color', label: '色彩通道', hint: '保留底图明暗，迁移通道源图的色相与饱和度' },
-  { id: 'luma', label: '明度通道', hint: '保留底图颜色，迁移通道源图的明暗与光影分布' },
-  { id: 'rgb', label: 'RGB 通道', hint: '按强度直接混合通道源图的 RGB 三通道' }
+  { id: 'color', label: '色彩通道', hint: '保留底图明暗，迁移通道源图的色相与饱和度（适合同机位对齐图）' },
+  { id: 'luma', label: '明度通道', hint: '保留底图颜色，迁移通道源图的明暗与光影分布（适合同机位对齐图）' },
+  { id: 'rgb', label: 'RGB 通道', hint: '按强度直接混合通道源图的 RGB 三通道（适合同机位对齐图）' },
+  {
+    id: 'reinhard',
+    label: '全局色调匹配',
+    hint: '按整图均值/方差迁移色调（Reinhard），不要求同机位，跨构图也不会出重影'
+  }
 ]
 
 export function normalizeChannelMode(raw: unknown): ChannelTransferMode {
@@ -544,9 +559,13 @@ export const FURNITURE_VIEWS: FurnitureView[] = [
 
 export function buildFusionPrompt(params: { refCount: number; userPrompt?: string }): string {
   const user = (params.userPrompt ?? '').trim()
-  const refs = Math.max(2, params.refCount)
+  const refs = Math.max(1, Math.floor(params.refCount) || 1)
+  const core =
+    refs <= 1
+      ? '多图融合：当前仅能送入图1，请以图1为主体与构图基础，围绕图1的画面内容统一光影、色调与材质表现，不要引入不存在的参考元素。'
+      : `多图融合：以图1为主体与构图基础，综合图1至图${refs}的画面内容，把各参考图的元素、材质、配色与氛围自然融合成一张完整的新图。`
   return (
-    `多图融合：以图1为主体与构图基础，综合图1至图${refs}的画面内容，把各参考图的元素、材质、配色与氛围自然融合成一张完整的新图。` +
+    core +
     '保持主体结构、比例与透视合理，统一光影与色调，不要简单并排或拼贴，不要出现明显拼接痕迹、文字或水印。' +
     (user ? `融合要求：${user}。` : '')
   )
@@ -589,11 +608,21 @@ export function buildPlanColorizePrompt(params: { paletteId?: string; userPrompt
   return extra ? `${base}。${extra}。` : `${base}。`
 }
 
-export function buildFurnitureViewPrompt(viewId: string, userPrompt?: string): string {
+export function buildFurnitureViewPrompt(
+  viewId: string,
+  userPrompt?: string,
+  hasFrontRef = false
+): string {
   const view = FURNITURE_VIEWS.find((v) => v.id === viewId) ?? FURNITURE_VIEWS[0]
   const user = (userPrompt ?? '').trim()
+  const refAlign =
+    hasFrontRef && view.id === 'side'
+      ? '以图1（原家具参考图）的造型、材质与颜色为基础，并严格对照图2（已生成的正视图）对齐总高、座高、腿高、层板高度与纯白底风格，'
+      : hasFrontRef && view.id === 'top'
+        ? '以图1（原家具参考图）的造型、材质与颜色为基础，并严格对照图2（已生成的正视图）对齐总宽、左右对称结构、细节比例与纯白底风格，'
+        : '以参考图中的家具为唯一对象，保持同一造型、尺寸比例、材质与颜色完全一致，'
   return (
-    `家具三视图之${view.label}：以参考图中的家具为唯一对象，保持同一造型、尺寸比例、材质与颜色完全一致，${view.prompt}。` +
+    `家具三视图之${view.label}：${refAlign}${view.prompt}。` +
     '正交投影、无透视变形，纯白色背景，居中完整展示整件家具，轮廓清晰、细节准确，不要出现文字、标注、尺寸线、阴影道具或其它物品。' +
     (user ? `补充要求：${user}。` : '')
   )

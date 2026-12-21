@@ -23,10 +23,22 @@ function luma(r: number, g: number, b: number): number {
   return 0.299 * r + 0.587 * g + 0.114 * b
 }
 
-/** 尺寸不一致时用 Lanczos 对齐到目标尺寸（与高清放大同一重采样口径） */
+/** 尺寸不一致时等比缩放铺满目标尺寸并居中裁切（cover），避免异比例图被拉伸变形 */
 export function alignRgba(src: RgbaImage, width: number, height: number): RgbaImage {
   if (src.width === width && src.height === height) return src
-  return lanczosResizeRgba(src, width, height)
+  const scale = Math.max(width / src.width, height / src.height)
+  const rw = Math.max(width, Math.round(src.width * scale))
+  const rh = Math.max(height, Math.round(src.height * scale))
+  const scaled = rw === src.width && rh === src.height ? src : lanczosResizeRgba(src, rw, rh)
+  if (rw === width && rh === height) return scaled
+  const ox = Math.floor((rw - width) / 2)
+  const oy = Math.floor((rh - height) / 2)
+  const out = new Uint8Array(width * height * 4)
+  for (let y = 0; y < height; y++) {
+    const srcOff = ((y + oy) * rw + ox) * 4
+    out.set(scaled.data.subarray(srcOff, srcOff + width * 4), y * width * 4)
+  }
+  return { data: out, width, height }
 }
 
 function blendChannel(base: number, top: number, mode: BlendMode): number {
@@ -39,6 +51,17 @@ function blendChannel(base: number, top: number, mode: BlendMode): number {
       return base < 128
         ? (2 * base * top) / 255
         : 255 - (2 * (255 - base) * (255 - top)) / 255
+    case 'darken':
+      return Math.min(base, top)
+    case 'lighten':
+      return Math.max(base, top)
+    case 'softLight': {
+      const b = base / 255
+      const s = top / 255
+      if (s <= 0.5) return (b - (1 - 2 * s) * b * (1 - b)) * 255
+      const d = b <= 0.25 ? ((16 * b - 12) * b + 4) * b : Math.sqrt(b)
+      return (b + (2 * s - 1) * (d - b)) * 255
+    }
     default:
       return top
   }
@@ -84,11 +107,32 @@ export function blendRgbaImages(
   return { data: out, width: base.width, height: base.height }
 }
 
+/** 统计不透明像素的 RGB 均值与标准差（Reinhard 全局色调匹配用） */
+function channelStats(img: RgbaImage): { mean: number[]; std: number[] } {
+  const sum = [0, 0, 0]
+  const sumSq = [0, 0, 0]
+  let n = 0
+  for (let i = 0; i < img.data.length; i += 4) {
+    if (img.data[i + 3] === 0) continue
+    n += 1
+    for (let c = 0; c < 3; c++) {
+      const v = img.data[i + c]
+      sum[c] += v
+      sumSq[c] += v * v
+    }
+  }
+  if (n === 0) return { mean: [0, 0, 0], std: [0, 0, 0] }
+  const mean = sum.map((s) => s / n)
+  const std = sumSq.map((s, c) => Math.sqrt(Math.max(0, s / n - mean[c] * mean[c])))
+  return { mean, std }
+}
+
 /**
  * 通道迁移（strength 0..1 为强度）：
  * - color：保留底图明度，迁移通道源图的色相/饱和度（底图灰度 + 源图色差）；
  * - luma：保留底图色相/饱和度，迁移通道源图的明暗分布（源图明度 + 底图色差）；
- * - rgb：按强度直接混合源图 RGB 三通道。
+ * - rgb：按强度直接混合源图 RGB 三通道；
+ * - reinhard：全局色调匹配——按整图各通道均值/方差把底图映射到源图色调分布，不要求同机位、不出重影。
  */
 export function transferChannelsRgba(
   base: RgbaImage,
@@ -96,9 +140,24 @@ export function transferChannelsRgba(
   mode: ChannelTransferMode = 'color',
   strength = 1
 ): RgbaImage {
-  const aligned = alignRgba(src, base.width, base.height)
   const k = clamp01(strength)
   const out = new Uint8Array(base.data.length)
+  // Reinhard 只看整图统计量、不按像素坐标对齐：直接统计原始源图（跳过重采样，且保留边缘区域色彩信息）
+  if (mode === 'reinhard') {
+    const baseStats = channelStats(base)
+    const srcStats = channelStats(src)
+    for (let i = 0; i < base.data.length; i += 4) {
+      for (let c = 0; c < 3; c++) {
+        const ratio = baseStats.std[c] > 1e-6 ? srcStats.std[c] / baseStats.std[c] : 1
+        const b = base.data[i + c]
+        const target = (b - baseStats.mean[c]) * ratio + srcStats.mean[c]
+        out[i + c] = clampByte(b + (target - b) * k)
+      }
+      out[i + 3] = base.data[i + 3]
+    }
+    return { data: out, width: base.width, height: base.height }
+  }
+  const aligned = alignRgba(src, base.width, base.height)
   for (let i = 0; i < base.data.length; i += 4) {
     const br = base.data[i]
     const bg = base.data[i + 1]

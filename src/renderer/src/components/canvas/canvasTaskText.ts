@@ -15,7 +15,7 @@ import {
 } from '@shared/imageTaskPresets'
 import { composeRenderParams } from '../../renderParams'
 import { PANORAMA_SEGMENT_TEXT } from '../../panorama'
-import type { CanvasNode } from './canvasModel'
+import type { CanvasEdge, CanvasNode } from './canvasModel'
 
 /**
  * 画布动作节点的运行文本（自 canvasModel.ts 外移，守住 800 行冻结线）：
@@ -82,7 +82,8 @@ export function buildGeneratePrompt(node: CanvasNode, refCount: number): string 
     return `平面填色：保持平面图线稿、墙线与标注不变，按「${palette?.label ?? '自动配色'}」为房间、地面与家具填色${rawDesc ? `：${rawDesc}` : ''}。`
   }
   if (mode === 'furnitureThreeView') {
-    return `家具三视图：基于参考图生成正视图、侧视图、俯视图并自动拼成三视图版面${rawDesc ? `（${rawDesc}）` : ''}，保持同一家具造型、比例与材质一致。`
+    const modeHint = node.threeViewConsistent !== false ? '（两步高一致：先出正视图再对齐侧/俯视）' : ''
+    return `家具三视图${modeHint}：基于参考图生成正视图、侧视图、俯视图并自动拼成三视图版面${rawDesc ? `（${rawDesc}）` : ''}，保持同一家具造型、比例与材质一致。`
   }
   const segment = node.renderSelection ? composeRenderParams(node.renderSelection) : ''
   let desc = segment ? `${rawDesc}。渲染参数：${segment}` : rawDesc
@@ -142,4 +143,139 @@ export function buildAgentTaskText(node: CanvasNode, refs: AgentAttachment[]): s
     `执行约束：先确认宿主（SketchUp / Blender 等）连接与单位基准，优先走参数化预置与宿主技能管线；总工具步数控制在 ${steps} 步以内，超出先暂停汇报进度；建完做视觉验收并把模型文件与验收图交付给我。`
   ]
   return lines.join('\n')
+}
+
+export type FurnitureThreeViewRole = 'front' | 'side' | 'top' | 'sheet'
+
+/** 识别图片节点是否属于「家具三视图」产物及其视图角色（供一键衔接 3D 家具建模排序） */
+export function furnitureThreeViewRole(
+  node: Pick<CanvasNode, 'path' | 'title'>
+): FurnitureThreeViewRole | null {
+  const name = (node.path?.split(/[\\/]/).pop() || node.title || '').trim()
+  if (/^三视图_正视图_/.test(name)) return 'front'
+  if (/^三视图_侧视图_/.test(name)) return 'side'
+  if (/^三视图_俯视图_/.test(name)) return 'top'
+  if (/^家具三视图_/.test(name)) return 'sheet'
+  return null
+}
+
+/** 三视图产物文件名里的批次时间戳（同一次「家具三视图」运行的拼版与各视图共享同一 stamp） */
+export function furnitureThreeViewStamp(
+  node: Pick<CanvasNode, 'path' | 'title'>
+): string | null {
+  const name = (node.path?.split(/[\\/]/).pop() || node.title || '')
+    .trim()
+    .replace(/\.[^.]+$/, '')
+  const m = /^(?:三视图_(?:正视图|侧视图|俯视图)_|家具三视图_)(.+)$/.exec(name)
+  // 去掉同名覆盖时 saveRenderedImages 追加的 _2 / _3 去重后缀
+  return m ? m[1].replace(/_\d+$/, '') : null
+}
+
+const THREE_VIEW_ORDER: Record<FurnitureThreeViewRole, number> = {
+  front: 0,
+  side: 1,
+  top: 2,
+  sheet: 3
+}
+
+/** 判断图片节点是否由「家具三视图」节点生成或命名命中三视图产物 */
+export function isFurnitureThreeViewOutput(
+  node: CanvasNode,
+  allNodes: CanvasNode[],
+  allEdges: CanvasEdge[]
+): boolean {
+  if (furnitureThreeViewRole(node) !== null) return true
+  const parentIds = new Set(allEdges.filter((e) => e.to === node.id).map((e) => e.from))
+  return allNodes.some(
+    (n) =>
+      parentIds.has(n.id) &&
+      n.type === 'generate' &&
+      normalizeGenerateMode(n.generateMode) === 'furnitureThreeView'
+  )
+}
+
+/**
+ * 为「生成 3D 家具模型」收集参考图节点并排序：
+ * - 单选三视图产物时，自动带入同一「家具三视图」生成节点产出的全部同批视图；
+ * - 多选时尊重用户多选列表；
+ * - 含三视图产物时固定把「正视图」排在第 1 位（最适合图生 3D 网格毛坯输入），随后依次侧视 / 俯视 / 总览拼版。
+ */
+export function collectFurniture3DSources(
+  target: CanvasNode,
+  selectedImages: CanvasNode[],
+  allNodes: CanvasNode[],
+  allEdges: CanvasEdge[]
+): { sources: CanvasNode[]; isThreeView: boolean } {
+  const isValidImage = (n: CanvasNode): boolean =>
+    n.type === 'image' && Boolean(n.path) && !n.compare
+  const targetInSelection = selectedImages.some((n) => n.id === target.id)
+  let raw: CanvasNode[]
+  let fromThreeViewParent = false
+  if (targetInSelection && selectedImages.length >= 2) {
+    raw = [target, ...selectedImages.filter((n) => n.id !== target.id)]
+  } else {
+    const parentIds = new Set(allEdges.filter((e) => e.to === target.id).map((e) => e.from))
+    const threeViewParent = allNodes.find(
+      (n) =>
+        parentIds.has(n.id) &&
+        n.type === 'generate' &&
+        normalizeGenerateMode(n.generateMode) === 'furnitureThreeView'
+    )
+    if (threeViewParent) {
+      fromThreeViewParent = true
+      const siblingIds = new Set(
+        allEdges.filter((e) => e.from === threeViewParent.id).map((e) => e.to)
+      )
+      // 同一生成节点多次运行时只带入与右键目标同批次（同 stamp）的视图，避免混入历史批次
+      const targetStamp = furnitureThreeViewStamp(target)
+      const siblings = allNodes.filter(
+        (n) =>
+          siblingIds.has(n.id) &&
+          isValidImage(n) &&
+          (!targetStamp || furnitureThreeViewStamp(n) === targetStamp)
+      )
+      raw = siblings.length > 0 ? siblings : [target]
+    } else {
+      raw = [target]
+    }
+  }
+  const deduped = raw.filter(
+    (n, i) => isValidImage(n) && raw.findIndex((x) => x.id === n.id) === i
+  )
+  const hasThreeViewRole = deduped.some((n) => furnitureThreeViewRole(n) !== null)
+  const isThreeView = fromThreeViewParent || hasThreeViewRole
+  if (hasThreeViewRole) {
+    const indexed = deduped.map((node, index) => ({
+      node,
+      index,
+      rank: (() => {
+        const role = furnitureThreeViewRole(node)
+        return role ? THREE_VIEW_ORDER[role] : 99
+      })()
+    }))
+    indexed.sort((a, b) => a.rank - b.rank || a.index - b.index)
+    return { sources: indexed.map((item) => item.node), isThreeView }
+  }
+  return { sources: deduped, isThreeView }
+}
+
+/** 组装「家具 3D 建模」agent 节点的预填目标文案 */
+export function buildFurniture3DGoal(params: {
+  sourceCount: number
+  isThreeView: boolean
+}): string {
+  const { sourceCount, isThreeView } = params
+  if (isThreeView) {
+    return (
+      `基于连入的家具三视图（共 ${sourceCount} 张，第 1 张为正视图主参考）建立 3D 家具模型并导出可预览的 .glb 文件。` +
+      '先对照正/侧/俯三视图核对整体宽×深×高比例、支撑腿/框架、面板厚度与材质分区；' +
+      '若已启用图生 3D 渠道（generate_mesh_draft），优先用正视图生成 3D 网格毛坯并用 register_mesh_draft.py 归正落地作为参考层，再在三维宿主（Blender / SketchUp）中按三视图重建干净家具几何并导出 .glb；' +
+      '若未连接宿主但配置了图生 3D 渠道，可将配准后的 .glb 毛坯交付并标注为白模毛坯参考；完成后对照三视图做多视角视觉验收并交付到画布。'
+    )
+  }
+  return (
+    `基于连入的家具参考图（共 ${sourceCount} 张）建立 3D 家具模型并导出可预览的 .glb 文件。` +
+    '先核对主体结构、比例与材质分区；若已启用图生 3D 渠道（generate_mesh_draft），可先生成 3D 网格毛坯并按 register_mesh_draft.py 归正落地作为参考层，再在三维宿主（Blender / SketchUp）中重建干净家具模型并导出 .glb；' +
+    '若未连接宿主但配置了图生 3D 渠道，可将配准后的 .glb 毛坯交付并标注为毛坯参考；完成后做多视角视觉验收并交付到画布。'
+  )
 }

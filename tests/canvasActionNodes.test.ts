@@ -13,6 +13,14 @@ import {
   type CanvasNode
 } from '../src/renderer/src/components/canvas/canvasModel'
 import { DEFAULT_ANGLE_IDS } from '../src/shared/imageTaskPresets'
+import {
+  buildFurniture3DGoal,
+  collectFurniture3DSources,
+  furnitureThreeViewRole,
+  furnitureThreeViewStamp,
+  isFurnitureThreeViewOutput
+} from '../src/renderer/src/components/canvas/canvasTaskText'
+import { refRoleLabels, swapFirstIncomingSources } from '../src/renderer/src/components/canvas/canvasRefOrder'
 
 /**
  * 画布可执行节点（功能 B）回归：节点工厂、参考图收集、运行文本组装、序列化往返。
@@ -56,6 +64,87 @@ describe('参考图收集', () => {
     expect(refs).toHaveLength(1)
     expect(refs[0].path).toBe('C:/proj/白模.png')
     expect(refs[0].kind).toBe('image')
+  })
+
+  it('incomingSourceNodes 按连线顺序返回（同源去重），不受节点数组顺序影响', () => {
+    const gen2 = createActionNode('generate', 0, 0, 9)
+    const a = createNodeFromPath('C:/proj/a.png', 'a', 0, 0, 1)
+    const b = createNodeFromPath('C:/proj/b.png', 'b', 0, 0, 2)
+    const c = createNodeFromPath('C:/proj/c.png', 'c', 0, 0, 3)
+    const outOfOrderNodes = [c, b, a, gen2]
+    const orderedEdges: CanvasEdge[] = [
+      { id: 'x1', from: a.id, to: gen2.id, kind: 'manual' },
+      { id: 'x2', from: b.id, to: gen2.id, kind: 'manual' },
+      { id: 'x3', from: a.id, to: gen2.id, kind: 'manual' },
+      { id: 'x4', from: c.id, to: gen2.id, kind: 'manual' }
+    ]
+    expect(incomingSourceNodes(outOfOrderNodes, orderedEdges, gen2.id).map((n) => n.id)).toEqual([
+      a.id,
+      b.id,
+      c.id
+    ])
+    expect(
+      referenceAttachments(outOfOrderNodes, orderedEdges, gen2.id).map((r) => r.path)
+    ).toEqual(['C:/proj/a.png', 'C:/proj/b.png', 'C:/proj/c.png'])
+  })
+})
+
+describe('多参考图连线顺序（canvasRefOrder）', () => {
+  const a = createNodeFromPath('C:/proj/a.png', 'a.png', 0, 0, 1)
+  const b = createNodeFromPath('C:/proj/b.png', 'b.png', 0, 0, 2)
+  const gen = createActionNode('generate', 400, 0, 3, 'channelTransfer')
+  const edges: CanvasEdge[] = [
+    { id: 'e1', from: a.id, to: gen.id, kind: 'manual' },
+    { id: 'e2', from: b.id, to: gen.id, kind: 'manual' }
+  ]
+
+  it('swapFirstIncomingSources 交换前两条参考图入边位置，参考图顺序随之互换', () => {
+    const allNodes = [a, b, gen]
+    expect(referenceAttachments(allNodes, edges, gen.id).map((r) => r.path)).toEqual([
+      'C:/proj/a.png',
+      'C:/proj/b.png'
+    ])
+    const swapped = swapFirstIncomingSources(allNodes, edges, gen.id)
+    expect(swapped.map((e) => e.id)).toEqual(['e2', 'e1'])
+    expect(referenceAttachments(allNodes, swapped, gen.id).map((r) => r.path)).toEqual([
+      'C:/proj/b.png',
+      'C:/proj/a.png'
+    ])
+    // 原数组不被修改
+    expect(edges.map((e) => e.id)).toEqual(['e1', 'e2'])
+  })
+
+  it('便签/文件等非参考图入边不参与互换（不会把便签和图1换位）', () => {
+    const note = createActionNode('agent', 0, 0, 4)
+    const mixedNodes = [note, a, b, gen]
+    const mixedEdges: CanvasEdge[] = [
+      { id: 'm1', from: note.id, to: gen.id, kind: 'manual' },
+      { id: 'm2', from: a.id, to: gen.id, kind: 'manual' },
+      { id: 'm3', from: b.id, to: gen.id, kind: 'manual' }
+    ]
+    const swapped = swapFirstIncomingSources(mixedNodes, mixedEdges, gen.id)
+    expect(swapped.map((e) => e.id)).toEqual(['m1', 'm3', 'm2'])
+    expect(referenceAttachments(mixedNodes, swapped, gen.id).map((r) => r.path)).toEqual([
+      'C:/proj/b.png',
+      'C:/proj/a.png'
+    ])
+  })
+
+  it('不足两张参考图入边时原样返回，其他节点的边不参与换位', () => {
+    const single: CanvasEdge[] = [
+      { id: 'e3', from: b.id, to: a.id, kind: 'manual' },
+      edges[0]
+    ]
+    expect(swapFirstIncomingSources([a, b, gen], single, gen.id)).toBe(single)
+  })
+
+  it('refRoleLabels 按模式给出图1/图2 角色，单图或普通生图不展示', () => {
+    expect(refRoleLabels('channelTransfer', 2)).toEqual(['底图', '通道源'])
+    expect(refRoleLabels('styleTransfer', 2)).toEqual(['底图', '风格参考'])
+    expect(refRoleLabels('blend', 3)).toEqual(['底图', '叠加层', '叠加层'])
+    expect(refRoleLabels('fusion', 2)).toEqual(['主图', '融合参考'])
+    expect(refRoleLabels('channelTransfer', 1)).toEqual([])
+    expect(refRoleLabels('image', 2)).toEqual([])
   })
 })
 
@@ -314,5 +403,76 @@ describe('第二批画布生成节点（模式与默认参数）', () => {
     expect(n?.channelMode).toBe('luma')
     expect(n?.channelStrength).toBe(40)
     expect(n?.planPalette).toBe('warm')
+  })
+
+  it('家具三视图默认开启两步高一致，支持持久化与一键衔接 3D 家具建模', () => {
+    const tvNode = createActionNode('generate', 0, 0, 1, 'furnitureThreeView')
+    expect(tvNode.threeViewConsistent).toBe(true)
+    expect(buildGeneratePrompt(tvNode, 1)).toContain('两步高一致')
+    expect(buildGeneratePrompt({ ...tvNode, threeViewConsistent: false }, 1)).not.toContain('两步高一致')
+
+    const sheet = createNodeFromPath('C:/proj/renders/家具三视图_20261221.png', '家具三视图_20261221.png', 400, 0, 2)
+    const side = createNodeFromPath('C:/proj/renders/三视图_侧视图_20261221.png', '三视图_侧视图_20261221.png', 400, 244, 3)
+    const front = createNodeFromPath('C:/proj/renders/三视图_正视图_20261221.png', '三视图_正视图_20261221.png', 712, 0, 4)
+    const top = createNodeFromPath('C:/proj/renders/三视图_俯视图_20261221.png', '三视图_俯视图_20261221.png', 712, 244, 5)
+    const other = createNodeFromPath('C:/proj/renders/客厅.png', '客厅.png', 0, 400, 6)
+    // 同一生成节点上一次运行留下的历史批次：右键新批次时不应混入
+    const oldFront = createNodeFromPath('C:/proj/renders/三视图_正视图_20261220.png', '三视图_正视图_20261220.png', 400, 488, 7)
+    const oldSheet = createNodeFromPath('C:/proj/renders/家具三视图_20261220.png', '家具三视图_20261220.png', 712, 488, 8)
+    const allNodes = [tvNode, sheet, side, front, top, other, oldFront, oldSheet]
+    const allEdges: CanvasEdge[] = [
+      { id: 'e1', from: tvNode.id, to: sheet.id, kind: 'ai' },
+      { id: 'e2', from: tvNode.id, to: side.id, kind: 'ai' },
+      { id: 'e3', from: tvNode.id, to: front.id, kind: 'ai' },
+      { id: 'e4', from: tvNode.id, to: top.id, kind: 'ai' },
+      { id: 'e5', from: tvNode.id, to: oldFront.id, kind: 'ai' },
+      { id: 'e6', from: tvNode.id, to: oldSheet.id, kind: 'ai' }
+    ]
+
+    expect(furnitureThreeViewRole(front)).toBe('front')
+    expect(furnitureThreeViewRole(side)).toBe('side')
+    expect(furnitureThreeViewRole(top)).toBe('top')
+    expect(furnitureThreeViewRole(sheet)).toBe('sheet')
+    expect(furnitureThreeViewRole(other)).toBeNull()
+    expect(furnitureThreeViewStamp(front)).toBe('20261221')
+    expect(furnitureThreeViewStamp(sheet)).toBe('20261221')
+    expect(furnitureThreeViewStamp(oldFront)).toBe('20261220')
+    expect(furnitureThreeViewStamp(other)).toBeNull()
+    expect(
+      furnitureThreeViewStamp(
+        createNodeFromPath('C:/proj/renders/三视图_正视图_20261221_2.png', '三视图_正视图_20261221_2.png', 0, 0, 9)
+      )
+    ).toBe('20261221')
+    expect(isFurnitureThreeViewOutput(sheet, allNodes, allEdges)).toBe(true)
+    expect(isFurnitureThreeViewOutput(other, allNodes, allEdges)).toBe(false)
+
+    // 单选三视图拼版时，只收集同批次（同 stamp）4 张并固定正视图排第 1，排除历史批次
+    const collected = collectFurniture3DSources(sheet, [sheet], allNodes, allEdges)
+    expect(collected.isThreeView).toBe(true)
+    expect(collected.sources.map((n) => n.id)).toEqual([front.id, side.id, top.id, sheet.id])
+
+    // 一键创建 3D 建模节点时按排序顺序连边，agent 节点实际参考图顺序也以正视图打头
+    const agent = createActionNode('agent', 0, 0, 9)
+    const linkEdges: CanvasEdge[] = collected.sources.map((s, i) => ({
+      id: `l${i}`,
+      from: s.id,
+      to: agent.id,
+      kind: 'manual' as const
+    }))
+    // 画布节点数组里拼版排在最前（与直连出图落位顺序一致）
+    const canvasNodes = [sheet, front, side, top, agent]
+    expect(
+      referenceAttachments(canvasNodes, linkEdges, agent.id).map((r) => r.path)
+    ).toEqual([front.path, side.path, top.path, sheet.path])
+
+    // 普通图片只带入自身
+    const regular = collectFurniture3DSources(other, [other], allNodes, allEdges)
+    expect(regular.isThreeView).toBe(false)
+    expect(regular.sources.map((n) => n.id)).toEqual([other.id])
+
+    const goal = buildFurniture3DGoal({ sourceCount: 4, isThreeView: true })
+    expect(goal).toContain('正视图主参考')
+    expect(goal).toContain('generate_mesh_draft')
+    expect(goal).toContain('.glb')
   })
 })

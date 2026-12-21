@@ -67,6 +67,41 @@ describe('blendRgbaImages 叠加混合', () => {
     expect(pixel(blendRgbaImages(light, top, 'overlay', 1))[0]).toBe(231)
   })
 
+  it('darken 变暗 / lighten 变亮：逐通道取 min / max', () => {
+    const top = solid(1, 1, 50, 220, 100)
+    expect(pixel(blendRgbaImages(base, top, 'darken', 1))).toEqual([50, 100, 50, 255])
+    expect(pixel(blendRgbaImages(base, top, 'lighten', 1))).toEqual([200, 220, 100, 255])
+  })
+
+  it('softLight 柔光：源暗压暗、源亮提亮', () => {
+    const mid = solid(1, 1, 128, 128, 128)
+    expect(pixel(blendRgbaImages(mid, solid(1, 1, 0, 0, 0), 'softLight', 1))[0]).toBe(64)
+    expect(pixel(blendRgbaImages(mid, solid(1, 1, 255, 255, 255), 'softLight', 1))[0]).toBe(181)
+  })
+
+  it('异比例顶层图按 cover 等比居中裁切，不拉伸变形', () => {
+    // 顶层 8×2：左右各 2 列红、中间 4 列绿；底图 4×4
+    const top: RgbaImage = { width: 8, height: 2, data: new Uint8Array(8 * 2 * 4) }
+    for (let y = 0; y < 2; y++) {
+      for (let x = 0; x < 8; x++) {
+        const i = (y * 8 + x) * 4
+        const green = x >= 2 && x < 6
+        top.data[i] = green ? 0 : 255
+        top.data[i + 1] = green ? 255 : 0
+        top.data[i + 3] = 255
+      }
+    }
+    const out = blendRgbaImages(solid(4, 4, 0, 0, 0), top, 'normal', 1)
+    expect(out.width).toBe(4)
+    expect(out.height).toBe(4)
+    // cover 裁掉两侧红边，左右两侧像素都是绿色（拉伸则 x=0 / x=3 会落到红边）
+    for (const x of [0, 3]) {
+      const p = pixel(out, x, 0)
+      expect(p[1]).toBeGreaterThan(235)
+      expect(p[0]).toBeLessThan(20)
+    }
+  })
+
   it('顶层透明区域不参与混合，尺寸不同时对齐到底图尺寸', () => {
     const transparent = solid(1, 1, 0, 0, 0, 0)
     expect(pixel(blendRgbaImages(base, transparent, 'normal', 1))).toEqual([200, 100, 50, 255])
@@ -126,6 +161,52 @@ describe('transferChannelsRgba 通道迁移', () => {
     expect(out.width).toBe(3)
     expect(out.height).toBe(2)
     expect(pixel(out, 2, 1)).toEqual([255, 0, 0, 255])
+  })
+
+  it('reinhard 全局色调匹配：按均值/方差映射到源图色调，跨构图也生效', () => {
+    const base2: RgbaImage = {
+      width: 2,
+      height: 1,
+      data: new Uint8Array([50, 50, 50, 255, 150, 150, 150, 255])
+    }
+    const src = solid(2, 1, 200, 100, 50)
+    const out = transferChannelsRgba(base2, src, 'reinhard', 1)
+    // 源图各通道方差为 0 → 底图整体映射到源图均值色
+    expect(pixel(out, 0)).toEqual([200, 100, 50, 255])
+    expect(pixel(out, 1)).toEqual([200, 100, 50, 255])
+    // 强度 0 保持底图不变
+    expect(pixel(transferChannelsRgba(base2, src, 'reinhard', 0), 0)).toEqual([50, 50, 50, 255])
+
+    const baseRamp: RgbaImage = {
+      width: 2,
+      height: 1,
+      data: new Uint8Array([0, 0, 0, 255, 100, 100, 100, 255])
+    }
+    const srcRamp: RgbaImage = {
+      width: 2,
+      height: 1,
+      data: new Uint8Array([100, 100, 100, 255, 200, 200, 200, 255])
+    }
+    const mapped = transferChannelsRgba(baseRamp, srcRamp, 'reinhard', 1)
+    expect(pixel(mapped, 0)).toEqual([100, 100, 100, 255])
+    expect(pixel(mapped, 1)).toEqual([200, 200, 200, 255])
+
+    // 不同尺寸源图按整图统计（不先 cover 裁切）：4×1 源图均值 150 / 标准差 86.6，包含边缘暗像素
+    const baseWide: RgbaImage = {
+      width: 2,
+      height: 1,
+      data: new Uint8Array([0, 0, 0, 255, 200, 200, 200, 255])
+    }
+    const srcWide: RgbaImage = {
+      width: 4,
+      height: 1,
+      data: new Uint8Array([
+        200, 200, 200, 255, 200, 200, 200, 255, 200, 200, 200, 255, 0, 0, 0, 255
+      ])
+    }
+    const wideOut = transferChannelsRgba(baseWide, srcWide, 'reinhard', 1)
+    expect(pixel(wideOut, 0)[0]).toBe(63)
+    expect(pixel(wideOut, 1)[0]).toBe(237)
   })
 })
 

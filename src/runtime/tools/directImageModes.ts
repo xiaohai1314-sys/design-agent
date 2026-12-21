@@ -58,6 +58,48 @@ export interface DirectImageModeContext {
   onProgress?: (progress: DirectImageProgress) => void
 }
 
+/** 批量并行模式默认并发上限：兼顾速度与中转渠道并发限流（避免瞬间 429） */
+export const BATCH_IMAGE_CONCURRENCY = 2
+
+/** 有限并发执行器：最多同时跑 limit 个任务，任一 worker 抛错时冒泡（调用方自行决定容错或中止） */
+export async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return
+  const max = Math.max(1, Math.min(Math.floor(limit), items.length))
+  let next = 0
+  const workers = Array.from({ length: max }, async () => {
+    while (next < items.length) {
+      const idx = next++
+      await worker(items[idx], idx)
+    }
+  })
+  await Promise.all(workers)
+}
+
+interface BatchStepFailure {
+  label: string
+  reason: string
+  err: unknown
+}
+
+function isAbortError(err: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted) return true
+  return err instanceof Error && err.name === 'AbortError'
+}
+
+function errorReason(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err)
+  return msg.trim().slice(0, 80) || '未知错误'
+}
+
+function formatFailureSummary(failures: BatchStepFailure[], succeededCount: number): string {
+  const detail = failures.map((f) => `${f.label}（${f.reason}）`).join('、')
+  return `失败 ${failures.length} 项：${detail}，其余 ${succeededCount} 张已保留`
+}
+
 /** 上报分步进度：回调自身异常不得影响出图主流程 */
 function emitProgress(ctx: DirectImageModeContext, progress: DirectImageProgress): void {
   try {
@@ -147,49 +189,68 @@ export async function runUpscaleMode(ctx: DirectImageModeContext): Promise<Direc
   }
 }
 
-/** 图层分解：拆成主体层与背景层两张图，便于分别做局部修改 */
+/** 图层分解：拆成主体层与背景层两张图，便于分别做局部修改（单项失败时保留已成功图层） */
 export async function runLayerSplitMode(ctx: DirectImageModeContext): Promise<DirectImageModeResult> {
   const base = requireBaseImage(ctx, '图层分解')
   const prompts = buildLayerSplitPrompts(ctx.msg.prompt)
   const stamp = stampSuffix()
-  const total = 2
-  emitProgress(ctx, { index: 1, total, completed: 0, label: '主体层', state: 'start' })
-  const subjectHit = await runChain(ctx, {
-    kind: 'edit',
-    prompt: prompts.subject,
-    refPaths: [base],
-    size: ctx.msg.size
-  })
-  ctx.signal.throwIfAborted()
-  const subjectPath = ctx.save(
-    subjectHit.buf,
-    `图层_主体_${stamp}`,
-    'direct_image_layer_split',
-    prompts.subject
+  const steps = [
+    { label: '主体层', prompt: prompts.subject, name: `图层_主体_${stamp}` },
+    { label: '背景层', prompt: prompts.background, name: `图层_背景_${stamp}` }
+  ]
+  const total = steps.length
+  const results: Array<{ hit: ChainHit; path: string; label: string } | null> =
+    new Array(total).fill(null)
+  const failures: BatchStepFailure[] = []
+  let completed = 0
+  const runStep = async (i: number): Promise<void> => {
+    ctx.signal.throwIfAborted()
+    const step = steps[i]
+    emitProgress(ctx, { index: i + 1, total, completed, label: step.label, state: 'start' })
+    try {
+      const hit = await runChain(ctx, {
+        kind: 'edit',
+        prompt: step.prompt,
+        refPaths: [base],
+        size: ctx.msg.size
+      })
+      ctx.signal.throwIfAborted()
+      results[i] = {
+        hit,
+        label: step.label,
+        path: ctx.save(hit.buf, step.name, 'direct_image_layer_split', step.prompt)
+      }
+      completed += 1
+      emitProgress(ctx, { index: i + 1, total, completed, label: step.label, state: 'done' })
+    } catch (err) {
+      if (isAbortError(err, ctx.signal)) throw err
+      failures.push({ label: step.label, reason: errorReason(err), err })
+      emitProgress(ctx, { index: i + 1, total, completed, label: step.label, state: 'error' })
+    }
+  }
+  // 主体层与背景层互不依赖：有限并发（2）并行，结果按原始序号落位
+  await runWithConcurrency(
+    steps.map((_, i) => i),
+    BATCH_IMAGE_CONCURRENCY,
+    runStep
   )
-  emitProgress(ctx, { index: 1, total, completed: 1, label: '主体层', state: 'done' })
-  emitProgress(ctx, { index: 2, total, completed: 1, label: '背景层', state: 'start' })
-  const bgHit = await runChain(ctx, {
-    kind: 'edit',
-    prompt: prompts.background,
-    refPaths: [base],
-    size: ctx.msg.size
-  })
   ctx.signal.throwIfAborted()
-  const bgPath = ctx.save(
-    bgHit.buf,
-    `图层_背景_${stamp}`,
-    'direct_image_layer_split',
-    prompts.background
-  )
-  emitProgress(ctx, { index: 2, total, completed: 2, label: '背景层', state: 'done' })
+  const doneSteps = results.filter((r): r is NonNullable<typeof r> => r !== null)
+  if (doneSteps.length === 0) throw failures[0]?.err ?? new Error('图层分解未返回结果')
+  const last = doneSteps[doneSteps.length - 1].hit
+  const paths = doneSteps.map((r) => r.path)
+  const labels = doneSteps.map((r) => r.label)
+  const note =
+    failures.length === 0
+      ? '已拆分为主体层与背景层；可对单层做局部修改后再合成'
+      : `已生成${labels.join('、')}；${formatFailureSummary(failures, paths.length)}`
   return {
-    paths: [subjectPath, bgPath],
-    channelName: bgHit.channel.name,
-    model: bgHit.model,
-    usedRefCount: Math.min(subjectHit.usedRefCount, bgHit.usedRefCount),
+    paths,
+    channelName: last.channel.name,
+    model: last.model,
+    usedRefCount: Math.min(...doneSteps.map((r) => r.hit.usedRefCount)),
     requestedRefCount: 1,
-    note: '已拆分为主体层与背景层；可对单层做局部修改后再合成'
+    note
   }
 }
 
@@ -215,7 +276,18 @@ export async function runStyleTransferMode(
     kind: 'edit',
     prompt,
     refPaths: useRefs,
-    size: ctx.msg.size
+    size: ctx.msg.size,
+    // 双图风格复刻被单图渠道裁掉风格参考图时，若有预设或提示词则切回单图风格迁移措辞
+    ...(styleRef && (preset || user)
+      ? {
+          promptByRefCount: (n: number) =>
+            buildStyleTransferPrompt({
+              presetId: ctx.msg.stylePreset,
+              userPrompt: user,
+              hasStyleRef: n >= 2
+            })
+        }
+      : {})
   })
   ctx.signal.throwIfAborted()
   const label = styleRef ? '风格复刻' : preset?.label ?? '自定义'
@@ -234,50 +306,72 @@ export async function runStyleTransferMode(
   }
 }
 
-/** 多角度一致性：同一底图依次生成多个机位，保持空间、材质与灯光一致 */
+/** 多角度一致性：同一底图依次生成多个机位，保持空间、材质与灯光一致（单项失败时保留已成功视角） */
 export async function runMultiAngleMode(ctx: DirectImageModeContext): Promise<DirectImageModeResult> {
   const base = requireBaseImage(ctx, '多角度')
   const angles = normalizeAngles(ctx.msg.angles)
     .map((id) => anglePresetById(id))
     .filter((a): a is NonNullable<ReturnType<typeof anglePresetById>> => Boolean(a))
   const stamp = stampSuffix()
-  const paths: string[] = []
-  let last: ChainHit | null = null
-  const labels: string[] = []
   const total = angles.length
+  const results: Array<{ hit: ChainHit; path: string; label: string } | null> =
+    new Array(total).fill(null)
+  const failures: BatchStepFailure[] = []
   let completed = 0
-  for (let i = 0; i < angles.length; i++) {
+  const runAngle = async (i: number): Promise<void> => {
     ctx.signal.throwIfAborted()
     const angle = angles[i]
     emitProgress(ctx, { index: i + 1, total, completed, label: angle.label, state: 'start' })
     const prompt = buildMultiAnglePrompt(angle.id, ctx.msg.prompt)
-    const hit = await runChain(ctx, {
-      kind: 'edit',
-      prompt,
-      refPaths: [base],
-      size: ctx.msg.size
-    })
-    ctx.signal.throwIfAborted()
-    last = hit
-    labels.push(angle.label)
-    paths.push(
-      ctx.save(hit.buf, `多角度_${angle.label}_${stamp}`, 'direct_image_multi_angle', prompt)
-    )
-    completed += 1
-    emitProgress(ctx, { index: i + 1, total, completed, label: angle.label, state: 'done' })
+    try {
+      const hit = await runChain(ctx, {
+        kind: 'edit',
+        prompt,
+        refPaths: [base],
+        size: ctx.msg.size
+      })
+      ctx.signal.throwIfAborted()
+      results[i] = {
+        hit,
+        label: angle.label,
+        path: ctx.save(hit.buf, `多角度_${angle.label}_${stamp}`, 'direct_image_multi_angle', prompt)
+      }
+      completed += 1
+      emitProgress(ctx, { index: i + 1, total, completed, label: angle.label, state: 'done' })
+    } catch (err) {
+      if (isAbortError(err, ctx.signal)) throw err
+      failures.push({ label: angle.label, reason: errorReason(err), err })
+      emitProgress(ctx, { index: i + 1, total, completed, label: angle.label, state: 'error' })
+    }
   }
-  if (!last) throw new Error('未选择有效的视角，请至少勾选一个角度')
+  // 各机位互不依赖：有限并发（2）并行，结果按所选机位原始顺序落位
+  await runWithConcurrency(
+    angles.map((_, i) => i),
+    BATCH_IMAGE_CONCURRENCY,
+    runAngle
+  )
+  ctx.signal.throwIfAborted()
+  const views = results.filter((r): r is NonNullable<typeof r> => r !== null)
+  if (views.length === 0) {
+    if (failures.length > 0) throw failures[0].err
+    throw new Error('未选择有效的视角，请至少勾选一个角度')
+  }
+  const last = views[views.length - 1].hit
+  const paths = views.map((v) => v.path)
+  const labels = views.map((v) => v.label)
+  const notes = [`已生成 ${paths.length} 个视角：${labels.join('、')}`]
+  if (failures.length > 0) notes.push(formatFailureSummary(failures, paths.length))
   return {
     paths,
     channelName: last.channel.name,
     model: last.model,
     usedRefCount: last.usedRefCount,
     requestedRefCount: 1,
-    note: `已生成 ${paths.length} 个视角：${labels.join('、')}`
+    note: notes.join('；')
   }
 }
 
-/** 分镜 / 拼图：按故事或逐行分镜生成多格分镜，并自动拼成一张网格图 */
+/** 分镜 / 拼图：按故事或逐行分镜生成多格分镜，并自动拼成一张网格图（单格失败时保留其余分镜） */
 export async function runStoryboardMode(ctx: DirectImageModeContext): Promise<DirectImageModeResult> {
   const overall = (ctx.msg.prompt ?? '').trim()
   if (!overall) throw new Error('请填写分镜故事或逐行分镜描述')
@@ -286,11 +380,11 @@ export async function runStoryboardMode(ctx: DirectImageModeContext): Promise<Di
   if (missing) throw new Error(`参考图不存在：${missing}`)
   const shots = clampStoryboardShots(ctx.msg.storyboardShots)
   const stamp = stampSuffix()
-  const bufs: Buffer[] = []
-  const paths: string[] = []
-  let last: ChainHit | null = null
+  const results: Array<{ hit: ChainHit; path: string; buf: Buffer; label: string } | null> =
+    new Array(shots).fill(null)
+  const failures: BatchStepFailure[] = []
   let completed = 0
-  for (let i = 0; i < shots; i++) {
+  const runShot = async (i: number): Promise<void> => {
     ctx.signal.throwIfAborted()
     const label = `分镜 ${i + 1}/${shots}`
     emitProgress(ctx, { index: i + 1, total: shots, completed, label, state: 'start' })
@@ -300,22 +394,45 @@ export async function runStoryboardMode(ctx: DirectImageModeContext): Promise<Di
       shots,
       hasRef: refs.length > 0
     })
-    const hit = await runChain(ctx, {
-      kind: refs.length > 0 ? 'edit' : 'generate',
-      prompt,
-      refPaths: refs.length > 0 ? refs : undefined,
-      size: ctx.msg.size
-    })
-    ctx.signal.throwIfAborted()
-    last = hit
-    bufs.push(hit.buf)
-    paths.push(
-      ctx.save(hit.buf, `分镜_${String(i + 1).padStart(2, '0')}_${stamp}`, 'direct_image_storyboard', prompt)
-    )
-    completed += 1
-    emitProgress(ctx, { index: i + 1, total: shots, completed, label, state: 'done' })
+    try {
+      const hit = await runChain(ctx, {
+        kind: refs.length > 0 ? 'edit' : 'generate',
+        prompt,
+        refPaths: refs.length > 0 ? refs : undefined,
+        size: ctx.msg.size
+      })
+      ctx.signal.throwIfAborted()
+      results[i] = {
+        hit,
+        buf: hit.buf,
+        label,
+        path: ctx.save(
+          hit.buf,
+          `分镜_${String(i + 1).padStart(2, '0')}_${stamp}`,
+          'direct_image_storyboard',
+          prompt
+        )
+      }
+      completed += 1
+      emitProgress(ctx, { index: i + 1, total: shots, completed, label, state: 'done' })
+    } catch (err) {
+      if (isAbortError(err, ctx.signal)) throw err
+      failures.push({ label, reason: errorReason(err), err })
+      emitProgress(ctx, { index: i + 1, total: shots, completed, label, state: 'error' })
+    }
   }
-  if (!last) throw new Error('分镜生成未返回结果')
+  // 各格分镜互不依赖：有限并发（2）并行，结果与拼图按原始分镜顺序排列
+  await runWithConcurrency(
+    Array.from({ length: shots }, (_, i) => i),
+    BATCH_IMAGE_CONCURRENCY,
+    runShot
+  )
+  ctx.signal.throwIfAborted()
+  const doneShots = results.filter((r): r is NonNullable<typeof r> => r !== null)
+  if (doneShots.length === 0) throw failures[0]?.err ?? new Error('分镜生成未返回结果')
+  const bufs = doneShots.map((r) => r.buf)
+  const paths = doneShots.map((r) => r.path)
+  const last = doneShots[doneShots.length - 1].hit
   const notes = [`已生成 ${paths.length} 格分镜`]
   if (ctx.msg.storyboardCollage !== false && bufs.length > 1) {
     emitProgress(ctx, { index: shots, total: shots, completed, label: '拼图', state: 'start' })
@@ -327,13 +444,15 @@ export async function runStoryboardMode(ctx: DirectImageModeContext): Promise<Di
         'direct_image_storyboard_collage',
         overall
       )
-      paths.push(collagePath)
+      // 总览拼图置顶在 paths[0]，画布落位时占据左上首格便于一眼预览全局
+      paths.unshift(collagePath)
       notes.push(`已拼成 ${grid.width}×${grid.height} 拼图`)
     } catch (err) {
       notes.push(`拼图跳过：${err instanceof Error ? err.message : String(err)}`)
     }
     emitProgress(ctx, { index: shots, total: shots, completed, label: '拼图', state: 'done' })
   }
+  if (failures.length > 0) notes.push(formatFailureSummary(failures, bufs.length))
   return {
     paths,
     channelName: last.channel.name,
@@ -352,7 +471,10 @@ export async function runFusionMode(ctx: DirectImageModeContext): Promise<Direct
     kind: 'edit',
     prompt,
     refPaths: refs,
-    size: ctx.msg.size
+    size: ctx.msg.size,
+    // 渠道吃不下全部参考图时按实际送出张数改写提示词（如 4 图裁成 2 图 → 「图1至图2」）
+    promptByRefCount: (n: number) =>
+      buildFusionPrompt({ refCount: n, userPrompt: ctx.msg.prompt })
   })
   ctx.signal.throwIfAborted()
   const path = ctx.save(
@@ -418,7 +540,11 @@ export async function runChannelTransferMode(
     'direct_image_channel_transfer',
     `通道迁移 ${label} ${strengthPct}%`
   )
-  const notes = [`已把第 2 张图的${label}迁移到底图，输出 ${res.width}×${res.height}（强度 ${strengthPct}%）`]
+  const notes = [
+    mode === 'reinhard'
+      ? `已按第 2 张图的全局色调匹配底图（Reinhard 均值/方差），输出 ${res.width}×${res.height}（强度 ${strengthPct}%）`
+      : `已把第 2 张图的${label}迁移到底图，输出 ${res.width}×${res.height}（强度 ${strengthPct}%）`
+  ]
   if (refs.length > 2) notes.push('仅使用前 2 张图（底图 + 通道源）')
   return {
     paths: [path],
@@ -510,8 +636,11 @@ export async function runPlanColorizeMode(
 }
 
 /**
- * 家具三视图：正 / 侧 / 俯三视图互不依赖，并行生成（耗时接近单张而非 3 倍），
- * 再自动拼成三视图版面。任一视图失败会取消其余在飞请求，避免继续等待与消耗额度。
+ * 家具三视图：
+ * - 两步高一致模式（threeViewConsistent=true）：先生成正视图，再把 [原图, 正视图] 并行送给侧视与俯视，
+ *   显著提升三视图高度/宽度/材质一致性（耗时与 2 并发并行几乎相同；单参考图渠道自动回落单图）。
+ * - 单步并行模式（默认/关闭开关）：三视图经有限并发池（默认并发 2）并行生成。
+ * 单项失败保留其余已成图，用户主动停止时取消全部在飞请求。
  */
 export async function runFurnitureThreeViewMode(
   ctx: DirectImageModeContext
@@ -519,79 +648,124 @@ export async function runFurnitureThreeViewMode(
   const base = requireBaseImage(ctx, '家具三视图')
   const stamp = stampSuffix()
   const total = FURNITURE_VIEWS.length
-  const results: Array<{ hit: ChainHit; path: string } | null> = new Array(total).fill(null)
+  const twoStep = ctx.msg.threeViewConsistent === true
+  const results: Array<{ hit: ChainHit; path: string; label: string; requestedRefs: number } | null> =
+    new Array(total).fill(null)
+  const failures: BatchStepFailure[] = []
   let completed = 0
-  const progress = (index: number, label: string, state: 'start' | 'done'): void => {
+  const progress = (index: number, label: string, state: 'start' | 'done' | 'error'): void => {
     emitProgress(ctx, { index, total, completed, label, state })
   }
   const group = new AbortController()
   const onParentAbort = (): void => group.abort(ctx.signal.reason)
   if (ctx.signal.aborted) group.abort(ctx.signal.reason)
   else ctx.signal.addEventListener('abort', onParentAbort, { once: true })
-  const runView = async (i: number): Promise<void> => {
+  const runView = async (i: number, refPaths: string[], alignFront = false): Promise<void> => {
     const view = FURNITURE_VIEWS[i]
-    ctx.signal.throwIfAborted()
-    progress(i + 1, view.label, 'start')
-    const prompt = buildFurnitureViewPrompt(view.id, ctx.msg.prompt)
-    const hit = await runChain(
-      { ...ctx, signal: group.signal },
-      {
-        kind: 'edit',
-        prompt,
-        refPaths: [base],
-        size: ctx.msg.size
-      }
-    )
     if (group.signal.aborted) throw group.signal.reason ?? new Error('已取消')
-    const path = ctx.save(
-      hit.buf,
-      `三视图_${view.label}_${stamp}`,
-      'direct_image_furniture_three_view',
-      prompt
-    )
-    results[i] = { hit, path }
-    completed += 1
-    progress(i + 1, view.label, 'done')
-  }
-  try {
-    await Promise.all(
-      FURNITURE_VIEWS.map((_, i) =>
-        runView(i).catch((err: unknown) => {
-          group.abort(err)
-          throw err
-        })
+    progress(i + 1, view.label, 'start')
+    const prompt = buildFurnitureViewPrompt(view.id, ctx.msg.prompt, alignFront)
+    try {
+      const hit = await runChain(
+        { ...ctx, signal: group.signal },
+        {
+          kind: 'edit',
+          prompt,
+          refPaths,
+          size: ctx.msg.size,
+          // 渠道只能吃 1 张参考图时同步改写提示词，避免仍要求对照不存在的「图2」
+          ...(alignFront
+            ? {
+                promptByRefCount: (n: number) =>
+                  buildFurnitureViewPrompt(view.id, ctx.msg.prompt, n >= 2)
+              }
+            : {})
+        }
       )
-    )
+      if (group.signal.aborted) throw group.signal.reason ?? new Error('已取消')
+      const path = ctx.save(
+        hit.buf,
+        `三视图_${view.label}_${stamp}`,
+        'direct_image_furniture_three_view',
+        prompt
+      )
+      results[i] = { hit, path, label: view.label, requestedRefs: refPaths.length }
+      completed += 1
+      progress(i + 1, view.label, 'done')
+    } catch (err) {
+      if (isAbortError(err, group.signal)) throw err
+      failures.push({ label: view.label, reason: errorReason(err), err })
+      progress(i + 1, view.label, 'error')
+    }
+  }
+  let usedFrontAsRef = false
+  try {
+    if (twoStep) {
+      await runView(0, [base], false)
+      const frontPath = results[0]?.path
+      const step2Refs = frontPath ? [base, frontPath] : [base]
+      usedFrontAsRef = Boolean(frontPath)
+      await runWithConcurrency([1, 2], BATCH_IMAGE_CONCURRENCY, (i) =>
+        runView(i, step2Refs, usedFrontAsRef)
+      )
+    } else {
+      await runWithConcurrency(
+        FURNITURE_VIEWS.map((_, i) => i),
+        BATCH_IMAGE_CONCURRENCY,
+        (i) => runView(i, [base], false)
+      )
+    }
   } finally {
     ctx.signal.removeEventListener('abort', onParentAbort)
   }
-  const views = results.filter((r): r is { hit: ChainHit; path: string } => r !== null)
-  if (views.length !== total) throw new Error('家具三视图未返回结果')
+  ctx.signal.throwIfAborted()
+  const views = results.filter(
+    (r): r is { hit: ChainHit; path: string; label: string; requestedRefs: number } => r !== null
+  )
+  if (views.length === 0) throw failures[0]?.err ?? new Error('家具三视图未返回结果')
   const bufs = views.map((v) => v.hit.buf)
   const paths = views.map((v) => v.path)
-  const last = views[total - 1].hit
-  const notes = [`已生成 ${FURNITURE_VIEWS.map((v) => v.label).join('、')}`]
-  progress(total, '拼版', 'start')
-  try {
-    const sheet = composeGridBuffers(bufs, { cols: 3, label: '家具三视图' })
-    const sheetPath = ctx.save(
-      sheet.buf,
-      `家具三视图_${stamp}`,
-      'direct_image_furniture_three_view_sheet',
-      ctx.msg.prompt ?? '家具三视图'
+  const last = views[views.length - 1].hit
+  const notes = [`已生成 ${views.map((v) => v.label).join('、')}`]
+  const step2Views = views.filter((v) => v.requestedRefs >= 2)
+  const step2Fallback = step2Views.some((v) => v.hit.usedRefCount < v.requestedRefs)
+  if (usedFrontAsRef && step2Views.length > 0) {
+    notes.push(
+      step2Fallback
+        ? '两步一致模式：当前渠道只接收 1 张参考图，侧/俯视图已自动回落单图参考'
+        : '两步高一致模式（侧/俯视已参照正视图对齐）'
     )
-    paths.push(sheetPath)
-    notes.push(`已拼成 ${sheet.width}×${sheet.height} 三视图版面`)
-  } catch (err) {
-    notes.push(`拼版跳过：${err instanceof Error ? err.message : String(err)}`)
   }
-  progress(total, '拼版', 'done')
+  if (bufs.length > 1) {
+    progress(total, '拼版', 'start')
+    try {
+      const sheet = composeGridBuffers(bufs, { cols: bufs.length, label: '家具三视图' })
+      const sheetPath = ctx.save(
+        sheet.buf,
+        `家具三视图_${stamp}`,
+        'direct_image_furniture_three_view_sheet',
+        ctx.msg.prompt ?? '家具三视图'
+      )
+      // 三视图总览版面置顶在 paths[0]，画布落位时占据左上首格
+      paths.unshift(sheetPath)
+      notes.push(`已拼成 ${sheet.width}×${sheet.height} 三视图版面`)
+    } catch (err) {
+      notes.push(`拼版跳过：${err instanceof Error ? err.message : String(err)}`)
+    }
+    progress(total, '拼版', 'done')
+  }
+  if (failures.length > 0) notes.push(formatFailureSummary(failures, views.length))
+  const requestedRefCount = usedFrontAsRef && step2Views.length > 0 ? 2 : 1
+  const usedRefCount =
+    requestedRefCount >= 2
+      ? Math.min(...step2Views.map((v) => v.hit.usedRefCount))
+      : Math.min(...views.map((v) => v.hit.usedRefCount))
   return {
     paths,
     channelName: last.channel.name,
     model: last.model,
-    usedRefCount: last.usedRefCount,
-    requestedRefCount: 1,
+    usedRefCount,
+    requestedRefCount,
     note: notes.join('；')
   }
 }

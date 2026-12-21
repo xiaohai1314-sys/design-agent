@@ -91,9 +91,21 @@ export async function runImageWithChannelChain(params: {
   for (const channel of ordered) {
     try {
       const refs = params.req.refPaths
-      const req: ImageRunRequest =
+      const clampedRefs =
         params.clampRefsToChannel && refs && refs.length > 1
-          ? { ...params.req, refPaths: refs.slice(0, Math.max(1, channelMaxRefImages(channel))) }
+          ? refs.slice(0, Math.max(1, channelMaxRefImages(channel)))
+          : refs
+      // 按渠道实际可用参考图张数改写提示词（多图提示词在单图兜底渠道回落时不再引用「图2」）
+      const prompt = params.req.promptByRefCount
+        ? params.req.promptByRefCount(clampedRefs?.length ?? 0)
+        : params.req.prompt
+      const req: ImageRunRequest =
+        clampedRefs !== refs || prompt !== params.req.prompt
+          ? {
+              ...params.req,
+              prompt,
+              ...(clampedRefs !== refs ? { refPaths: clampedRefs } : {})
+            }
           : params.req
       const hit = await runImageOnChannel({
         channel,

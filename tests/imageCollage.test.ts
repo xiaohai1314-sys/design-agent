@@ -91,14 +91,14 @@ describe('imageCollage 分镜拼图', () => {
   })
 
   it('非 PNG/JPEG 子图报错文案指向分镜拼图', () => {
-    expect(() => composeGridBuffers([Buffer.from('RIFFxxxxWEBP')])).toThrow(
+    expect(() => composeGridBuffers([Buffer.from('not-an-image')])).toThrow(
       '分镜拼图仅支持 PNG / JPG / JPEG'
     )
   })
 
   it('composeGridBuffers 支持自定义报错文案 label（家具三视图）', () => {
     expect(() =>
-      composeGridBuffers([Buffer.from('RIFFxxxxWEBP')], { cols: 3, label: '家具三视图' })
+      composeGridBuffers([Buffer.from('not-an-image')], { cols: 3, label: '家具三视图' })
     ).toThrow('家具三视图仅支持 PNG / JPG / JPEG')
   })
 

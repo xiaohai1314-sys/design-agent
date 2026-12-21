@@ -6,7 +6,7 @@ import type { ImageGenChannel } from '../src/shared/protocol'
  * 避免多图 image[] 被严格渠道 400 拒绝后整条渠道作废。
  */
 
-const calls: Array<{ channel: string; kind: string; refPaths?: string[] }> = []
+const calls: Array<{ channel: string; kind: string; refPaths?: string[]; prompt: string }> = []
 /** 测试内可控的渠道失败集合（验证「能力不足渠道兜底」路径） */
 const failingChannels = new Set<string>()
 
@@ -17,12 +17,13 @@ vi.mock('../src/runtime/tools/imageChannelExec', async (importOriginal) => {
     runImageOnChannel: vi.fn(
       async (params: {
         channel: ImageGenChannel
-        req: { kind: string; refPaths?: string[] }
+        req: { kind: string; refPaths?: string[]; prompt: string }
       }) => {
         calls.push({
           channel: params.channel.id,
           kind: params.req.kind,
-          refPaths: params.req.refPaths
+          refPaths: params.req.refPaths,
+          prompt: params.req.prompt
         })
         if (failingChannels.has(params.channel.id)) throw new Error('渠道不可用')
         const buf = Buffer.from('png')
@@ -98,7 +99,53 @@ describe('runImageWithChannelChain 参考图裁剪', () => {
       signal,
       clampRefsToChannel: true
     })
-    expect(calls[0]).toEqual({ channel: 'c1', kind: 'edit', refPaths: ['a.png'] })
+    expect(calls[0]).toEqual({ channel: 'c1', kind: 'edit', refPaths: ['a.png'], prompt: 'p' })
+  })
+})
+
+describe('promptByRefCount 按实际送出张数改写提示词', () => {
+  beforeEach(() => {
+    calls.length = 0
+  })
+
+  it('多图提示词在单图渠道裁剪后自动改写为单图措辞', async () => {
+    await runImageWithChannelChain({
+      channels: [channel({ id: 'single', maxRefImages: 1 })],
+      req: {
+        kind: 'edit',
+        prompt: '严格对照图2（已生成的正视图）',
+        refPaths: ['a.png', 'b.png'],
+        promptByRefCount: (n) => (n >= 2 ? '严格对照图2（已生成的正视图）' : '以图1为唯一参考')
+      },
+      signal,
+      clampRefsToChannel: true
+    })
+    expect(calls[0].refPaths).toEqual(['a.png'])
+    expect(calls[0].prompt).toBe('以图1为唯一参考')
+  })
+
+  it('能力足够渠道保留多图提示词，降级到单图渠道时改写', async () => {
+    failingChannels.add('multi')
+    try {
+      await runImageWithChannelChain({
+        channels: [
+          channel({ id: 'single', maxRefImages: 1 }),
+          channel({ id: 'multi', maxRefImages: 4 })
+        ],
+        req: {
+          kind: 'edit',
+          prompt: 'p',
+          refPaths: ['a.png', 'b.png'],
+          promptByRefCount: (n) => `refs=${n}`
+        },
+        signal,
+        clampRefsToChannel: true
+      })
+    } finally {
+      failingChannels.delete('multi')
+    }
+    expect(calls.map((c) => c.channel)).toEqual(['multi', 'single'])
+    expect(calls.map((c) => c.prompt)).toEqual(['refs=2', 'refs=1'])
   })
 })
 

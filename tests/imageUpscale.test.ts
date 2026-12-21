@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { PNG } from 'pngjs'
 import {
@@ -64,8 +66,35 @@ describe('imageUpscale 本地高清放大', () => {
     expect(() => upscaleImageBuffer(src, { factor: 2, maxDim: 10 })).toThrow('放大上限')
   })
 
-  it('非 PNG/JPEG 字节流给出明确提示', () => {
-    expect(() => decodeRgbaBuffer(Buffer.from('RIFFxxxxWEBP'))).toThrow('仅支持 PNG / JPG / JPEG')
+  it('无法识别的字节流给出明确提示', () => {
+    expect(() => decodeRgbaBuffer(Buffer.from('not-an-image'))).toThrow(
+      '仅支持 PNG / JPG / JPEG / WebP / GIF / BMP'
+    )
+  })
+
+  const bundledPython = join(process.cwd(), 'resources', 'runtime', 'python', 'python.exe')
+  it.skipIf(!existsSync(bundledPython))(
+    'WebP 经随包 Pillow 解码，可继续走放大 / 混合 / 拼图链路',
+    () => {
+      const webp = Buffer.from(
+        'UklGRiwAAABXRUJQVlA4TB8AAAAvAUAAAB8gEEjaH3qN+RcQFPk/2vwHXyTgBwgR/Q8BAA==',
+        'base64'
+      )
+      const img = decodeRgbaBuffer(webp)
+      expect(img.width).toBe(2)
+      expect(img.height).toBe(2)
+      expect(px(img, 0, 0)).toEqual([255, 0, 0, 255])
+      expect(px(img, 1, 0)).toEqual([0, 255, 0, 255])
+      expect(px(img, 0, 1)).toEqual([0, 0, 255, 255])
+      expect(px(img, 1, 1)).toEqual([255, 255, 0, 255])
+      const up = upscaleImageBuffer(webp, { factor: 2, sharpen: false })
+      expect(up.width).toBe(4)
+      expect(up.height).toBe(4)
+    }
+  )
+
+  it('损坏的 WebP 给出明确解码失败提示', () => {
+    expect(() => decodeRgbaBuffer(Buffer.from('RIFFxxxxWEBP'))).toThrow(/WebP 图片解码失败/)
   })
 
   it('lanczosResizeRgba 同尺寸返回拷贝，目标尺寸非法时报错', () => {

@@ -66,6 +66,8 @@ export interface CanvasNode {
   channelMode?: ChannelTransferMode
   channelStrength?: number
   planPalette?: string
+  /** 家具三视图：两步高一致模式（先正视再并行侧/俯视） */
+  threeViewConsistent?: boolean
   /** videoGen 节点：把连入的多张图作为分镜首帧，逐张生成视频 */
   videoBatch?: boolean
   /** agent 节点的建模目标描述 */
@@ -316,13 +318,8 @@ export function nextZ(nodes: CanvasNode[]): number {
   return nodes.reduce((max, node) => Math.max(max, node.z), 0) + 1
 }
 
-export function newNodeId(): string {
-  return `n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
-}
-
-export function newEdgeId(): string {
-  return `e_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
-}
+export function newNodeId(): string { return `n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}` }
+export function newEdgeId(): string { return `e_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}` }
 
 export function defaultNodeSize(type: CanvasNodeType): { w: number; h: number } {
   switch (type) {
@@ -423,14 +420,17 @@ export function toAttachment(node: CanvasNode): AgentAttachment | null {
   return null
 }
 
-/** 连入某节点的上游节点（edges 中 to === nodeId 的 from 端），保持画布节点顺序 */
+/** 连入某节点的上游节点（edges 中 to === nodeId 的 from 端），按连线顺序返回（同源去重，先连入者在前） */
 export function incomingSourceNodes(
   nodes: CanvasNode[],
   edges: CanvasEdge[],
   nodeId: string
 ): CanvasNode[] {
-  const fromIds = new Set(edges.filter((e) => e.to === nodeId).map((e) => e.from))
-  return nodes.filter((n) => fromIds.has(n.id))
+  const order = new Map<string, number>()
+  for (const e of edges) if (e.to === nodeId && !order.has(e.from)) order.set(e.from, order.size)
+  return [...order.keys()]
+    .map((id) => nodes.find((n) => n.id === id))
+    .filter((n): n is CanvasNode => Boolean(n))
 }
 
 /** 上游节点里可作参考图的（image / 带 compare 的节点）→ 附件列表，顺序与 incomingSourceNodes 一致 */
@@ -475,7 +475,8 @@ export function createActionNode(
           ...(mode === 'multiAngle' ? { angles: [...DEFAULT_ANGLE_IDS] } : {}),
           ...(mode === 'storyboard' ? { storyboardShots: 4, storyboardCollage: true } : {}),
           ...(mode === 'blend' ? { blendMode: 'normal' as const, blendOpacity: 50 } : {}),
-          ...(mode === 'channelTransfer' ? { channelMode: 'color' as const, channelStrength: 100 } : {})
+          ...(mode === 'channelTransfer' ? { channelMode: 'color' as const, channelStrength: 100 } : {}),
+          ...(mode === 'furnitureThreeView' ? { threeViewConsistent: true } : {})
         }
       : {}),
     createdAt: Date.now()
@@ -766,10 +767,8 @@ export function formatBytes(size?: number): string {
   return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
-/** 拖动中的操作状态（自 CanvasBoard.tsx 外移，P1-2 CanvasBoard 拆分） */
-/** 动作节点运行文本（实现外移至 canvasTaskText.ts，保持既有 import 路径可用） */
+/** 动作节点运行文本（实现外移至 canvasTaskText.ts） */
 export { buildAgentTaskText, buildGeneratePrompt, buildVideoTaskText } from './canvasTaskText'
-
 export type DragState =
   | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number; moved: boolean }
   | { kind: 'marquee'; sx: number; sy: number; cx: number; cy: number; additive: boolean }
